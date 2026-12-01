@@ -26,7 +26,7 @@ from pathlib import Path
 
 from ldm_tts.engine.run_store import atomic_json_write
 from tasks.copper_inversion.core.encoding import MAX_NORMALIZED_BYTES
-from tasks.copper_inversion.experiments.rsi.budget_gate import (
+from tasks.copper_inversion.experiments.rsi.budget_gate_oe import (
     DEFAULT_SLOTS,
     BudgetGate,
     append_submission as _append_submission,

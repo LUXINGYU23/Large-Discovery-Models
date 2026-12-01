@@ -13,7 +13,7 @@ from ldm_tts.engine.run_store import BudgetExceededError
 from tasks.copper_inversion.core.candidate import validate_source
 from tasks.copper_inversion.core.encoding import MAX_NORMALIZED_BYTES
 from tasks.copper_inversion.experiments.rsi import (
-    budget_gate,
+    budget_gate_oe as budget_gate,
     export_outcomes,
     freeze,
     openevolve_arm,
