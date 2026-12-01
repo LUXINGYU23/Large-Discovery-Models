@@ -374,8 +374,11 @@ def finalize_field(problem, data, f, tau0, rule, *, selected_config=None, cv_sco
 def stretched_fallback(problem, data, diagnostics=None, started=None, *, cv_evaluated=0,
                        deadline_stopped=False, default_mode=False):
     """Numerical-failure fallback to stretched_nearest_class (§2.5)."""
-    b = _base()
-    field = b.stretched_nearest_class_default(problem) if default_mode else b.stretched_nearest_class(problem)
+    if default_mode:
+        from ..experiments.baselines.default_baselines import stretched_nearest_class_default
+        field = stretched_nearest_class_default(problem)
+    else:
+        field = _base().stretched_nearest_class(problem)
     if diagnostics is not None:
         diagnostics.update({
             "selected_rule": "fallback",

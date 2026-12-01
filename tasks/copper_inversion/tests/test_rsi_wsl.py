@@ -80,6 +80,7 @@ PILOT_EXPORT_FILE_SHA256 = {
 }
 PILOT_V2_MODULES = frozenset({
     "__init__.py",
+    "async_transport.py",
     "baseline_harness.py",
     "baselines.py",
     "budget.py",
@@ -102,7 +103,9 @@ PILOT_V2_MODULES = frozenset({
     "service.py",
     "service_client.py",
     "suite.py",
+    "task_spec.py",
     "training_receipts.py",
+    "workflow.py",
 })
 PILOT_IMPLEMENTATION_IDENTITY = "77ef2d5f6d84409cc5507ff965faaef68bbcffd4369560f64abb99b876d94219"
 NOW = datetime(2026, 11, 26, 2, 0, tzinfo=timezone.utc)
