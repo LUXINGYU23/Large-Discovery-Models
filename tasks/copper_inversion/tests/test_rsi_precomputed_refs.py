@@ -14,7 +14,8 @@ from tasks.copper_inversion.experiments.rsi.freeze import layout
 from tasks.copper_inversion.experiments.rsi.unseal import unseal_references
 from tasks.copper_inversion.tests.test_rsi_unseal import IMAGE, PID, setup
 from tasks.copper_inversion.tests.test_v2_science import fixture, model
-from tasks.copper_inversion.v2 import offline_baselines, scorer, selection
+from tasks.copper_inversion.experiments.baselines import offline_baselines
+from tasks.copper_inversion.v2 import scorer, selection
 from tasks.copper_inversion.v2.data import save_problem
 from tasks.copper_inversion.v2.suite import file_hash
 from tasks.copper_inversion.v2.training_receipts import eligible
@@ -615,8 +616,9 @@ def test_ref_and_ref2_independent_one_shot_unseal_and_merged_outcomes(tmp_path, 
 
 
 def test_default_in_container_solvers_zero_cv_native_rule_and_seed_determinism(monkeypatch):
+    from tasks.copper_inversion.experiments.baselines import default_baselines, fdi_baseline
     from tasks.copper_inversion.v2 import baseline_harness as harness
-    from tasks.copper_inversion.v2 import baselines, fdi_baseline, lit_baselines
+    from tasks.copper_inversion.v2 import baselines, lit_baselines
     from tasks.copper_inversion.v2.fixtures import fixtures
     from tasks.copper_inversion.v2.geometry import canonicalize
     from tasks.copper_inversion.tests.test_v2_baselines import _make_ellipsoid_lens, _synthetic_problem
@@ -629,10 +631,10 @@ def test_default_in_container_solvers_zero_cv_native_rule_and_seed_determinism(m
     monkeypatch.setattr(baselines, "_select_z_stretch_cv", _forbid_cv)
 
     in_container_defaults = (
-        baselines.initial_default,
-        baselines.stretched_nearest_class_default,
-        baselines.layered_horizon_default,
-        baselines.ellipsoid_fit_default,
+        default_baselines.initial_default,
+        default_baselines.stretched_nearest_class_default,
+        default_baselines.layered_horizon_default,
+        default_baselines.ellipsoid_fit_default,
         lit_baselines.rbf_sdf_default,
         lit_baselines.indicator_kriging_default,
         lit_baselines.svm_rbf_default,

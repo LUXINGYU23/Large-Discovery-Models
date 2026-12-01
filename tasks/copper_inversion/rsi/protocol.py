@@ -29,7 +29,7 @@ ANALYSIS = TASK / "experiments/rsi/analysis"
 TAGGER = ANALYSIS / "tagger.py"
 
 EXPERIMENTS = ("smoke", "rehearsal", "Q1", "M1", "E1", "E2", "E3", "X1", "F1",
-               "M0", "N25", "W25", "X4", "OR", "L40")
+               "M0", "N25", "W25", "X4", "OR", "L40", "WS")
 DEVELOPMENT_EXPERIMENTS = ("smoke", "rehearsal")
 DEVELOPMENT_RELEASE = "rsi-dev"
 HASH_FIELDS = ("task_brief", "renderer", "tool", "implementation", "evaluator_image",
@@ -60,6 +60,7 @@ REQUIRED = {"protocol_version", "release", "tiers", "layout", "judges", "loop", 
             "token_cap_input", "arms", "seeds", "hashes", "decisions"}
 _HEX = re.compile(r"[0-9a-f]{64}")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+_MODULE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,63}")
 _PACK = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
 
 
@@ -136,6 +137,103 @@ def validate_strategy(config):
     return config
 
 
+def validate_initial_program(spec):
+    if not isinstance(spec, dict) or set(spec) != {"path", "sha256"}:
+        _fail("initial_program needs path and sha256")
+    path = Path(_text(spec["path"], "initial_program.path"))
+    if ".." in path.parts:
+        _fail("initial_program.path must not contain '..'")
+    if not isinstance(spec["sha256"], str) or _HEX.fullmatch(spec["sha256"]) is None:
+        _fail("initial_program.sha256 must be a SHA-256")
+    return spec
+
+
+def resolve_initial_program(protocol, *, repo=REPO):
+    """Return the validated round-0 solver bytes (built-in A0 when omitted)."""
+    from ..core.candidate import validate_source
+    from ..core.encoding import MAX_NORMALIZED_BYTES, normalized_code
+    from .controller import INITIAL_SOURCE
+
+    if "initial_program" not in protocol:
+        return INITIAL_SOURCE
+    spec = validate_initial_program(protocol["initial_program"])
+    raw = Path(spec["path"])
+    base = Path(repo).resolve()
+    target = raw if raw.is_absolute() else (base / raw)
+    if target.is_symlink():
+        raise ValueError("initial_program path cannot be a symlink")
+    resolved = target.resolve()
+    if not raw.is_absolute() and not resolved.is_relative_to(base):
+        raise ValueError("initial_program path escapes repository")
+    if not resolved.is_file():
+        raise ValueError(f"initial_program file not found: {spec['path']}")
+    body = resolved.read_bytes()
+    digest = validate_source(body)
+    if digest != spec["sha256"]:
+        raise ValueError("initial_program sha256 does not match file on disk")
+    size = len(normalized_code(body).encode("utf-8"))
+    if size > MAX_NORMALIZED_BYTES:
+        raise ValueError(f"initial_program is {size} normalized bytes; limit is {MAX_NORMALIZED_BYTES}")
+    return body
+
+
+def validate_reference_library(spec):
+    if not isinstance(spec, dict) or set(spec) != {"dir", "files"}:
+        _fail("reference_library needs dir and files")
+    directory = Path(_text(spec["dir"], "reference_library.dir"))
+    if ".." in directory.parts:
+        _fail("reference_library.dir must not contain '..'")
+    files = spec["files"]
+    if not isinstance(files, dict) or not files:
+        _fail("reference_library.files must be a non-empty object")
+    for name, digest in files.items():
+        if not isinstance(name, str) or _MODULE.fullmatch(name) is None:
+            _fail(f"reference_library.files has invalid solver name {name!r}")
+        if not isinstance(digest, str) or _HEX.fullmatch(digest) is None:
+            _fail(f"reference_library.files.{name} must be a SHA-256")
+    return spec
+
+
+def resolve_reference_library(protocol, *, repo=REPO):
+    """Return validated {name: bytes} for protocol.reference_library ({} when omitted)."""
+    from ..core.candidate import validate_source
+    from ..core.encoding import MAX_NORMALIZED_BYTES, normalized_code
+    from .audit import IOU
+
+    if "reference_library" not in protocol:
+        return {}
+    spec = validate_reference_library(protocol["reference_library"])
+    raw_dir = Path(spec["dir"])
+    base = Path(repo).resolve()
+    target_dir = raw_dir if raw_dir.is_absolute() else (base / raw_dir)
+    if target_dir.is_symlink():
+        raise ValueError("reference_library.dir cannot be a symlink")
+    resolved_dir = target_dir.resolve()
+    if not raw_dir.is_absolute() and not resolved_dir.is_relative_to(base):
+        raise ValueError("reference_library.dir escapes repository")
+    if not resolved_dir.is_dir():
+        raise ValueError(f"reference_library directory not found: {spec['dir']}")
+    out = {}
+    for name, expected_sha in sorted(spec["files"].items()):
+        path = target_dir / f"{name}.py"
+        if path.is_symlink():
+            raise ValueError(f"reference_library file cannot be a symlink: {name}.py")
+        resolved = path.resolve()
+        if not resolved.is_relative_to(resolved_dir) or not resolved.is_file():
+            raise ValueError(f"reference_library file not found: {name}.py")
+        body = resolved.read_bytes()
+        digest = validate_source(body)
+        if digest != expected_sha:
+            raise ValueError(f"reference_library sha256 does not match file on disk: {name}.py")
+        size = len(normalized_code(body).encode("utf-8"))
+        if size > MAX_NORMALIZED_BYTES:
+            raise ValueError(f"reference_library {name}.py is {size} normalized bytes; limit is {MAX_NORMALIZED_BYTES}")
+        if IOU.search(body) is not None:
+            raise ValueError(f"reference_library {name}.py contains forbidden 'iou' substring")
+        out[name] = body
+    return out
+
+
 def validate_analysis(value):
     """Validate the complete G3-bound analysis subset without reading external data."""
     if not isinstance(value, dict) or set(value) != {"freeze_prefixes", "checkpoint_experiment", "checkpoint_round", "tagger"}:
@@ -206,6 +304,10 @@ def validate(protocol):
             validate_case_isolation(protocol["case_isolation"])
         except ValueError as exc:
             _fail(str(exc))
+    if "initial_program" in protocol:
+        validate_initial_program(protocol["initial_program"])
+    if "reference_library" in protocol:
+        validate_reference_library(protocol["reference_library"])
     release = protocol["release"]
     if not isinstance(release, dict) or not {"name", "qualification_sha256"} <= set(release):
         _fail("release needs name and qualification_sha256")
@@ -463,7 +565,19 @@ def image_digest(reference):
     return value
 
 
-def local_hashes(*, resources=None, task=None, repo=None, embedding_model_path=None,
+def effective_task_brief(protocol=None, *, resources=None):
+    """Exact UTF-8 task-brief bytes delivered to the agent, controller and brief audit."""
+    res = Path(resources or RESOURCES)
+    brief_path = res / "rsi/TASK.md"
+    if protocol is None or "reference_library" not in protocol:
+        return brief_path.read_bytes()
+    from .controller import reference_library_paragraph
+    spec = validate_reference_library(protocol["reference_library"])
+    base = brief_path.read_text(encoding="utf-8")
+    return (base.rstrip() + "\n\n" + reference_library_paragraph(spec["files"]) + "\n").encode("utf-8")
+
+
+def local_hashes(*, protocol=None, resources=None, task=None, repo=None, embedding_model_path=None,
                  analysis_dir=None, tagger_path=None, sidecar_image=None, evaluator_image=None):
     """Every component hash computable here; ``None`` marks a pending component."""
     resources, task, repo = Path(resources or RESOURCES), Path(task or TASK), Path(repo or REPO)
@@ -471,7 +585,7 @@ def local_hashes(*, resources=None, task=None, repo=None, embedding_model_path=N
     provenance = None if embedding_model_path is None else Path(embedding_model_path) / "provenance.json"
     analysis = _tree(analysis_dir, analysis_dir) if analysis_dir.is_dir() else {}
     return {
-        "task_brief": _file(resources / "rsi/TASK.md"),
+        "task_brief": hashlib.sha256(effective_task_brief(protocol, resources=resources)).hexdigest(),
         "renderer": sha256({name: _file(task / "rsi" / name) for name in ("render.py", "ledger.py")}),
         "tool": _file(resources / "rsi/rsi.mjs"),
         "implementation": implementation_identity(task, repo),
@@ -496,10 +610,20 @@ def mismatches(protocol, current, *, skip=()):
 RECORDED_ONLY = ("implementation", "analysis")
 
 
-def verify(protocol, current, *, skip=()):
+def verify(protocol, current, *, skip=(), repo=REPO):
     """Refuse a binding hash that changed; return the recorded-only fields that drifted."""
     wrong = mismatches(protocol, current, skip=skip)
     binding = [name for name in wrong if name not in RECORDED_ONLY]
+    if "initial_program" in protocol and "initial_program" not in skip:
+        try:
+            resolve_initial_program(protocol, repo=repo)
+        except ValueError as exc:
+            raise ValueError("frozen protocol hashes no longer match: initial_program") from exc
+    if "reference_library" in protocol and "reference_library" not in skip:
+        try:
+            resolve_reference_library(protocol, repo=repo)
+        except ValueError as exc:
+            raise ValueError("frozen protocol hashes no longer match: reference_library") from exc
     if binding:
         raise ValueError("frozen protocol hashes no longer match: " + ", ".join(binding))
     return [name for name in wrong if name in RECORDED_ONLY]
@@ -554,7 +678,11 @@ def freeze(path, *, allow_pending=False, now=None, **sources):
             raise ValueError("a formal protocol must name its release qualification record")
         if "tiers" not in protocol:
             raise ValueError("a formal protocol must define a tier table")
-    current = local_hashes(**sources)
+    if "initial_program" in protocol:
+        resolve_initial_program(protocol, repo=sources.get("repo") or REPO)
+    if "reference_library" in protocol:
+        resolve_reference_library(protocol, repo=sources.get("repo") or REPO)
+    current = local_hashes(protocol=protocol, **sources)
     hashes = {}
     for name in HASH_FIELDS:
         old = protocol["hashes"].get(name)
@@ -618,7 +746,7 @@ def main(argv=None):
         result = freeze(args.protocol, allow_pending=args.allow_pending, **sources)
     else:
         protocol = load(args.protocol)
-        current = local_hashes(**sources)
+        current = local_hashes(protocol=protocol, **sources)
         skip = [name for name in IMAGE_FIELDS + ("embedding_model",) if current[name] is None]
         verify(protocol, current, skip=skip)
         record = latest_record(args.protocol)
