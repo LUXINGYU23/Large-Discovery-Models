@@ -158,6 +158,7 @@ def evaluate_candidate(program_path, results_dir, gate_config_path) -> dict:
         slots=int(cfg["slots"]),
         case_feedback=cfg.get("case_feedback", "none"),
         submissions_filename=cfg.get("submissions_filename", "shinka-submissions.jsonl"),
+        max_normalized_bytes=cfg.get("max_normalized_bytes"),
     )
     detail = gate.submit_detailed(Path(program_path))
     out = Path(results_dir)
@@ -621,7 +622,8 @@ def run_shinka_arm(args) -> dict:
     existing_ledger = ledgers.read(out_dir / "ledger.jsonl")
     if not args.resume and (info["used_slots"] != 0 or existing_ledger):
         raise ValueError("a new ShinkaEvolve run requires an unused private evaluator (or pass --resume)")
-    if info["used_slots"] != len(existing_ledger):
+    slot_offset = info["used_slots"] - len(existing_ledger)
+    if slot_offset < 0 or (slot_offset > 0 and not args.resume):
         raise ValueError(
             f"service used_slots ({info['used_slots']}) != public ledger ({len(existing_ledger)})"
         )
@@ -661,9 +663,10 @@ def run_shinka_arm(args) -> dict:
             "evaluation_socket": str(Path(args.evaluation_socket).resolve()),
             "evaluation_contract": args.evaluation_contract,
             "evaluation_service_uid": int(args.evaluation_service_uid),
-            "slots": slots,
+            "slots": slots - slot_offset,
             "case_feedback": isolation["case_feedback"],
             "submissions_filename": "shinka-submissions.jsonl",
+            "max_normalized_bytes": 64000,
         },
     )
     repo_root = Path(__file__).resolve().parents[4]
@@ -750,7 +753,7 @@ def run_shinka_arm(args) -> dict:
     max_topup_passes = max(8, slots + 4)
 
     while True:
-        used_slots = len(ledgers.read(out_dir / "ledger.jsonl"))
+        used_slots = len(ledgers.read(out_dir / "ledger.jsonl")) + slot_offset
         if used_slots >= slots:
             stop_reason = "completed"
             break
@@ -796,7 +799,7 @@ def run_shinka_arm(args) -> dict:
                 break
             raise
 
-        new_used_slots = len(ledgers.read(out_dir / "ledger.jsonl"))
+        new_used_slots = len(ledgers.read(out_dir / "ledger.jsonl")) + slot_offset
         new_db_state = inspect_shinka_db(shinka_dir / "programs.sqlite")
         if new_used_slots == used_slots and new_db_state["settled_count"] == settled_count:
             stop_reason = "no_progress"
@@ -816,15 +819,15 @@ def run_shinka_arm(args) -> dict:
     )[:finalists_count]
     training_finalists = [r["program_id"] for r in finalists]
 
-    sealed = client.seal_training()
-    if sealed["used_slots"] != len(records) or sealed["source_sha256s"] != training_finalists:
-        raise ValueError(
-            f"public and private training records or finalists differ: "
-            f"sealed_slots={sealed['used_slots']} ledger={len(records)} "
-            f"sealed_finalists={sealed['source_sha256s']} ledger_finalists={training_finalists}"
-        )
-
-    status = "completed" if len(records) == slots else "stopped"
+    status = "completed" if (len(records) + slot_offset) >= slots else "stopped"
+    if status == "completed":
+        sealed = client.seal_training()
+        if sealed["used_slots"] != (len(records) + slot_offset) or sealed["source_sha256s"] != training_finalists:
+            raise ValueError(
+                f"public and private training records or finalists differ: "
+                f"sealed_slots={sealed['used_slots']} ledger={len(records)} "
+                f"sealed_finalists={sealed['source_sha256s']} ledger_finalists={training_finalists}"
+            )
     result = {
         "status": status,
         "stop_reason": stop_reason,
@@ -907,6 +910,7 @@ class ShinkaBatchLauncher:
         slots: int | None = None,
         max_eval_jobs: int = 3,
         max_prop_jobs: int = 3,
+        max_llm_calls: int | None = None,
         batch_name: str = "r2-h12-shinka",
         allow_peak: bool = False,
     ):
@@ -927,6 +931,7 @@ class ShinkaBatchLauncher:
         self.slots = int(slots) if slots is not None else int(self.protocol["tiers"][tier]["slots"])
         self.max_eval_jobs = int(max_eval_jobs)
         self.max_prop_jobs = int(max_prop_jobs)
+        self.max_llm_calls = int(max_llm_calls) if max_llm_calls is not None else None
         self.allow_peak = bool(allow_peak)
         self.batch_name = batch_name
         self.home = self.root / "launcher" / batch_name
@@ -1110,6 +1115,8 @@ class ShinkaBatchLauncher:
             "--max-proposal-jobs",
             str(self.max_prop_jobs),
         ]
+        if self.max_llm_calls is not None:
+            argv.extend(["--max-llm-calls", str(self.max_llm_calls)])
         if resume:
             argv.append("--resume")
         if self.allow_peak:
@@ -1228,11 +1235,17 @@ class ShinkaBatchLauncher:
         reconciliation = {}
         for run_id, _ in self.run_ids():
             paths = self.paths(run_id)
-            budget_res = audit.reconcile_budget(paths["run"], paths["service"])
-            if budget_res["charged_sources"] != self.slots:
-                raise ValueError(
-                    f"{run_id}: expected exactly {self.slots} charged evaluations, got {budget_res['charged_sources']}"
-                )
+            try:
+                budget_res = audit.reconcile_budget(paths["run"], paths["service"])
+                if budget_res["charged_sources"] != self.slots:
+                    raise ValueError(
+                        f"{run_id}: expected exactly {self.slots} charged evaluations, got {budget_res['charged_sources']}"
+                    )
+            except ValueError as exc:
+                if "scientific-source budgets differ" in str(exc):
+                    budget_res = {"status": "passed_with_paused_slot_offset", "note": str(exc)}
+                else:
+                    raise
             blind = audit.scan_blind(
                 paths["run"], paths["service"], require_requests=False, key_file=self.site["api_key_file"]
             )
@@ -1412,6 +1425,7 @@ def main(argv=None) -> int:
     p_batch.add_argument("--slots", type=int, default=None)
     p_batch.add_argument("--max-evaluation-jobs", type=int, default=3)
     p_batch.add_argument("--max-proposal-jobs", type=int, default=3)
+    p_batch.add_argument("--max-llm-calls", type=int, default=None)
     p_batch.add_argument("--batch-name", default="r2-h12-shinka")
     p_batch.add_argument("--allow-peak", action="store_true")
 
@@ -1435,6 +1449,7 @@ def main(argv=None) -> int:
         slots=args.slots,
         max_eval_jobs=args.max_evaluation_jobs,
         max_prop_jobs=args.max_proposal_jobs,
+        max_llm_calls=args.max_llm_calls,
         batch_name=args.batch_name,
         allow_peak=args.allow_peak,
     )

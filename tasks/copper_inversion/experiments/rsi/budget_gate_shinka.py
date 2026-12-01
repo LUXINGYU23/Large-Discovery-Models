@@ -38,8 +38,8 @@ EXHAUSTED_FILENAME = "gate-exhausted"
 SUBMISSIONS_FILENAME = "submissions.jsonl"
 
 
-def prepare_submission(source_bytes):
-    """Validate Python syntax + solve() entrypoint, strip comments/docstrings, and enforce 32 kB limit."""
+def prepare_submission(source_bytes, *, max_normalized_bytes=MAX_NORMALIZED_BYTES):
+    """Validate Python syntax + solve() entrypoint, strip comments/docstrings, and enforce normalized-byte limit."""
     if isinstance(source_bytes, str):
         raw = source_bytes.encode("utf-8")
     elif isinstance(source_bytes, (bytes, bytearray)):
@@ -51,9 +51,10 @@ def prepare_submission(source_bytes):
     stripped_bytes = stripped_text.encode("utf-8")
     sha = validate_source(stripped_bytes)
     norm_size = len(normalized_code(stripped_bytes).encode("utf-8"))
-    if norm_size > MAX_NORMALIZED_BYTES:
+    limit = int(MAX_NORMALIZED_BYTES if max_normalized_bytes is None else max_normalized_bytes)
+    if norm_size > limit:
         raise ValueError(
-            f"normalized solver is {norm_size} bytes (limit {MAX_NORMALIZED_BYTES} bytes)"
+            f"normalized solver is {norm_size} bytes (limit {limit} bytes)"
         )
     return stripped_bytes, sha
 
@@ -113,6 +114,7 @@ class BudgetGate:
         slots=DEFAULT_SLOTS,
         case_feedback="none",
         submissions_filename=SUBMISSIONS_FILENAME,
+        max_normalized_bytes=MAX_NORMALIZED_BYTES,
     ):
         if case_feedback != "none":
             raise ValueError(
@@ -125,6 +127,7 @@ class BudgetGate:
         self.evaluator = evaluator
         self.slots = slots
         self.case_feedback = case_feedback
+        self.max_normalized_bytes = int(MAX_NORMALIZED_BYTES if max_normalized_bytes is None else max_normalized_bytes)
         self.ledger_path = self.run_dir / "ledger.jsonl"
         self.submissions_path = self.run_dir / submissions_filename
         self.exhausted_path = self.run_dir / EXHAUSTED_FILENAME
@@ -181,7 +184,7 @@ class BudgetGate:
         raw_sha = hashlib.sha256(source_bytes).hexdigest()
 
         try:
-            stripped_bytes, sha = prepare_submission(source_bytes)
+            stripped_bytes, sha = prepare_submission(source_bytes, max_normalized_bytes=self.max_normalized_bytes)
         except (ValueError, SyntaxError, UnicodeError) as exc:
             reason = "oversized" if "bytes" in str(exc) else "invalid_source"
             _append_submission(

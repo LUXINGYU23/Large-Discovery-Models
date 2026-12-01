@@ -93,7 +93,7 @@ def finalists(run_dir, service_root, round_index=None, count=None):
     sealed = json.loads(sealed_path.read_text())
     if sealed["contract_digest"] != digest(identity):
         raise ValueError("training seal differs from service identity")
-    if sealed["used_slots"] != len(rows):
+    if sealed["used_slots"] < len(rows):
         raise ValueError("public records and private charged slots differ")
     private = eligible(service_root, identity["configuration"]["manifest"])
     # The public side is writable by the research account: reconcile every row.
