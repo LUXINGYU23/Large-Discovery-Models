@@ -1,0 +1,18 @@
+{
+  "antigen": "1N8Z_C",
+  "seed_bank": "runs/her2-tk-ard-feedback-pilot-20261120-r2/shared-initialization.json",
+  "oracle_bundle": "runs/her2-stream-640-d8808f4d/absolut",
+  "boltzgen": {
+    "python": "env/boltzgen/bin/python",
+    "spec": "runs/boltzgen-validation-001/h3-her2.yaml",
+    "scaffold": "runs/boltzgen-validation-001/1N8Z.cif",
+    "checkpoint": "cache/boltzgen-local/boltzgen1_adherence.ckpt",
+    "inverse_fold_checkpoint": "cache/boltzgen-local/boltzgen1_ifold.ckpt",
+    "moldir": "cache/boltzgen-local/mols.zip"
+  },
+  "stages": {
+    "smoke": {"rounds": 2, "scores": 8, "cap": 256},
+    "pilot": {"rounds": 1, "scores": 64, "cap": 256},
+    "formal": {"rounds": 7, "scores": 64, "cap": 256}
+  }
+}
