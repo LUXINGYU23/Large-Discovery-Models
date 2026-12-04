@@ -139,6 +139,8 @@ print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots
             usage = json.loads(path.read_text()).get("usage", {})
             for key in totals:
                 totals[key] += usage.get(key, 0) or 0
+        totals["gateway_attempts"] = sum(len(path.read_text().splitlines()) for path in
+                                         (root / "episodes").rglob("raw/proxy/attempts.jsonl"))
         print("STUDENT_USAGE", json.dumps(totals), flush=True)
         for child in reversed(children):
             child.terminate()

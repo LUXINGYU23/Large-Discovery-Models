@@ -157,6 +157,8 @@ def test_real_episode_pipeline(tmp_path):
             usage = json.loads(path.read_text()).get("usage", {})
             for key in totals:
                 totals[key] += usage.get(key, 0) or 0
+        totals["gateway_attempts"] = sum(len(path.read_text().splitlines()) for path in
+                                         (root / "episodes").rglob("raw/proxy/attempts.jsonl"))
         print("EPINT_USAGE", json.dumps(totals), flush=True)
         gateway.terminate()
         gateway.wait(timeout=10)
