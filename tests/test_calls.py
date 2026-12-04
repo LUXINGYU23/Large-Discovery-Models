@@ -1,3 +1,4 @@
+import gzip
 import json
 from pathlib import Path
 
@@ -13,6 +14,13 @@ from ldm_rl.tools.calls import (
 )
 
 FIXTURES = Path(__file__).parent / "fixtures" / "calls"
+
+
+def test_gzip_responses_preserve_json_errors_and_stream_events():
+    error = b'{"error":{"code":"context_length_exceeded"}}'
+    stream = (FIXTURES / "tool.response.bin").read_bytes()
+    assert parse_response(gzip.compress(error)) == parse_response(error)
+    assert parse_response(gzip.compress(stream)) == parse_response(stream)
 
 
 def request(name):
