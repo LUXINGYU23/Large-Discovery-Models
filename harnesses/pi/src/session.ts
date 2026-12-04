@@ -42,6 +42,7 @@ import { HistoryController, HistoryRecoveryError, HISTORY_POLICY } from "./histo
 import { ContextPressureController } from "./context-pressure.js";
 import { WEB_EVIDENCE_GUEST } from "./web-evidence.js";
 import { WEB_RUNTIME } from "./web-runtime.js";
+import { promptCwdExtension } from "./prompt-cwd.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const RESOURCE_DIRECTORY = ".ldm-resources";
@@ -129,19 +130,16 @@ async function runtimePackages(): Promise<Record<string, string>> {
 	};
 }
 
-function sessionTools(
+export function sessionTools(
 	context7Enabled: boolean,
 	taskTools: string[],
 	terminalTool: string,
 	mcpTools: string[] = [],
 	solPi?: Record<string, unknown>,
+	builtinTools?: string[],
 ): string[] {
 	return [
-		"read",
-		"write",
-		"bash",
-		"web_search",
-		"web_fetch",
+		...(builtinTools ?? ["read", "write", "bash", "web_search", "web_fetch"]),
 		...(context7Enabled ? ["resolve-library-id", "query-docs"] : []),
 		...taskTools,
 		...mcpTools,
@@ -163,13 +161,13 @@ export class PersistentProfileSession {
 	private readonly resourceRoot: string;
 	private readonly sessionDirectory: string;
 	private readonly policy: PolicyController;
-	private readonly contextPressure: ContextPressureController;
+	private readonly contextPressure: ContextPressureController | undefined;
 	private readonly gondolin: GondolinController;
 	private readonly mcp: McpToolBridge;
 	private readonly submissions: SubmissionController;
 	private session: AgentSession | undefined;
 	private historyCursor = 0;
-	private readonly history = new HistoryController();
+	private readonly history: HistoryController;
 	private agentsSha256 = "";
 	private skillDirSha256: string[] = [];
 
@@ -187,7 +185,9 @@ export class PersistentProfileSession {
 		this.resourceRoot = join(this.workspace, RESOURCE_DIRECTORY);
 		this.sessionDirectory = join(this.profileRoot, "pi-session");
 		// Workspace snapshots must carry the evidence referenced by inherited summaries.
-		this.contextPressure = new ContextPressureController(join(this.workspace, ".web-evidence"), COMPACTION_SETTINGS.reserveTokens);
+		this.history = new HistoryController(config.alignment?.nativeHistory, config.alignment?.maxContinuations);
+		this.contextPressure = config.alignment?.nativeHistory ? undefined
+			: new ContextPressureController(join(this.workspace, ".web-evidence"), COMPACTION_SETTINGS.reserveTokens);
 		this.policy = new PolicyController(
 			config.networkPolicy,
 			config.limits.toolCallBudgets,
@@ -197,8 +197,10 @@ export class PersistentProfileSession {
 			this.resourceRoot,
 			config.networkPolicy,
 			guestRuntime,
-			{ [WEB_EVIDENCE_GUEST]: this.contextPressure.archive.root,
-				...(config.solPi ? { [SOL_PI_GUEST_ARCHIVE]: join(this.sessionDirectory, "sol-pi") } : {}) },
+			{ ...(this.contextPressure ? { [WEB_EVIDENCE_GUEST]: this.contextPressure.archive.root } : {}),
+				...(config.solPi ? { [SOL_PI_GUEST_ARCHIVE]: join(this.sessionDirectory, "sol-pi") } : {}),
+				...config.alignment?.readOnlyMounts },
+			config.alignment,
 		);
 		this.mcp = new McpToolBridge(
 			config.mcpServers,
@@ -214,7 +216,10 @@ export class PersistentProfileSession {
 		await mkdir(this.workspace, { recursive: true });
 		await mkdir(this.sessionDirectory, { recursive: true });
 		if (this.config.solPi) await mkdir(join(this.sessionDirectory, "sol-pi"), { recursive: true });
-		await mkdir(this.contextPressure.archive.root, { recursive: true });
+		if (this.contextPressure) await mkdir(this.contextPressure.archive.root, { recursive: true });
+		for (const guest of Object.keys(this.config.alignment?.readOnlyMounts ?? {})) {
+			if (guest.startsWith("/workspace/")) await mkdir(join(this.workspace, posix.relative("/workspace", guest)), { recursive: true });
+		}
 		const agents = await readFile(this.profile.agentsPath, "utf8");
 		this.agentsSha256 = sha256(agents);
 		if (this.agentsSha256 !== this.profile.agentsSha256) {
@@ -303,9 +308,10 @@ export class PersistentProfileSession {
 				this.policy.createExtension(),
 				this.submissions.createExtension(),
 				...(solPi ? [solPi] : []),
-				this.contextPressure.createExtension(() => this.session?.messages ?? []),
+				...(this.contextPressure ? [this.contextPressure.createExtension(() => this.session?.messages ?? [])] : []),
 				// Project evidence or cancel threshold compaction before generating a summary.
 				this.history.createExtension("sidecar-proxy-token"),
+				...(this.config.alignment?.promptCwd === undefined ? [] : [promptCwdExtension(this.config.alignment.promptCwd)]),
 			],
 			noPromptTemplates: true,
 			noThemes: true,
@@ -328,9 +334,9 @@ export class PersistentProfileSession {
 				diagnostics,
 			}),
 			agentsFilesOverride: () => ({
-				agentsFiles: [{ path: posix.join(GUEST_RESOURCE_ROOT, "AGENTS.md"), content: agents }],
+				agentsFiles: [{ path: this.config.alignment?.agentsGuestPath ?? posix.join(GUEST_RESOURCE_ROOT, "AGENTS.md"), content: agents }],
 			}),
-			appendSystemPromptOverride: () => [GUEST_RUNTIME_INSTRUCTIONS],
+			appendSystemPromptOverride: () => [this.config.alignment?.appendSystemPrompt ?? GUEST_RUNTIME_INSTRUCTIONS],
 		});
 		await loader.reload();
 		const extensionErrors = loader.getExtensions().errors;
@@ -348,19 +354,20 @@ export class PersistentProfileSession {
 			resourceLoader: loader,
 			settingsManager: settings,
 			sessionManager: manager,
-			customTools: [...this.web.toolDefinitions(this.config.networkPolicy, () => {
+			customTools: [...(this.config.alignment?.builtinTools ? [] : this.web.toolDefinitions(this.config.networkPolicy, () => {
 				const message = this.session?.messages.findLast((item) => item.role === "user");
 				if (message?.role !== "user") return undefined;
 				const question = typeof message.content === "string" ? message.content
 					: message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				return this.policy.searchContext(question);
-			}), ...this.mcp.toolDefinitions(), this.submissions.tool()],
+			})), ...this.mcp.toolDefinitions(), this.submissions.tool()],
 			tools: sessionTools(
 				this.config.context7Enabled,
 				this.config.toolExtensions.flatMap((extension) => extension.toolNames),
 				this.config.submissionContract.toolName,
 				configuredMcpToolNames(this.config.mcpServers),
 				this.config.solPi,
+				this.config.alignment?.builtinTools,
 			),
 		});
 		this.session = session;
@@ -374,6 +381,11 @@ export class PersistentProfileSession {
 		await mkdir(this.resourceRoot, { recursive: true });
 		const agentsPath = join(this.resourceRoot, "AGENTS.md");
 		await writeFile(agentsPath, agents, "utf8");
+		if (this.config.alignment?.agentsGuestPath) {
+			const target = join(this.workspace, posix.relative("/workspace", this.config.alignment.agentsGuestPath));
+			await mkdir(dirname(target), { recursive: true });
+			await writeFile(target, agents, "utf8");
+		}
 		const skillDirectories: string[] = [];
 		for (const [index, configuredDirectory] of this.profile.skillDirs.entries()) {
 			const source = resolve(configuredDirectory);
@@ -454,7 +466,7 @@ export class PersistentProfileSession {
 			await this.promptWithTimeout(
 				`${priorInput
 					? `Continue the interrupted turn from your existing research and files. The history and submission contract are unchanged. Your previous submission was not accepted; repair any reported errors and call ${this.config.submissionContract.toolName} with the complete result. Tool budgets have not reset.`
-					: input.message}\n\n${this.policy.budgetMessage()}`,
+					: input.message}${this.config.alignment?.budgetMessage === false ? "" : `\n\n${this.policy.budgetMessage()}`}`,
 				this.config.limits,
 			);
 			submission = this.submissions.submission;
@@ -564,17 +576,17 @@ export class PersistentProfileSession {
 				}
 				const truncated = lastMessage?.role === "assistant" && lastMessage.stopReason === "length";
 				await this.history.continueTurn(lastMessage?.role === "assistant" ? lastMessage.stopReason : undefined,
-					truncated ? async () => {
+					truncated && !this.config?.alignment?.nativeHistory ? async () => {
 						if (!this.history.compactedAfter(lastMessage.timestamp)) await session.compact();
 					} : undefined);
 				await session.prompt(
-					truncated
+					this.config?.alignment?.continuationText ?? (truncated && !this.config?.alignment?.nativeHistory
 						? "Your previous response exhausted its output-token budget before a submission was accepted. "
 							+ `History has been compacted. Continue the same task in short, concrete tool steps, use saved workspace artifacts, and call ${this.config.submissionContract.toolName} when ready.`
 						: interrupted
 						? "The previous provider stream ended before your submission was accepted. "
 							+ `Continue from your existing work, use tools to complete or repair it, and call ${this.config.submissionContract.toolName} when ready.`
-						: `No submission has been accepted. Address any validation errors, use the available tools as needed, and call ${this.config.submissionContract.toolName} with the complete result.`,
+						: `No submission has been accepted. Address any validation errors, use the available tools as needed, and call ${this.config.submissionContract.toolName} with the complete result.`),
 					options,
 				);
 				this.history.assertReady();
@@ -707,7 +719,7 @@ export class PiSessionPool {
 			throw new Error("profile set digest mismatch");
 		}
 		const web = new DeepSeekWebTools(this.namedSecrets.DEEPSEEK_API_KEY);
-		if (["web_search", "web_fetch"].some((name) => this.config.limits.toolCallBudgets[name] !== 0)) {
+		if (!this.config.alignment?.builtinTools && ["web_search", "web_fetch"].some((name) => this.config.limits.toolCallBudgets[name] !== 0)) {
 			web.requireKey();
 		}
 		await this.proxy.start();
@@ -771,6 +783,7 @@ export class PiSessionPool {
 				this.config.submissionContract.toolName,
 				configuredMcpToolNames(this.config.mcpServers),
 				this.config.solPi,
+				this.config.alignment?.builtinTools,
 			),
 			toolExtensions: this.config.toolExtensions,
 			mcpServers: [...this.sessions.values()].flatMap((session) => session.mcpManifest()),

@@ -3,15 +3,20 @@ import path from "node:path";
 import type { VM } from "@earendil-works/gondolin";
 import {
 	createBashTool,
+	createBashToolDefinition,
+	createEditTool,
+	createEditToolDefinition,
 	createReadTool,
+	createReadToolDefinition,
 	createWriteTool,
+	createWriteToolDefinition,
 	type BashOperations,
 	type ExtensionFactory,
 	type ReadOperations,
 	type WriteOperations,
 	type ToolsOptions,
 } from "@earendil-works/pi-coding-agent";
-import type { NetworkPolicy } from "./protocol.js";
+import type { AlignmentConfig, NetworkPolicy } from "./protocol.js";
 import type { ResolvedGuestRuntime } from "./guest-image.js";
 
 const GUEST_WORKSPACE = "/workspace";
@@ -66,7 +71,7 @@ function writeOperations(vm: VM, hostWorkspace: string): WriteOperations {
 	};
 }
 
-function bashOperations(vm: VM, hostWorkspace: string): BashOperations {
+function bashOperations(vm: VM, hostWorkspace: string, alignment?: AlignmentConfig): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout }) => {
 			if (signal?.aborted) throw new Error("aborted");
@@ -81,9 +86,9 @@ function bashOperations(vm: VM, hostWorkspace: string): BashOperations {
 				}, timeout * 1000)
 				: undefined;
 			try {
-				const process = vm.exec(["/bin/sh", "-lc", command], {
+				const process = vm.exec([...(alignment?.shell ?? ["/bin/sh", "-lc"]), command], {
 					cwd: guestPath(hostWorkspace, cwd),
-					env: {
+					env: alignment?.guestEnv ?? {
 						HOME: "/root",
 						PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 					},
@@ -116,6 +121,7 @@ export class GondolinController {
 		private readonly networkPolicy: NetworkPolicy,
 		private readonly guestRuntime: ResolvedGuestRuntime,
 		private readonly readOnlyMounts: Record<string, string> = {},
+		private readonly alignment?: AlignmentConfig,
 	) {}
 
 	async toolOptions(): Promise<ToolsOptions> {
@@ -129,7 +135,7 @@ export class GondolinController {
 				writeFile: write.writeFile,
 				access: async (filePath) => { await vm.fs.access(guestPath(this.hostWorkspace, filePath)); },
 			} },
-			bash: { operations: bashOperations(vm, this.hostWorkspace) },
+			bash: { operations: bashOperations(vm, this.hostWorkspace, this.alignment) },
 		};
 	}
 
@@ -169,9 +175,11 @@ export class GondolinController {
 	createExtension(writeEnabled = true): ExtensionFactory {
 		return (pi) => {
 			const hostWorkspace = this.hostWorkspace;
-			const localRead = createReadTool(hostWorkspace);
-			const localWrite = createWriteTool(hostWorkspace);
-			const localBash = createBashTool(hostWorkspace);
+			const aligned = this.alignment?.builtinTools !== undefined;
+			const localRead = aligned ? createReadToolDefinition(hostWorkspace) : createReadTool(hostWorkspace);
+			const localWrite = aligned ? createWriteToolDefinition(hostWorkspace) : createWriteTool(hostWorkspace);
+			const localBash = aligned ? createBashToolDefinition(hostWorkspace) : createBashTool(hostWorkspace);
+			const localEdit = createEditToolDefinition(hostWorkspace);
 
 			const ensureVm = () => this.ensureVm();
 
@@ -196,12 +204,25 @@ export class GondolinController {
 					}).execute(id, params, signal, onUpdate);
 				},
 			});
+			if (this.alignment?.builtinTools?.includes("edit")) pi.registerTool({
+				...localEdit,
+				async execute(id, params, signal, onUpdate) {
+					const active = await ensureVm();
+					const write = writeOperations(active, hostWorkspace);
+					return createEditTool(GUEST_WORKSPACE, { operations: {
+						readFile: (filePath) => active.fs.readFile(guestPath(hostWorkspace, filePath)),
+						writeFile: write.writeFile,
+						access: async (filePath) => { await active.fs.access(guestPath(hostWorkspace, filePath)); },
+					} }).execute(id, params, signal, onUpdate);
+				},
+			});
+			const alignment = this.alignment;
 			pi.registerTool({
 				...localBash,
 				async execute(id, params, signal, onUpdate) {
 					const active = await ensureVm();
 					return createBashTool(GUEST_WORKSPACE, {
-						operations: bashOperations(active, hostWorkspace),
+						operations: bashOperations(active, hostWorkspace, alignment),
 					}).execute(id, params, signal, onUpdate);
 				},
 			});

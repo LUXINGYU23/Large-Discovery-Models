@@ -91,6 +91,20 @@ export interface ForkSource {
 	historyCursor: number;
 }
 
+export interface AlignmentConfig {
+	builtinTools?: Array<"read" | "bash" | "edit" | "write">;
+	appendSystemPrompt?: string;
+	agentsGuestPath?: string;
+	promptCwd?: string;
+	shell?: string[];
+	guestEnv?: Record<string, string>;
+	readOnlyMounts?: Record<string, string>;
+	budgetMessage?: boolean;
+	nativeHistory?: boolean;
+	maxContinuations?: number;
+	continuationText?: string;
+}
+
 export interface InitializeFrame extends CommonFrame {
 	type: "initialize";
 	artifactRoot: string;
@@ -102,6 +116,7 @@ export interface InitializeFrame extends CommonFrame {
 	forceFirstToolCall?: boolean;
 	solPi?: Record<string, unknown>;
 	forkSources?: Record<string, ForkSource>;
+	alignment?: AlignmentConfig;
 	taskId: string;
 	caseId: string;
 	seed: number;
@@ -662,6 +677,7 @@ export function parseFrame(line: string): InputFrame {
 		...(data.forceFirstToolCall === undefined ? [] : ["forceFirstToolCall"]),
 		...(data.solPi === undefined ? [] : ["solPi"]),
 		...(data.forkSources === undefined ? [] : ["forkSources"]),
+		...(data.alignment === undefined ? [] : ["alignment"]),
 	], "frame");
 	const submissionContractJson = string(data.submissionContractJson, "submissionContractJson");
 	const submissionContractSha256 = digest(data.submissionContractSha256, "submissionContractSha256");
@@ -725,10 +741,12 @@ export function parseFrame(line: string): InputFrame {
 		}
 	}
 	const solPi = data.solPi === undefined ? undefined : record(data.solPi, "solPi");
+	const alignment = data.alignment === undefined ? undefined : record(data.alignment, "alignment") as AlignmentConfig;
 	const toolExtensions = parseToolExtensions(data.toolExtensions);
 	const mcpServers = parseMcpServers(data.mcpServers);
 	const availableTools = new Set([
 		"read", "write", "bash", "web_search", "web_fetch",
+		...(alignment?.builtinTools?.includes("edit") ? ["edit"] : []),
 		...toolExtensions.flatMap((extension) => extension.toolNames),
 		...mcpServers.flatMap((server) => server.tools.map((tool) => `mcp__${server.serverId}__${tool}`)),
 		...(data.context7Enabled ? ["resolve-library-id", "query-docs"] : []),
@@ -759,6 +777,7 @@ export function parseFrame(line: string): InputFrame {
 		...(data.forceFirstToolCall === undefined ? {} : { forceFirstToolCall: data.forceFirstToolCall }),
 		...(solPi === undefined ? {} : { solPi }),
 		...(forkSources === undefined ? {} : { forkSources }),
+		...(alignment === undefined ? {} : { alignment }),
 		taskId: string(data.taskId, "taskId"),
 		caseId: string(data.caseId, "caseId"),
 		seed: nonnegativeInteger(data.seed, "seed"),

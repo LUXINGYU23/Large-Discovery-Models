@@ -56,6 +56,7 @@ class PiHarnessConfig(HarnessPoolConfig):
     force_first_tool_call: bool = True
     sol_pi: dict[str, Any] | None = None
     fork_sources: dict[str, PiForkSource] = field(default_factory=dict)
+    alignment: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url.strip() or not self.model.strip():
@@ -83,6 +84,7 @@ class PiHarnessConfig(HarnessPoolConfig):
             raise ValueError("harness task and MCP tool names must not conflict")
         ordinary_tools = {
             "read", "write", "bash", "web_search", "web_fetch",
+            *(["edit"] if "edit" in (self.alignment or {}).get("builtinTools", []) else []),
             *tool_names, *mcp_tool_names,
         }
         if self.context7_enabled:
@@ -108,6 +110,8 @@ class PiHarnessConfig(HarnessPoolConfig):
             raise ValueError("force_first_tool_call must be boolean")
 
     def bootstrap_secrets(self) -> dict[str, str]:
+        if self.alignment is not None and "builtinTools" in self.alignment:
+            return {}
         if all(self.limits.tool_call_budgets.get(name) == 0
                for name in ("web_search", "web_fetch")):
             return {}
@@ -132,6 +136,7 @@ class PiHarnessConfig(HarnessPoolConfig):
             **({"forceFirstToolCall": False} if not self.force_first_tool_call else {}),
             **({"solPi": self.sol_pi} if self.sol_pi is not None else {}),
             **({"forkSources": {k: v.to_dict() for k, v in self.fork_sources.items()}} if self.fork_sources else {}),
+            **({"alignment": self.alignment} if self.alignment is not None else {}),
         }
 
 
