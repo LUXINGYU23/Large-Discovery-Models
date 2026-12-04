@@ -73,6 +73,10 @@ def summarize(root):
               'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
               'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
               'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
+    exchanges = [row for index in (campaign / 'harness').rglob('provider_index.jsonl')
+                 for row in jsonl(index) if row.get('type') == 'provider_exchange']
+    result['tts_provider_attempts'] = {'count': len(exchanges), 'http_statuses': dict(
+        Counter(str(row['response']['status']) for row in exchanges))}
     admissions = [a for leaf in leaves for a in leaf['admission']]
     result['tts_admissions'] = {'reasons': dict(Counter(a['reason'] or 'accepted' for a in admissions)),
                                 'total': len(admissions)}
@@ -173,7 +177,8 @@ def markdown(data):
     lines.extend(['', '## Campaign', '',
         f"- Configuration and execution metadata: {value(data['campaign'])}",
         f"- Successful exported calls and token usage: {value(data['tts_usage'])}",
-        f"- Call kinds: {value(data['call_kinds'])}; incomplete responses: {data['truncated_tts_calls']}",
+        (f"- Provider attempts: {value(data['tts_provider_attempts'])}; call kinds: {value(data['call_kinds'])}; "
+        f"incomplete responses among exported calls: {data['truncated_tts_calls']}"),
         f"- Leaf statuses: {value(data['leaf_status'])}; admissions: {value(data['tts_admissions'])}",
         f"- Tree paths and 1/k check: {value(data['tree_check'])}",
         f"- Reasoning text: {value(data['thinking'])}",
