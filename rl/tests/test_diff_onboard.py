@@ -15,7 +15,7 @@ def test_onboard_provider(tmp_path):
     real = os.environ.get("LDM_ONBOARD_REAL") == "1"
     names = {"openai-responses": "openai", "openai-completions": "deepseek",
              "anthropic-messages": "anthropic", "google-generative-ai": "google"}
-    provider = "deepseek" if real else names[api]
+    provider = "deepseek" if real else os.environ.get("LDM_ONBOARD_PROVIDER", names[api])
     model = "deepseek-v4-flash" if real else "fake"
     ref = f"{provider}/{model}"
     root = Path("/Aidata/shared/xingyulu/ldm-rl/runs") / f"onboard-check-{uuid.uuid4().hex[:12]}"
