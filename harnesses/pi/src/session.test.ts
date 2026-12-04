@@ -1,14 +1,53 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
+import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSessionPool, PersistentProfileSession, sessionTools } from "./session.js";
+import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings } from "./session.js";
 import { promptCwdExtension } from "./prompt-cwd.js";
 import { TurnExecutionError } from "./protocol.js";
 import { HistoryController, HistoryRecoveryError } from "./history.js";
+
+test("aligned forks replay inherited thinking as reasoning inputs", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-thinking-fork-"));
+	try {
+		const main = sessionModelSettings({}, "main");
+		const leaf = sessionModelSettings({}, "leaf");
+		const parent = SessionManager.create(root, join(root, "parent"));
+		parent.appendMessage({ role: "user", content: "start", timestamp: Date.now() });
+		const reasoning = { type: "reasoning", id: "rs_parent", summary: [{ type: "summary_text", text: "parent thought" }] };
+		parent.appendMessage({ role: "assistant", api: "openai-responses", provider: main.providerId, model: "test-model",
+			content: [{ type: "thinking", thinking: "parent thought", thinkingSignature: JSON.stringify(reasoning) }],
+			usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+			stopReason: "stop", timestamp: Date.now() });
+		const fork = SessionManager.forkFrom(parent.getSessionFile()!, root, join(root, "leaf"));
+		const messages = fork.buildSessionContext().messages;
+		const model = { id: "test-model", provider: leaf.providerId, api: "openai-responses", input: ["text"] } as never;
+		const input = convertResponsesMessages(model, { messages }, new Set());
+		assert.deepEqual(input.filter(item => "type" in item && item.type === "reasoning"), [reasoning]);
+		assert.equal(input.some(item => "role" in item && item.role === "assistant"), false);
+		const legacyModel = { id: "test-model", provider: sessionModelSettings(undefined, "leaf").providerId,
+			api: "openai-responses", input: ["text"] } as never;
+		assert.equal(convertResponsesMessages(legacyModel, { messages }, new Set()).some(
+			item => "role" in item && item.role === "assistant"), true);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("alignment configures window and compaction while retaining defaults", () => {
+	assert.deepEqual(sessionModelSettings(undefined, "main"), {
+		providerId: "ldm-harness-main", contextWindow: 262144,
+		compaction: { enabled: true, reserveTokens: 65536, keepRecentTokens: 20000 },
+	});
+	assert.deepEqual(sessionModelSettings({ contextWindow: 131072,
+		compaction: { reserveTokens: 24000, keepRecentTokens: 8000 } }, "leaf"), {
+		providerId: "ldm-harness", contextWindow: 131072,
+		compaction: { enabled: true, reserveTokens: 24000, keepRecentTokens: 8000 },
+	});
+});
 
 test("aligned tool order and working-directory prompt match Pi", async () => {
 	assert.deepEqual(sessionTools(false, [], "submit_candidates", [], undefined, ["read", "bash", "edit", "write"]),

@@ -47,7 +47,18 @@ import { promptCwdExtension } from "./prompt-cwd.js";
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const RESOURCE_DIRECTORY = ".ldm-resources";
 const MODEL_CONTEXT_WINDOW = 262_144;
-const COMPACTION_SETTINGS = HISTORY_POLICY.compaction;
+type Alignment = NonNullable<InitializeFrame["alignment"]> & {
+	contextWindow?: number;
+	compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
+};
+
+export function sessionModelSettings(alignment: Alignment | undefined, profileId: string) {
+	return {
+		providerId: alignment ? "ldm-harness" : `ldm-harness-${profileId}`,
+		contextWindow: alignment?.contextWindow ?? MODEL_CONTEXT_WINDOW,
+		compaction: { ...HISTORY_POLICY.compaction, ...alignment?.compaction },
+	};
+}
 const GUEST_RUNTIME_INSTRUCTIONS = `## Guest runtime
 - /workspace is an isolated writable research workspace, not a checkout of the project repository. Do not use git status to inspect the project. Git is available only for cloning public research material when useful.
 - Use the registered read and write tools for files. apply_patch is not available in the guest.
@@ -187,7 +198,7 @@ export class PersistentProfileSession {
 		// Workspace snapshots must carry the evidence referenced by inherited summaries.
 		this.history = new HistoryController(config.alignment?.nativeHistory, config.alignment?.maxContinuations);
 		this.contextPressure = config.alignment?.nativeHistory ? undefined
-			: new ContextPressureController(join(this.workspace, ".web-evidence"), COMPACTION_SETTINGS.reserveTokens);
+			: new ContextPressureController(join(this.workspace, ".web-evidence"), sessionModelSettings(config.alignment, profile.profileId).compaction.reserveTokens);
 		this.policy = new PolicyController(
 			config.networkPolicy,
 			config.limits.toolCallBudgets,
@@ -236,7 +247,7 @@ export class PersistentProfileSession {
 			}
 		}
 		await this.mcp.initialize();
-		const providerId = `ldm-harness-${this.profile.profileId}`;
+		const { providerId, contextWindow, compaction } = sessionModelSettings(this.config.alignment, this.profile.profileId);
 		const agentDirectory = join(this.profileRoot, "pi-agent");
 		await mkdir(agentDirectory, { recursive: true });
 		const modelsPath = join(agentDirectory, "models.json");
@@ -262,7 +273,7 @@ export class PersistentProfileSession {
 						},
 						input: ["text"],
 						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: MODEL_CONTEXT_WINDOW,
+						contextWindow,
 						maxTokens: 32768,
 					}],
 				},
@@ -285,7 +296,7 @@ export class PersistentProfileSession {
 		if (!model) throw new Error(`Pi model registration failed for ${providerId}/${this.config.model}`);
 
 		const settings = SettingsManager.inMemory({
-			compaction: COMPACTION_SETTINGS,
+			compaction,
 			retry: { enabled: false },
 		});
 		const extensionPaths: string[] = [];
@@ -750,8 +761,8 @@ export class PiSessionPool {
 			...(this.config.providerRequestBody ? { providerRequestBody: this.config.providerRequestBody } : {}),
 			...(this.config.solPi ? { solPi: this.config.solPi } : {}),
 			...(this.config.forkSources ? { forkSources: this.config.forkSources } : {}),
-			contextWindow: MODEL_CONTEXT_WINDOW,
-			compaction: COMPACTION_SETTINGS,
+			contextWindow: sessionModelSettings(this.config.alignment, "").contextWindow,
+			compaction: sessionModelSettings(this.config.alignment, "").compaction,
 			historyPolicy: HISTORY_POLICY,
 			submissionContractSha256: this.config.submissionContractSha256,
 			submissionContract: {
