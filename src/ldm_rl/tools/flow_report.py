@@ -286,6 +286,7 @@ def summarize(root):
                     and r['status'] in ('ok', 'no_measurement')]
         incumbent = measured[0]['incumbent'] if measured else None
         expected = sum(max(v - incumbent, 0) for v in close['Y_t'].values()) if incumbent is not None else 0
+        close['total_improvement'] = expected if close['status'] == 'complete' and incumbent is not None else None
         close['conservation_difference'] = (math.fsum(r['value'] for r in measured) - expected
                                             if close['status'] == 'complete' else None)
         close['pool_to_k'] = len(close['C_t']) / close['selector_config']['k']
@@ -404,7 +405,7 @@ def markdown(data, comparison=None):
                      f"k={close['selector_config']['k']}, pool/k={close['pool_to_k']}, "
                      f"selected={len(close['X_t'])}, measured={len(close['Y_t'])}, "
                      f"receipt statuses={value(dict(Counter(r['status'] for r in close['receipts'].values())))}, "
-                     f"conservation difference={close['conservation_difference']}.")
+                     f"total improvement={close['total_improvement']}, conservation difference={close['conservation_difference']}.")
     if comparison is not None:
         def comparable(run):
             rounds = len(run['rounds'])
@@ -427,6 +428,8 @@ def markdown(data, comparison=None):
             f"- Completed exported rounds: {len(data['rounds'])} / {data['campaign'].get('rounds')}.",
             f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",
             f"- Snapshot groups closed: {len(data['group_closes'])}; expected: {len(data['snapshots'])}.",
+            f"- Groups with measurements but zero total improvement: {sum(bool(c['Y_t']) and c['total_improvement'] == 0 for c in data['group_closes'])}.",
+            f"- Measured reward distribution: {value(data['reward_distribution']['measured_attribution'])}.",
             f"- Compaction events by round: {value({str(r['round']): r['compaction_events'] for r in data['rounds'] if r['compaction_events']})}.",
             f"- Compaction requests by round: {value({str(r['round']): r['compaction_calls'] for r in data['rounds'] if r['compaction_calls']})}.",
             f"- FLOW baseline (`{comparison['data_root']}`): {value(comparable(comparison))}",

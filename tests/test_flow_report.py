@@ -155,3 +155,22 @@ def test_main_round_timing_ignores_continuation_nudges(tmp_path):
     result = session_timing(nodes, [])
     assert result['main0']['compactions'] == 1
     assert result['main1']['compactions'] == 0
+
+
+def test_zero_measured_improvement_is_reported_from_receipt(tmp_path):
+    group = tmp_path / 'groups/flow/snapshot/group'
+    group.mkdir(parents=True)
+    (group / 'close.json').write_text(json.dumps({
+        'snapshot_id': 'snapshot', 'group_id': 'group', 'status': 'complete',
+        'C_t': ['x'], 'X_t': ['x'], 'Y_t': {'x': 2.0},
+        'selector_config': {'k': 1},
+    }))
+    rewards = tmp_path / 'rewards/flow.jsonl'
+    rewards.parent.mkdir()
+    rewards.write_text(json.dumps({
+        'snapshot_id': 'snapshot', 'group_id': 'group', 'type': 'measured_attribution',
+        'status': 'ok', 'value': 0.0, 'incumbent': 3.0,
+    }) + '\n')
+    close = summarize(tmp_path)['group_closes'][0]
+    assert close['total_improvement'] == 0.0
+    assert close['conservation_difference'] == 0.0
