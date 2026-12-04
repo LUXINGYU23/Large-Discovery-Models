@@ -1,0 +1,166 @@
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+from aiohttp import ClientSession, ClientPayloadError, web
+from aiohttp.test_utils import TestServer
+import pytest
+
+from ldm_rl.gateway import create_app
+
+
+def rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def provider(url, key_file, **kwargs):
+    return SimpleNamespace(api=kwargs.get('api', 'openai-responses'), base_url=str(url).rstrip('/'),
+                           auth_scheme=kwargs.get('scheme', 'bearer'), key_file=key_file,
+                           limits=kwargs.get('limits', {}), retry=kwargs.get('retry', {'max': 0}),
+                           output_cap_field=kwargs.get('field', 'max_output_tokens'),
+                           models={'model': SimpleNamespace(max_output_tokens=20)})
+
+
+def spec(**kwargs):
+    return {'route': 'r1', 'provider': 'p', 'model': 'model', 'record_prefix': 'records/r1',
+            'record': kwargs.get('record', 'full'), 'output_cap': kwargs.get('cap'),
+            'tags': {'run_id': 'run', 'kind': 'episode', 'task_id': 'task'}}
+
+
+async def register(client, base, data):
+    resp = await client.post(base + '/_routes', json=data)
+    assert resp.status == 201
+    await resp.read()
+
+
+@pytest.mark.parametrize('api,scheme,field', [
+    ('openai-responses', 'bearer', 'max_output_tokens'),
+    ('openai-completions', 'bearer', 'max_completion_tokens'),
+    ('anthropic-messages', 'x-api-key', 'max_tokens'),
+    ('google-generative-ai', 'x-goog-api-key', 'generationConfig.maxOutputTokens'),
+])
+@pytest.mark.parametrize('stream', [False, True])
+def test_wire(tmp_path, api, scheme, field, stream):
+    async def run():
+        captured = []
+        async def upstream(request):
+            captured.append((await request.read(), dict(request.headers), request.query_string, request.path))
+            response = web.StreamResponse(headers={'Content-Type': 'text/event-stream' if stream else 'application/json'})
+            await response.prepare(request)
+            await response.write(b'one\n')
+            await response.write(b'two\n')
+            await response.write_eof()
+            return response
+        app = web.Application()
+        app.router.add_route('*', '/{tail:.*}', upstream)
+        key = tmp_path / 'key'
+        key.write_text('secret-value')
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/v1'), key, api=api, scheme=scheme, field=field)
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec())
+                    payload = b'{ "message": "unchanged" }'
+                    async with client.post(base + '/r/r1/test?key=fake&x=1', data=payload,
+                                           headers={'Authorization': 'Bearer fake', 'x-api-key': 'fake',
+                                                    'x-goog-api-key': 'fake', 'x-ldm-request-id': 'id'}) as resp:
+                        assert resp.status == 200
+                        body = await resp.read()
+                    assert body == b'one\ntwo\n'
+                    directory = tmp_path / 'records/r1'
+                    assert captured[0][0] == payload == (directory / '1.request.json').read_bytes()
+                    assert body == (directory / '1.response.bin').read_bytes()
+                    assert captured[0][2:] == ('x=1', '/v1/test')
+                    assert 'fake' not in str(captured[0][1])
+                    assert 'secret-value' in str(captured[0][1])
+                    assert rows(directory / 'index.jsonl')[0]['client_request_id'] == 'id'
+                    assert 'secret-value' not in ''.join(p.read_text(errors='ignore') for p in directory.iterdir())
+                    assert (await client.delete(base + '/_routes/r1')).status == 200
+    asyncio.run(run())
+
+
+def test_retry_restart_and_index(tmp_path):
+    async def run():
+        calls = []
+        async def upstream(request):
+            calls.append(await request.read())
+            if len(calls) == 1:
+                return web.Response(status=429, body=b'busy', headers={'retry-after': '2'})
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/path', upstream)
+        key = tmp_path / 'key'
+        key.write_text('secret')
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), key, retry={'max': 1, 'base_delay_sec': 0, 'max_delay_sec': 3})
+            settings = ({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')
+            async with ClientSession() as client:
+                async with TestServer(create_app(*settings)) as gw:
+                    base = str(gw.make_url('/')).rstrip('/')
+                    await register(client, base, spec(record='index', cap=7))
+                    async with client.post(base + '/r/r1/path', json={'other': 1}) as resp:
+                        assert await resp.read() == b'ok'
+                    directory = tmp_path / 'records/r1'
+                    assert json.loads(calls[0])['max_output_tokens'] == 7
+                    assert calls[0] == calls[1]
+                    assert (directory / '1.a1.response.bin').read_bytes() == b'busy'
+                    assert not (directory / '1.request.json').exists()
+                    assert not (directory / '1.response.bin').exists()
+                    assert len(rows(directory / 'attempts.jsonl')) == 2
+                    record = rows(directory / 'index.jsonl')[0]
+                    assert record['attempts'] == 2 and record['queue_wait_sec'] >= 2
+                    assert (await (await client.get(base + '/_status')).json())['providers']['p']['inflight'] == 0
+                    metrics = await (await client.get(base + '/metrics')).text()
+                    assert 'ldmrl_gateway_retries_total' in metrics and 'ldmrl_gateway_calls_total' in metrics
+                async with TestServer(create_app(*settings)) as gw:
+                    base = str(gw.make_url('/')).rstrip('/')
+                    resp = await client.post(base + '/_routes', json=spec(record='index', cap=7))
+                    assert resp.status == 200
+                    async with client.post(base + '/r/r1/path', json={}) as resp:
+                        assert await resp.read() == b'ok'
+                    assert [r['seq'] for r in rows(directory / 'index.jsonl')] == [1, 2]
+    asyncio.run(run())
+
+
+def test_concurrency_and_broken_stream(tmp_path):
+    async def run():
+        active = peak = count = 0
+        async def upstream(request):
+            nonlocal active, peak, count
+            count += 1
+            if request.path == '/broken':
+                response = web.StreamResponse(headers={'Content-Length': '100'})
+                await response.prepare(request)
+                await response.write(b'partial')
+                request.transport.close()
+                return response
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(.03)
+            active -= 1
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/{tail}', upstream)
+        key = tmp_path / 'key'
+        key.write_text('secret')
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), key, limits={'max_inflight': 4}, retry={'max': 1, 'base_delay_sec': 0})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec())
+                    async def send():
+                        async with client.post(base + '/r/r1/ok', data=b'{}') as resp:
+                            assert await resp.read() == b'ok'
+                    await asyncio.gather(*(send() for _ in range(64)))
+                    assert peak <= 4 and count == 64
+                    with pytest.raises(ClientPayloadError):
+                        async with client.post(base + '/r/r1/broken', data=b'{}') as resp:
+                            await resp.read()
+                    records = rows(tmp_path / 'records/r1/index.jsonl')
+                    assert len(records) == 65
+                    assert records[-1]['outcome'] == 'stream_broken' and records[-1]['attempts'] == 1
+                    assert count == 65
+    asyncio.run(run())
