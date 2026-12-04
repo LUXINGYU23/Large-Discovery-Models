@@ -118,6 +118,8 @@ class LocalDockerBackend:
             from ldm_rl.cli import close, reward
 
             args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
+            # One leased close task consumes one scorer slot across all local schedulers.
+            args.scorer_parallel = 1
             adapter = CaseAdapter(case)
             result = close(args, case, adapter)
             if result["status"] != "complete":
