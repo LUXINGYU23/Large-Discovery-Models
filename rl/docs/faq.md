@@ -6,6 +6,8 @@
 
 **How do throttled and timeout differ?** `throttled` is an infrastructure failure, including an exhausted 429 or a timeout with sufficient gateway queue time; it can be resampled once. `timeout` is a policy failure when the timeout does not meet that throttling criterion. The threshold is configured by `scheduler.throttle_ratio`. See [episode records](data/episode-record.md).
 
+**Why is my provider's thinking value rejected?** The `thinking` field must be a string. Some YAML tools convert unquoted `off` to the boolean `false`; write `thinking: "off"` and check any tool that rewrites the provider file. The error identifies the provider and model. If Harbor exits unsuccessfully or produces no result, the episode record's `failure_detail` points to a log containing its exit code and stderr tail. See [provider configuration](config/providers.md) and [episode records](data/episode-record.md).
+
 **What if the index or queue is lost?** Preserve stored source artifacts and the group task plans, stop writers, and rebuild the index or queue using the [pipeline runbook](runbook/pipeline.md) and [CLI reference](config/cli.md). Snapshot JSONL is an export of the index, not the index itself.
 
 **What changes when I switch teachers?** Add and verify the provider/model configuration, create a new campaign/run, and keep its visibility and provenance with its exported data. Do not reuse a run identifier to silently change configuration. Filter training batches as described in the [contract](data/contracts.md). Provider results are in the [matrix](providers/matrix.md).

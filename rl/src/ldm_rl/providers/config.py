@@ -76,6 +76,10 @@ def load_providers(path: Path) -> dict[str, ProviderConfig]:
                 )})
             except KeyError as exc:
                 raise ValueError(f"{provider_id}/{model_id}: missing required field {exc.args[0]}") from exc
+            if not isinstance(spec.thinking, str):
+                raise ValueError(
+                    f'{provider_id}/{model_id}: thinking must be a string; use a quoted value such as "off"'
+                )
             if spec.reasoning_visibility not in {"plaintext", "summary", "encrypted", "none"}:
                 raise ValueError(f"{provider_id}/{model_id}: invalid reasoning_visibility")
             models[model_id] = spec

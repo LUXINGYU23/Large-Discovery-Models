@@ -76,6 +76,26 @@ def test_session_and_validation(tmp_path):
         load_providers(path)
 
 
+def test_thinking_requires_string(tmp_path):
+    path = tmp_path / "providers.yaml"
+    path.write_text("""providers:
+  example:
+    api: openai-responses
+    models:
+      model:
+        context_window: 10
+        max_output_tokens: 5
+        thinking: false
+        reasoning_visibility: none
+        capabilities: {}
+        pi: {}
+""")
+    with pytest.raises(ValueError, match='example/model: thinking must be a string.*"off"'):
+        load_providers(path)
+    path.write_text(path.read_text().replace("thinking: false", 'thinking: "off"'))
+    assert load_providers(path)["example"].models["model"].thinking == "off"
+
+
 def test_resolve_and_recursive_expansion(tmp_path):
     with pytest.raises(ValueError, match="provider/model"):
         resolve({}, "bad")

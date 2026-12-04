@@ -6,6 +6,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
 from ldm_rl.providers.config import ModelSpec, ProviderConfig
 
@@ -52,6 +54,7 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
         (proxy / "1.response.bin").write_bytes(b'response')
         (proxy / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "outcome": "ok", "attempts": 2,
             "queue_wait_sec": 0.5, "t_start": "2026-01-01T00:00:00+00:00", "t_end": "2026-01-01T00:00:01+00:00"}) + '\n')
+        return SimpleNamespace(returncode=0, stderr="")
     entered = multiprocessing.Event()
     def interrupted(*args, **kwargs):
         entered.set()
@@ -79,6 +82,46 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
     assert stored and indexed[0][1][0]["episode_id"] == record.episode_id and calls == ["closed"]
     assert run_module.run_episode(spec, SimpleNamespace(version="1", case_id="dev_d085"), profile, ctx) == record
     assert calls == ["closed"]
+
+
+@pytest.mark.parametrize(("exit_code", "has_result"), [(1, False), (1, True), (0, False)])
+def test_harbor_failure_details_and_resume(tmp_path, monkeypatch, exit_code, has_result):
+    from ldm_rl.episode import make_task
+
+    model = ModelSpec("fake", 1000, 128, "off", "none", {}, {})
+    provider = ProviderConfig("test", "openai-responses", "http://upstream/v1", "none", None, {}, {},
+                              "max_output_tokens", {"fake": model})
+    ctx = SimpleNamespace(data_root=tmp_path, providers={"test": provider}, deploy={},
+                          storage=SimpleNamespace(put_tree=lambda *a, **kw: None),
+                          index=SimpleNamespace(upsert=lambda *a: None))
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "profile.yaml").write_text('version: "v1.2"\n')
+    spec = EpisodeSpec("run", "case/source/r0", ModelEndpoint("test", "fake", "http://gateway"), 42, "g", 0)
+    monkeypatch.setattr(run_module, "_register", lambda *args: ("route", "http://gateway/r/route", "gateway"))
+    monkeypatch.setattr(run_module, "_close", lambda *args: None)
+    monkeypatch.setattr(make_task, "make_task", lambda *a, **kw: tmp_path / "task")
+    monkeypatch.setattr(run_module, "_code_commit", lambda: "commit")
+    stderr = "\n".join(f"line {i}" for i in range(60))
+    def execute(command, **kwargs):
+        if has_result:
+            result = Path(command[command.index("--jobs-dir") + 1]) / "job/trial/result.json"
+            result.parent.mkdir(parents=True)
+            result.write_text('{"exception_info":{"exception_type":"RuntimeError"}}')
+        return SimpleNamespace(returncode=exit_code, stderr=stderr)
+    monkeypatch.setattr(run_module.subprocess, "run", execute)
+    monkeypatch.setattr(run_module, "normalize_responses", lambda items: {})
+    case = SimpleNamespace(version="1", case_id="case")
+    record = run_module.run_episode(spec, case, profile, ctx)
+    out = episode_dir(tmp_path, spec)
+    data = json.loads((out / "record.json").read_text())
+    assert (record.status, record.failure) == ("infra_failure", "env_error")
+    assert data["failure_detail"] == {"harbor_exit_code": exit_code,
+                                      "harbor_log": (out / "harbor/harbor.log").relative_to(tmp_path).as_posix()}
+    log = (tmp_path / data["failure_detail"]["harbor_log"]).read_text()
+    assert f"exit_code: {exit_code}" in log and "line 59" in log and "line 9\n" not in log
+    assert run_module.run_episode(spec, case, profile, ctx) == record
+    assert json.loads((out / "record.json").read_text())["failure_detail"] == data["failure_detail"]
 
 
 def test_register_session_preserves_request_and_sequence(tmp_path, monkeypatch):
