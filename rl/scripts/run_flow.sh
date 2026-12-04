@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [[ "${1:-}" == watch ]]; then
   : "${DATA_ROOT:?set DATA_ROOT}"
-  export LDM_TTS_RUN_DIR="$DATA_ROOT/campaigns/dev_d085/flow"
+  export LDM_TTS_RUN_DIR="$DATA_ROOT/campaigns/${CASE_ID:-dev_d085}/${RUN_ID:-flow}"
     python - <<'PYWATCH'
 import json
 import os
