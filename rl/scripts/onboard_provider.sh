@@ -166,6 +166,34 @@ def reasoning_replay(root, rows, api):
     return checked, matched, no_next
 
 
+def native_tool_shape(path, api):
+    raw = path.read_text(encoding="utf-8")
+    if raw.lstrip().startswith("{"):
+        events = [json.loads(raw)]
+    else:
+        events = [json.loads(line[5:].strip()) for line in raw.splitlines()
+                  if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]")]
+    for event in events:
+        if api == "openai-responses":
+            item = event.get("item") or {}
+            if item.get("type") == "function_call":
+                return {"event": event.get("type"), "item_type": item["type"], "fields": sorted(item)}
+        elif api == "openai-completions":
+            for choice in event.get("choices", []):
+                for item in (choice.get("delta") or choice.get("message") or {}).get("tool_calls", []):
+                    return {"fields": sorted(item), "function_fields": sorted(item.get("function", {}))}
+        elif api == "anthropic-messages":
+            item = event.get("content_block") or {}
+            if item.get("type") == "tool_use":
+                return {"event": event.get("type"), "item_type": item["type"], "fields": sorted(item)}
+        else:
+            for candidate in event.get("candidates", []):
+                for part in (candidate.get("content") or {}).get("parts", []):
+                    if "functionCall" in part:
+                        return {"part": "functionCall", "fields": sorted(part["functionCall"])}
+    return "unknown"
+
+
 def probe(gateway_url, provider, model, run_id, api, real):
     opener = build_opener(ProxyHandler({}))
     route = "probe-" + uuid.uuid4().hex
@@ -344,7 +372,8 @@ def main():
             native_request = json.loads((root / tool_rows[0]["request_path"]).read_bytes())
             tool_shape = {"normalized_fields": sorted(sample), "first_tool_name": sample.get("name"),
                           "argument_json_type": type(json.loads(sample["arguments"])).__name__,
-                          "native_request_fields": sorted(native_request)}
+                          "native_request_fields": sorted(native_request),
+                          "native_response": native_tool_shape(root / tool_rows[0]["response_path"], provider.api)}
         rates = sum(row.get("status") == 429 for row in attempts)
         retry_after = sum(row.get("status") == 429 and row.get("retry_after_sec") is not None for row in attempts)
         if set(latest) != set(range(4)) or any(record["status"] == "infra_failure" for _, record in latest.values()) or failures:
