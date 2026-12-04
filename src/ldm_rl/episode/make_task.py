@@ -1,0 +1,64 @@
+"""Build a Harbor task from a public snapshot and a versioned agent profile."""
+
+import json
+import shutil
+from pathlib import Path
+
+import yaml
+
+_TEMPLATES = Path(__file__).parent / "templates"
+
+
+def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
+    """Create or reuse a task; ``case`` is the CaseConfig-shaped mapping.
+
+    ``profile`` is a profile directory. ``allowed_hosts`` contains hostnames or
+    IPs, without scheme or port, for the proxy reachable by the task container.
+    The snapshot metadata supplies the case, source run, and round identity.
+    """
+    snapshot_dir, profile, out_dir = map(Path, (snapshot_dir, profile, out_dir))
+    meta = json.loads((snapshot_dir / "meta.json").read_text())
+    state = json.loads((snapshot_dir / "visible/state.json").read_text())
+    config = yaml.safe_load((profile / "profile.yaml").read_text())
+    snapshot_id = f"{meta['case_id']}/{meta['source_run']}/r{meta['round']}"
+    task_dir = out_dir / snapshot_id / config["version"] / str(case["version"])
+    if task_dir.exists():
+        return task_dir
+
+    env_dir = task_dir / "environment"
+    env_dir.mkdir(parents=True)
+    shutil.copytree(snapshot_dir / "visible", env_dir / "inputs")
+    shutil.copyfile(profile / config["agents_md"], env_dir / "AGENTS.md")
+    for index, name in enumerate(config["skills"]):
+        shutil.copytree(profile / "skills" / name, env_dir / "ldm-resources" / "skills" / str(index) / name)
+    agent_dir = env_dir / "ldm-agent"
+    shutil.copytree(profile / "ext", agent_dir, ignore=shutil.ignore_patterns("*.test.ts"))
+    shutil.copyfile(profile / config["runtime_md"], agent_dir / "runtime.md")
+    shutil.copyfile(profile / "settings.json", agent_dir / "settings.json")
+    candidate = case["candidate"]
+    (agent_dir / "contract.json").write_text(json.dumps({
+        "n": candidate["submit_max"], "suffixes": candidate["suffixes"], "max_bytes": candidate["max_bytes"]
+    }, indent=2) + "\n")
+    template = (profile / config["first_message"]).read_text()
+    instruction = template.format(
+        instruction=(snapshot_dir / "visible/task.md").read_text(),
+        t=state["round"], R=state["rounds_total"], B=state["remaining_evaluations"],
+        direction=state["direction"], metric=state["metric"], n=candidate["submit_max"],
+    )
+    (task_dir / "instruction.md").write_text(instruction)
+    (env_dir / "Dockerfile").write_text((_TEMPLATES / "Dockerfile").read_text().format(
+        agent_image=case["images"]["agent"], nudge_max=config["nudge"]["max"]
+    ))
+    (task_dir / "task.toml").write_text(
+        'schema_version = "1.4"\n\n[metadata]\n'
+        f'snapshot_id = {json.dumps(snapshot_id)}\n'
+        f'case_version = {json.dumps(str(case["version"]))}\n'
+        f'profile_version = {json.dumps(config["version"])}\n\n'
+        '[environment]\nworkdir = "/workspace"\nnetwork_mode = "allowlist"\n'
+        f'allowed_hosts = {json.dumps(list(allowed_hosts))}\n'
+        'cpus = 4\nmemory_mb = 8192\ngpus = 0\n\n[agent]\n'
+        f'timeout_sec = {config["limits"]["wall_time_sec"]}\n\n[verifier]\ntimeout_sec = 60\n'
+    )
+    (task_dir / "tests").mkdir()
+    shutil.copyfile(_TEMPLATES / "test.sh", task_dir / "tests/test.sh")
+    return task_dir
