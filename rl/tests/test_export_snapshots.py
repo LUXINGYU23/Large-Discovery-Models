@@ -3,6 +3,7 @@ from pathlib import Path
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
+from ldm_rl.index import SqliteIndex
 from ldm_rl.snapshot.export_snapshots import export_snapshots
 
 CASES = Path(__file__).parents[1] / "src/ldm_rl/cases"
@@ -51,11 +52,13 @@ def test_tts_copies_round_start_and_prior_receipts(tmp_path):
         assert "secret" not in visible and "posterior" not in visible
         assert json.loads((snapshot / "private/incumbent.json").read_text()) == {
             "I_t": t - 1 - 4, "candidate_id": f"c{t - 1}"}
-    rows = [json.loads(line) for line in (out / "snapshots/index.jsonl").read_text().splitlines()]
+    rows = SqliteIndex(out / "index/ldmrl.sqlite").query("snapshots", order_by="round")
+    rows = [{key: row[key] for key in ("snapshot_id", "case_id", "round", "gp_available", "remaining_evaluations")} for row in rows]
     assert rows == [{"snapshot_id": f"dev_d085/run-a/r{t}", "case_id": "dev_d085", "round": t,
                      "gp_available": True, "remaining_evaluations": (4 - t) * 2} for t in (2, 3)]
     assert export_snapshots(run, out) == []
-    assert len((out / "snapshots/index.jsonl").read_text().splitlines()) == 2
+    assert len(SqliteIndex(out / "index/ldmrl.sqlite").query("snapshots")) == 2
+    assert not (out / "snapshots/index.jsonl").exists()
 
 
 def test_checkpoint_only_rebuilds_gp_and_filters_private_fields(tmp_path):
