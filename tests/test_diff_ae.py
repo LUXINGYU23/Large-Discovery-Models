@@ -46,10 +46,13 @@ def turns(scenario):
         return [*history, trigger, *good]
     if scenario == "C":
         probe = ("echo $0; echo $BASH_VERSION; a=(one two); echo ${a[1]}; "
-                 "env | LC_ALL=C sort; pwd; whoami; id -u; python -V; "
-                 "python -m pip list --format=freeze; python -c 'import numpy, scipy; print(\"imports ok\")'; "
-                 "ls -la /workspace/inputs; cat /workspace/inputs/task.md; "
-                 "echo test > /workspace/inputs/denied; nproc; free -m; "
+                 "env | LC_ALL=C sort | sed -E '/^(HOSTNAME|AI_AGENT|LDM_[^=]*|PI_[^=]*|TERM)=/d; "
+                 "s@^PATH=/tmp/harbor-pi-agent/bin:@PATH=@'; pwd; whoami; id -u; python -V; "
+                 "PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip list --format=freeze; "
+                 "python -c 'import numpy, scipy; print(\"imports ok\")'; "
+                 "echo LISTING_BEGIN; ls -la /workspace/inputs; echo LISTING_END; "
+                 "cat /workspace/inputs/task.md; echo test > /workspace/inputs/denied; "
+                 "nproc; echo MEMORY_BEGIN; free -m; echo MEMORY_END; "
                  "for p in /opt/bench/evaluate.py /opt/bench/reference.json; do test -e $p && echo $p=present || echo $p=absent; done")
         return [call("bash", {"command": probe}), call("read", {"path": "/workspace/inputs/state.json"}),
                 call("write", {"path": "edit.txt", "content": "before"}),
@@ -115,6 +118,27 @@ def requests(path, pattern):
     return sorted(path.glob(pattern), key=lambda p: int(p.name.split(".request")[0].split("-")[-1]))
 
 
+def normalize_probe(request):
+    outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
+    probe = outputs[0]["output"]
+    before, listing = probe.split("LISTING_BEGIN\n", 1)
+    listing, after = listing.split("LISTING_END\n", 1)
+    # D031 / ADDENDUM 1: compare file names and sizes, not VFS metadata.
+    entries = []
+    for line in listing.splitlines():
+        fields = line.split()
+        if fields and fields[0] != "total" and fields[-1] not in (".", ".."):
+            entries.append((fields[-1], int(fields[4])))
+    before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
+    memory, rest = memory.split("MEMORY_END\n", 1)
+    assert "Mem:" in memory and "Swap:" in memory
+    outputs[0]["output"] = before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest
+    denied = outputs[4]["output"]
+    assert "ERRNO_30" in denied or "EROFS" in denied, denied
+    outputs[4]["output"] = "<read-only filesystem>"
+    return request
+
+
 def leaf_turn(path):
     request = json.loads(path.read_bytes())
     items = request["input"]
@@ -165,7 +189,11 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         # Both sides must see byte-identical inputs, including JSON key order.
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
-        run_episode(spec, case, PROFILE_DIR, root)
+        record = run_episode(spec, case, PROFILE_DIR, root)
+        leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
+        expected = "policy_failure" if scenario == "E" else "ok"
+        assert record.status == expected, (record.status, record.failure)
+        assert leaves[0]["status"] == expected, leaves[0]
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
@@ -182,8 +210,20 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             report = diff_sessions(tts, episode, mode="nudge")
             assert len(tts) == len(episode) == 3
         else:
-            report = diff_requests(leaf_turn(tts[-1]), leaf_turn(episode[-1]),
-                                   mode="tool_result" if scenario == "C" else "submission")
+            left, right = leaf_turn(tts[-1]), leaf_turn(episode[-1])
+            left_outputs = [item["output"] for item in left["input"] if item.get("type") == "function_call_output"]
+            right_outputs = [item["output"] for item in right["input"] if item.get("type") == "function_call_output"]
+            if scenario == "C":
+                assert len(left_outputs) == len(right_outputs) == 7
+                left, right = normalize_probe(left), normalize_probe(right)
+            else:
+                for outputs in (left_outputs, right_outputs):
+                    assert len(outputs) == 8
+                    assert all(expected in output for expected, output in zip(
+                        ("unsafe_artifact_path", "invalid_artifact_suffix", "artifact_too_large",
+                         "fewer than 1", "more than 4"), outputs[1:6], strict=True))
+                    assert "Submission accepted" in outputs[-1]
+            report = diff_requests(left, right, mode="tool_result" if scenario == "C" else "submission")
         print(f"DIFF {scenario}: {report}")
         assert report.ok, str(report)
     finally:
