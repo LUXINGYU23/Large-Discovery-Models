@@ -1,0 +1,197 @@
+"""Episode sampling, group closure, rewards and snapshot continuation."""
+
+import argparse
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from ldm_rl.cases.adapter import CaseAdapter
+from ldm_rl.cases.config import load_case
+from ldm_rl.episode.run_group import run_group
+from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
+from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
+from ldm_rl.reward.rewards import reward_marginal, reward_single
+from ldm_rl.reward.types import append_rewards
+from ldm_rl.snapshot.make_snapshot import make_snapshot
+
+
+def _read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _lines(path):
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+def _index_snapshot(data_root, snapshot_id, k):
+    path = data_root / "snapshots/index.jsonl"
+    if any(row["snapshot_id"] == snapshot_id for row in _lines(path)):
+        return
+    meta = _read(data_root / "snapshots" / snapshot_id / "meta.json")
+    if not meta["gp_available"] or meta["remaining_evaluations"] < k:
+        return
+    row = {key: meta[key] for key in ("case_id", "round", "gp_available", "remaining_evaluations")}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({"snapshot_id": snapshot_id, **row}) + "\n")
+
+
+def _episodes(data_root, run_id, snapshot_id, group_id, adapter):
+    group = data_root / "episodes" / run_id / snapshot_id / group_id
+    by_path = {}
+    for path in group.glob("p*-a*/record.json"):
+        spec = _read(path.parent / "spec.json")
+        index, attempt = spec["path_idx"], spec["attempt"]
+        if index not in by_path or attempt > by_path[index][0]:
+            by_path[index] = (attempt, path, spec)
+    episodes, files = [], {}
+    for _, path, spec in (by_path[index] for index in sorted(by_path)):
+        record = _read(path)
+        record["rollout_id"] = spec.get("rollout_id")
+        features = {}
+        submission_dir = path.parent / "raw/agent/submission"
+        submission_file = submission_dir / "submission.json"
+        if submission_file.is_file():
+            for admission, item in zip(record["admission"], _read(submission_file), strict=True):
+                candidate_id = admission["canonical_id"]
+                if candidate_id is not None and not admission.get("reason"):
+                    files.setdefault(candidate_id, submission_dir / item["file"])
+                    features[candidate_id] = adapter.encode([files[candidate_id]])[0].tolist()
+        record["features_by_canonical_id"] = features
+        episodes.append(record)
+    if not episodes:
+        raise ValueError(f"no completed episode records in {group}")
+    return episodes, files
+
+
+def _snapshot_info(root, snapshot_id, group_id, case):
+    folder = root / "snapshots" / snapshot_id
+    return {
+        "snapshot_id": snapshot_id, "group_id": group_id,
+        "gp": _read(folder / "private/gp.json"), "incumbent": _read(folder / "private/incumbent.json"),
+        "utility": case.reward["utility"],
+    }
+
+
+def sample(args, case, adapter):
+    folder = args.data_root / "snapshots" / args.snapshot
+    if not (folder / "meta.json").exists():
+        if folder.name != "r0":
+            raise ValueError(f"snapshot does not exist: {args.snapshot}")
+        make_snapshot(adapter, [], 0, case.campaign["rounds"], folder)
+        _index_snapshot(args.data_root, args.snapshot, case.bo["selector"]["k"])
+    endpoint = ModelEndpoint(args.endpoint, args.model, args.api)
+    specs = [EpisodeSpec(args.run_id, args.snapshot, endpoint, args.seed + index,
+                         args.group_id, index) for index in range(args.m)]
+    records = run_group(specs, case, args.profile, args.data_root, max_parallel=args.max_parallel)
+    return [asdict(record) for record in records]
+
+
+def close(args, case, adapter):
+    episodes, files = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter)
+    folder = args.data_root / "snapshots" / args.snapshot
+    history = _read(folder / "visible/history.json")["observations"]
+    state = _read(folder / "visible/state.json")
+    gp = _read(folder / "private/gp.json")
+    snapshot = {"data_root": args.data_root, "run_id": args.run_id, "snapshot_id": args.snapshot,
+                "group_id": args.group_id, "selector_config": case.bo["selector"],
+                "y_std": gp.get("target_scale")}
+
+    def select(ids):
+        return [candidate.canonical_key for candidate in adapter.select(
+            [files[candidate_id] for candidate_id in ids], history, round_idx=state["round"]
+        )]
+
+    def evaluate(candidate_id):
+        public, private = adapter.evaluate(files[candidate_id])
+        receipt = {"candidate_id": candidate_id, "candidate": json.loads(files[candidate_id].read_text()),
+                   "round": state["round"], **public, "private_receipt": private}
+        if public["status"] == "succeeded":
+            sign = 1 if case.direction == "maximize" else -1
+            receipt["utility"] = sign * float(public["metrics"][case.metric])
+        return receipt
+
+    result = close_group(snapshot, episodes, select=select, evaluate=evaluate,
+                         k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
+    return {"status": result.status, "C_t": result.C_t, "X_t": result.X_t,
+            "receipt_statuses": {key: value["status"] for key, value in result.receipts.items()}}
+
+
+def reward(args, case, adapter):
+    snapshot = _snapshot_info(args.data_root, args.snapshot, args.group_id, case)
+    episodes, _ = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter)
+    if args.type == "qei_single":
+        rewards = [reward_single(snapshot, ep, n_mc=args.n_mc, seed=args.seed) for ep in episodes]
+        rewards = [item for item in rewards if item is not None]
+    elif args.type == "qei_marginal":
+        rewards = reward_marginal(snapshot, episodes, n_mc=args.n_mc, seed=args.seed)
+    else:
+        incumbent = snapshot["incumbent"]["I_t"]
+        if incumbent is None:
+            raise ValueError("measured reward requires a prior incumbent; r0 is warm-up only")
+        path = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id / "close.json"
+        result = GroupClose(**_read(path))
+        rewards = reward_measured(episodes, result, utility=case.reward["utility"], incumbent=incumbent)
+        if result.status == "complete":
+            check_conservation(rewards, result)
+    path = args.data_root / "rewards" / f"{args.run_id}.jsonl"
+    existing = {(row["snapshot_id"], row["group_id"], row["episode_id"], row["type"])
+                for row in _lines(path)}
+    new = [item for item in rewards if (item.snapshot_id, item.group_id, item.episode_id, item.type) not in existing]
+    append_rewards(path, new)
+    return [asdict(item) for item in rewards]
+
+
+def next_snapshot(args, case, adapter):
+    source = args.data_root / "snapshots" / args.from_snapshot
+    state = _read(source / "visible/state.json")
+    close_file = args.data_root / "groups" / args.run_id / args.from_snapshot / args.group_id / "close.json"
+    closed = _read(close_file)
+    if closed["status"] != "complete":
+        raise ValueError("cannot advance while the group has unresolved receipts")
+    new_receipts = list(closed["receipts"].values())
+    history = _read(source / "visible/history.json")["observations"] + new_receipts
+    private_receipts = _lines(source / "private/receipts.jsonl") + new_receipts
+    next_round = state["round"] + 1
+    snapshot_id = str(Path(case.case_id) / f"{args.run_id}--{args.group_id}" / f"r{next_round}")
+    make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
+                  private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot)
+    _index_snapshot(args.data_root, snapshot_id, case.bo["selector"]["k"])
+    return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("sample", "close", "reward", "next-snapshot"):
+        command = sub.add_parser(name)
+        command.add_argument("--case", type=Path, required=True)
+        command.add_argument("--data-root", type=Path, required=True)
+        command.add_argument("--run-id", required=True)
+        command.add_argument("--group-id", default="g0")
+        command.add_argument("--from-snapshot" if name == "next-snapshot" else "--snapshot", required=True)
+        if name == "sample":
+            command.add_argument("--endpoint", required=True, help="recording proxy base URL")
+            command.add_argument("--model", default="deepseek-v4-flash")
+            command.add_argument("--api", choices=("openai-responses", "openai-completions"),
+                                 default="openai-responses")
+            command.add_argument("--m", type=int, required=True)
+            command.add_argument("--max-parallel", type=int, default=2)
+            command.add_argument("--profile", type=Path, default=PROFILE_DIR)
+            command.add_argument("--seed", type=int, default=0)
+        if name == "reward":
+            command.add_argument("--type", choices=("qei_single", "qei_marginal", "measured"), required=True)
+            command.add_argument("--n-mc", type=int, default=2048)
+            command.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args(argv)
+    case = load_case(args.case, m=args.m if args.command == "sample" else 4)
+    adapter = CaseAdapter(case)
+    action = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command]
+    result = action(args, case, adapter)
+    print(json.dumps(result, ensure_ascii=False, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

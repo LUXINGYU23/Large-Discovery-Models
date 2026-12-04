@@ -5,7 +5,6 @@ from pathlib import Path
 from ldm_rl.tts.export_tts_tree import export_tts_tree
 from ldm_rl.tts.tree_weights import leaf_path, share_counts
 
-
 CALL_FIXTURES = Path(__file__).parent / "fixtures" / "calls"
 
 
