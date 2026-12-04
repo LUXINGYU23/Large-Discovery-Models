@@ -88,4 +88,14 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     assert all(row["status"] == "gp_unavailable" for row in rows if row["snapshot_id"] == snapshot0)
     assert all(row["value"] is not None for row in rows if row["snapshot_id"] == snapshot1)
     assert len({(row["snapshot_id"], row["episode_id"], row["type"]) for row in rows}) == len(rows)
+    # B29 exports raw TTS/checkpoint receipts, whose schema differs from visible history.
+    legacy_receipt = {"round_idx": 0, "evaluation": {"error": "legacy private scorer diagnostic"}}
+    (r1 / "private/receipts.jsonl").write_text(json.dumps(legacy_receipt) + "\n")
+    next1 = ["next-snapshot", *shared, "--from-snapshot", snapshot1]
+    assert cli.main(next1) == cli.main(next1) == 0
+    r2 = tmp_path / "snapshots/dev_d085/source/r2"
+    assert len(json.loads((r2 / "visible/history.json").read_text())["observations"]) == 4
+    assert "legacy private scorer diagnostic" not in (r2 / "visible/history.json").read_text()
+    private_rows = [json.loads(line) for line in (r2 / "private/receipts.jsonl").read_text().splitlines()]
+    assert len(private_rows) == 3 and private_rows[0] == legacy_receipt
     assert "private scorer diagnostic" not in capsys.readouterr().out

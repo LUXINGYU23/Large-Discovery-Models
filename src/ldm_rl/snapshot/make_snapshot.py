@@ -8,8 +8,8 @@ def _json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def make_snapshot(case_adapter, observations, round, rounds_total, out_dir):
-    """Materialize only prior-round history, keeping full scorer receipts private."""
+def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None):
+    """Materialize prior history and preserve separately supplied private receipts."""
     out_dir = Path(out_dir)
     if (out_dir / "meta.json").is_file():
         return out_dir
@@ -55,8 +55,9 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir):
         "submit_max_candidates": case.candidate["submit_max"],
     })
     _json(visible / "history.json", {"observations": public_history})
+    receipts = history if private_receipts is None else private_receipts
     (private / "receipts.jsonl").write_text(
-        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in history), encoding="utf-8"
+        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in receipts), encoding="utf-8"
     )
     _json(private / "scorer.json", {"image": case.images["scorer"], **case.scorer})
     case_adapter.fit_gp(history)

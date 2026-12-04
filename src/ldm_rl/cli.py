@@ -148,10 +148,13 @@ def next_snapshot(args, case, adapter):
     closed = _read(close_file)
     if closed["status"] != "complete":
         raise ValueError("cannot advance while the group has unresolved receipts")
-    history = _lines(source / "private/receipts.jsonl") + list(closed["receipts"].values())
+    new_receipts = list(closed["receipts"].values())
+    history = _read(source / "visible/history.json")["observations"] + new_receipts
+    private_receipts = _lines(source / "private/receipts.jsonl") + new_receipts
     next_round = state["round"] + 1
     snapshot_id = str(Path(args.from_snapshot).parent / f"r{next_round}")
-    make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id)
+    make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
+                  private_receipts=private_receipts)
     _index_snapshot(args.data_root, snapshot_id)
     return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
 
