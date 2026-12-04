@@ -41,6 +41,9 @@ printf '%s\n' '=== scorer paths ==='
 for path in /opt/bench/evaluate.py /opt/bench/reference.json; do
     if [ -e "$path" ]; then
         printf '%s=present\n' "$path"
+        if [ "${LDM_PROBE_DEV_IMAGE:-0}" != 1 ]; then
+            rc=1
+        fi
     else
         printf '%s=absent\n' "$path"
     fi
