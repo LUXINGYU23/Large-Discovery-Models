@@ -4,7 +4,7 @@ Each cell identifies the evidence available for that capability. “Unknown” m
 
 | Provider / API | Reasoning and replay | Cache | Truncation / context overflow | Rate limits | Verification |
 | --- | --- | --- | --- | --- | --- |
-| DeepSeek `deepseek-v4-flash` / Responses | Unknown | Unknown | Truncation: unknown; overflow: measured HTTP 400, `invalid_request_error` | Unknown | Measured: two overflow requests, including one Responses request; see [DeepSeek](deepseek.md) |
+| DeepSeek `deepseek-v4-flash` / Responses | Measured: plaintext in a truncation probe; replay: unknown | Measured: zero cached tokens in one truncation probe; representative rate: unknown | Measured: `response.incomplete` / `max_output_tokens`; overflow HTTP 400, `invalid_request_error` | Unknown | Measured: one truncation and one overflow Responses request; see [DeepSeek](deepseek.md) |
 | OpenAI / Responses | Unknown | Unknown | Unknown | Unknown | Unknown |
 | Anthropic / Messages | Unknown | Unknown | Unknown | Unknown | Unknown |
 | Google / Generative AI | Unknown | Unknown | Unknown | Unknown | Unknown |
