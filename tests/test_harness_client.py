@@ -74,6 +74,16 @@ def test_generic_pool_configuration_does_not_require_pi_provider_or_guest(tmp_pa
     assert not {"model", "baseUrl", "wireApi", "guestRuntime", "mcpServers"} & payload.keys()
 
 
+def test_pi_config_transmits_guest_task_id(tmp_path):
+    config = PiHarnessConfig(
+        artifact_root=tmp_path, base_url="https://provider.example/v1", model="test",
+        profiles=(HarnessProfile("research", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign", task_id="dev_d085", case_id="case", seed=0,
+        submission_contract=_candidate_contract(), guest_runtime=TEST_GUEST_RUNTIME,
+    )
+    assert config.initialize_payload()["taskId"] == "dev_d085"
+
+
 def test_per_profile_fork_configuration_requires_complete_exclusive_sources(tmp_path):
     sources = {"left": PiForkSource("a" * 64, "b" * 64, 1),
                "right": PiForkSource("c" * 64, "d" * 64, 17)}

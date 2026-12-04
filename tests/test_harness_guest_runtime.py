@@ -34,6 +34,21 @@ def test_recipe_digest_changes_with_a_listed_file(tmp_path: Path) -> None:
     assert first.image_ref != second.image_ref
 
 
+def test_recipe_accepts_optional_pin_policy_without_changing_identity(tmp_path: Path) -> None:
+    _write_recipe(tmp_path)
+    first = load_pi_guest_runtime("dev_d085", tmp_path)
+    descriptor_path = tmp_path / "guest-image.json"
+    descriptor = json.loads(descriptor_path.read_text())
+    descriptor["requireDigestPinnedBase"] = False
+    descriptor_path.write_text(json.dumps(descriptor))
+    assert load_pi_guest_runtime("dev_d085", tmp_path) == first
+
+    descriptor["unexpected"] = True
+    descriptor_path.write_text(json.dumps(descriptor))
+    with pytest.raises(ValueError, match="unexpected or missing fields"):
+        load_pi_guest_runtime("dev_d085", tmp_path)
+
+
 def test_recipe_rejects_a_smoke_path_outside_the_recipe(tmp_path: Path) -> None:
     _write_recipe(tmp_path, smoke_script="../smoke.sh")
 

@@ -68,7 +68,7 @@ def load_pi_guest_runtime(task_id: str, image_directory: Path) -> PiGuestRuntime
         "recipeFiles",
         "smokeScript",
     }
-    if set(descriptor) != expected:
+    if not expected <= set(descriptor) or set(descriptor) - expected - {"requireDigestPinnedBase"}:
         raise ValueError("harness guest descriptor has unexpected or missing fields")
     if descriptor["schemaVersion"] != _SCHEMA_VERSION:
         raise ValueError("unsupported harness guest descriptor schema version")
