@@ -1,0 +1,24 @@
+# Copy outside the repository and replace paths, image and network address.
+data_root: /path/to/ldm-rl/runs/prod
+providers: /path/to/ldm-rl/config/providers.yaml
+storage: {backend: local}
+database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
+gateway:
+  listen: "0.0.0.0:8900"
+  url: "http://container-reachable-host:8900"
+  state_dir: "{data_root}/gateway"
+scheduler:
+  slots: {episode: 16, campaign: 2, scorer: 4}
+  duty_cycle: 1.0
+  lease_sec: 120
+  heartbeat_sec: 30
+  retry_backoff_sec: 30
+  throttle_ratio: 0.2
+tts:
+  sidecar_image: "ldm-pi-harness:ldmrl-<sha>"
+  guest_dir: /path/to/guest
+  guest_cache: /path/to/guest-cache
+  guest_task_id: replace-with-task-id
+  guest_label: replace-with-label
+verify:
+  real_providers: [deepseek/replace-with-model-id]
