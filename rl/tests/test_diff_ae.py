@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -90,7 +91,12 @@ def serve(port, scenario, api):
     from aiohttp import web
 
     cursors = {}
+    count = 0
     async def response(request):
+        nonlocal count
+        count += 1
+        if count > 200:
+            return web.json_response({"error": "script exhausted"}, status=500)
         body = await request.json()
         main = "submit_research" in json.dumps(body.get("tools", []))
         if main:
@@ -121,7 +127,10 @@ def serve(port, scenario, api):
         content_type, chunks = encode(api, turn, body.get("model", "fake"), True)
         stream = web.StreamResponse(headers={"Content-Type": content_type})
         await stream.prepare(request)
+        call_id = uuid.uuid4().hex
         for chunk in chunks:
+            chunk = chunk.replace(b"call_0", ("call_" + call_id).encode())
+            chunk = chunk.replace(b"toolu_0", ("toolu_" + call_id).encode())
             await stream.write(chunk)
         return stream
 

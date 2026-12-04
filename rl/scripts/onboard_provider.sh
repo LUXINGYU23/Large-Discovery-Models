@@ -64,9 +64,13 @@ def fake_server(api, port):
     from aiohttp import web
 
     serial = 0
+    count = 0
 
     async def handle(request):
-        nonlocal serial
+        nonlocal serial, count
+        count += 1
+        if count > 500:
+            return web.json_response({"error": "script exhausted"}, status=500)
         body = await request.json()
         tools = json.dumps(body.get("tools", []))
         content = json.dumps(body, ensure_ascii=False)
@@ -106,7 +110,10 @@ def fake_server(api, port):
         content_type, chunks = encode(api, turn, body.get("model", "fake"), True)
         response = web.StreamResponse(headers={"Content-Type": content_type})
         await response.prepare(request)
+        call_id = uuid.uuid4().hex
         for chunk in chunks:
+            chunk = chunk.replace(b"call_0", ("call_" + call_id).encode())
+            chunk = chunk.replace(b"toolu_0", ("toolu_" + call_id).encode())
             await response.write(chunk)
         return response
 
