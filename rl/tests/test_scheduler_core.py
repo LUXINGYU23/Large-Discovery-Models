@@ -124,7 +124,7 @@ def test_deployment_bypasses_proxy_for_gateway(tmp_path, monkeypatch):
     monkeypatch.setenv("NO_PROXY", "example.org")
     monkeypatch.setenv("no_proxy", "localhost")
     monkeypatch.setenv("LDM_RL_COMMIT", "commit-id")
-    monkeypatch.delenv("LDMRL_CODE_COMMIT", raising=False)
+    monkeypatch.setenv("LDMRL_CODE_COMMIT", "stale-commit")
     ctx, _ = open_deployment(deploy)
     assert ctx.gateway_url == "http://172.30.0.1:8900"
     assert os.environ["NO_PROXY"] == "example.org,172.30.0.1"
