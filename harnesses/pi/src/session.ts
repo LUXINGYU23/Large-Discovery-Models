@@ -12,6 +12,7 @@ import {
 	type AgentSession,
 	type Skill,
 } from "@earendil-works/pi-coding-agent";
+import { isContextOverflow } from "@earendil-works/pi-ai";
 import { GUEST_RESOURCE_ROOT, GondolinController } from "./gondolin.js";
 import { resolveGuestRuntime, type ResolvedGuestRuntime } from "./guest-image.js";
 import { DeepSeekWebTools } from "./deepseek-web.js";
@@ -490,6 +491,11 @@ export class PersistentProfileSession {
 			policySummary = this.policy.end();
 		}
 		if (failure) {
+			const lastMessage = this.session.messages?.at(-1);
+			const configuredWindow = this.config.piModel?.contextWindow;
+			const contextWindow = typeof configuredWindow === "number" ? configuredWindow
+				: sessionModelSettings(this.config.alignment, this.profile.profileId).contextWindow;
+			const overflow = lastMessage?.role === "assistant" && isContextOverflow(lastMessage, contextWindow);
 			throw new TurnExecutionError(failure.message, [{
 				profileId: input.profileId,
 				turnId: input.turnId,
@@ -498,7 +504,7 @@ export class PersistentProfileSession {
 					toolCalls: policySummary.toolCalls,
 					artifactBytes: providerSummary.artifactBytes,
 				},
-			}], !(failure instanceof HistoryRecoveryError) && /context_length_exceeded|stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
+			}], !overflow && !(failure instanceof HistoryRecoveryError) && /stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
 		}
 		if (!submission) throw new Error("turn ended without a submission");
 		return this.commit(input, submission, providerSummary, policySummary);
