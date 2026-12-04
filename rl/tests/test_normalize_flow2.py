@@ -52,7 +52,9 @@ def compare_replay(root, api, count):
             assert json.loads(before["arguments"]) == json.loads(after["arguments"]), key
         for field in ("input_tokens", "output_tokens", "total_tokens"):
             assert new["usage"][field] == old["usage"].get(field, 0), (key, field)
-        assert new["usage"]["cached_tokens"] == old["usage"].get("input_tokens_details", {}).get("cached_tokens", 0), key
+        details = (old["usage"].get("input_tokens_details") or
+                   old["usage"].get("prompt_tokens_details") or {})
+        assert new["usage"]["cached_tokens"] == details.get("cached_tokens", 0), key
 
 
 @pytest.mark.skipif(not os.environ.get("LDMRL_FLOW2_ROOT"), reason="recorded flow2 data not configured")
