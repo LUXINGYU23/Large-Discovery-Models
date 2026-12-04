@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.flow_report import distribution, markdown, session_timing, summarize, usage
+from ldm_rl.tools.flow_report import distribution, main_growth, markdown, session_timing, summarize, usage
 
 
 def test_reward_distribution_excludes_pending_and_counts_group_zero():
@@ -114,3 +114,12 @@ def test_watch_stops_only_the_matching_campaign_on_empty_pool(tmp_path):
         if process.poll() is None:
             process.terminate()
             process.wait(timeout=5)
+
+
+def test_main_growth_does_not_count_compaction_as_negative_tokens():
+    calls = [
+        {'kind': 'normal', 'usage': {'input_tokens': 120, 'output_tokens': 10}},
+        {'kind': 'compaction_history', 'usage': {'input_tokens': 130, 'output_tokens': 15}},
+        {'kind': 'normal', 'usage': {'input_tokens': 40, 'output_tokens': 5}},
+    ]
+    assert main_growth(calls, 100) == (50, 45, True)

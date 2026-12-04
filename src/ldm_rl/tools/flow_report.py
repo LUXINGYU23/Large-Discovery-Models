@@ -42,6 +42,26 @@ def usage(calls):
 
 
 
+
+def main_growth(calls, previous_end):
+    """Estimate added tokens, without treating compaction's context removal as negative growth."""
+    growth, reset = 0, False
+    for call in calls:
+        used = call['usage']
+        output = used.get('output_tokens', 0)
+        if call['kind'].startswith('compaction_'):
+            growth += output
+            continue
+        prefix = used.get('input_tokens', 0)
+        if prefix >= previous_end:
+            growth += prefix - previous_end
+        else:
+            reset = True
+        growth += output
+        previous_end = prefix + output
+    return growth, previous_end, reset
+
+
 def session_timing(nodes, calls):
     """Use Pi message timestamps; leaf session headers mark their fork time."""
     by_node = Counter(call['node_id'] for call in calls)
@@ -158,7 +178,7 @@ def summarize(root):
         main = next((n for n in current_nodes if n['kind'] == 'main'), None)
         main_calls = sorted(by_node[main['node_id']], key=lambda c: c['seq']) if main else []
         prefixes = [c['usage'].get('input_tokens', 0) for c in main_calls]
-        end = (prefixes[-1] + main_calls[-1]['usage'].get('output_tokens', 0)) if prefixes else None
+        growth, end, reset = main_growth(main_calls, previous_end) if main_calls else (None, None, False)
         timed = [timings[n['node_id']] for n in current_nodes if n['node_id'] in timings]
         round_leaves = [leaf for leaf in leaves if leaf['round'] == t]
         round_admissions = [a for leaf in round_leaves for a in leaf['admission']]
@@ -184,7 +204,7 @@ def summarize(root):
             'round_wall_sec': max(evaluated) - started if evaluated and started is not None else None,
             'selection_wall_sec': selected - expanded if selected is not None and expanded is not None else None,
             'evaluation_wall_sec': max(evaluated) - selected if evaluated and selected is not None else None,
-            'main_new_tokens_estimate': end - previous_end if end is not None else None,
+            'main_new_tokens_estimate': growth, 'main_context_reset': reset,
             'main_prefix_max_tokens': max(prefixes, default=None),
             'main_prefix_median_tokens': statistics.median(prefixes) if prefixes else None,
             'compaction_calls': sum(c['kind'].startswith('compaction_') for c in rcalls),
@@ -283,8 +303,9 @@ def markdown(data, comparison=None):
         f"- Reasoning text: {value(data['thinking'])}",
         f"- Campaign directory bytes: {data['campaign_disk_bytes']}", '',
         'Each row below is read from the four exported tables, campaign events and recorded files.',
-        'Main G is the difference in the last main response input plus output token count across rounds;',
-        'it is an estimate, especially when compaction occurs. Disk bytes cover that round’s branch,',
+        'Main G sums observed output tokens and positive input growth between normal calls. When',
+        'a context reset occurs, the unobservable input growth inside the removed prefix is omitted;',
+        'reasoning-token replay and compression make G an estimate. Disk bytes cover that round’s branch,',
         'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
         'timestamps. Round and expansion start at campaign start or the preceding evaluation event;',
         'Pi timestamps also give summed generation elapsed (including provider wait) and tool elapsed',
@@ -295,7 +316,8 @@ def markdown(data, comparison=None):
         u = row['usage']
         lines.append(f"| {row['round']} | {u.get('calls', 0)} / {u.get('input_tokens', 0)} / "
                      f"{u.get('output_tokens', 0)} / {u.get('reasoning_tokens', 0)} / {u.get('cached_tokens', 0)} | "
-                     f"{row['main_new_tokens_estimate']}; {row['main_prefix_max_tokens']} / "
+                     f"{row['main_new_tokens_estimate']}{' (reset)' if row['main_context_reset'] else ''}; "
+                     f"{row['main_prefix_max_tokens']} / "
                      f"{row['main_prefix_median_tokens']} | {row['compaction_calls']} | "
                      f"{value(row['leaf_status'])}; {value(row['admissions'])} | {row['pool_size']}; "
                      f"{len(row['selected']) if row['selected'] is not None else None} | "
