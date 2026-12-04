@@ -21,7 +21,7 @@ def _compaction(body):
     # Pi's other adapters use messages/system or contents/systemInstruction.
     system = json.dumps(body.get("system", body.get("systemInstruction", "")), ensure_ascii=False)
     messages = json.dumps(body.get("messages", body.get("contents", [])), ensure_ascii=False)
-    return SUMMARY_SYSTEM in system and any(prompt in messages for prompt in SUMMARY_PROMPTS)
+    return SUMMARY_SYSTEM in system + messages and any(prompt in messages for prompt in SUMMARY_PROMPTS)
 
 
 class FakeUpstream:
@@ -111,6 +111,9 @@ class FakeUpstream:
             content_type, chunks = encode(self.api, turn, model, streaming)
             if not streaming:
                 return web.Response(body=b"".join(chunks), content_type=content_type)
+            if len(chunks) == 1 and len(chunks[0]) > 1:
+                midpoint = len(chunks[0]) // 2
+                chunks = [chunks[0][:midpoint], chunks[0][midpoint:]]
             response = web.StreamResponse(headers={"Content-Type": content_type})
             await response.prepare(request)
             for index, chunk in enumerate(chunks):

@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 
 import aiohttp
 import pytest
@@ -122,3 +121,28 @@ def test_replay_is_exact_and_sequential(tmp_path):
                 if raw is not None:
                     assert await response.read() == raw
     run_test("openai-responses", check, replay_dir=tmp_path)
+
+
+@pytest.mark.parametrize("api", ["anthropic-messages", "google-generative-ai"])
+def test_pi_parses_replay_fixture(api):
+    async def check(session, base, upstream):
+        base_url = base + ("/v1beta" if api == "google-generative-ai" else "")
+        process = await asyncio.create_subprocess_exec(
+            "node", "src/ldm_rl/testing/scripts/pi_parse.mjs", api, base_url,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, stderr = await process.communicate()
+        assert process.returncode == 0, (stdout.decode(), stderr.decode())
+    run_test(api, check, replay_dir=f"tests/fixtures/wire/{api}")
+
+
+@pytest.mark.parametrize("api,path", APIS.items())
+def test_non_streaming(api, path):
+    if api == "google-generative-ai":
+        path = "/v1beta/models/fake:generateContent"
+    async def check(session, base, upstream):
+        async with session.post(base + path, json={"model": "fake"}) as response:
+            assert response.status == 200
+            assert response.content_type == "application/json"
+            assert "hello" in json.dumps(await response.json())
+    run_test(api, check)
