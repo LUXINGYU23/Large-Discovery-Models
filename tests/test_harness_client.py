@@ -80,8 +80,10 @@ def test_pi_config_transmits_guest_task_id(tmp_path):
         profiles=(HarnessProfile("research", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
         campaign_id="campaign", task_id="dev_d085", case_id="case", seed=0,
         submission_contract=_candidate_contract(), guest_runtime=TEST_GUEST_RUNTIME,
+        alignment={"guestResources": {"cpus": 4, "memoryMb": 8192}},
     )
     assert config.initialize_payload()["taskId"] == "dev_d085"
+    assert config.initialize_payload()["alignment"]["guestResources"] == {"cpus": 4, "memoryMb": 8192}
 
 
 def test_per_profile_fork_configuration_requires_complete_exclusive_sources(tmp_path):

@@ -153,6 +153,10 @@ export class GondolinController {
 				});
 				const created = await VM.create({
 					sessionLabel: `ldm-harness-${path.basename(this.hostWorkspace)}`,
+					...(this.alignment?.guestResources === undefined ? {} : {
+						cpus: this.alignment.guestResources.cpus,
+						memory: `${this.alignment.guestResources.memoryMb}M`,
+					}),
 					sandbox: { imagePath: this.guestRuntime.assetDir },
 					rootfs: { mode: "cow", size: this.guestRuntime.rootfsSize },
 					httpHooks,

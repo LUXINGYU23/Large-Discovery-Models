@@ -98,6 +98,7 @@ export interface AlignmentConfig {
 	promptCwd?: string;
 	shell?: string[];
 	guestEnv?: Record<string, string>;
+	guestResources?: { cpus: number; memoryMb: number };
 	readOnlyMounts?: Record<string, string>;
 	budgetMessage?: boolean;
 	nativeHistory?: boolean;

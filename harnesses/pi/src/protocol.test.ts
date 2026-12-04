@@ -87,7 +87,7 @@ test("parseFrame accepts the explicit responses configuration", () => {
 	const alignment = {
 		builtinTools: ["read", "bash", "edit", "write"], appendSystemPrompt: "runtime",
 		agentsGuestPath: "/workspace/AGENTS.md", promptCwd: "/workspace",
-		shell: ["/bin/bash", "-c"], guestEnv: { HOME: "/root" },
+		shell: ["/bin/bash", "-c"], guestEnv: { HOME: "/root" }, guestResources: { cpus: 4, memoryMb: 8192 },
 		readOnlyMounts: { "/workspace/inputs": "/inputs" }, budgetMessage: false,
 		nativeHistory: true, maxContinuations: 0, continuationText: "Continue",
 	};

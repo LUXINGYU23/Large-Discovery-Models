@@ -1,6 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { VM } from "@earendil-works/gondolin";
 import { GondolinController, guestPath } from "./gondolin.js";
+
+test("guest resources reach VM creation only when configured", async (t) => {
+	const create = t.mock.method(VM, "create", async () => ({}) as VM);
+	const policy = { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] };
+	const guest = { assetDir: "/guest", rootfsSize: "4G" } as never;
+	await new GondolinController("/host", "/resources", policy, guest).toolOptions();
+	await new GondolinController("/host", "/resources", policy, guest, {}, {
+		guestResources: { cpus: 4, memoryMb: 8192 },
+	}).toolOptions();
+	assert.equal(create.mock.calls.length, 2);
+	assert.equal(create.mock.calls[0]?.arguments[0]?.cpus, undefined);
+	assert.equal(create.mock.calls[0]?.arguments[0]?.memory, undefined);
+	assert.equal(create.mock.calls[1]?.arguments[0]?.cpus, 4);
+	assert.equal(create.mock.calls[1]?.arguments[0]?.memory, "8192M");
+});
 
 test("guest paths cannot escape the mounted workspace", () => {
 	assert.equal(guestPath("/host/profile", "notes/result.json"), "/workspace/notes/result.json");
