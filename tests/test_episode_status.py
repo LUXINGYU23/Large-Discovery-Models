@@ -70,7 +70,7 @@ def test_precedence_and_missing_artifacts(tmp_path):
     assert classify(tmp_path) == ("ok", None)
 
 
-@pytest.mark.parametrize("status", [None, 401, 403, 503])
+@pytest.mark.parametrize("status", [None, 401, 403, 408, 409, 429, 499, 503])
 def test_last_provider_failure_takes_precedence_over_timeout(tmp_path, status):
     result(tmp_path, "AgentTimeoutError")
     calls(tmp_path, 200, status)

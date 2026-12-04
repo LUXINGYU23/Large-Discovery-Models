@@ -1,16 +1,33 @@
 """Concurrent independent episode sampling with one infrastructure retry."""
 
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
+from dataclasses import asdict, replace
+import json
+
+from .spec import EpisodeRecord, episode_dir
 
 from .run_episode import run_episode
 
 
 def run_group(specs, case, profile, data_root, *, max_parallel):
+    def guarded(spec):
+        try:
+            return run_episode(spec, case, profile, data_root)
+        except Exception as exc:
+            folder = episode_dir(data_root, spec)
+            folder.mkdir(parents=True, exist_ok=True)
+            record = EpisodeRecord(str(folder.relative_to(data_root)), "infra_failure", "env_error",
+                                   None, [], folder / "calls.jsonl", {}, {"error": str(exc)})
+            (folder / "spec.json").write_text(json.dumps(asdict(spec)) + "\n")
+            data = asdict(record)
+            data["calls"] = str(record.calls)
+            (folder / "record.json").write_text(json.dumps(data) + "\n")
+            return record
+
     def sample(spec):
-        record = run_episode(spec, case, profile, data_root)
+        record = guarded(spec)
         if record.status == "infra_failure" and record.failure not in ("prompt_too_long", "unknown"):
-            record = run_episode(replace(spec, attempt=spec.attempt + 1), case, profile, data_root)
+            record = guarded(replace(spec, attempt=spec.attempt + 1))
         return record
 
     with ThreadPoolExecutor(max_workers=max_parallel) as pool:

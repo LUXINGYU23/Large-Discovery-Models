@@ -51,7 +51,7 @@ def classify(episode_dir: Path) -> tuple[str, str | None]:
         return "infra_failure", "provider_error"
     last = entries[-1]
     last_status = last.get("status")
-    if last.get("error") or last_status is None or last_status >= 500 or last_status in (401, 403):
+    if last.get("error") or last_status is None or last_status >= 500 or (400 <= last_status < 500 and last_status != 400):
         return "infra_failure", "provider_error"
     if 200 <= last_status < 300 and not _successful(proxy, last):
         return "infra_failure", "provider_error"

@@ -8,7 +8,7 @@ import subprocess
 import threading
 import time
 import uuid
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -127,7 +127,21 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
         record.pop("thread_env", None)
         record["calls"] = Path(record["calls"])
         return EpisodeRecord(**record)
+    interrupted = sorted(path.name for path in out.parent.glob(out.name + ".interrupted-*") if path.is_dir())
+    if out.exists():
+        number = 1
+        while (out.parent / f"{out.name}.interrupted-{number}").exists():
+            number += 1
+        archived = out.parent / f"{out.name}.interrupted-{number}"
+        out.rename(archived)
+        interrupted.append(archived.name)
     out.mkdir(parents=True, exist_ok=True)
+    if not spec.endpoint.record and os.environ.get("LDM_ALLOW_DIRECT_CAPTURE") != "1":
+        raise ValueError("direct capture is for tests only; use a recording proxy in series")
+    if spec.endpoint.capture_base_url and spec.endpoint.record:
+        identity = "-".join([spec.run_id, *spec.snapshot.split("/"), spec.group_id,
+                             f"p{spec.path_idx}", f"a{spec.attempt}", uuid.uuid4().hex])
+        spec = replace(spec, endpoint=replace(spec.endpoint, api_key=identity))
     _write_json(out / "spec.json", asdict(spec))
     config = yaml.safe_load((profile / "profile.yaml").read_text())
     request_overrides = spec.endpoint.request_overrides or (
@@ -148,7 +162,9 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     jobs.mkdir(exist_ok=True)
     before = set(jobs.iterdir())
     started = time.monotonic()
-    env = {**os.environ, "LDM_MODEL_KEY": spec.endpoint.api_key}
+    env = {**os.environ, "LDM_MODEL_KEY": spec.endpoint.api_key,
+           "LDM_PROFILE_CONTEXT_WINDOW": str(config["model"]["context_window"]),
+           "LDM_PROFILE_MAX_TOKENS": str(config["model"]["max_output_tokens"])}
     subprocess.run([
         "harbor", "run", "-p", str(task), "-a", "ldm_rl.episode.harbor_pi:LdmPi",
         "-m", f"harbor-endpoint/{spec.endpoint.model}", "--base-url", base_url,
@@ -195,18 +211,22 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     usage = {"calls": len(entries), "truncated": truncated, **token_usage,
              "model_wait_sec": sum(_seconds(row["t_start"], row["t_end"]) for row in entries),
              "tool_sec": _tool_time(out / "raw/agent"), "wall_sec": wall_time}
-    thinking = [(json.loads((proxy / f"{entry['seq']}.request.json").read_text()).get("reasoning") or {}).get("effort")
+    requests = [json.loads((proxy / f"{entry['seq']}.request.json").read_text())
                 for entry in entries if (proxy / f"{entry['seq']}.request.json").is_file()]
+    thinking = [(request.get("reasoning") or {}).get("effort", request.get("reasoning_effort"))
+                for request in requests]
+    max_tokens = [request.get("max_output_tokens", request.get("max_completion_tokens")) for request in requests]
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),
                 "code_commit": _code_commit(),
                 "model": spec.endpoint.model, "served_model": served_model,
-                "thinking_effective": thinking[-1] if thinking else None}
+                "thinking_effective": thinking[-1] if thinking else None,
+                "max_output_tokens_effective": max_tokens[-1] if max_tokens else None}
     store = (str(Path(spec.endpoint.capture_store_path) / spec.endpoint.api_key)
              if spec.endpoint.capture_store_path else None)
     capture = ({"session_id": spec.endpoint.api_key, "base_url": spec.endpoint.capture_base_url,
                 "store_path": store} if spec.endpoint.capture_base_url else None)
-    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions, capture)
+    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions, capture, interrupted)
     data = asdict(record)
     data["calls"] = str(calls_path)
     data["request_overrides"] = request_overrides

@@ -201,6 +201,8 @@ def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(cli.subprocess, 'run', lambda cmd, **kwargs: calls.append((cmd, kwargs))
                         or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(cli, '_episodes', lambda *a: ([{'episode_id': '0', 'status': 'ok'},
+                                                       {'episode_id': '1', 'status': 'ok'}], {}, True))
     assert cli.main([*args, '--from-stage', 'train', '--train-cmd', 'train --configured']) == 0
     assert calls[0][0] == 'train --configured'
     assert calls[0][1]['env']['CUDA_VISIBLE_DEVICES'] == '2,3'
@@ -341,3 +343,32 @@ def test_pipeline_stops_when_all_paths_have_infrastructure_failures(tmp_path, mo
             '--through-stage', 'reward', '--m', '4', '--reward', 'qei_marginal']
     with pytest.raises(RuntimeError, match='sampling failed'):
         cli.main(args)
+
+
+def test_training_rejects_incomplete_group(tmp_path, monkeypatch):
+    index = tmp_path / "snapshots/index.jsonl"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"case_id": "dev_d085", "snapshot_id": "dev_d085/pipeline/r1"}) + "\n")
+    monkeypatch.setattr(cli, "_episodes", lambda *a: ([{"episode_id": "only", "status": "ok"}], {}, False))
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: pytest.fail("training started"))
+    args = ["pipeline", "--cases", str(CASE), "--sampling", "tts", "--teacher-endpoint", "teacher",
+            "--student-endpoint", "student", "--data-root", str(tmp_path), "--reward", "qei_single",
+            "--from-stage", "train", "--train-cmd", "train"]
+    assert cli.main(args) == 1
+
+
+def test_sequential_stops_at_exhausted_snapshot(tmp_path, monkeypatch):
+    index = tmp_path / "snapshots/index.jsonl"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"case_id": "dev_d085", "snapshot_id": "dev_d085/pipeline--warmup/r19"}) + "\n")
+    sampled = []
+    monkeypatch.setattr(cli, "sample", lambda args, *a: sampled.append(args.snapshot) or [{"status": "ok"}])
+    monkeypatch.setattr(cli, "close", lambda *a: {"status": "complete"})
+    monkeypatch.setattr(cli, "reward", lambda *a: [])
+    monkeypatch.setattr(cli, "next_snapshot", lambda *a: {"snapshot_id": "dev_d085/pipeline--g0/r20",
+                                                            "meta": {"gp_available": True, "remaining_evaluations": 0}})
+    args = ["pipeline", "--cases", str(CASE), "--sampling", "sequential", "--teacher-endpoint", "teacher",
+            "--student-endpoint", "student", "--data-root", str(tmp_path), "--reward", "all",
+            "--student-rounds", "2", "--through-stage", "reward"]
+    assert cli.main(args) == 0
+    assert sampled == ["dev_d085/pipeline--warmup/r19"]
