@@ -12,31 +12,16 @@ def agent():
     return obj
 
 
-def test_models_match_sidecar():
-    obj = agent()
-    result = obj._build_custom_models_json(SimpleNamespace(execution_base_url="http://proxy/v1"), "m")
-    assert result == {"providers": {"harbor-endpoint": {
-        "baseUrl": "http://proxy/v1", "apiKey": "$LDM_MODEL_KEY", "api": "openai-responses",
-        "models": [{"id": "m", "name": "m", "reasoning": True,
-                    "compat": {"supportsStrictMode": True},
-                    "thinkingLevelMap": {"off": "none", "minimal": "minimal", "low": "low",
-                                         "medium": "medium", "high": "high", "xhigh": "xhigh",
-                                         "max": "max"},
-                    "input": ["text"], "cost": {"input": 0, "output": 0, "cacheRead": 0,
-                                                "cacheWrite": 0},
-                    "contextWindow": 262144, "maxTokens": 32768}],
-    }}}
-
-
-def test_model_limits_follow_profile(monkeypatch):
-    monkeypatch.setenv("LDM_PROFILE_CONTEXT_WINDOW", "120000")
-    monkeypatch.setenv("LDM_PROFILE_MAX_TOKENS", "8192")
-    model = agent()._build_custom_models_json(SimpleNamespace(execution_base_url="http://proxy/v1"), "m")
-    settings = model["providers"]["harbor-endpoint"]["models"][0]
-    assert settings["contextWindow"] == 120000 and settings["maxTokens"] == 8192
+def test_models_follow_provider_entry(monkeypatch):
+    import json
+    entry = {"id": "m", "contextWindow": 120000, "maxTokens": 8192, "input": ["text"]}
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", json.dumps(entry))
+    result = agent()._build_custom_models_json(SimpleNamespace(execution_base_url="http://proxy/v1"), "m")
+    assert result["providers"]["harbor-endpoint"]["models"] == [entry]
 
 
 def test_run_command(monkeypatch):
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", '{"id":"model"}')
     obj = agent()
     obj.model_name = "harbor-endpoint/model"
     obj.environment_logs_dir = PurePosixPath("/logs/agent")
