@@ -1,28 +1,23 @@
 """Monte Carlo batch expected improvement with fixed normal base samples."""
 
-import logging
-
 import numpy as np
-
-logger = logging.getLogger(__name__)
-_BASE_JITTER = 1.0e-12
 
 
 def joint_samples(mean, cov, z) -> np.ndarray:
-    """Transform standard normal rows using a Cholesky factor of the covariance."""
+    """Transform standard normal rows using a positive semidefinite factor."""
     mean = np.asarray(mean, dtype=float)
     cov = np.asarray(cov, dtype=float)
     z = np.asarray(z, dtype=float)
     cov = (cov + cov.T) / 2.0
-    jitter = 0.0
-    while True:
-        try:
-            factor = np.linalg.cholesky(cov + jitter * np.eye(len(mean)))
-            break
-        except np.linalg.LinAlgError:
-            jitter = _BASE_JITTER if jitter == 0.0 else jitter * 10.0
-    if jitter > _BASE_JITTER:
-        logger.warning("Joint posterior Cholesky required jitter %g", jitter)
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    factor = eigenvectors * np.sqrt(np.maximum(eigenvalues, 0.0))
+    # Equal covariance rows describe the same random variable. Preserve that
+    # identity even if roundoff creates a tiny positive eigenvalue.
+    for i in range(len(mean)):
+        for j in range(i):
+            if np.array_equal(cov[i], cov[j]):
+                factor[i] = factor[j]
+                break
     return mean + z @ factor.T
 
 
