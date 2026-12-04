@@ -57,6 +57,7 @@ fi
 : "${TEACHER:?set TEACHER to provider/model}"
 : "${STUDENT:=$TEACHER}"
 : "${CASE:=src/ldm_rl/cases/dev_d085/case.yaml}"
+: "${CASE_ID:=dev_d085}"
 : "${RUN_ID:=flow}"
 : "${GROUP_ID:=group}"
 
@@ -71,6 +72,6 @@ case "${1:-all}" in
   all) python -m ldm_rl.cli pipeline "${common[@]}" --through-stage reward
        python -m ldm_rl.cli rewards collect --deploy "$DEPLOY" --run-id "$RUN_ID" ;;
   report) : "${DATA_ROOT:?set DATA_ROOT to the deploy data_root}"
-          python -m ldm_rl.tools.flow_report "$DATA_ROOT" --deploy "$DEPLOY" --markdown --output "$DATA_ROOT/report.md" ;;
+          python -m ldm_rl.tools.flow_report "$DATA_ROOT" --deploy "$DEPLOY" --case-id "$CASE_ID" --run-id "$RUN_ID" --group-id "$GROUP_ID" --markdown --output "$DATA_ROOT/report.md" ;;
   *) echo "usage: $0 {tts|watch|export|groups|rewards|all|report}" >&2; exit 2 ;;
 esac

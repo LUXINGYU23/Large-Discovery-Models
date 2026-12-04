@@ -139,10 +139,10 @@ def distribution(rows):
     }
 
 
-def summarize(root, index=None):
+def summarize(root, index=None, *, case_id="dev_d085", run_id="flow", group_id="group"):
     root = Path(root)
-    campaign = root / 'campaigns/dev_d085/flow'
-    tables = root / 'tts_export/dev_d085/flow'
+    campaign = root / 'campaigns' / case_id / run_id
+    tables = root / 'tts_export' / case_id / run_id
     nodes, calls, leaves, rounds = [jsonl(tables / f'{name}.jsonl') for name in
                                     ('nodes', 'calls', 'leaves', 'rounds')]
     run = read(campaign / 'run.json') if (campaign / 'run.json').exists() else {}
@@ -153,10 +153,10 @@ def summarize(root, index=None):
         by_node[row['node_id']].append(row)
     label = ('flow-validation (post-diff, dev black-box)' if root.name.startswith('flow2-')
              else 'flow-validation (pre-diff, dev black-box)')
-    result = {'label': label, 'data_root': str(root),
+    result = {'label': label, 'data_root': str(root), 'case_id': case_id, 'run_id': run_id, 'group_id': group_id,
               'campaign': run, 'paths': {'campaign': str(campaign), 'tts_export': str(tables),
               'snapshots': str(root / 'snapshots'), 'episodes': str(root / 'episodes'),
-              'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
+              'groups': str(root / 'groups'), 'rewards': str(root / 'rewards' / f'{run_id}.jsonl')},
               'table_rows': {name: len(rows) for name, rows in zip(('nodes', 'calls', 'leaves', 'rounds'), (nodes, calls, leaves, rounds), strict=True)},
               'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
               'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
@@ -247,8 +247,9 @@ def summarize(root, index=None):
     }
     from ldm_rl.index import SqliteIndex
 
-    result['snapshots'] = (index or SqliteIndex(root / 'index/ldmrl.sqlite')).query('snapshots')
-    records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
+    result['snapshots'] = [row for row in (index or SqliteIndex(root / 'index/ldmrl.sqlite')).query('snapshots')
+                           if row['snapshot_id'].startswith(f'{case_id}/{run_id}/') and row.get('gp_available', True)]
+    records = [read(p) for p in sorted((root / 'episodes' / run_id).rglob('record.json'))]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
         record['call_usage'] = usage(jsonl(root / record['calls']))
@@ -270,7 +271,7 @@ def summarize(root, index=None):
         'truncated': sum(record['usage']['truncated'] for record in records)}
     result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(root / r['calls'])))
     result['episode_usage'] = usage([c for r in records for c in jsonl(root / r['calls'])])
-    rewards = jsonl(root / 'rewards/flow.jsonl')
+    rewards = jsonl(root / 'rewards' / f'{run_id}.jsonl')
     result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
         for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
     grouped_rewards = defaultdict(list)
@@ -280,7 +281,7 @@ def summarize(root, index=None):
         {'snapshot_id': snapshot_id, 'group_id': group_id, 'type': kind, **distribution(group)}
         for (snapshot_id, group_id, kind), group in sorted(grouped_rewards.items())
     ]
-    closes = [read(p) for p in sorted((root / 'groups/flow').rglob('close.json'))]
+    closes = [read(p) for p in sorted((root / 'groups' / run_id).rglob('close.json'))]
     for close in closes:
         measured = [r for r in rewards if r['type'] == 'measured_attribution'
                     and r['snapshot_id'] == close['snapshot_id'] and r['group_id'] == close['group_id']
@@ -305,7 +306,7 @@ def batch2_checks(data):
     for record in data['episodes']:
         episode = record['episode_id']
         for snapshot_id in snapshot_ids:
-            prefix = f'episodes/flow/{snapshot_id}/group/'
+            prefix = f"episodes/{data.get('run_id', 'flow')}/{snapshot_id}/{data.get('group_id', 'group')}/"
             if episode.startswith(prefix):
                 paths[snapshot_id].add(episode[len(prefix):].split('-', 1)[0])
                 break
@@ -447,6 +448,9 @@ def main():
     parser.add_argument('data_root', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--deploy', type=Path)
+    parser.add_argument('--case-id', default='dev_d085')
+    parser.add_argument('--run-id', default='flow')
+    parser.add_argument('--group-id', default='group')
     parser.add_argument('--markdown', action='store_true')
     parser.add_argument('--comparison-root', type=Path)
     args = parser.parse_args()
@@ -458,8 +462,8 @@ def main():
         if ctx.data_root != args.data_root.resolve():
             parser.error("data_root differs from deployment")
         index = ctx.index
-    data = summarize(args.data_root, index=index)
-    comparison = summarize(args.comparison_root) if args.comparison_root else None
+    data = summarize(args.data_root, index=index, case_id=args.case_id, run_id=args.run_id, group_id=args.group_id)
+    comparison = summarize(args.comparison_root, case_id=args.case_id, run_id=args.run_id, group_id=args.group_id) if args.comparison_root else None
     report = markdown(data, comparison) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)

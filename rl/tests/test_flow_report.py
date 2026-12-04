@@ -179,5 +179,6 @@ def test_zero_measured_improvement_is_reported_from_receipt(tmp_path):
 def test_report_reads_configured_snapshot_index(tmp_path):
     from types import SimpleNamespace
 
-    index = SimpleNamespace(query=lambda table: [{"snapshot_id": "case/source/r1"}])
-    assert summarize(tmp_path, index=index)["snapshots"] == [{"snapshot_id": "case/source/r1"}]
+    index = SimpleNamespace(query=lambda table: [{"snapshot_id": "dev_d085/flow/r1", "gp_available": True},
+                                                {"snapshot_id": "other/run/r1", "gp_available": True}])
+    assert summarize(tmp_path, index=index)["snapshots"] == [{"snapshot_id": "dev_d085/flow/r1", "gp_available": True}]
