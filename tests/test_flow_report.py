@@ -36,3 +36,21 @@ def test_partial_run_does_not_invent_results(tmp_path):
     assert report['tree_check']['max_weight_error'] is None
     assert report['reward_distribution']['measured_attribution']['exact_zero_fraction'] is None
     assert json.loads(json.dumps(report))['label'] == 'flow-validation (pre-diff, dev black-box)'
+
+
+def test_unrepresentable_rate_counts_positions(tmp_path):
+    tables = tmp_path / 'tts_export/dev_d085/flow'
+    tables.mkdir(parents=True)
+    (tables / 'nodes.jsonl').write_text(json.dumps({
+        'node_id': 'leaf', 'parent_node_id': None, 'kind': 'leaf',
+    }) + '\n')
+    (tables / 'leaves.jsonl').write_text(json.dumps({
+        'leaf_id': 'leaf', 'status': 'ok', 'admission': [
+            {'reason': None}, {'reason': 'unrepresentable'}, {'reason': 'invalid_candidate_file'},
+            {'reason': 'unrepresentable'},
+        ],
+    }) + '\n')
+    stats = summarize(tmp_path)['tts_admissions']
+    assert stats['total'] == 4
+    assert stats['unrepresentable_fraction'] == 0.5
+    assert stats['accepted_fraction'] == 0.25
