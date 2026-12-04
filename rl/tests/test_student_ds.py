@@ -257,6 +257,14 @@ def test_gateway_real_and_capture(tmp_path):
                         response = request.with_name(request.name.replace(".request.json", ".response.bin"))
                         assert response.read_bytes() == (store / response.name).read_bytes()
     finally:
+        totals = {key: 0 for key in ("calls", "attempts", "input_tokens", "output_tokens", "cached_tokens", "total_tokens")}
+        for path in (root / "episodes").rglob("record.json"):
+            usage = json.loads(path.read_text()).get("usage", {})
+            for key in totals:
+                totals[key] += usage.get(key, 0) or 0
+        totals["gateway_attempts"] = sum(len(path.read_text().splitlines()) for path in
+                                         (root / "episodes").rglob("raw/proxy/attempts.jsonl"))
+        print("EPINT_GATEWAY_USAGE", json.dumps(totals), flush=True)
         for child in reversed(children):
             child.terminate()
             child.wait(timeout=10)
