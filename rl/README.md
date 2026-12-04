@@ -7,7 +7,7 @@ This framework collects teacher search trajectories, samples episodes, and compu
 The clean smoke run starts a scripted model and gateway, executes a two-round TTS campaign, exports snapshots, samples groups and calculates all three rewards. It also checks stage resumption and training input completeness. It makes no real provider calls. Run it from the repository root on H20:
 
 ```sh
-rl/scripts/remote_run.sh --slot docs --threads 4 --timeout 5400 -- bash scripts/smoke_clean.sh
+rl/scripts/remote_run.sh --slot docs --threads 4 --timeout 5400 -- bash -c 'cd tools/pi_normalize && npm ci --no-audit --no-fund && cd ../.. && bash scripts/smoke_clean.sh'
 ```
 
 The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and `REMOTE_RC`. The smoke requires the case's d085 scorer and agent images, a pinned sidecar image tagged for the tested commit, Docker, and the Gondolin guest cache. See the [pipeline runbook](docs/runbook/pipeline.md) and [sidecar runbook](docs/runbook/sidecar.md) for preparation and operational details. A successful smoke prints `SMOKE_OK`; duration depends on image and cache availability.
