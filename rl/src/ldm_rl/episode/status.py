@@ -4,6 +4,7 @@ import gzip
 import json
 from pathlib import Path
 
+from ldm_rl.normalize import classify_call, normalize_responses
 from ldm_rl.tools.calls import successful_response
 
 
@@ -23,7 +24,9 @@ def _successful(proxy, entry):
     return successful_response(entry.get("status"), entry.get("error"), proxy / f"{entry['seq']}.response.bin")
 
 
-def classify(episode_dir: Path) -> tuple[str, str | None]:
+def classify(episode_dir: Path, *, call_results: dict | None = None,
+             wall_sec: float | None = None, throttle_ratio: float = 0.2,
+             context_window: int = 0) -> tuple[str, str | None]:
     episode_dir = Path(episode_dir)
     submission_dir = episode_dir / "raw/agent/submission"
     submission = submission_dir / "submission.json"
@@ -45,19 +48,42 @@ def classify(episode_dir: Path) -> tuple[str, str | None]:
     index = proxy / "index.jsonl"
     entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda e: e["seq"]) \
         if index.is_file() else []
-    if entries and _context_overflow(proxy, entries[0]):
+    if call_results is None and any(entry.get("api") for entry in entries):
+        items = [{"id": entry["seq"], "api": entry["api"], "model": entry["model"],
+                  "context_window": context_window, "status": entry["status"],
+                  "content_type": entry.get("response_content_type"),
+                  "response_path": str((proxy / f"{entry['seq']}.response.bin").resolve())}
+                 for entry in entries if entry.get("api") and entry.get("status") is not None
+                 and (proxy / f"{entry['seq']}.response.bin").is_file()]
+        replayed = normalize_responses(items)
+        call_results = {entry["seq"]: classify_call(entry, replayed.get(entry["seq"], {}).get("message"),
+                                                   replayed.get(entry["seq"], {}).get("overflow", False))
+                        for entry in entries}
+
+    def outcome(entry):
+        if call_results is not None:
+            return call_results.get(entry["seq"], "provider_error")
+        if _context_overflow(proxy, entry):
+            return "context_overflow"
+        if entry.get("outcome") == "throttled":
+            return "throttled"
+        return "completed" if _successful(proxy, entry) else "provider_error"
+
+    outcomes = [outcome(entry) for entry in entries]
+    if outcomes and outcomes[0] == "context_overflow":
         return "infra_failure", "prompt_too_long"
-    if not any(_successful(proxy, entry) for entry in entries):
+    if outcomes and outcomes[-1] == "throttled":
+        return "infra_failure", "throttled"
+    if not any(value in ("completed", "truncated") for value in outcomes):
         return "infra_failure", "provider_error"
-    last = entries[-1]
-    last_status = last.get("status")
-    if last.get("error") or last_status is None or last_status >= 500 or (400 <= last_status < 500 and last_status != 400):
-        return "infra_failure", "provider_error"
-    if 200 <= last_status < 300 and not _successful(proxy, last):
+    if outcomes[-1] == "provider_error":
         return "infra_failure", "provider_error"
     if exception_type == "AgentTimeoutError":
+        queue_wait = sum(entry.get("queue_wait_sec", 0) for entry in entries)
+        if wall_sec and queue_wait / wall_sec >= throttle_ratio:
+            return "infra_failure", "throttled"
         return "policy_failure", "timeout"
-    if _context_overflow(proxy, last):
+    if outcomes[-1] == "context_overflow":
         return "policy_failure", "context_overflow"
     attempts = submission_dir / "attempts"
     if attempts.is_dir() and any(attempts.iterdir()):

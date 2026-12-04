@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Literal
 
+from ldm_rl.normalize import request_view
+
 # Pi 0.85.1: core/compaction/utils.js:139 and compaction/compaction.js:356,424,587.
 SUMMARY_SYSTEM = "You are a context summarization assistant."
 HISTORY_PROMPT = """The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
@@ -101,21 +103,17 @@ def _text(content):
     return "".join(part.get("text", "") for part in content if part.get("type") in ("input_text", "text"))
 
 
-def classify_kind(request_body: dict) -> Literal[
+def classify_kind(request_body: dict, api: str | None = None) -> Literal[
     "normal", "compaction_history", "compaction_turn_prefix", "other"
 ]:
-    items = request_body.get("input", request_body.get("messages", []))
-    systems = [
-        _text(item.get("content", "")) for item in items if item.get("role") in ("system", "developer")
-    ]
-    system = request_body.get("instructions") or (systems[0] if systems else "")
-    users = [_text(item.get("content", "")) for item in items if item.get("role") == "user"]
-    if system.startswith(SUMMARY_SYSTEM) and not request_body.get("tools") and users:
-        if users[-1].endswith((HISTORY_PROMPT, UPDATE_PROMPT)):
+    view = request_view(api or ("openai-completions" if "messages" in request_body else "openai-responses"),
+                        request_body)
+    if view.system.startswith(SUMMARY_SYSTEM) and not view.has_tools and view.last_user:
+        if view.last_user.endswith((HISTORY_PROMPT, UPDATE_PROMPT)):
             return "compaction_history"
-        if users[-1].endswith(TURN_PREFIX_PROMPT):
+        if view.last_user.endswith(TURN_PREFIX_PROMPT):
             return "compaction_turn_prefix"
-    if system and not system.startswith(SUMMARY_SYSTEM) and request_body.get("tools"):
+    if view.system and not view.system.startswith(SUMMARY_SYSTEM) and view.has_tools:
         return "normal"
     return "other"
 
@@ -246,31 +244,95 @@ def _parse_chat(events):
 def build_call_row(
     *, call_id: str, node_id: str, seq: int, request_path: Path, response_path: Path,
     compaction_as_action: bool = True, extra: dict | None = None, next_request_path: Path | None = None,
+    api: str | None = None, provider: str | None = None, model: str | None = None,
+    reasoning_visibility: str | None = None, data_root: Path | None = None,
+    index_row: dict | None = None, normalized: dict | None = None, context_window: int = 0,
 ) -> dict:
+    """Build a row; supply replay results to reuse one subprocess across many calls.
+
+    Omitting api retains the legacy Responses/Chat behavior until callers migrate.
+    """
     request = json.loads(request_path.read_bytes())
-    parsed = parse_response(response_path.read_bytes())
-    kind = classify_kind(request)
-    ids = {call["call_id"] for call in parsed["tool_calls"]}
+    kind = classify_kind(request, api)
+    if api is None:
+        parsed = parse_response(response_path.read_bytes())
+        output = {key: parsed[key] for key in ("reasoning", "text", "tool_calls")}
+        usage = parsed["usage"]
+    else:
+        from ldm_rl.normalize import normalize_responses
+
+        if normalized is None:
+            index_row = index_row or {}
+            normalized = normalize_responses([{
+                "id": call_id, "api": api, "model": model, "context_window": context_window,
+                "status": index_row.get("status", 200),
+                "content_type": index_row.get("response_content_type", "text/event-stream"),
+                "response_path": str(response_path.resolve()),
+            }])[call_id]
+        message = normalized["message"]
+        content = message.get("content", [])
+        output = {
+            "reasoning": [part.get("thinking", "") for part in content
+                          if part.get("type") == "thinking" and part.get("thinking")],
+            "reasoning_opaque": any((part.get("type") == "thinking" and part.get("redacted")) or
+                                    (part.get("type") == "thinking" and part.get("thinkingSignature")
+                                     and not part.get("thinking")) for part in content),
+            "text": "".join(part.get("text", "") for part in content if part.get("type") == "text"),
+            "tool_calls": [{"call_id": part["id"].split("|", 1)[0] if api == "openai-responses" else part["id"],
+                            "name": part["name"],
+                            "arguments": json.dumps(part.get("arguments", {}), ensure_ascii=False,
+                                                    separators=(",", ":"))}
+                           for part in content if part.get("type") == "toolCall"],
+        }
+        u = message.get("usage") or {}
+        cached, written = u.get("cacheRead", 0), u.get("cacheWrite", 0)
+        usage = {"input_tokens": u.get("input", 0) + cached + written,
+                 "output_tokens": u.get("output", 0), "cached_tokens": cached,
+                 "cache_write_tokens": written, "total_tokens": u.get("totalTokens", 0)}
+    ids = {call["call_id"] for call in output["tool_calls"]}
     next_request = json.loads(next_request_path.read_bytes()) if next_request_path else {}
-    results = [item for item in next_request.get("input", [])
-               if item.get("type") == "function_call_output" and item.get("call_id") in ids]
-    results += [{"call_id": item["tool_call_id"], "output": item.get("content")}
-                for item in next_request.get("messages", [])
-                if item.get("role") == "tool" and item.get("tool_call_id") in ids]
-    return {
-        "call_id": call_id,
-        "node_id": node_id,
-        "seq": seq,
-        "kind": kind,
+    next_api = api or ("openai-completions" if "messages" in next_request else "openai-responses")
+    results = [item for item in request_view(next_api, next_request).tool_results if item["call_id"] in ids]
+    if next_api == "openai-responses":
+        results = [item for item in next_request.get("input", [])
+                   if item.get("type") == "function_call_output" and item.get("call_id") in ids]
+    elif next_api == "google-generative-ai":
+        # Google can omit IDs entirely. Pi then generates a fresh ID on every replay,
+        # so pair the next request's function responses by name and occurrence.
+        responses = [part["functionResponse"] for item in next_request.get("contents", [])
+                     for part in item.get("parts", []) if "functionResponse" in part]
+        pending = list(output["tool_calls"])
+        matched = {}
+        for i, result in enumerate(responses):
+            match = next((call for call in pending if call["call_id"] == result.get("id")), None)
+            if match is not None:
+                matched[i] = match
+                pending.remove(match)
+        for i, result in enumerate(responses):
+            if i not in matched:
+                match = next((call for call in pending if call["name"] == result.get("name")), None)
+                if match is not None:
+                    matched[i] = match
+                    pending.remove(match)
+        results = [{"call_id": matched[i]["call_id"], "output": result.get("response")}
+                   for i, result in enumerate(responses) if i in matched]
+    row = {
+        "call_id": call_id, "node_id": node_id, "seq": seq, "kind": kind,
         "is_action": kind == "normal" or (kind.startswith("compaction_") and compaction_as_action),
-        "request_path": str(request_path),
-        "response_path": str(response_path),
-        "output": {key: parsed[key] for key in ("reasoning", "text", "tool_calls")},
-        "tool_results": results,
-        "tool_results_missing": bool(ids - {item["call_id"] for item in results}),
-        "usage": parsed["usage"],
+        "request_path": str(request_path.relative_to(data_root) if data_root else request_path),
+        "response_path": str(response_path.relative_to(data_root) if data_root else response_path),
+        "output": output, "tool_results": results,
+        "tool_results_missing": bool(ids - {item["call_id"] for item in results}), "usage": usage,
         **(extra or {}),
     }
+    if api is not None:
+        row.update({"provider": provider, "api": api, "model": model, "served_model": message.get("model"),
+                    "reasoning_visibility": reasoning_visibility,
+                    "stop_reason": {"toolUse": "tool_use"}.get(message.get("stopReason"), message.get("stopReason")),
+                    "attempts": (index_row or {}).get("attempts", 1),
+                    "queue_wait_sec": (index_row or {}).get("queue_wait_sec", 0),
+                    "normalizer": "pi-ai@0.85.1"})
+    return row
 
 
 def successful_response(status, error, response_path):
@@ -284,9 +346,9 @@ def successful_response(status, error, response_path):
     return not parsed["error"] and parsed["status"] in ("completed", "incomplete")
 
 
-def next_dialogue_request(paths):
+def next_dialogue_request(paths, api: str | None = None):
     """Skip Pi's internal compaction calls to find the next conversation request."""
     for path in paths:
-        if path.is_file() and not classify_kind(json.loads(path.read_bytes())).startswith("compaction_"):
+        if path.is_file() and not classify_kind(json.loads(path.read_bytes()), api).startswith("compaction_"):
             return path
     return None

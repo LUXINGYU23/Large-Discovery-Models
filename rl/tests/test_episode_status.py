@@ -112,3 +112,46 @@ def test_run_id_isolates_episode_paths(tmp_path):
     second = EpisodeSpec("second", "case/source/r0", endpoint, 1, "group", 2)
     assert episode_dir(tmp_path, spec) == tmp_path / "episodes/first/case/source/r0/group/p2-a0"
     assert episode_dir(tmp_path, spec) != episode_dir(tmp_path, second)
+
+
+def test_gateway_throttled_last_call(tmp_path):
+    result(tmp_path)
+    calls(tmp_path, 200, 429)
+    index = tmp_path / "raw/proxy/index.jsonl"
+    rows = [json.loads(line) for line in index.read_text().splitlines()]
+    rows[-1]["outcome"] = "throttled"
+    index.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    assert classify(tmp_path) == ("infra_failure", "throttled")
+
+
+def test_timeout_queue_wait_classified_as_throttled(tmp_path):
+    result(tmp_path, "AgentTimeoutError")
+    calls(tmp_path, 200)
+    index = tmp_path / "raw/proxy/index.jsonl"
+    entry = json.loads(index.read_text())
+    entry["queue_wait_sec"] = 2
+    index.write_text(json.dumps(entry) + "\n")
+    assert classify(tmp_path, wall_sec=10, throttle_ratio=0.2) == ("infra_failure", "throttled")
+    assert classify(tmp_path, wall_sec=11, throttle_ratio=0.2) == ("policy_failure", "timeout")
+
+
+def test_gateway_status_uses_replay_results(tmp_path, monkeypatch):
+    result(tmp_path)
+    calls(tmp_path, 200, 400)
+    index = tmp_path / "raw/proxy/index.jsonl"
+    rows = [json.loads(line) for line in index.read_text().splitlines()]
+    for row in rows:
+        row.update({"api": "anthropic-messages", "model": "m",
+                    "outcome": "ok" if row["status"] == 200 else "upstream_4xx"})
+    index.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    seen = []
+
+    def replay(items):
+        seen.extend(items)
+        return {1: {"message": {"stopReason": "stop"}, "overflow": False},
+                2: {"message": {"stopReason": "error"}, "overflow": True}}
+
+    monkeypatch.setattr("ldm_rl.episode.status.normalize_responses", replay)
+    assert classify(tmp_path, context_window=1000) == ("policy_failure", "context_overflow")
+    assert [item["id"] for item in seen] == [1, 2]
+    assert all(item["context_window"] == 1000 for item in seen)
