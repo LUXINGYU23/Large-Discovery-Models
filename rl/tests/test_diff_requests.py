@@ -240,4 +240,24 @@ def test_native_first_checks_prefix_and_raw_fields(api, body):
     assert not diff_requests(changed, episode, mode="first", api=api).ok
     assert not diff_requests(episode, leaf, mode="first", api=api).ok
     with pytest.raises(ValueError, match="not implemented"):
-        diff_requests(leaf, episode, mode="submission", api=api)
+        diff_requests(leaf, episode, mode="nudge", api=api)
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-completions", {"messages": [{"role": "tool", "tool_call_id": "a", "content": "ok"}]}),
+    ("anthropic-messages", {"messages": [{"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "a", "content": "ok"}]}]}),
+    ("google-generative-ai", {"contents": [{"role": "user", "parts": [
+        {"functionResponse": {"name": "read", "id": "a", "response": {"output": "ok"}}}]}]}),
+])
+def test_native_tool_results_check_wire_and_semantics(api, body):
+    assert diff_requests(body, body, mode="submission", api=api).ok
+    changed = copy.deepcopy(body)
+    if api == "openai-completions":
+        changed["messages"][0]["content"] = "error"
+    elif api == "anthropic-messages":
+        changed["messages"][0]["content"][0]["content"] = "error"
+    else:
+        changed["contents"][0]["parts"][0]["functionResponse"]["response"]["output"] = "error"
+    report = diff_requests(body, changed, mode="submission", api=api)
+    assert "raw_results" in str(report) and "view.tool_results" in str(report)

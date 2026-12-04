@@ -177,6 +177,34 @@ def _native_first(a, b, api):
     return DiffReport(differences)
 
 
+def _native_results(a, b, api, *, mode):
+    differences = []
+    raw_results, semantic_results = [], []
+    for side, body in (("a", a), ("b", b)):
+        results = []
+        for item in body.get("contents" if api == "google-generative-ai" else "messages", []):
+            if api == "openai-completions" and item.get("role") == "tool":
+                results.append({key: value for key, value in item.items() if key != "tool_call_id"})
+            elif api == "anthropic-messages":
+                parts = item.get("content", [])
+                if isinstance(parts, list):
+                    results.extend({key: value for key, value in part.items() if key != "tool_use_id"}
+                                   for part in parts if part.get("type") == "tool_result")
+            elif api == "google-generative-ai":
+                for part in item.get("parts", []):
+                    if "functionResponse" in part:
+                        part = copy.deepcopy(part)
+                        part["functionResponse"].pop("id", None)
+                        results.append(part)
+        _required(results, f"{side}.{mode}", differences)
+        raw_results.append(_normalize(results, tool=mode == "tool_result"))
+        values = [entry["output"] for entry in request_view(api, body).tool_results]
+        semantic_results.append(_normalize(values, tool=mode == "tool_result"))
+    _compare(*raw_results, "$.raw_results", differences)
+    _compare(*semantic_results, "$.view.tool_results", differences)
+    return DiffReport(differences)
+
+
 def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
                   api: str = "openai-responses") -> DiffReport:
     """Compare a TTS leaf request to an Episode request; A's leaf message is a prefix extension."""
@@ -185,9 +213,11 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
     if api != "openai-responses":
         if api not in ("openai-completions", "anthropic-messages", "google-generative-ai"):
             raise ValueError(f"unsupported API: {api}")
-        if mode != "first":
-            raise ValueError(f"{mode} comparison is not implemented for {api}")
-        return _native_first(_load(a), _load(b), api)
+        if mode == "first":
+            return _native_first(_load(a), _load(b), api)
+        if mode in ("tool_result", "submission"):
+            return _native_results(_load(a), _load(b), api, mode=mode)
+        raise ValueError(f"{mode} comparison is not implemented for {api}")
     left, right = _normalize(_load(a), root=True), _normalize(_load(b), root=True)
     differences = []
     if mode == "first":
