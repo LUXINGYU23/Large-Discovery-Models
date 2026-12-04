@@ -1,0 +1,86 @@
+# Testing with scripted models and replay
+
+Run tests on the H20 host from the repository root. The runner archives **committed
+HEAD**; commit changes before running it. It prints the commit and `REMOTE_RC`.
+Limit shared-host runs to four threads and avoid GPU use:
+
+```sh
+rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- bash -c 'cd ../harnesses/pi && npm ci && cd ../../rl && python -m pytest -q tests/test_fake_model.py tests/test_fake_upstream.py'
+```
+
+The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency
+from `harnesses/pi/node_modules` to parse the streamed responses. Install it before
+running these tests. Other unit tests can be selected with the same runner.
+
+## Scripted servers
+
+The original Responses server is still available:
+
+```sh
+python -m ldm_rl.testing.fake_model --listen 127.0.0.1:9000 --script src/ldm_rl/testing/scripts/tool_then_text.yaml --record-dir /tmp/fake-requests
+```
+
+For any supported API, use the same script with the protocol-native upstream:
+
+```sh
+python -m ldm_rl.testing.fake_upstream --api anthropic-messages --listen 127.0.0.1:9000 --script src/ldm_rl/testing/scripts/tool_then_text.yaml --record-dir /tmp/upstream-requests
+```
+
+`--api` accepts `openai-responses`, `openai-completions`, `anthropic-messages`,
+and `google-generative-ai`. Configure the client with the protocol's usual base
+URL prefix (`/v1`, none, or `/v1beta` respectively). Responses and Chat use
+`/v1`; Anthropic's client adds `/v1/messages`; Google's client appends its
+model path to `/v1beta`. The server accepts arbitrary route prefixes. Requests
+are numbered in arrival order; `.request.bin` stores the exact body and the
+adjacent `.request.json` stores method, path including query, and headers. These
+records can contain credentials: use placeholder keys and protect the directory.
+
+A script has `turns` and optional `compaction`. Each turn can contain `text`,
+`reasoning` (a string or a mapping with `summary` and/or `text`),
+`function_calls` (each has `name` and `arguments`, an object or JSON string),
+`usage` (`input`, `output`, `reasoning`, `cached`), `status: incomplete`,
+`delay`, or `error` (`http_500`, `disconnect`, `context_overflow`,
+`unauthorized`). Normal turns advance independently by route; compaction uses
+its own response without advancing. A `routes` mapping selects route-specific
+scripts, optionally with `default` as fallback. The checked-in script shows a
+tool call followed by text.
+
+## Fault injection
+
+Pass `--faults faults.yaml` and optionally `--seed 0`. Sequence numbers are
+one-based incoming HTTP requests, including failed attempts. Injected failures
+occur before consuming a scripted turn, so a retry receives the same turn:
+
+```yaml
+first_byte_delay: 0.1
+stream_delay: 0.05
+http_429: {sequences: [1], retry_after: 2}
+http_5xx: {probability: 0.05}
+reset: {sequences: [4]}
+stream_interrupt: {sequences: [6]}
+```
+
+Each fault accepts `sequences` and/or `probability` (0 to 1). Omit `retry_after`
+to send a 429 without that header. `reset` closes before response headers;
+`stream_interrupt` closes after the first stream chunk. Delays are in seconds;
+stream delay applies between chunks. The in-process `FakeUpstream.requests`,
+`inflight`, and `max_inflight` attributes support test assertions.
+
+## Replay
+
+Use `--replay-dir tests/fixtures/wire/<api>` instead of `--script`. Sorted `.bin`
+files are returned in sequence without changing their bytes; exhaustion returns
+400. An optional same-name `.json` supplies `status` and `headers` (defaults:
+200 and `Content-Type: text/event-stream`). For example:
+
+```sh
+python -m ldm_rl.testing.fake_upstream --api google-generative-ai --listen 127.0.0.1:9000 --replay-dir tests/fixtures/wire/google-generative-ai
+```
+
+Anthropic and Google fixtures are hand-authored protocol examples, replay only,
+not verified against the real providers. A replay demonstrates parsing of those
+bytes; it does not establish a provider's actual behavior. Replace fixtures with
+sanitized real responses when credentials are available. Only the approved
+DeepSeek endpoint may be called for real verification; its key is read from a
+file by the gateway, never placed in commands, logs, fixtures, or containers.
+Record real call and token counts in the test report.
