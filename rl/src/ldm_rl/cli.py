@@ -603,7 +603,7 @@ def main(argv=None):
             result = export_snapshots(args.run_dir, args.output, ctx=args.ctx)
     elif args.command == "rebuild-calls":
         count = 0
-        for record_path in args.episodes_root.rglob("record.json"):
+        for record_path in args.episodes_root.resolve().rglob("record.json"):
             if any(".interrupted-" in part for part in record_path.parts):
                 continue
             folder = record_path.parent
