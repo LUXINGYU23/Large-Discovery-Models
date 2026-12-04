@@ -93,7 +93,7 @@ python -m ldm_rl.cli pipeline "${common[@]}" --from-stage campaign --reward qei_
 python -m ldm_rl.cli pipeline "${common[@]}" --from-stage reward --reward qei_marginal
 python -m ldm_rl.cli pipeline "${common[@]}" --from-stage reward --reward measured
 python - "$root/data" <<'PY'
-import json, sys
+import json, math, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 run = root / 'campaigns/dev_d085/pipeline'
@@ -105,8 +105,11 @@ assert index
 for row in index:
     records = list((root / 'episodes/pipeline' / row['snapshot_id'] / 'g0').glob('p*-a*/record.json'))
     assert len(records) == 2 and all(json.loads(p.read_text())['status'] == 'ok' for p in records)
+    closed = json.loads((root / 'groups/pipeline' / row['snapshot_id'] / 'g0/close.json').read_text())
+    assert closed['status'] == 'complete' and len(closed['X_t']) == 2 and len(closed['Y_t']) == 2
     rewards = [json.loads(line) for line in (root / 'rewards/pipeline.jsonl').read_text().splitlines()]
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
-        assert sum(r['type'] == kind and r['snapshot_id'] == row['snapshot_id'] for r in rewards) == 2
+        selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == row['snapshot_id']]
+        assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
 print('SMOKE_OK')
 PY
