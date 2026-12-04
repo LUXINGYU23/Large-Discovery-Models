@@ -75,9 +75,6 @@ class LocalDockerBackend:
             prefix = record_path.parent.relative_to(ctx.data_root).as_posix()
             if not record_path.exists() and ctx.storage.exists(prefix + "/record.json"):
                 ctx.storage.get_tree(prefix, record_path.parent)
-            if record_path.exists():
-                record = json.loads(record_path.read_text())
-                return TaskResult(task.task_id, "done", {"status": record["status"], "failure": record["failure"]})
             record = run_episode(spec, case, resolve_path(payload["profile"]), ctx)
             return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
         if task.kind == "campaign":
@@ -86,15 +83,27 @@ class LocalDockerBackend:
 
             run_dir = Path(payload["run_dir"])
             metadata = run_dir / "run.json"
-            if metadata.exists() and json.loads(metadata.read_text()).get("state") == "stopped_main_no_brief":
-                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             checkpoint = run_dir / "checkpoint.json"
             campaign_prefix = run_dir.relative_to(ctx.data_root).as_posix()
-            if not checkpoint.exists() and ctx.storage.exists(campaign_prefix + "/checkpoint.json"):
+            if not metadata.exists() and ctx.storage.exists(campaign_prefix + "/run.json"):
                 ctx.storage.get_tree(campaign_prefix, run_dir)
+
+            def publish_existing():
+                from ldm_rl.index.schema import columns
+
+                values = json.loads(metadata.read_text())
+                values.update(case_id=case.case_id, run_id=run_dir.name)
+                ctx.storage.put_tree(campaign_prefix, run_dir, plain=("run.json", "checkpoint.json", "task.json"))
+                ctx.index.upsert("campaigns", [{key: values[key] for key in columns("campaigns") if key in values}])
+
+            if metadata.exists() and json.loads(metadata.read_text()).get("state") == "stopped_main_no_brief":
+                publish_existing()
+                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             if checkpoint.exists():
                 data = json.loads(checkpoint.read_text())
                 if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
+                    if metadata.exists():
+                        publish_existing()
                     return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
             try:
                 result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,

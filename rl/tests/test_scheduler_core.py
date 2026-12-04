@@ -84,10 +84,14 @@ def test_campaign_terminal_stop_is_not_restarted(tmp_path, monkeypatch):
     run_dir = tmp_path / "campaigns" / "case" / "run"
     run_dir.mkdir(parents=True)
     (run_dir / "run.json").write_text('{"state":"stopped_main_no_brief"}')
-    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: object())
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: SimpleNamespace(case_id="case"))
     task = Task("campaign:case/run", "campaign", "run", "p",
                 {"case": "case.yaml", "run_dir": str(run_dir), "teacher": "p/model"})
-    result = LocalDockerBackend({"campaign": 1}).run(task, SimpleNamespace())
+    from ldm_rl.storage import LocalStorage
+
+    result = LocalDockerBackend({"campaign": 1}).run(
+        task, SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path),
+                              index=SqliteQueue(tmp_path / "index.sqlite").index))
     assert result.state == "done"
     assert result.result["status"] == "stopped_main_no_brief"
 
