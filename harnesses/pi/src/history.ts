@@ -52,11 +52,10 @@ export class HistoryController {
 	}
 
 	async fail(message: string): Promise<void> {
-		if (this.nativeHistory) return;
 		if (!this.state.failure) {
 			this.state.failure = { message, compactionId: this.compactionId() };
 			await this.save();
-			await this.record({ type: "history_blocked", ...this.state.failure });
+			if (!this.nativeHistory) await this.record({ type: "history_blocked", ...this.state.failure });
 		}
 	}
 

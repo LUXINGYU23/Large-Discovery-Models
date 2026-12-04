@@ -197,6 +197,36 @@ test("wall-time cancellation drains the current prompt without starting another 
 	assert.equal(requests, 1);
 });
 
+test("native history records a wall-time failure without blocking the session", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-native-timeout-"));
+	try {
+		const manager = SessionManager.create(root, join(root, "sessions"));
+		const history = new HistoryController(true);
+		await history.begin(root, manager);
+		let release!: () => void;
+		const pending = new Promise<void>((resolve) => { release = resolve; });
+		const context = {
+			history,
+			session: {
+				messages: [],
+				prompt: async () => { await pending; },
+				abortCompaction: () => { release(); },
+				abort: async () => { await pending; },
+			},
+			submissions: { submission: undefined },
+		};
+		const prototype = PersistentProfileSession.prototype as unknown as {
+			promptWithTimeout(message: string, limits: { wallTimeSeconds: number }): Promise<void>;
+		};
+		await assert.rejects(prototype.promptWithTimeout.call(context, "research", { wallTimeSeconds: 0.01 }), /wall-time limit/);
+		const state = JSON.parse(await readFile(join(root, "history-recovery.json"), "utf8"));
+		assert.match(state.failure.message, /wall-time limit/i);
+		assert.equal(state.failure.compactionId, null);
+		history.assertReady();
+		await new HistoryController(true).begin(root, manager);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("compaction failures are terminal even when their text contains a retryable provider code", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-history-failure-"));
 	try {
