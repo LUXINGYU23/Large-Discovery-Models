@@ -4,6 +4,7 @@ import gzip
 import json
 from pathlib import Path
 
+from ldm_rl.normalize import classify_call, normalize_responses
 from ldm_rl.tools.calls import successful_response
 
 
@@ -24,7 +25,8 @@ def _successful(proxy, entry):
 
 
 def classify(episode_dir: Path, *, call_results: dict | None = None,
-             wall_sec: float | None = None, throttle_ratio: float = 0.2) -> tuple[str, str | None]:
+             wall_sec: float | None = None, throttle_ratio: float = 0.2,
+             context_window: int = 0) -> tuple[str, str | None]:
     episode_dir = Path(episode_dir)
     submission_dir = episode_dir / "raw/agent/submission"
     submission = submission_dir / "submission.json"
@@ -46,6 +48,18 @@ def classify(episode_dir: Path, *, call_results: dict | None = None,
     index = proxy / "index.jsonl"
     entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda e: e["seq"]) \
         if index.is_file() else []
+    if call_results is None and any(entry.get("api") for entry in entries):
+        items = [{"id": entry["seq"], "api": entry["api"], "model": entry["model"],
+                  "context_window": context_window, "status": entry["status"],
+                  "content_type": entry.get("response_content_type"),
+                  "response_path": str((proxy / f"{entry['seq']}.response.bin").resolve())}
+                 for entry in entries if entry.get("api") and entry.get("status") is not None
+                 and (proxy / f"{entry['seq']}.response.bin").is_file()]
+        replayed = normalize_responses(items)
+        call_results = {entry["seq"]: classify_call(entry, replayed.get(entry["seq"], {}).get("message"),
+                                                   replayed.get(entry["seq"], {}).get("overflow", False))
+                        for entry in entries}
+
     def outcome(entry):
         if call_results is not None:
             return call_results.get(entry["seq"], "provider_error")
