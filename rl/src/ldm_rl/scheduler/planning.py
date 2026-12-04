@@ -25,10 +25,10 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
         prefix = folder.relative_to(ctx.data_root).as_posix()
         if not path.exists() and ctx.storage.exists(prefix + "/group.json"):
             ctx.storage.get_tree(prefix, folder)
-        if path.exists():
-            plan = json.loads(path.read_text())
-            if plan["m"] != m or plan["failure_reward"] != failure_reward:
-                raise ValueError("group configuration differs from the existing plan")
+        plan = json.loads(path.read_text()) if path.exists() else None
+        if plan and (plan["m"] != m or plan["failure_reward"] != failure_reward):
+            raise ValueError("group configuration differs from the existing plan")
+        if plan and "tasks" in plan:
             tasks = [Task(**item) for item in plan["tasks"]]
         else:
             tasks = []
@@ -81,7 +81,11 @@ def reconcile_groups(ctx, queue, run_id, *, close_groups=True):
         payload = plan["close_payload"]
         state = "all_infra" if all(t.result.get("status") == "infra_failure" for t in finals) else "ready"
         close_path = path.parent / "close.json"
-        if close_path.exists() and json.loads(close_path.read_text()).get("status") == "complete":
+        rewards_path = path.parent / "rewards.jsonl"
+        required = {"measured_attribution" if item == "measured" else item
+                    for item in payload.get("reward_types", [])}
+        present = {json.loads(line)["type"] for line in rewards_path.read_text().splitlines() if line.strip()} if rewards_path.exists() else set()
+        if close_path.exists() and json.loads(close_path.read_text()).get("status") == "complete" and required <= present:
             state = "closed"
         ctx.index.upsert("groups", [{"run_id": run_id, "snapshot_id": payload["snapshot"],
                                      "group_id": payload["group_id"], "case_id": payload["snapshot"].split("/")[0],

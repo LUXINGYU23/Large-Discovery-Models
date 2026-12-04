@@ -8,7 +8,6 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from ldm_rl.tools.calls import parse_response
 from ldm_rl.tts.tree_weights import leaf_path, share_counts
 
 
@@ -35,8 +34,8 @@ def usage(calls):
         out['calls'] += 1
         for field in ('input_tokens', 'output_tokens', 'total_tokens'):
             out[field] += value.get(field, 0)
-        out['cached_tokens'] += (value.get('input_tokens_details') or {}).get('cached_tokens', 0)
-        out['reasoning_tokens'] += (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0)
+        out['cached_tokens'] += value.get('cached_tokens', (value.get('input_tokens_details') or {}).get('cached_tokens', 0))
+        out['reasoning_tokens'] += value.get('reasoning_tokens', (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0))
     out['cache_fraction'] = out['cached_tokens'] / out['input_tokens'] if out['input_tokens'] else None
     return dict(out)
 
@@ -62,13 +61,13 @@ def main_growth(calls, previous_end):
     return growth, previous_end, reset
 
 
-def session_timing(nodes, calls):
+def session_timing(nodes, calls, data_root=Path(".")):
     """Use Pi message timestamps; leaf session headers mark their fork time."""
     by_node = Counter(call['node_id'] for call in calls)
     mains = sorted((node for node in nodes if node['kind'] == 'main'), key=lambda n: n['round'])
     result = {}
     for node in nodes:
-        files = list((Path(node['session_dir']) / 'pi-session').glob('*.jsonl'))
+        files = list((data_root / node['session_dir'] / 'pi-session').glob('*.jsonl'))
         if len(files) != 1:
             continue
         entries = jsonl(files[0])
@@ -190,7 +189,7 @@ def summarize(root):
                             'main_calls_without_descendants': len(main_ids - shares.keys()),
                             'max_weight_error': max((abs(weighted[i] - 1) for i in main_ids & shares.keys()),
                                                     default=None)}
-    timings = session_timing(nodes, calls)
+    timings = session_timing(nodes, calls, root)
     events = jsonl(campaign / 'events.jsonl')
     previous_end = 0
     for row in rounds:
@@ -294,8 +293,7 @@ def summarize(root):
         close['pool_to_k'] = len(close['C_t']) / close['selector_config']['k']
     result['group_closes'] = closes
     result['campaign_disk_bytes'] = size(campaign)
-    result['truncated_tts_calls'] = sum(parse_response((root / c['response_path']).read_bytes())['status'] == 'incomplete'
-                                        for c in calls)
+    result['truncated_tts_calls'] = sum(c.get('stop_reason') == 'length' for c in calls)
     return result
 
 

@@ -56,10 +56,23 @@ def _eligible(ctx, case, source):
             and row["remaining_evaluations"] >= case.bo["selector"]["k"]]
 
 
-def pipeline(args):
+def _plan_campaign(args, path, case):
     from ldm_rl.index import Task
     from ldm_rl.providers import resolve
 
+    provider, _ = resolve(args.ctx.providers, args.teacher)
+    run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
+    task = Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id,
+                {"case": str(path.resolve()), "run_dir": str(run_dir), "teacher": args.teacher,
+                 "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})
+    plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "task.json").write_bytes(plan)
+    args.ctx.storage.write_bytes(f"campaigns/{case.case_id}/{args.run_id}/task.json", plan)
+    args.queue.put([task])
+
+
+def pipeline(args):
     stages = ("campaign", "export", "sample", "reward", "train")
     start, end = stages.index(args.from_stage), stages.index(args.through_stage)
     if start > end:
@@ -69,13 +82,8 @@ def pipeline(args):
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpus
     cases = [(path, load_case(path, m=args.m)) for path in args.cases]
     if args.sampling == "tts" and enabled("campaign"):
-        provider, _ = resolve(args.ctx.providers, args.teacher)
         for path, case in cases:
-            run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
-            args.queue.put([Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id,
-                                 {"case": str(path.resolve()), "run_dir": str(run_dir), "teacher": args.teacher,
-                                  "seed": args.seed, "leaves": case.campaign.get("leaves", 1),
-                                  "rounds": case.campaign["rounds"]})])
+            _plan_campaign(args, path, case)
         _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
     if args.sampling == "tts" and enabled("export"):
         for _, case in cases:
@@ -102,12 +110,28 @@ def pipeline(args):
             raise ValueError(f"no eligible snapshots for {case.case_id}")
         results[case.case_id] = list(snapshots)
     rounds = args.student_rounds if args.sampling == "sequential" else 1
+    all_snapshots = {case_id: [] for case_id in results}
     for round_index in range(rounds):
+        for case_id, snapshots in results.items():
+            all_snapshots[case_id].extend(snapshot for snapshot in snapshots if snapshot not in all_snapshots[case_id])
         if enabled("sample") or enabled("reward"):
             for path, case in cases:
                 for snapshot in results[case.case_id]:
                     _plan_group(args, path, case, snapshot, args.student)
-            _run_queue(args.ctx, args.queue, args.run_id, close_groups=enabled("reward"))
+            should_close = enabled("reward") or (args.sampling == "sequential" and round_index + 1 < rounds)
+            _run_queue(args.ctx, args.queue, args.run_id, close_groups=should_close)
+            for _, case in cases:
+                for snapshot in results[case.case_id]:
+                    rows = args.ctx.index.query("groups", {"run_id": args.run_id, "snapshot_id": snapshot,
+                                                           "group_id": args.group_id})
+                    if rows and rows[0]["state"] == "all_infra":
+                        raise RuntimeError(f"all paths are infrastructure failures: {snapshot}")
+                    if enabled("reward"):
+                        types = ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,)
+                        for kind in types:
+                            opts = SimpleNamespace(**{**vars(args), "snapshot": snapshot, "type": kind})
+                            if any(row["status"] == "pending" for row in reward(opts, case, CaseAdapter(case))):
+                                raise RuntimeError(f"group is pending: {snapshot}")
         if args.sampling == "sequential" and round_index + 1 < rounds:
             for _, case in cases:
                 advanced = []
@@ -117,6 +141,7 @@ def pipeline(args):
                     if item["meta"].get("gp_available") and item["meta"].get("remaining_evaluations", 0) >= case.bo["selector"]["k"]:
                         advanced.append(item["snapshot_id"])
                 results[case.case_id] = advanced
+    results = all_snapshots
     if enabled("train"):
         if not args.train_cmd:
             raise ValueError("train stage requires --train-cmd")
@@ -219,6 +244,8 @@ def sample(args, case, adapter):
     episodes, _, ready = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter, args.m)
     if not ready:
         raise RuntimeError("episode group is incomplete")
+    if all(record["status"] == "infra_failure" for record in episodes):
+        raise RuntimeError("all group paths are infrastructure failures")
     return episodes
 
 
@@ -378,6 +405,10 @@ def rebuild_tasks(ctx, queue, run_id):
     from ldm_rl.index import Task, rebuild_queue
 
     tasks = []
+    for key in ctx.storage.list("campaigns/"):
+        parts = Path(key).parts
+        if len(parts) == 4 and parts[2] == run_id and parts[3] == "task.json":
+            tasks.append(Task(**json.loads(ctx.storage.read_bytes(key))))
     prefix = f"groups/{run_id}/"
     for key in ctx.storage.list(prefix):
         if not key.endswith("/group.json"):
@@ -502,15 +533,10 @@ def main(argv=None):
     elif args.command == "rewards":
         result = collect_rewards(args.data_root, args.run_id, args.ctx.storage)
     elif args.command == "campaign":
-        from ldm_rl.index import Task
         case = load_case(args.case)
-        provider, _ = resolve(args.ctx.providers, args.teacher)
-        run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
-        args.queue.put([Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id,
-                             {"case": str(args.case.resolve()), "run_dir": str(run_dir), "teacher": args.teacher,
-                              "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})])
+        _plan_campaign(args, args.case, case)
         _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
-        result = {"run_dir": str(run_dir)}
+        result = {"run_dir": str(args.data_root / "campaigns" / case.case_id / args.run_id)}
     elif args.command in ("export-tree", "export-snapshots"):
         if args.command == "export-tree":
             result = export_tts_tree(args.run_dir, args.output, data_root=args.data_root, ctx=args.ctx)
@@ -524,7 +550,7 @@ def main(argv=None):
             folder = record_path.parent
             record, spec = _read(record_path), _read(folder / "spec.json")
             provider, model = resolve(args.ctx.providers, spec["endpoint"]["provider"] + "/" + spec["endpoint"]["model"])
-            _, rows = _call_rows(folder / "raw/proxy", record["episode_id"], spec.get("rollout_id"), provider, model, args.data_root)
+            _, rows, _ = _call_rows(folder / "raw/proxy", record["episode_id"], spec.get("rollout_id"), provider, model, args.data_root)
             (folder / "calls.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
             args.ctx.storage.put_tree(folder.relative_to(args.data_root).as_posix(), folder,
                                       plain=("spec.json", "record.json", "calls.jsonl"))
