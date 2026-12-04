@@ -1,0 +1,27 @@
+# Pi harness A–E comparison
+
+The comparison uses Pi 0.85.1, the `ldmrl-blackbox:d085` development task image and its same-source Gondolin guest, one dev_d085 r0 state, and a scripted fake Responses model. The TTS side runs a one-round campaign and compares `research_01`; the Episode side uses `run_episode` and the same byte-for-byte visible r0 files. The model scripts run independently for each session. No real model calls are made.
+
+H20 command: `scripts/remote_run.sh --slot x1run-next --threads 4 --timeout 1800 -- bash scripts/run_diff_ae.sh`. At commit `f467c0df954f60435639a8056c4187b5deada6b3`, this produced **6 passed, REMOTE_RC=0**. All comparisons below returned `No differences` after the explicitly listed allowances. The entry point is `bash scripts/run_diff_ae.sh` inside the remote snapshot. A later version of the test additionally asserts the recorded trigger response and prints the accepted probe differences.
+
+| Case | Scripted input and comparison | Remaining differences |
+| --- | --- | --- |
+| A | First leaf and Episode requests: system prompt, tool schema and order, generation parameters, and user-message prefix; `diff_requests(first)` | 0 |
+| B: usage | Three large tool results, then a response reporting 200,000 input tokens; `diff_sessions(compaction)` compares trigger, usage, common summary request and post-compaction structure | 0 |
+| B: truncation | Same history, then an incomplete response below the intended output limit; `diff_sessions(compaction)` checks compact-and-retry | 0 |
+| C | Bash environment and image probe, read state, write and edit a work file, and write under inputs; `diff_requests(tool_result)` | 0 |
+| D | Unsafe path, wrong suffix, oversized artifact, empty candidate list, five candidates for a limit of four, then valid submission; `diff_requests(submission)` | 0 |
+| E | End without submission; `diff_sessions(nudge)` compares the two follow-ups and their text | 0 |
+
+In D, both sides returned identical Pi schema-validation text for the empty and too-many lists, identical artifact errors for the other three invalid submissions, and identical acceptance text. In C, the input directory is mounted read-only by Harbor's task compose override. Both the shell and write tool fail against it; the write tool reports `EROFS` in the Episode and `ERRNO_30` in Gondolin.
+
+Allowances used:
+
+- Random cache/session/call identifiers and the three Pi documentation paths in the system prompt (§13.1). The first request's working-directory line is `/workspace` on both sides.
+- TTS's inherited main history and leaf branch instructions (§13.4). Its extra main-history summary is excluded when matching the shared turn-prefix summary; normal call order, preceding usage, summary request and post-compaction structure are still checked.
+- Probe host/session variables and the Pi-process-specific executable path (§12.7, §13.4); memory and swap values are recorded but not compared because container and microVM resources differ (§13.4). The image's thread variables are shared, and `nproc` is compared.
+- `ls -la` total, `.` and `..`, permissions, owner and timestamps (D031 and ADDENDUM 1); each remaining entry's name and size are compared. The write-tool wording for the same read-only filesystem error is normalized as authorized in ADDENDUM 1.
+
+Changes outside the primary test files: `tts/runtime.py` removes the extra trailing system-prompt newline and uses the agent-image environment rather than overriding its thread settings; `profile/v1/ext/submit_candidates.ts` aligns the string schema with the sidecar; `episode/make_task.py` and `tests/test_make_task.py` implement and check the authorized read-only compose mount. No LDM sidecar changes or new dependencies were made.
+
+Earlier H20 runs exposed a prompt newline and schema mismatch, an insufficiently long compaction fixture, an inherited-main comparison offset, and an Episode root write to inputs. Those runs returned 1; the fixes and rerun above address them. This is a fake-model integration gate, not the real-teacher reasoning comparison F.
