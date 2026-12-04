@@ -1,22 +1,22 @@
 """Concurrent independent episode sampling with one infrastructure retry."""
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
-import json
-
-from .spec import EpisodeRecord, episode_dir
+from pathlib import Path
 
 from .run_episode import run_episode
+from .spec import EpisodeRecord, episode_dir
 
 
 def run_group(specs, case, profile, data_root, *, max_parallel):
     def guarded(spec):
         try:
             return run_episode(spec, case, profile, data_root)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- isolate every trial failure
             folder = episode_dir(data_root, spec)
             folder.mkdir(parents=True, exist_ok=True)
-            record = EpisodeRecord(str(folder.relative_to(data_root)), "infra_failure", "env_error",
+            record = EpisodeRecord(str(folder.relative_to(Path(data_root))), "infra_failure", "env_error",
                                    None, [], folder / "calls.jsonl", {}, {"error": str(exc)})
             (folder / "spec.json").write_text(json.dumps(asdict(spec)) + "\n")
             data = asdict(record)

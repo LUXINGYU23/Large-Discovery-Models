@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -13,8 +14,8 @@ from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
-from ldm_rl.episode.run_group import run_group
 from ldm_rl.episode.run_episode import _call_rows
+from ldm_rl.episode.run_group import run_group
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
 from ldm_rl.profile import PROFILE_DIR, load_profile
 from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
@@ -119,6 +120,9 @@ def pipeline(args):
     if start <= stages.index("train") <= end:
         if not args.train_cmd:
             print("train stage requires --train-cmd (training integration is not yet available)", file=sys.stderr)
+            return 1
+        if any(not snapshots for snapshots in results.values()):
+            print("no eligible training snapshots", file=sys.stderr)
             return 1
         rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
         kinds = ("qei_single", "qei_marginal", "measured_attribution") if args.reward == "all" else (
@@ -245,7 +249,8 @@ def sample(args, case, adapter):
                              record=not getattr(args, "capture_direct", False))
     specs = []
     for index in range(args.m):
-        rollout = f"{args.run_id}-{args.group_id}-{Path(args.snapshot).name}-p{index}" if capture else None
+        rollout = (f"{args.run_id}-{args.snapshot.replace('/', '-')}-{args.group_id}-p{index}-{uuid.uuid4().hex}"
+                   if capture else None)
         specs.append(EpisodeSpec(args.run_id, args.snapshot, replace(endpoint, api_key=rollout or "unused"),
                                  args.seed + index, args.group_id, index, rollout_id=rollout))
     records = run_group(specs, case, args.profile, args.data_root, max_parallel=args.max_parallel)
@@ -331,7 +336,7 @@ def reward(args, case, adapter):
     key = lambda row: (row["episode_id"], row["snapshot_id"], row["group_id"], row["type"])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
-        fcntl.fock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX)
         rows = {key(row): row for row in _lines(path)}
         for item in rewards:
             row = {**asdict(item), "failure_reward": config["failure_reward"]}

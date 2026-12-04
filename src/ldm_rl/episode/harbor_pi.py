@@ -3,10 +3,10 @@
 import os
 import shlex
 
-from ldm_rl.profile import load_profile
-
 from harbor.agents.installed.base import with_prompt_template
 from harbor.agents.installed.pi import Pi
+
+from ldm_rl.profile import load_profile
 
 
 class LdmPi(Pi):

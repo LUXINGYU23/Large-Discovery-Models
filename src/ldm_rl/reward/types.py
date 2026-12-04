@@ -42,7 +42,7 @@ class Reward:
 def append_rewards(path: Path, rewards: list[Reward]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
-        fcntl.fock(lock, fcntl.LOCK_EX)
+        fcntl.flock(lock, fcntl.LOCK_EX)
         with path.open("a", encoding="utf-8") as fh:
             for r in rewards:
                 fh.write(json.dumps(asdict(r), ensure_ascii=False) + "\n")

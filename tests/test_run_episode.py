@@ -120,7 +120,11 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
         jobs = Path(command[command.index("--jobs-dir") + 1])
         root = jobs.parent
         proxy = root / "raw/proxy"
-        shutil.copyfile(fixture / "tool.request.bin", proxy / "1.request.json")
+        request = json.loads((fixture / "tool.request.bin").read_text())
+        if "harbor-endpoint/chat" in command:
+            request.update(reasoning_effort="high", max_completion_tokens=1234)
+            request.pop("reasoning", None)
+        (proxy / "1.request.json").write_text(json.dumps(request))
         response = (fixture / "tool.response.bin").read_bytes().replace(b'"cached_tokens": 0',
                                                                         b'"cached_tokens": 7')
         (proxy / "1.response.bin").write_bytes(response)
@@ -180,6 +184,22 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     }
     assert len(calls) == 2
 
+    chat_endpoint = ModelEndpoint("http://recorder/v1", "chat", "openai-completions",
+                                  capture_base_url="http://capture/v1")
+    chat = replace(spec, run_id="captured", endpoint=chat_endpoint, rollout_id="rollout")
+    first = run_module.run_episode(chat, case, profile, tmp_path)
+    assert first.versions["thinking_effective"] == "high"
+    assert first.versions["max_output_tokens_effective"] == 1234
+    retry = run_module.run_episode(replace(chat, attempt=1), case, profile, tmp_path)
+    other_visible = tmp_path / "snapshots/other/source/r0/visible"
+    other_visible.mkdir(parents=True)
+    (other_visible / "history.json").write_text('{"observations": []}')
+    other = run_module.run_episode(replace(chat, snapshot="other/source/r0"), case, profile, tmp_path)
+    assert len({first.capture["session_id"], retry.capture["session_id"], other.capture["session_id"]}) == 3
+    assert "case-source-r0-g-p0-a0" in first.capture["session_id"]
+    assert "-a1-" in retry.capture["session_id"]
+    assert "other-source-r0" in other.capture["session_id"]
+
     direct_endpoint = ModelEndpoint("http://capture/v1", "fake", "openai-responses", api_key="session-1",
                                     capture_base_url="http://capture/v1", record=False)
     direct = replace(spec, run_id="direct", endpoint=direct_endpoint, rollout_id="session-1")
@@ -189,7 +209,7 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     direct_record = run_module.run_episode(direct, case, profile, tmp_path)
     assert direct_record.capture == {"session_id": "session-1", "base_url": "http://capture/v1",
                                      "store_path": None}
-    assert len(registrations) == 2
+    assert len(registrations) == 5
     assert calls[-1][calls[-1].index("--base-url") + 1] == "http://capture/v1"
 
 
