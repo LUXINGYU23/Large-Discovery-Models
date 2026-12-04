@@ -12,6 +12,7 @@ import {
 	type AgentSession,
 	type Skill,
 } from "@earendil-works/pi-coding-agent";
+import { isContextOverflow } from "@earendil-works/pi-ai";
 import { GUEST_RESOURCE_ROOT, GondolinController } from "./gondolin.js";
 import { resolveGuestRuntime, type ResolvedGuestRuntime } from "./guest-image.js";
 import { DeepSeekWebTools } from "./deepseek-web.js";
@@ -51,6 +52,17 @@ type Alignment = NonNullable<InitializeFrame["alignment"]> & {
 	contextWindow?: number;
 	compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
 };
+
+export function sessionModelEntry(config: Pick<InitializeFrame, "model" | "piModel">, contextWindow: number) {
+	const defaults = {
+		reasoning: true,
+		compat: { supportsStrictMode: true },
+		thinkingLevelMap: { off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+		input: ["text"], contextWindow, maxTokens: 32768,
+	};
+	return { ...(config.piModel ?? defaults), contextWindow: config.piModel?.contextWindow ?? contextWindow, id: config.model, name: config.model,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+}
 
 export function sessionModelSettings(alignment: Alignment | undefined, profileId: string) {
 	return {
@@ -255,27 +267,9 @@ export class PersistentProfileSession {
 			providers: {
 				[providerId]: {
 					baseUrl: this.proxy.baseUrl(this.profile.profileId),
-					api: "openai-responses",
+					api: this.config.api ?? "openai-responses",
 					apiKey: "sidecar-proxy-token",
-					models: [{
-						id: this.config.model,
-						name: this.config.model,
-						reasoning: true,
-						compat: { supportsStrictMode: true },
-						thinkingLevelMap: {
-							off: "none",
-							minimal: "minimal",
-							low: "low",
-							medium: "medium",
-							high: "high",
-							xhigh: "xhigh",
-							max: "max",
-						},
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow,
-						maxTokens: 32768,
-					}],
+					models: [sessionModelEntry(this.config, contextWindow)],
 				},
 			},
 		});
@@ -497,6 +491,11 @@ export class PersistentProfileSession {
 			policySummary = this.policy.end();
 		}
 		if (failure) {
+			const lastMessage = this.session.messages?.at(-1);
+			const configuredWindow = this.config.piModel?.contextWindow;
+			const contextWindow = typeof configuredWindow === "number" ? configuredWindow
+				: sessionModelSettings(this.config.alignment, this.profile.profileId).contextWindow;
+			const overflow = lastMessage?.role === "assistant" && isContextOverflow(lastMessage, contextWindow);
 			throw new TurnExecutionError(failure.message, [{
 				profileId: input.profileId,
 				turnId: input.turnId,
@@ -505,7 +504,7 @@ export class PersistentProfileSession {
 					toolCalls: policySummary.toolCalls,
 					artifactBytes: providerSummary.artifactBytes,
 				},
-			}], !(failure instanceof HistoryRecoveryError) && /context_length_exceeded|stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|request_timeout|408|429|500|502|503|504)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
+			}], !overflow && !(failure instanceof HistoryRecoveryError) && /stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
 		}
 		if (!submission) throw new Error("turn ended without a submission");
 		return this.commit(input, submission, providerSummary, policySummary);
@@ -707,7 +706,7 @@ export class PiSessionPool {
 		apiKey: string,
 		private readonly namedSecrets: Readonly<Record<string, string>> = {},
 	) {
-		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody);
+		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody, config.alignment?.gateway);
 	}
 
 	async initialize(): Promise<void> {
@@ -756,12 +755,14 @@ export class PiSessionPool {
 			backend: "pi",
 			baseUrl: this.config.baseUrl,
 			model: this.config.model,
-			wireApi: this.config.wireApi,
+			api: this.config.api ?? "openai-responses",
+			...(this.config.wireApi ? { wireApi: this.config.wireApi } : {}),
+			...(this.config.piModel ? { piModel: this.config.piModel } : {}),
 			thinking: this.config.thinking,
 			...(this.config.providerRequestBody ? { providerRequestBody: this.config.providerRequestBody } : {}),
 			...(this.config.solPi ? { solPi: this.config.solPi } : {}),
 			...(this.config.forkSources ? { forkSources: this.config.forkSources } : {}),
-			contextWindow: sessionModelSettings(this.config.alignment, "").contextWindow,
+			contextWindow: this.config.piModel?.contextWindow ?? sessionModelSettings(this.config.alignment, "").contextWindow,
 			compaction: sessionModelSettings(this.config.alignment, "").compaction,
 			historyPolicy: HISTORY_POLICY,
 			submissionContractSha256: this.config.submissionContractSha256,
