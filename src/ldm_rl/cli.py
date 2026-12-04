@@ -152,9 +152,9 @@ def next_snapshot(args, case, adapter):
     history = _read(source / "visible/history.json")["observations"] + new_receipts
     private_receipts = _lines(source / "private/receipts.jsonl") + new_receipts
     next_round = state["round"] + 1
-    snapshot_id = str(Path(args.from_snapshot).parent / f"r{next_round}")
+    snapshot_id = str(Path(case.case_id) / f"{args.run_id}--{args.group_id}" / f"r{next_round}")
     make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
-                  private_receipts=private_receipts)
+                  private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot)
     _index_snapshot(args.data_root, snapshot_id)
     return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
 

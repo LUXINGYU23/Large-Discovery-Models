@@ -24,17 +24,28 @@ def test_replay_completed_pipeline(tmp_path):
     summary = json.loads((source / "epint-summary.json").read_text())
     run_id = summary["run_id"]
     data = tmp_path / "replay"
-    snapshots = [f"dev_d085/{run_id}/r{i}" for i in range(2)]
+    source_snapshots = [f"dev_d085/{run_id}/r{i}" for i in range(2)]
+    snapshots = [source_snapshots[0], f"dev_d085/{run_id}--g0/r1"]
     shutil.copytree(source / "snapshots" / snapshots[0], data / "snapshots" / snapshots[0])
-    for snapshot in snapshots:
+    for original_snapshot, snapshot in zip(source_snapshots, snapshots, strict=True):
+        original_group = Path("groups") / run_id / original_snapshot / "g0"
         group = Path("groups") / run_id / snapshot / "g0"
-        shutil.copytree(source / group, data / group)
+        shutil.copytree(source / original_group, data / group)
+        close_path = data / group / "close.json"
+        closed = json.loads(close_path.read_text())
+        closed["snapshot_id"] = snapshot
+        close_path.write_text(json.dumps(closed))
+        original_episodes = Path("episodes") / run_id / original_snapshot / "g0"
         episodes = Path("episodes") / run_id / snapshot / "g0"
-        for original in (source / episodes).glob("p*-a*"):
+        for original in (source / original_episodes).glob("p*-a*"):
             target = data / episodes / original.name
             target.mkdir(parents=True)
-            for name in ("spec.json", "record.json"):
-                shutil.copyfile(original / name, target / name)
+            spec = json.loads((original / "spec.json").read_text())
+            spec["snapshot"] = snapshot
+            (target / "spec.json").write_text(json.dumps(spec))
+            record = json.loads((original / "record.json").read_text())
+            record["episode_id"] = str(episodes / original.name)
+            (target / "record.json").write_text(json.dumps(record))
             submission = original / "raw/agent/submission"
             if submission.exists():
                 shutil.copytree(submission, target / "raw/agent/submission")
@@ -136,7 +147,7 @@ def test_real_episode_pipeline():
             pytest.fail("recording proxy did not start")
         common = ("--case", str(case_path), "--data-root", str(root), "--run-id", run_id)
         snapshot0 = f"dev_d085/{run_id}/r0"
-        snapshot1 = f"dev_d085/{run_id}/r1"
+        snapshot1 = f"dev_d085/{run_id}--g0/r1"
         endpoint = f"http://{gateway}:{port}/v1"
         records0 = invoke("sample", *common, "--snapshot", snapshot0, "--m", "2", "--endpoint", endpoint)
         report["r0_episodes"] = sample_summary(records0)

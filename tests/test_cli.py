@@ -54,7 +54,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(CaseAdapter, "evaluate", evaluate)
     shared = ["--case", str(CASE), "--data-root", str(tmp_path), "--run-id", "run"]
     snapshot0 = "dev_d085/source/r0"
-    snapshot1 = "dev_d085/source/r1"
+    snapshot1 = "dev_d085/run--g0/r1"
     sample0 = ["sample", *shared, "--snapshot", snapshot0, "--m", "2", "--endpoint", "http://proxy/v1"]
     assert cli.main(sample0) == cli.main(sample0) == 0
     assert len(created) == 2
@@ -66,13 +66,25 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     close0 = ["close", *shared, "--snapshot", snapshot0]
     assert cli.main(close0) == cli.main(close0) == 0
     assert len(evaluated) == 2
+    original_r1 = tmp_path / "snapshots/dev_d085/source/r1"
+    original_r1.mkdir(parents=True)
+    (original_r1 / "meta.json").write_text('{"source_run":"source"}')
     nxt = ["next-snapshot", *shared, "--from-snapshot", snapshot0]
     assert cli.main(nxt) == cli.main(nxt) == 0
     r1 = tmp_path / "snapshots" / snapshot1
     assert json.loads((r1 / "meta.json").read_text())["gp_available"] is True
+    assert json.loads((r1 / "meta.json").read_text())["parent_snapshot_id"] == snapshot0
+    assert json.loads((original_r1 / "meta.json").read_text()) == {"source_run": "source"}
+    other_group = tmp_path / "groups/run" / snapshot0 / "g1"
+    other_group.mkdir(parents=True)
+    closed = json.loads((tmp_path / "groups/run" / snapshot0 / "g0/close.json").read_text())
+    closed["group_id"] = "g1"
+    (other_group / "close.json").write_text(json.dumps(closed))
+    assert cli.main([*nxt, "--group-id", "g1"]) == 0
+    assert (tmp_path / "snapshots/dev_d085/run--g1/r1/meta.json").is_file()
     assert "private scorer diagnostic" not in (r1 / "visible/history.json").read_text()
     assert "private scorer diagnostic" in (r1 / "private/receipts.jsonl").read_text()
-    assert len((tmp_path / "snapshots/index.jsonl").read_text().splitlines()) == 2
+    assert len((tmp_path / "snapshots/index.jsonl").read_text().splitlines()) == 3
     sample1 = ["sample", *shared, "--snapshot", snapshot1, "--m", "2", "--endpoint", "http://proxy/v1"]
     assert cli.main(sample1) == cli.main(sample1) == 0
     for kind in ("qei_single", "qei_marginal"):
@@ -93,7 +105,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     (r1 / "private/receipts.jsonl").write_text(json.dumps(legacy_receipt) + "\n")
     next1 = ["next-snapshot", *shared, "--from-snapshot", snapshot1]
     assert cli.main(next1) == cli.main(next1) == 0
-    r2 = tmp_path / "snapshots/dev_d085/source/r2"
+    r2 = tmp_path / "snapshots/dev_d085/run--g0/r2"
     assert len(json.loads((r2 / "visible/history.json").read_text())["observations"]) == 4
     assert "legacy private scorer diagnostic" not in (r2 / "visible/history.json").read_text()
     private_rows = [json.loads(line) for line in (r2 / "private/receipts.jsonl").read_text().splitlines()]

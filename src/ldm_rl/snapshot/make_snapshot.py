@@ -8,10 +8,14 @@ def _json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None):
+def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None,
+                  parent_snapshot_id=None):
     """Materialize prior history and preserve separately supplied private receipts."""
     out_dir = Path(out_dir)
     if (out_dir / "meta.json").is_file():
+        existing = json.loads((out_dir / "meta.json").read_text())
+        if existing.get("parent_snapshot_id") != parent_snapshot_id:
+            raise ValueError(f"snapshot already exists with a different parent: {out_dir}")
         return out_dir
     case = case_adapter.case
     history = [item for item in observations if item["round"] < round]
@@ -67,8 +71,11 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
     best = max(successful, key=lambda item: item["utility"]) if successful else None
     _json(private / "incumbent.json", {"I_t": best["utility"] if best else None,
                                        "candidate_id": best["candidate_id"] if best else None})
-    _json(out_dir / "meta.json", {
+    meta = {
         "case_id": case.case_id, "case_version": case.version, "source_run": out_dir.parent.name,
         "round": round, "gp_available": gp["available"], "remaining_evaluations": remaining,
-    })
+    }
+    if parent_snapshot_id is not None:
+        meta["parent_snapshot_id"] = parent_snapshot_id
+    _json(out_dir / "meta.json", meta)
     return out_dir

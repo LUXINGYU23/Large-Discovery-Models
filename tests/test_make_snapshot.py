@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.snapshot.make_snapshot import make_snapshot
@@ -53,3 +55,12 @@ def test_r0_and_insufficient_gp(tmp_path):
     r1 = make_snapshot(adapter(), observations()[:1], 1, 10, tmp_path / "case/run/r1")
     assert not json.loads((r1 / "meta.json").read_text())["gp_available"]
     assert not json.loads((r1 / "private/gp.json").read_text())["available"]
+
+
+def test_existing_snapshot_must_have_same_parent(tmp_path):
+    out = tmp_path / "case/run--group/r1"
+    make_snapshot(adapter(), observations(), 1, 20, out, parent_snapshot_id="case/source/r0")
+    assert json.loads((out / "meta.json").read_text())["parent_snapshot_id"] == "case/source/r0"
+    assert make_snapshot(adapter(), [], 1, 20, out, parent_snapshot_id="case/source/r0") == out
+    with pytest.raises(ValueError, match="different parent"):
+        make_snapshot(adapter(), [], 1, 20, out, parent_snapshot_id="case/other/r0")
