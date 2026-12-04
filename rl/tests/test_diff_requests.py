@@ -352,4 +352,4 @@ def test_probe_usage_combines_anthropic_start_and_delta():
     events = [{"type": "message_start", "message": {"usage": {"input_tokens": 10, "output_tokens": 0}}},
               {"type": "message_delta", "usage": {"output_tokens": 16}}]
     assert probe_usage(events) == {"input_tokens": 10, "output_tokens": 16}
-    assert probe_usage([{"error": {"message": "overflow"}}]) is None
+    assert probe_usage([{"error": {"message": "overflow"}}, {"type": "error", "message": "failed"}]) is None
