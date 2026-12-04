@@ -107,20 +107,51 @@ def test_session_compaction_trigger_summary_and_post_structure():
     after["input"].append({"role": "assistant", "content": "summary"})
     a = [normal, summary, after]
     b = copy.deepcopy(a)
+    responses = [{"usage": {"input_tokens": 200000, "output_tokens": 2}}, {}, {}]
+
+    def compare(left, right, other_responses=None):
+        return diff_sessions(left, right, mode="compaction", responses_a=responses,
+                             responses_b=responses if other_responses is None else other_responses)
+
     b[1]["input"][-1]["content"][0]["text"] = b[1]["input"][-1]["content"][0]["text"].replace(
         "First turn complete.", "Different history."
     )
-    assert diff_sessions(a, b, mode="compaction").ok
+    assert compare(a, b).ok
     b[1]["max_output_tokens"] = 123
-    assert "max_output_tokens" in str(diff_sessions(a, b, mode="compaction"))
+    assert "max_output_tokens" in str(compare(a, b))
     b = copy.deepcopy(a)
     b[2]["tools"].reverse()
-    assert "post_compaction.tools" in str(diff_sessions(a, b, mode="compaction"))
+    assert "post_compaction.tools" in str(compare(a, b))
     b = copy.deepcopy(a)
     b.insert(1, copy.deepcopy(normal))
-    assert "request_number" in str(diff_sessions(a, b, mode="compaction"))
+    assert "request_number" in str(compare(a, b, [responses[0], *responses]))
+    different_usage = copy.deepcopy(responses)
+    different_usage[0]["usage"]["input_tokens"] = 190000
+    assert "preceding_usage" in str(compare(a, a, different_usage))
+    assert "response required" in str(diff_sessions(a, a, mode="compaction"))
     assert not diff_sessions([normal], [normal], mode="compaction").ok
     assert not diff_sessions(a[:2], a[:2], mode="compaction").ok
+
+
+def test_session_compaction_loads_paired_response_files(tmp_path):
+    summary = (Path(__file__).parent / "fixtures" / "calls" / "history.request.bin").read_bytes()
+    normal = json.dumps(request()).encode()
+    paths = []
+    for side, extension in (("tts", "bin"), ("episode", "json")):
+        directory = tmp_path / side
+        directory.mkdir()
+        seq = [directory / f"{i}.request.{extension}" for i in range(3)]
+        for path, body in zip(seq, (normal, summary, normal)):
+            path.write_bytes(body)
+        # The previous response can be an SSE recording, not only a JSON object.
+        (directory / "0.response.bin").write_text(
+            'event: response.completed\ndata: {"type":"response.completed",'
+            '"response":{"status":"completed","usage":{"input_tokens":200000}}}\n\n'
+        )
+        paths.append(seq)
+    assert diff_sessions(*paths, mode="compaction").ok
+    (tmp_path / "episode" / "0.response.bin").unlink()
+    assert "response file not found" in str(diff_sessions(*paths, mode="compaction"))
 
 
 def test_session_nudges_ignore_inherited_history_and_check_text_and_count():

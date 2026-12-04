@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ldm_rl.tools.calls import classify_kind
+from ldm_rl.tools.calls import classify_kind, parse_response
 
 Mode = Literal["first", "compaction", "tool_result", "submission", "nudge"]
 
@@ -190,6 +190,38 @@ def _post_compaction_shape(request):
     }
 
 
+def _preceding_usage(requests, bodies, summary_index, responses, side, differences):
+    previous = next((i for i in range(summary_index - 1, -1, -1)
+                     if classify_kind(bodies[i]) == "normal"), None)
+    if previous is None:
+        differences.append(f"{side}: no normal request before compaction")
+        return None
+    if responses is not None:
+        if len(responses) != len(requests):
+            differences.append(f"{side}: response sequence length does not match requests")
+            return None
+        response = responses[previous]
+    elif isinstance(requests[previous], Path):
+        request_path = requests[previous]
+        stem = request_path.name.removesuffix(".request.bin").removesuffix(".request.json")
+        response = request_path.with_name(stem + ".response.bin")
+    else:
+        differences.append(f"{side}: response required to compare usage")
+        return None
+    if isinstance(response, Path):
+        if not response.exists():
+            differences.append(f"{side}: response file not found: {response}")
+            return None
+        raw = response.read_bytes()
+    else:
+        raw = json.dumps(response).encode()
+    usage = parse_response(raw)["usage"]
+    if not usage:
+        differences.append(f"{side}: preceding response has no usage")
+        return None
+    return usage
+
+
 def _nudges(requests, side, differences):
     normal = [request for request in requests if classify_kind(request) == "normal"]
     if not normal:
@@ -219,9 +251,14 @@ def _nudges(requests, side, differences):
 
 
 def diff_sessions(
-    seq_a: list[Path | dict], seq_b: list[Path | dict], *, mode: Literal["compaction", "nudge"]
+    seq_a: list[Path | dict], seq_b: list[Path | dict], *, mode: Literal["compaction", "nudge"],
+    responses_a: list[Path | dict] | None = None, responses_b: list[Path | dict] | None = None,
 ) -> DiffReport:
-    """Compare ordered full request sequences. The first request includes any inherited history."""
+    """Compare ordered requests and, for compaction, their corresponding Responses API responses.
+
+    Omitted responses are read from request paths with ``.response.bin`` suffixes.
+    The first request includes any inherited history.
+    """
     if mode not in ("compaction", "nudge"):
         raise ValueError(f"unknown session mode: {mode}")
     left, right = [[_load(item) for item in seq] for seq in (seq_a, seq_b)]
@@ -233,9 +270,10 @@ def diff_sessions(
         if all(index is not None for index in indices):
             a_index, b_index = indices
             _compare(a_index + 1, b_index + 1, "$.compaction.request_number", differences)
-            for side, seq, index in (("a", left, a_index), ("b", right, b_index)):
-                if not any(classify_kind(item) == "normal" for item in seq[:index]):
-                    differences.append(f"{side}: no normal request before compaction")
+            usage_a = _preceding_usage(seq_a, left, a_index, responses_a, "a", differences)
+            usage_b = _preceding_usage(seq_b, right, b_index, responses_b, "b", differences)
+            if usage_a is not None and usage_b is not None:
+                _compare(usage_a, usage_b, "$.preceding_usage", differences)
             summaries = []
             for seq, index in ((left, a_index), (right, b_index)):
                 summary = copy.deepcopy(seq[index])
@@ -261,12 +299,22 @@ def main():
     parser.add_argument("b", type=Path, help="Episode request")
     parser.add_argument("--mode", required=True, choices=("first", "compaction", "tool_result", "submission", "nudge"))
     parser.add_argument("--session", action="store_true", help="a and b contain JSON arrays of ordered requests")
+    parser.add_argument("--responses-a", type=Path, help="JSON array of responses for session a")
+    parser.add_argument("--responses-b", type=Path, help="JSON array of responses for session b")
     args = parser.parse_args()
     if args.session:
         if args.mode not in ("compaction", "nudge"):
             parser.error("--session requires compaction or nudge mode")
-        report = diff_sessions(json.loads(args.a.read_bytes()), json.loads(args.b.read_bytes()), mode=args.mode)
+        def read_sequence(path):
+            return [Path(item) if isinstance(item, str) else item for item in json.loads(path.read_bytes())]
+
+        responses_a = read_sequence(args.responses_a) if args.responses_a else None
+        responses_b = read_sequence(args.responses_b) if args.responses_b else None
+        report = diff_sessions(read_sequence(args.a), read_sequence(args.b), mode=args.mode,
+                               responses_a=responses_a, responses_b=responses_b)
     else:
+        if args.responses_a or args.responses_b:
+            parser.error("--responses-a and --responses-b require --session")
         report = diff_requests(args.a, args.b, mode=args.mode)
     print(report)
     return 0 if report.ok else 1
