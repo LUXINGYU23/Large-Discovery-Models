@@ -1,0 +1,2 @@
+data: {"responseId":"fake-truncated","modelVersion":"fake","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"partial"}]},"finishReason":"MAX_TOKENS"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"totalTokenCount":15}}
+

@@ -1,0 +1,2 @@
+data: {"responseId":"fake-thinking","modelVersion":"fake","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"Consider the answer.","thought":true},{"text":"done"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"thoughtsTokenCount":3,"totalTokenCount":18}}
+
