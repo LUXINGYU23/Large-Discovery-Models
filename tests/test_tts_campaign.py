@@ -5,6 +5,7 @@ import multiprocessing
 import os
 import signal
 import socket
+import threading
 import subprocess
 import time
 from dataclasses import replace
@@ -52,6 +53,12 @@ def _fake_server(port, candidate, fault, recovery):
         else:
             second = "Round 1 of 2" in json.dumps(messages[latest_user])
             candidate = {**candidate_template, "model_share": 1.5 if second else 1}
+            if fault == "evaluation_resume":
+                user = json.dumps(messages[latest_user])
+                round_number = next(i for i in range(3) if f"Round {i} of 3" in user)
+                role = next(i for i, name in enumerate(("main", "competitive_alternative", "reconsider", "challenge"))
+                            if f"Role: {name}." in user)
+                candidate["model_share"] = 1 + round_number * 0.4 + role * 0.05
             turn = {"function_calls": [
                 {"name": "write", "arguments": {"path": "candidate.json", "content": json.dumps(candidate)}},
                 {"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}},
@@ -86,11 +93,11 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
     monkeypatch.setattr(expander_module, "classify_leaf", capture_error)
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     rounds = int(os.environ.get("LDM_TTS_SMOKE_ROUNDS", "1"))
+    fault = os.environ.get("LDM_TTS_FAULT", "")
     case = replace(case, candidate={**case.candidate, "submit_max": 2},
-                   bo={**case.bo, "selector": {**case.bo["selector"], "k": 1}},
+                   bo={**case.bo, "selector": {**case.bo["selector"], "k": 2 if fault == "evaluation_resume" else 1}},
                    campaign={**case.campaign, "rounds": rounds})
     profile = load_profile()
-    fault = os.environ.get("LDM_TTS_FAULT", "")
     profile["limits"]["wall_time_sec"] = 30 if fault == "timeout" else 15 if fault == "provider_error" else 120
     profile["nudge"]["max"] = 2 if fault in ("no_submission", "main_no_brief") else 0
     candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
@@ -114,7 +121,49 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                 time.sleep(0.1)
         endpoint = SimpleNamespace(base_url=f"http://localhost:{port}/v1", model="fake", api="openai-responses")
         run = Path(os.environ["LDM_TTS_RUN_DIR"]) if "LDM_TTS_RUN_DIR" in os.environ else tmp_path / "run"
-        if fault == "interrupt":
+        inspected = []
+        stop_monitor = threading.Event()
+
+        def inspect_sidecars():
+            while not stop_monitor.wait(0.1):
+                ids = subprocess.check_output(
+                    ["docker", "ps", "-q", "--filter", f"label=ldm.science.run={run.resolve()}"], text=True
+                ).split()
+                for container in ids:
+                    proc = subprocess.run(["docker", "inspect", "--format",
+                                           "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}", container],
+                                          capture_output=True, text=True, check=False)
+                    if proc.returncode == 0:
+                        inspected.append(proc.stdout.strip())
+
+        monitor = threading.Thread(target=inspect_sidecars, daemon=True)
+        monitor.start()
+        if fault == "evaluation_resume":
+            from ldm_tts.engine.evaluation import EvaluationExecutor
+
+            original_record = EvaluationExecutor.record
+            interrupted = multiprocessing.Event()
+
+            def pause_after_first(self, state, candidate, result, round_idx):
+                original_record(self, state, candidate, result, round_idx)
+                if round_idx == 1:
+                    interrupted.set()
+                    while True:
+                        time.sleep(1)
+
+            monkeypatch.setattr(EvaluationExecutor, "record", pause_after_first)
+            worker = multiprocessing.Process(target=run_tts_campaign, args=(case, profile, endpoint, run))
+            worker.start()
+            assert interrupted.wait(300), "second round did not reach first evaluation"
+            early = (run / "receipts/r1.jsonl").read_bytes()
+            os.kill(worker.pid, signal.SIGKILL)
+            worker.join(timeout=10)
+            assert worker.exitcode == -signal.SIGKILL
+            monkeypatch.setattr(EvaluationExecutor, "record", original_record)
+            result = run_tts_campaign(case, profile, endpoint, run, resume=True)
+            assert (run / "receipts/r1.jsonl").read_bytes() == early
+            assert len((run / "receipts/r2.jsonl").read_text().splitlines()) == 2
+        elif fault == "interrupt":
             worker = multiprocessing.Process(target=run_tts_campaign, args=(case, profile, endpoint, run))
             worker.start()
             branch = run / "harness/branches/round_0001"
@@ -173,7 +222,7 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
         assert result.engine.state.next_round == rounds
         for t in range(rounds):
             leaves = json.loads((run / f"harness/branches/round_{t + 1:04d}/leaves.json").read_text())["leaves"]
-            if fault and fault not in ("main_no_brief", "interrupt"):
+            if fault and fault not in ("main_no_brief", "interrupt", "evaluation_resume"):
                 assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves[:3]), (leaves, errors)
                 expected = {
                     "provider_error": ("infra_failure", "provider_error"),
@@ -183,9 +232,19 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                 assert (leaves[3]["status"], leaves[3]["failure"]) == expected
             else:
                 assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves), (leaves, errors)
-        assert len(result.engine.state.observations) == rounds
+        assert len(result.engine.state.observations) == rounds * (2 if fault == "evaluation_resume" else 1)
+        stop_monitor.set()
+        monitor.join(timeout=10)
+        assert inspected and set(inspected) == {"17000000000 35433480192"}, inspected
+        print("SIDECAR_INSPECT=" + json.dumps(sorted(set(inspected))))
+        resources = json.loads((run / "run.json").read_text())["sidecar_resources"]
+        assert resources["cpus"] == 17 and resources["memory_mb"] == 33792
         export_tts_tree(run, tmp_path / "tables")
         assert len((tmp_path / "tables/leaves.jsonl").read_text().splitlines()) == 4 * rounds
+        exported_rounds = [json.loads(line) for line in (tmp_path / "tables/rounds.jsonl").read_text().splitlines()]
+        for row in exported_rounds:
+            assert row["receipts_path"] == str(run / "receipts" / f"r{row['round'] + 1}.jsonl")
+            assert Path(row["receipts_path"]).exists()
         nodes = [json.loads(line) for line in (tmp_path / "tables/nodes.jsonl").read_text().splitlines()]
         parents = {node["node_id"]: node["parent_node_id"] for node in nodes}
         for node in nodes:
@@ -216,10 +275,10 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
     submitted = json.dumps({"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
                             "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
                             "strat": 1, "mix_depth": 1, "weather": 0})
-    for profile in profiles:
+    for index, profile in enumerate(profiles):
         path = root / "sessions" / profile.profile_id / "turns" / f"round_0001_{profile.profile_id}" / "x.json"
         path.parent.mkdir(parents=True)
-        path.write_text(submitted)
+        path.write_bytes(b"\xff") if index == 0 else path.write_text(submitted)
     client = SimpleNamespace(config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=1)),
                              run_turn=lambda *args, **kwargs: None)
     fake_runtime = SimpleNamespace(run_dir=tmp_path, case=case, client=lambda *args, **kwargs: nullcontext(client))
@@ -233,9 +292,10 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
     expander = module.TeacherTreeExpander(fake_runtime, CaseAdapter(case))
     result = expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
     record = json.loads((root / "leaves.json").read_text())
-    assert len(result.proposals) == len(record["leaves"]) == 4
+    assert len(result.proposals) == 3 and len(record["leaves"]) == 4
     ids = [leaf["admission"][0]["canonical_id"] for leaf in record["leaves"]]
-    assert len(set(ids)) == 1 and ids[0]
+    assert ids[0] is None and len(set(ids[1:])) == 1 and ids[1]
+    assert record["leaves"][0]["admission"][0]["reason"] == "invalid_candidate_file"
     assert all(leaf["submission"][0]["ordinal"] == 0 for leaf in record["leaves"])
     assert json.loads((tmp_path / "gp/r0.json").read_text())["available"] is False
     persisted = (root / "leaves.json").read_bytes()
@@ -245,7 +305,7 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
 
     fake_runtime.client = unexpected_client
     repeated = expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
-    assert len(repeated.proposals) == 4
+    assert len(repeated.proposals) == 3
     assert (root / "leaves.json").read_bytes() == persisted
 
 
@@ -281,3 +341,39 @@ def test_one_round_real_teacher(tmp_path):
                     for key in ("input_tokens", "output_tokens"):
                         usage[key] += response["usage"].get(key, 0)
         print("TEACHER_USAGE=" + json.dumps(usage, sort_keys=True))
+
+
+def test_snapshot_externalizes_large_and_bundle_candidates(tmp_path, monkeypatch):
+    import base64
+
+    from ldm_rl.tts import expander as module
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    case = replace(case, candidate={**case.candidate, "history_inline_max_bytes": 10})
+    runtime = SimpleNamespace(run_dir=tmp_path)
+    adapter = SimpleNamespace(
+        case=case, domain=SimpleNamespace(case={"candidate_filename": "candidate.json"}),
+        public_view=lambda: {"instruction": "task", "files": []},
+        fit_gp=lambda history: None, gp_snapshot=lambda: {},
+    )
+    monkeypatch.setattr(module, "TeacherCoordinator", lambda _: None)
+    expander = module.TeacherTreeExpander(runtime, adapter)
+    small, large = '{"x":1}', '{"content":"large"}'
+    history = [{"candidate_id": "small", "candidate": small},
+               {"candidate_id": "large", "candidate": large}]
+    expander._snapshot(1, history)
+    visible = tmp_path / "inputs/r1"
+    rows = json.loads((visible / "history.json").read_text())["observations"]
+    assert rows[0]["candidate"] == small
+    assert rows[1]["candidate"] == "history/large/candidate.json"
+    assert (visible / rows[1]["candidate"]).read_bytes() == large.encode()
+    assert history[1]["candidate"] == large
+
+    adapter.domain.case = {"candidate_format": "bundle", "artifact_paths": ["a.bin", "nested/b.txt"]}
+    files = {"a.bin": b"\x00\xff", "nested/b.txt": b"other"}
+    bundle = json.dumps({"$ldm_files": {name: base64.b64encode(data).decode() for name, data in files.items()}})
+    expander._snapshot(2, [{"candidate_id": "bundle", "candidate": bundle}])
+    visible = tmp_path / "inputs/r2"
+    paths = json.loads((visible / "history.json").read_text())["observations"][0]["candidate"]
+    assert paths == ["history/bundle/a.bin", "history/bundle/nested/b.txt"]
+    assert [(visible / path).read_bytes() for path in paths] == list(files.values())

@@ -24,7 +24,7 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
     (cache / "task-builds").mkdir()
     endpoint = SimpleNamespace(base_url="http://127.0.0.1:12345/v1", model="fake")
     teacher = runtime.TeacherPi(
-        SimpleNamespace(case_id="dev_d085"), load_profile(), endpoint, tmp_path / "run",
+        SimpleNamespace(case_id="dev_d085", campaign={"leaves": 4}), load_profile(), endpoint, tmp_path / "run",
         key_file=key, sidecar_image="fake-image", guest_dir=guest, guest_cache=cache,
     )
     monkeypatch.setattr(teacher, "cleanup", lambda: None)
@@ -42,6 +42,10 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
         assert "submit_research" in config.alignment["continuationText"]
         assert config.provider_request_body == {"max_output_tokens": 32768}
         assert not config.tool_extensions and not config.mcp_servers and not config.context7_enabled
+        assert "--cpus=17" in client.command
+        assert "--memory=33792m" in client.command
+        assert teacher.sidecar_resources == {"cpus": 17, "memory_mb": 33792,
+                                             "cpu_overhead": 1, "memory_overhead_mb": 1024}
         assert "--network=none" in client.command
         assert "--add-host=127.0.0.1:127.0.0.1" in client.command
         client.close()

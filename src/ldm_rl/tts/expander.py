@@ -3,6 +3,7 @@
 import json
 import shutil
 
+from discovery_suite.campaign import native_files
 from ldm_tts.contracts import RawProposal
 from ldm_tts.engine.expansion import ExpansionResult
 from ldm_tts.engine.run_store import atomic_json_write
@@ -26,7 +27,6 @@ class TeacherTreeExpander:
     def __init__(self, runtime, adapter):
         self.runtime, self.adapter = runtime, adapter
         self.coordinator = TeacherCoordinator(runtime)
-        self.round_index = 0
 
     def _history(self, observations):
         case = self.adapter.case
@@ -61,8 +61,21 @@ class TeacherTreeExpander:
             "round": t, "rounds_total": case.campaign["rounds"], "remaining_evaluations": remaining,
             "submit_max_candidates": case.candidate["submit_max"],
         })
-        atomic_json_write(visible / "history.json", {"observations": history})
         self.adapter.fit_gp(history)
+        public_history = []
+        inline_limit = case.candidate.get("history_inline_max_bytes", 65536)
+        for row in history:
+            files = native_files(row["candidate"], self.adapter.domain.case)
+            if len(files) > 1 or sum(len(data) for data in files.values()) > inline_limit:
+                paths = []
+                for name, data in files.items():
+                    target = visible / "history" / row["candidate_id"] / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    paths.append(target.relative_to(visible).as_posix())
+                row = {**row, "candidate": paths[0] if len(paths) == 1 else paths}
+            public_history.append(row)
+        atomic_json_write(visible / "history.json", {"observations": public_history})
         atomic_json_write(root / "gp" / f"r{t}.json", self.adapter.gp_snapshot())
         receipts = root / "receipts"
         receipts.mkdir(parents=True, exist_ok=True)
@@ -71,7 +84,6 @@ class TeacherTreeExpander:
 
     def expand(self, request):
         t, case = request.round_idx, self.adapter.case
-        self.round_index = t
         history = self._history(request.observations)
         state = self._snapshot(t, history)
         measurements = tuple(
@@ -147,7 +159,7 @@ class TeacherTreeExpander:
             proposal_keys[profile] = tuple(item["canonical_id"] for item in admission if item["reason"] is None)
             candidates = []
             for item, decision, path in zip(leaf["submission"], admission, files, strict=True):
-                payload = path.read_text(encoding="utf-8")
+                payload = path.read_text(encoding="utf-8") if decision["reason"] is None else None
                 candidates.append({"ordinal": item["ordinal"], "relative_path": item["relative_path"],
                                    "canonical_id": decision["canonical_id"], "reason": decision["reason"],
                                    "payload": payload})
