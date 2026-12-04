@@ -35,6 +35,7 @@ def test_replay_completed_pipeline(tmp_path):
     deploy = yaml.safe_load(source_deploy.read_text())
     deploy["data_root"] = str(data)
     deploy["providers"] = str(source_providers)
+    deploy["database"] = {"url": f"sqlite:///{data}/index/ldmrl.sqlite"}
     deploy["gateway"]["state_dir"] = str(data / "gateway")
     deploy_path = data / "deploy.yaml"
     deploy_path.write_text(yaml.safe_dump(deploy))
