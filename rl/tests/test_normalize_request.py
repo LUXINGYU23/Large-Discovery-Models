@@ -39,3 +39,35 @@ def test_request_views(api, body, expected):
 ])
 def test_call_classification(outcome, stop, overflow, expected):
     assert classify_call({"outcome": outcome}, {"stopReason": stop}, overflow) == expected
+
+
+def test_row_from_pi_message_and_gateway_index(tmp_path):
+    import json
+
+    from ldm_rl.tools.calls import build_call_row
+
+    request = tmp_path / "1.request.json"
+    response = tmp_path / "1.response.bin"
+    following = tmp_path / "2.request.json"
+    request.write_text(json.dumps({"system": "sys", "messages": [], "tools": [{}]}))
+    response.write_bytes(b"raw")
+    following.write_text(json.dumps({"messages": [{"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "c", "content": "ok"}]}]}))
+    message = {"model": "served", "stopReason": "toolUse", "content": [
+        {"type": "thinking", "thinking": "thought"},
+        {"type": "thinking", "thinking": "", "redacted": True, "thinkingSignature": "secret"},
+        {"type": "text", "text": "hello"},
+        {"type": "toolCall", "id": "c", "name": "f", "arguments": {"x": "é"}},
+    ], "usage": {"input": 7, "cacheRead": 2, "cacheWrite": 1, "output": 3, "totalTokens": 13}}
+    row = build_call_row(call_id="id", node_id="node", seq=1, request_path=request,
+                         response_path=response, next_request_path=following, api="anthropic-messages",
+                         provider="p", model="m", reasoning_visibility="plaintext", data_root=tmp_path,
+                         index_row={"attempts": 2, "queue_wait_sec": 1.5}, normalized={"message": message})
+    assert row["request_path"] == "1.request.json" and row["response_path"] == "1.response.bin"
+    assert row["output"] == {"reasoning": ["thought"], "reasoning_opaque": True, "text": "hello",
+                             "tool_calls": [{"call_id": "c", "name": "f", "arguments": '{"x":"é"}'}]}
+    assert row["tool_results"] == [{"call_id": "c", "output": "ok"}]
+    assert row["tool_results_missing"] is False and row["stop_reason"] == "tool_use"
+    assert row["usage"] == {"input_tokens": 10, "output_tokens": 3, "cached_tokens": 2,
+                            "cache_write_tokens": 1, "total_tokens": 13}
+    assert row["attempts"] == 2 and row["queue_wait_sec"] == 1.5
