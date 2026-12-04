@@ -237,3 +237,37 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
     assert len(set(ids)) == 1 and ids[0]
     assert all(leaf["submission"][0]["ordinal"] == 0 for leaf in record["leaves"])
     assert json.loads((tmp_path / "gp/r0.json").read_text())["available"] is False
+
+
+@pytest.mark.skipif(os.environ.get("LDM_TTS_REAL") != "1", reason="authorized H20 teacher smoke only")
+def test_one_round_real_teacher(tmp_path):
+    from ldm_rl.episode.spec import ModelEndpoint
+    from ldm_rl.tools.calls import parse_response
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    case = replace(case, candidate={**case.candidate, "submit_max": 2},
+                   bo={**case.bo, "selector": {**case.bo["selector"], "k": 1}},
+                   campaign={**case.campaign, "rounds": 1})
+    endpoint = ModelEndpoint(base_url="https://api.deepseek.com/v1", model="deepseek-v4-flash",
+                             api="openai-responses")
+    run = Path(os.environ["LDM_TTS_RUN_DIR"])
+    try:
+        result = run_tts_campaign(case, load_profile(), endpoint, run)
+        assert result.engine.state.next_round == 1
+        export_tts_tree(run, tmp_path / "tables")
+        rows = [json.loads(line) for line in (tmp_path / "tables/leaves.jsonl").read_text().splitlines()]
+        assert len(rows) == 4 and any(row["status"] == "ok" for row in rows)
+    finally:
+        usage = {"provider_calls": 0, "successful_calls": 0, "input_tokens": 0, "output_tokens": 0}
+        for index in (run / "harness").rglob("provider_index.jsonl"):
+            for line in index.read_text().splitlines():
+                item = json.loads(line)
+                if item.get("type") != "provider_exchange":
+                    continue
+                usage["provider_calls"] += 1
+                if 200 <= item["response"]["status"] < 300:
+                    usage["successful_calls"] += 1
+                    response = parse_response((index.parent / item["response"]["artifact"]).read_bytes())
+                    for key in ("input_tokens", "output_tokens"):
+                        usage[key] += response["usage"].get(key, 0)
+        print("TEACHER_USAGE=" + json.dumps(usage, sort_keys=True))
