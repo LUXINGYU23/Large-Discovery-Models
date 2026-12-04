@@ -1,4 +1,6 @@
+import importlib
 import json
+import threading
 from dataclasses import asdict
 from pathlib import Path
 
@@ -26,6 +28,7 @@ def test_index_excludes_insufficient_budget(tmp_path):
 
 def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     created, evaluated = [], []
+    scorer_barrier = threading.Barrier(2, timeout=10)
 
     def run_group(specs, case, profile, data_root, *, max_parallel):
         adapter = CaseAdapter(case)
@@ -59,6 +62,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
         return records
 
     def evaluate(self, path):
+        scorer_barrier.wait()
         evaluated.append(path)
         public = {"status": "succeeded", "reason": None, "metrics": {"objective": 3 - len(evaluated) * 0.5}}
         return public, {**public, "error": "private scorer diagnostic"}
@@ -102,19 +106,40 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     assert len(index) == 2 and all(row["gp_available"] and row["round"] == 1 for row in index)
     sample1 = ["sample", *shared, "--snapshot", snapshot1, "--m", "2", "--endpoint", "http://proxy/v1"]
     assert cli.main(sample1) == cli.main(sample1) == 0
+    missing = tmp_path / 'episodes/run' / snapshot1 / 'g0/p1-a0/record.json'
+    saved = missing.read_text()
+    missing.unlink()
+    marginal = ['reward', *shared, '--snapshot', snapshot1, '--type', 'qei_marginal']
+    assert cli.main(marginal) == 1
+    rows = [json.loads(line) for line in (tmp_path / 'rewards/run.jsonl').read_text().splitlines()]
+    assert [row['status'] for row in rows if row['snapshot_id'] == snapshot1] == ['pending']
+    assert cli.main(['close', *shared, '--snapshot', snapshot1]) == 1
+    assert not (tmp_path / 'groups/run' / snapshot1 / 'g0/close.json').exists()
+    missing.write_text(saved)
+    first = tmp_path / 'episodes/run' / snapshot1 / 'g0/p0-a0/record.json'
+    first_saved = first.read_text()
+    failed = json.loads(first_saved)
+    failed.update(status='infra_failure', failure='env_error')
+    first.write_text(json.dumps(failed))
+    assert cli.main(['close', *shared, '--snapshot', snapshot1]) == 1
+    assert not (tmp_path / 'groups/run' / snapshot1 / 'g0/close.json').exists()
+    first.write_text(first_saved)
     for kind in ("qei_single", "qei_marginal"):
         args = ["reward", *shared, "--snapshot", snapshot1, "--type", kind, "--n-mc", "64"]
         assert cli.main(args) == cli.main(args) == 0
+    measured = ["reward", *shared, "--snapshot", snapshot1, "--type", "measured"]
+    assert cli.main(measured) == 1
     close1 = ["close", *shared, "--snapshot", snapshot1]
     assert cli.main(close1) == cli.main(close1) == 0
     assert len(evaluated) == 4
-    measured = ["reward", *shared, "--snapshot", snapshot1, "--type", "measured"]
     assert cli.main(measured) == cli.main(measured) == 0
     rows = [json.loads(line) for line in (tmp_path / "rewards/run.jsonl").read_text().splitlines()]
     assert len(rows) == 10
     assert all(row["status"] == "gp_unavailable" for row in rows if row["snapshot_id"] == snapshot0)
     assert all(row["value"] is not None for row in rows if row["snapshot_id"] == snapshot1)
     assert len({(row["snapshot_id"], row["episode_id"], row["type"]) for row in rows}) == len(rows)
+    assert all(row['status'] != 'pending' for row in rows if row['snapshot_id'] == snapshot1)
+    assert any(row['type'] == 'measured_attribution' and row['status'] == 'ok' for row in rows)
     # B29 exports raw TTS/checkpoint receipts, whose schema differs from visible history.
     legacy_receipt = {"round_idx": 0, "evaluation": {"error": "legacy private scorer diagnostic"}}
     (r1 / "private/receipts.jsonl").write_text(json.dumps(legacy_receipt) + "\n")
@@ -170,7 +195,7 @@ def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
                                + '\n' for i in range(2)))
     events.clear()
     assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
-    assert events == []
+    assert events == [('close',), ('reward', 'measured')]
     assert cli.main([*args, '--from-stage', 'train']) == 1
     assert '--train-cmd' in capsys.readouterr().err
     calls = []
@@ -204,7 +229,7 @@ def test_campaign_resume_and_exports(tmp_path, monkeypatch):
 def test_pipeline_sequential_reuses_warmup_snapshot(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(cli, 'sample', lambda args, *rest: calls.append(('sample', args.snapshot, args.endpoint))
-                        or [{'status': 'ok'}])
+                        or [{'status': 'policy_failure'}, {'status': 'ok'}])
     monkeypatch.setattr(cli, 'close', lambda *args: calls.append(('close',)) or {'status': 'complete'})
     monkeypatch.setattr(cli, 'reward', lambda *args: calls.append(('reward',)))
 
@@ -226,3 +251,68 @@ def test_pipeline_sequential_reuses_warmup_snapshot(tmp_path, monkeypatch):
     calls.clear()
     assert cli.main(args) == 0
     assert calls == [('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]
+
+
+@pytest.mark.parametrize('retry_status', ['ok', 'infra_failure'])
+def test_pipeline_failure_paths_and_retry(tmp_path, monkeypatch, retry_status):
+    group_module = importlib.import_module('ldm_rl.episode.run_group')
+    calls = []
+
+    def run_episode(spec, case, profile, data_root):
+        folder = episode_dir(data_root, spec)
+        record_path = folder / 'record.json'
+        if record_path.exists():
+            data = json.loads(record_path.read_text())
+            data['calls'] = Path(data['calls'])
+            return EpisodeRecord(**data)
+        calls.append((spec.path_idx, spec.attempt, spec.endpoint.api))
+        status = 'policy_failure' if spec.path_idx == 0 else 'ok'
+        if spec.path_idx == 1:
+            status = 'infra_failure' if spec.attempt == 0 else retry_status
+        record = EpisodeRecord(str(folder.relative_to(data_root)), status,
+                               'env_error' if status == 'infra_failure' else None,
+                               None, [], folder / 'calls.jsonl', {}, {})
+        folder.mkdir(parents=True, exist_ok=True)
+        data = asdict(record)
+        data['calls'] = str(data['calls'])
+        record_path.write_text(json.dumps(data))
+        (folder / 'spec.json').write_text(json.dumps(asdict(spec)))
+        return record
+
+    monkeypatch.setattr(group_module, 'run_episode', run_episode)
+    snapshot = 'dev_d085/pipeline/r1'
+    folder = tmp_path / 'snapshots' / snapshot
+    (folder / 'private').mkdir(parents=True)
+    (folder / 'visible').mkdir()
+    (folder / 'meta.json').write_text('{}')
+    (folder / 'private/gp.json').write_text('{"available": false}')
+    (folder / 'private/incumbent.json').write_text('{"I_t": 1.0}')
+    (folder / 'visible/history.json').write_text('{"observations": []}')
+    (folder / 'visible/state.json').write_text('{"round": 1, "remaining_evaluations": 10}')
+    (tmp_path / 'snapshots/index.jsonl').write_text(json.dumps({
+        'case_id': 'dev_d085', 'snapshot_id': snapshot}) + '\n')
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'tts', '--teacher-endpoint', 'teacher',
+            '--student-endpoint', 'student', '--student-api', 'openai-completions', '--data-root', str(tmp_path),
+            '--from-stage', 'sample', '--through-stage', 'reward', '--m', '4', '--failure-reward', '-2']
+    for kind in ('qei_single', 'qei_marginal', 'measured'):
+        assert cli.main([*args, '--reward', kind]) == 0
+    assert sorted((index, attempt) for index, attempt, _ in calls) == [(0, 0), (1, 0), (1, 1), (2, 0), (3, 0)]
+    assert all(api == 'openai-completions' for _, _, api in calls)
+    rows = [json.loads(line) for line in (tmp_path / 'rewards/pipeline.jsonl').read_text().splitlines()]
+    expected = 4 if retry_status == 'ok' else 3
+    assert len(rows) == 3 * expected
+    failed = [row for row in rows if row['status'] == 'episode_not_ok']
+    assert len(failed) == 3 and all(row['value'] == row['failure_reward'] == -2 for row in failed)
+    assert json.loads((tmp_path / 'groups/pipeline' / snapshot / 'g0/group.json').read_text())['m'] == 4
+
+
+def test_pipeline_stops_when_all_paths_have_infrastructure_failures(tmp_path, monkeypatch):
+    index = tmp_path / 'snapshots/index.jsonl'
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({'case_id': 'dev_d085', 'snapshot_id': 'dev_d085/pipeline/r1'}) + '\n')
+    monkeypatch.setattr(cli, 'sample', lambda *args: [{'status': 'infra_failure'}] * 4)
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'tts', '--teacher-endpoint', 'teacher',
+            '--student-endpoint', 'student', '--data-root', str(tmp_path), '--from-stage', 'sample',
+            '--through-stage', 'reward', '--m', '4', '--reward', 'qei_marginal']
+    with pytest.raises(RuntimeError, match='sampling failed'):
+        cli.main(args)

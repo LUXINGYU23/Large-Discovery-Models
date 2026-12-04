@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
 from ldm_rl.profile import PROFILE_DIR, load_profile
 from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
 from ldm_rl.reward.rewards import reward_marginal, reward_single
-from ldm_rl.reward.types import append_rewards
+from ldm_rl.reward.types import Reward
 from ldm_rl.snapshot.export_snapshots import export_snapshots
 from ldm_rl.snapshot.make_snapshot import make_snapshot
 from ldm_rl.tts.campaign import run_tts_campaign
@@ -64,9 +65,10 @@ def pipeline(args):
             initial = f"{case.case_id}/{args.run_id}/r0"
             base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": "warmup", "snapshot": initial,
                         "endpoint": args.teacher_endpoint, "model": args.teacher_model, "api": "openai-responses",
-                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR}
+                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
+                        "scorer_parallel": args.scorer_parallel, "failure_reward": args.failure_reward}
             records = sample(SimpleNamespace(**base), case, adapter)
-            if any(record["status"] != "ok" for record in records):
+            if all(record["status"] == "infra_failure" for record in records):
                 raise RuntimeError(f"warm-up sampling failed: {initial}")
             if close(SimpleNamespace(**base), case, adapter)["status"] != "complete":
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
@@ -76,25 +78,22 @@ def pipeline(args):
             raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
         for snapshot in snapshots:
             base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
-                        "endpoint": args.student_endpoint, "model": args.student_model, "api": "openai-responses",
+                        "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
                         "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
-                        "type": args.reward, "n_mc": args.n_mc}
+                        "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
+                        "scorer_parallel": args.scorer_parallel}
             options = SimpleNamespace(**base)
             if start <= stages.index("sample") <= end:
                 records = sample(options, case, adapter)
-                if any(record["status"] != "ok" for record in records):
+                if all(record["status"] == "infra_failure" for record in records):
                     raise RuntimeError(f"sampling failed: {snapshot}")
             if start <= stages.index("reward") <= end:
-                reward_type = "measured_attribution" if args.reward == "measured" else args.reward
-                rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
-                rewarded = {row["episode_id"] for row in rows if row["snapshot_id"] == snapshot
-                            and row["group_id"] == args.group_id and row["type"] == reward_type
-                            and row["status"] != "pending"}
-                if len(rewarded) >= args.m:
-                    continue
                 if args.reward == "measured" and close(options, case, adapter)["status"] != "complete":
-                    raise RuntimeError(f"group has unresolved receipts: {snapshot}")
-                reward(options, case, adapter)
+                    reward(options, case, adapter)
+                    raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
+                result = reward(options, case, adapter)
+                if result is not None and any(row["status"] == "pending" for row in result):
+                    raise RuntimeError(f"group is pending: {snapshot}")
         results[case.case_id] = snapshots
     if start <= stages.index("train") <= end:
         if not args.train_cmd:
@@ -129,7 +128,7 @@ def _index_snapshot(data_root, snapshot_id, k):
         file.write(json.dumps({"snapshot_id": snapshot_id, **row}) + "\n")
 
 
-def _episodes(data_root, run_id, snapshot_id, group_id, adapter):
+def _episodes(data_root, run_id, snapshot_id, group_id, adapter, m):
     group = data_root / "episodes" / run_id / snapshot_id / group_id
     by_path = {}
     for path in group.glob("p*-a*/record.json"):
@@ -138,8 +137,13 @@ def _episodes(data_root, run_id, snapshot_id, group_id, adapter):
         if index not in by_path or attempt > by_path[index][0]:
             by_path[index] = (attempt, path, spec)
     episodes, files = [], {}
+    ready = set(by_path) == set(range(m))
     for _, path, spec in (by_path[index] for index in sorted(by_path)):
         record = _read(path)
+        if record["status"] == "infra_failure" and spec["attempt"] == 0 and record["failure"] not in (
+            "prompt_too_long", "unknown"
+        ):
+            ready = False
         record["rollout_id"] = spec.get("rollout_id")
         features = {}
         submission_dir = path.parent / "raw/agent/submission"
@@ -154,7 +158,25 @@ def _episodes(data_root, run_id, snapshot_id, group_id, adapter):
         episodes.append(record)
     if not episodes:
         raise ValueError(f"no completed episode records in {group}")
-    return episodes, files
+    return episodes, files, ready
+
+
+def _group_config(args):
+    path = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id / "group.json"
+    if path.exists():
+        config = _read(path)
+        if getattr(args, "m", None) is not None and args.m != config["m"]:
+            raise ValueError(f"group size differs from recorded m={config['m']}")
+        failure_reward = getattr(args, "failure_reward", None)
+        if failure_reward is not None and failure_reward != config["failure_reward"]:
+            raise ValueError("failure reward differs from the recorded group configuration")
+        return config
+    if getattr(args, "m", None) is None:
+        raise ValueError("group size unknown; provide --m for an existing group")
+    config = {"m": args.m, "failure_reward": getattr(args, "failure_reward", None) or 0.0}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config) + "\n", encoding="utf-8")
+    return config
 
 
 def _snapshot_info(root, snapshot_id, group_id, case):
@@ -167,6 +189,7 @@ def _snapshot_info(root, snapshot_id, group_id, case):
 
 
 def sample(args, case, adapter):
+    _group_config(args)
     folder = args.data_root / "snapshots" / args.snapshot
     if not (folder / "meta.json").exists():
         if folder.name != "r0":
@@ -181,19 +204,27 @@ def sample(args, case, adapter):
 
 
 def close(args, case, adapter):
-    episodes, files = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter)
+    config = _group_config(args)
+    episodes, files, ready = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter, config["m"])
+    if not ready:
+        return {"status": "pending", "reason": "group records or infrastructure retry incomplete"}
+    if all(ep["status"] == "infra_failure" for ep in episodes):
+        raise ValueError("all group paths are infrastructure failures")
     folder = args.data_root / "snapshots" / args.snapshot
     history = _read(folder / "visible/history.json")["observations"]
     state = _read(folder / "visible/state.json")
     gp = _read(folder / "private/gp.json")
     snapshot = {"data_root": args.data_root, "run_id": args.run_id, "snapshot_id": args.snapshot,
                 "group_id": args.group_id, "selector_config": case.bo["selector"],
-                "y_std": gp.get("target_scale")}
+                "y_std": gp.get("target_scale"), "failure_reward": config["failure_reward"]}
 
+    selected = []
     def select(ids):
-        return [candidate.canonical_key for candidate in adapter.select(
-            [files[candidate_id] for candidate_id in ids], history, round_idx=state["round"]
-        )]
+        if ids:
+            selected.extend(candidate.canonical_key for candidate in adapter.select(
+                [files[candidate_id] for candidate_id in ids], history, round_idx=state["round"]
+            ))
+        return selected
 
     def evaluate(candidate_id):
         public, private = adapter.evaluate(files[candidate_id])
@@ -204,16 +235,34 @@ def close(args, case, adapter):
             receipt["utility"] = sign * float(public["metrics"][case.metric])
         return receipt
 
-    result = close_group(snapshot, episodes, select=select, evaluate=evaluate,
-                         k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
+    futures = {}
+    with ThreadPoolExecutor(max_workers=args.scorer_parallel) as pool:
+        def evaluate_concurrently(candidate_id):
+            if not futures:
+                futures.update({candidate: pool.submit(evaluate, candidate) for candidate in selected})
+            return futures[candidate_id].result()
+
+        result = close_group(snapshot, episodes, select=select, evaluate=evaluate_concurrently,
+                             k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
     return {"status": result.status, "C_t": result.C_t, "X_t": result.X_t,
             "receipt_statuses": {key: value["status"] for key, value in result.receipts.items()}}
 
 
 def reward(args, case, adapter):
     snapshot = _snapshot_info(args.data_root, args.snapshot, args.group_id, case)
-    episodes, _ = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter)
-    if args.type == "qei_single":
+    config = _group_config(args)
+    snapshot["failure_reward"] = config["failure_reward"]
+    episodes, _, ready = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter, config["m"])
+    if not ready and args.type != "qei_single":
+        kind = "measured_attribution" if args.type == "measured" else args.type
+        rewards = [Reward(ep["episode_id"], ep["rollout_id"], args.snapshot, args.group_id, kind,
+                          None, "pending", args.n_mc if kind == "qei_marginal" else 0,
+                          args.seed if kind == "qei_marginal" else 0, snapshot["utility"],
+                          snapshot["incumbent"]["I_t"], snapshot["gp"].get("target_scale"))
+                   for ep in episodes if ep["status"] != "infra_failure"]
+    elif ready and all(ep["status"] == "infra_failure" for ep in episodes):
+        raise ValueError("all group paths are infrastructure failures")
+    elif args.type == "qei_single":
         rewards = [reward_single(snapshot, ep, n_mc=args.n_mc, seed=args.seed) for ep in episodes]
         rewards = [item for item in rewards if item is not None]
     elif args.type == "qei_marginal":
@@ -223,15 +272,22 @@ def reward(args, case, adapter):
         if incumbent is None:
             raise ValueError("measured reward requires a prior incumbent; r0 is warm-up only")
         path = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id / "close.json"
-        result = GroupClose(**_read(path))
+        result = GroupClose(**_read(path)) if path.exists() else GroupClose(
+            args.run_id, args.snapshot, args.group_id, [], [], case.bo["selector"],
+            failure_reward=config["failure_reward"], y_std=snapshot["gp"].get("target_scale"))
         rewards = reward_measured(episodes, result, utility=case.reward["utility"], incumbent=incumbent)
         if result.status == "complete":
             check_conservation(rewards, result)
     path = args.data_root / "rewards" / f"{args.run_id}.jsonl"
-    existing = {(row["snapshot_id"], row["group_id"], row["episode_id"], row["type"])
-                for row in _lines(path)}
-    new = [item for item in rewards if (item.snapshot_id, item.group_id, item.episode_id, item.type) not in existing]
-    append_rewards(path, new)
+    key = lambda row: (row["episode_id"], row["snapshot_id"], row["group_id"], row["type"])
+    rows = {key(row): row for row in _lines(path)}
+    for item in rewards:
+        row = {**asdict(item), "failure_reward": config["failure_reward"]}
+        rows[key(row)] = row
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows.values()), encoding="utf-8")
+    temporary.replace(path)
     return [asdict(item) for item in rewards]
 
 
@@ -274,6 +330,8 @@ def main(argv=None):
     command.add_argument("--student-endpoint", required=True)
     command.add_argument("--teacher-model", default="deepseek-v4-flash")
     command.add_argument("--student-model", default="deepseek-v4-flash")
+    command.add_argument("--student-api", choices=("openai-responses", "openai-completions"),
+                         default="openai-responses")
     command.add_argument("--data-root", type=Path, required=True)
     command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured"), required=True)
     command.add_argument("--gpus", default="")
@@ -286,6 +344,8 @@ def main(argv=None):
     command.add_argument("--group-id", default="g0")
     command.add_argument("--m", type=int, default=2)
     command.add_argument("--max-parallel", type=int, default=2)
+    command.add_argument("--scorer-parallel", type=int, default=4)
+    command.add_argument("--failure-reward", type=float, default=0.0)
     command.add_argument("--seed", type=int, default=0)
     command.add_argument("--n-mc", type=int, default=2048)
     for name in ("sample", "close", "reward", "next-snapshot"):
@@ -295,6 +355,12 @@ def main(argv=None):
         command.add_argument("--run-id", required=True)
         command.add_argument("--group-id", default="g0")
         command.add_argument("--from-snapshot" if name == "next-snapshot" else "--snapshot", required=True)
+        if name in ("close", "reward"):
+            command.add_argument("--m", type=int, help="group size for runs created before group metadata")
+        if name in ("sample", "close", "reward"):
+            command.add_argument("--failure-reward", type=float)
+        if name == "close":
+            command.add_argument("--scorer-parallel", type=int, default=4)
         if name == "sample":
             command.add_argument("--endpoint", required=True, help="recording proxy base URL")
             command.add_argument("--model", default="deepseek-v4-flash")
@@ -309,6 +375,10 @@ def main(argv=None):
             command.add_argument("--n-mc", type=int, default=2048)
             command.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
+    if getattr(args, "m", None) is not None and args.m < 1:
+        parser.error("--m must be positive")
+    if getattr(args, "scorer_parallel", 1) < 1:
+        parser.error("--scorer-parallel must be positive")
     if args.command == "pipeline":
         return pipeline(args)
     if args.command == "campaign":
@@ -323,6 +393,11 @@ def main(argv=None):
     action = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command]
     result = action(args, case, adapter)
     print(json.dumps(result, ensure_ascii=False, default=str))
+    if (args.command == "close" and result["status"] != "complete") or (
+        args.command == "reward" and any(row["status"] == "pending" for row in result)
+    ):
+        print("group or receipts pending", file=sys.stderr)
+        return 1
     return 0
 
 
