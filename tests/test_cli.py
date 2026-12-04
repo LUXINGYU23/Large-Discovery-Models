@@ -11,6 +11,19 @@ from ldm_rl.episode.spec import EpisodeRecord, episode_dir
 CASE = Path("src/ldm_rl/cases/dev_d085/case.yaml")
 
 
+def test_index_excludes_insufficient_budget(tmp_path):
+    snapshot = tmp_path / "snapshots/dev_d085/run/r19"
+    snapshot.mkdir(parents=True)
+    meta = {"case_id": "dev_d085", "round": 19, "gp_available": True, "remaining_evaluations": 1}
+    (snapshot / "meta.json").write_text(json.dumps(meta))
+    cli._index_snapshot(tmp_path, "dev_d085/run/r19", k=2)
+    assert not (tmp_path / "snapshots/index.jsonl").exists()
+    meta["remaining_evaluations"] = 2
+    (snapshot / "meta.json").write_text(json.dumps(meta))
+    cli._index_snapshot(tmp_path, "dev_d085/run/r19", k=2)
+    assert len((tmp_path / "snapshots/index.jsonl").read_text().splitlines()) == 1
+
+
 def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     created, evaluated = [], []
 
@@ -58,6 +71,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     sample0 = ["sample", *shared, "--snapshot", snapshot0, "--m", "2", "--endpoint", "http://proxy/v1"]
     assert cli.main(sample0) == cli.main(sample0) == 0
     assert len(created) == 2
+    assert not (tmp_path / "snapshots/index.jsonl").exists()
     for kind in ("qei_single", "qei_marginal"):
         args = ["reward", *shared, "--snapshot", snapshot0, "--type", kind]
         assert cli.main(args) == cli.main(args) == 0
@@ -84,7 +98,8 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     assert (tmp_path / "snapshots/dev_d085/run--g1/r1/meta.json").is_file()
     assert "private scorer diagnostic" not in (r1 / "visible/history.json").read_text()
     assert "private scorer diagnostic" in (r1 / "private/receipts.jsonl").read_text()
-    assert len((tmp_path / "snapshots/index.jsonl").read_text().splitlines()) == 3
+    index = [json.loads(line) for line in (tmp_path / "snapshots/index.jsonl").read_text().splitlines()]
+    assert len(index) == 2 and all(row["gp_available"] and row["round"] == 1 for row in index)
     sample1 = ["sample", *shared, "--snapshot", snapshot1, "--m", "2", "--endpoint", "http://proxy/v1"]
     assert cli.main(sample1) == cli.main(sample1) == 0
     for kind in ("qei_single", "qei_marginal"):

@@ -24,11 +24,13 @@ def _lines(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
 
-def _index_snapshot(data_root, snapshot_id):
+def _index_snapshot(data_root, snapshot_id, k):
     path = data_root / "snapshots/index.jsonl"
     if any(row["snapshot_id"] == snapshot_id for row in _lines(path)):
         return
     meta = _read(data_root / "snapshots" / snapshot_id / "meta.json")
+    if not meta["gp_available"] or meta["remaining_evaluations"] < k:
+        return
     row = {key: meta[key] for key in ("case_id", "round", "gp_available", "remaining_evaluations")}
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as file:
@@ -78,7 +80,7 @@ def sample(args, case, adapter):
         if folder.name != "r0":
             raise ValueError(f"snapshot does not exist: {args.snapshot}")
         make_snapshot(adapter, [], 0, case.campaign["rounds"], folder)
-        _index_snapshot(args.data_root, args.snapshot)
+        _index_snapshot(args.data_root, args.snapshot, case.bo["selector"]["k"])
     endpoint = ModelEndpoint(args.endpoint, args.model, args.api)
     specs = [EpisodeSpec(args.run_id, args.snapshot, endpoint, args.seed + index,
                          args.group_id, index) for index in range(args.m)]
@@ -155,7 +157,7 @@ def next_snapshot(args, case, adapter):
     snapshot_id = str(Path(case.case_id) / f"{args.run_id}--{args.group_id}" / f"r{next_round}")
     make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
                   private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot)
-    _index_snapshot(args.data_root, snapshot_id)
+    _index_snapshot(args.data_root, snapshot_id, case.bo["selector"]["k"])
     return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
 
 

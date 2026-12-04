@@ -80,6 +80,8 @@ def test_replay_completed_pipeline(tmp_path):
     assert [item["value"] for item in measured] == pytest.approx(
         [item["value"] for item in summary["r1_measured"]], rel=1e-8, abs=1e-12
     )
+    index = [json.loads(line) for line in (data / "snapshots/index.jsonl").read_text().splitlines()]
+    assert [item["snapshot_id"] for item in index] == [snapshots[1]]
 
 
 def test_real_episode_pipeline():
