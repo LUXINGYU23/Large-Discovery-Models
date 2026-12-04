@@ -1,0 +1,64 @@
+import json
+import tomllib
+from types import SimpleNamespace
+
+import yaml
+
+from ldm_rl.episode.make_task import make_task
+
+
+def test_snapshots_are_separate_and_public_only(tmp_path):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    config = {
+        "version": "v1", "agents_md": "AGENTS.md", "runtime_md": "runtime.md",
+        "first_message": "first_message.md", "skills": ["experimental-design"],
+        "limits": {"wall_time_sec": 1800}, "nudge": {"max": 2},
+    }
+    (profile / "profile.yaml").write_text(yaml.safe_dump(config))
+    (profile / "AGENTS.md").write_text("agent")
+    (profile / "runtime.md").write_text("runtime")
+    (profile / "settings.json").write_text('{"retry": {"enabled": false}}')
+    (profile / "first_message.md").write_text("{instruction} Round {t} of {R}, budget {B}: {direction} {metric} {n}")
+    (profile / "skills/experimental-design").mkdir(parents=True)
+    (profile / "skills/experimental-design/SKILL.md").write_text("skill")
+    (profile / "ext").mkdir()
+    (profile / "ext/submit_candidates.ts").write_text("extension")
+    (profile / "ext/structure_check.ts").write_text("checker")
+    case = {"version": "1", "images": {"agent": "example:1"}, "candidate": {
+        "submit_max": 4, "suffixes": [".json"], "max_bytes": 42,
+    }}
+    tasks = []
+    for number in (0, 1):
+        snapshot = tmp_path / f"snapshots/case/run/r{number}"
+        (snapshot / "visible").mkdir(parents=True)
+        (snapshot / "private").mkdir()
+        (snapshot / "private/secret.txt").write_text("secret")
+        (snapshot / "meta.json").write_text(json.dumps({
+            "case_id": "case", "source_run": "run", "round": number,
+        }))
+        (snapshot / "visible/task.md").write_text("Task")
+        (snapshot / "visible/state.json").write_text(json.dumps({
+            "round": number, "rounds_total": 20, "remaining_evaluations": 10 - number,
+            "metric": "score", "direction": "maximize",
+        }))
+        tasks.append(make_task(snapshot, case, profile, tmp_path / "tasks", allowed_hosts=["proxy"]))
+        assert make_task(snapshot, case, profile, tmp_path / "tasks", allowed_hosts=["proxy"]) == tasks[-1]
+    assert tasks[0] != tasks[1]
+    for number, task in enumerate(tasks):
+        assert f"Round {number} of 20" in (task / "instruction.md").read_text()
+        assert json.loads((task / "environment/inputs/state.json").read_text())["round"] == number
+        assert not list(task.rglob("private"))
+        assert "secret" not in str(list(task.rglob("*")))
+        assert json.loads((task / "environment/ldm-agent/contract.json").read_text()) == {
+            "n": 4, "suffixes": [".json"], "max_bytes": 42,
+        }
+        task_config = tomllib.loads((task / "task.toml").read_text())
+        assert task_config["environment"]["allowed_hosts"] == ["proxy"]
+        assert "docker_image" not in task_config["environment"]
+        assert task_config["agent"]["timeout_sec"] == 1800
+        assert (task / "environment/ldm-agent/structure_check.ts").exists()
+    new_case = SimpleNamespace(**{**case, "version": "2"})
+    changed = make_task(snapshot, new_case, profile, tmp_path / "tasks", allowed_hosts=["proxy"])
+    assert changed != tasks[1]
+    assert tomllib.loads((changed / "task.toml").read_text())["metadata"]["case_version"] == "2"
