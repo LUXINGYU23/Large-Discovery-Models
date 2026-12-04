@@ -16,9 +16,13 @@ def run_group(specs, case, profile, data_root, *, max_parallel):
         except Exception as exc:  # noqa: BLE001 -- isolate every trial failure
             folder = episode_dir(data_root, spec)
             folder.mkdir(parents=True, exist_ok=True)
+            interrupted = sorted(path.name for path in folder.parent.glob(folder.name + ".interrupted-*")
+                                 if path.is_dir())
             record = EpisodeRecord(str(folder.relative_to(Path(data_root))), "infra_failure", "env_error",
-                                   None, [], folder / "calls.jsonl", {}, {"error": str(exc)})
-            (folder / "spec.json").write_text(json.dumps(asdict(spec)) + "\n")
+                                   None, [], folder / "calls.jsonl", {}, {"error": str(exc)},
+                                   interrupted=interrupted)
+            if not (folder / "spec.json").exists():
+                (folder / "spec.json").write_text(json.dumps(asdict(spec)) + "\n")
             data = asdict(record)
             data["calls"] = str(record.calls)
             (folder / "record.json").write_text(json.dumps(data) + "\n")

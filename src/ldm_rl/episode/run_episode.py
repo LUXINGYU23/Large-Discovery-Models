@@ -215,7 +215,7 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
                 for entry in entries if (proxy / f"{entry['seq']}.request.json").is_file()]
     thinking = [(request.get("reasoning") or {}).get("effort", request.get("reasoning_effort"))
                 for request in requests]
-    max_tokens = [request.get("max_output_tokens", request.get("max_completion_tokens")) for request in requests]
+    max_tokens = [request.get("max_completion_tokens", request.get("max_output_tokens")) for request in requests]
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),
                 "code_commit": _code_commit(),
