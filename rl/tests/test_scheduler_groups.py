@@ -49,6 +49,7 @@ def test_all_infrastructure_never_enqueues_close(tmp_path):
 
 def test_two_processes_share_seventy_six_paths(tmp_path):
     import multiprocessing
+    import time
     from pathlib import Path
 
     from ldm_rl.scheduler.backend import TaskResult
@@ -62,6 +63,8 @@ def test_two_processes_share_seventy_six_paths(tmp_path):
     config = {"retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 2}
     context = multiprocessing.get_context("fork")
     start = context.Event()
+    active = context.Value("i", 0)
+    peak = context.Value("i", 0)
 
     def worker(worker_id):
         class Backend:
@@ -69,9 +72,17 @@ def test_two_processes_share_seventy_six_paths(tmp_path):
                 return {"episode": 4, "campaign": 0, "close": 0}
 
             def run(self, task, ctx):
-                with Path(task.payload["output"]).open("x") as stream:
-                    stream.write(json.dumps({"task_id": task.task_id}))
-                return TaskResult(task.task_id, "done", {"status": "ok", "failure": None})
+                with active.get_lock():
+                    active.value += 1
+                    peak.value = max(peak.value, active.value)
+                try:
+                    time.sleep(0.02)
+                    with Path(task.payload["output"]).open("x") as stream:
+                        stream.write(json.dumps({"task_id": task.task_id}))
+                    return TaskResult(task.task_id, "done", {"status": "ok", "failure": None})
+                finally:
+                    with active.get_lock():
+                        active.value -= 1
 
         ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": config},
                               providers={"p": SimpleNamespace(limits={"max_inflight": 4})})
@@ -94,6 +105,7 @@ def test_two_processes_share_seventy_six_paths(tmp_path):
     assert len(records) == 76
     assert len({json.loads(path.read_text())["task_id"] for path in records}) == 76
     assert len(queue.list("run", state="done")) == 76
+    assert 1 <= peak.value <= 4
 
 
 def test_expired_lease_reuses_record_after_worker_killed(tmp_path):
