@@ -146,3 +146,23 @@ def test_non_streaming(api, path):
             assert response.content_type == "application/json"
             assert "hello" in json.dumps(await response.json())
     run_test(api, check)
+
+
+@pytest.mark.parametrize("api", ["openai-responses", "openai-completions"])
+def test_recorded_deepseek_replay(api):
+    from pathlib import Path
+
+    fixture_dir = Path("tests/fixtures/wire") / api
+    expected = sorted(fixture_dir.glob("*.bin"))
+
+    async def check(session, base, upstream):
+        for file in expected:
+            async with session.post(base + "/any", json={}) as response:
+                assert response.status == (400 if file.name == "12-real-overflow.bin" else 200)
+                assert await response.read() == file.read_bytes()
+        assert b"hello" in (fixture_dir / "10-real-text.bin").read_bytes()
+        truncated = (fixture_dir / "11-real-truncated.bin").read_bytes()
+        assert (b"response.incomplete" if api == "openai-responses" else b'"finish_reason":"length"') in truncated
+        assert b"maximum context length" in (fixture_dir / "12-real-overflow.bin").read_bytes()
+
+    run_test(api, check, replay_dir=fixture_dir)

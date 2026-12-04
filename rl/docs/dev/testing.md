@@ -84,3 +84,19 @@ sanitized real responses when credentials are available. Only the approved
 DeepSeek endpoint may be called for real verification; its key is read from a
 file by the gateway, never placed in commands, logs, fixtures, or containers.
 Record real call and token counts in the test report.
+
+To capture new DeepSeek examples on H20, run the capture script through the
+remote runner, passing the key file path (the proxy child reads the file). Its
+`CAPTURE=` lines contain base64-encoded response bytes, HTTP status, and reported
+usage; treat the output as model data. The script sends six real requests and
+includes a deliberately oversized prompt. `--only overflow` limits it to two
+requests:
+
+```sh
+rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- python src/ldm_rl/testing/scripts/capture_deepseek.py --key-file /path/to/deepseek_api_key
+```
+
+Keep the raw `.bin` bytes intact. Record capture date and provenance in the
+fixture directory's README, and use a same-name `.json` for non-200 status and
+response headers. Check that the reported status and stop reason match the
+intended case before publishing a fixture.
