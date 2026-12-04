@@ -1,4 +1,4 @@
-"""Compare Responses requests captured from the TTS leaf (a) and Episode (b)."""
+"""Compare protocol-native requests captured from the TTS leaf (a) and Episode (b)."""
 
 import argparse
 import copy
@@ -407,7 +407,7 @@ def diff_sessions(
     responses_a: list[Path | dict] | None = None, responses_b: list[Path | dict] | None = None,
     api: str = "openai-responses",
 ) -> DiffReport:
-    """Compare ordered requests and, for compaction, their corresponding Responses API responses.
+    """Compare ordered requests and, for compaction, their corresponding native responses.
 
     Omitted responses are read from request paths with ``.response.bin`` suffixes.
     The first request includes any inherited history.
