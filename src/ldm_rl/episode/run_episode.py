@@ -33,7 +33,8 @@ def _register(endpoint, out_dir, request_overrides):
     route = "episode-" + uuid.uuid4().hex
     root = urlunsplit((url.scheme, url.netloc, "", "", ""))
     body = json.dumps({"route": route, "out_dir": str(out_dir.resolve()),
-                       "request_overrides": request_overrides}).encode()
+                       "request_overrides": request_overrides,
+                       "forward_key": endpoint.capture_base_url is not None}).encode()
     request = Request(root + "/_routes", data=body, headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({})).open(request) as response:
         response.read()
@@ -126,12 +127,17 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "spec.json", asdict(spec))
     config = yaml.safe_load((profile / "profile.yaml").read_text())
-    request_overrides = spec.endpoint.request_overrides or {
-        "max_output_tokens": config["model"]["max_output_tokens"]
-    }
+    request_overrides = spec.endpoint.request_overrides or (
+        {"max_output_tokens": config["model"]["max_output_tokens"]}
+        if spec.endpoint.api == "openai-responses" else {}
+    )
     proxy = out / "raw/proxy"
     proxy.mkdir(parents=True, exist_ok=True)
-    base_url, host = _register(spec.endpoint, proxy, request_overrides)
+    if spec.endpoint.record:
+        base_url, host = _register(spec.endpoint, proxy, request_overrides)
+    else:
+        base_url = spec.endpoint.base_url
+        host = urlsplit(base_url).hostname
     snapshot = data_root / "snapshots" / spec.snapshot
     with _TASK_LOCK:
         task = make_task(snapshot, case, profile, data_root / "tasks", allowed_hosts=[host])
@@ -193,7 +199,9 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
                 "code_commit": _code_commit(),
                 "model": spec.endpoint.model, "served_model": served_model,
                 "thinking_effective": thinking[-1] if thinking else None}
-    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
+    capture = ({"session_id": spec.endpoint.api_key, "base_url": spec.endpoint.capture_base_url,
+                "store_path": spec.endpoint.capture_store_path} if spec.endpoint.capture_base_url else None)
+    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions, capture)
     data = asdict(record)
     data["calls"] = str(calls_path)
     data["request_overrides"] = request_overrides

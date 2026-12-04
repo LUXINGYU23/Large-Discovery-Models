@@ -50,7 +50,8 @@ class RecordProxy:
         out_dir.mkdir(parents=True, exist_ok=True)
         existing = [int(p.name.split(".", 1)[0]) for p in out_dir.glob("*.request.json")
                     if p.name.split(".", 1)[0].isdigit()]
-        self.routes[route] = {"out_dir": out_dir, "overrides": overrides, "next_seq": max(existing, default=0) + 1}
+        self.routes[route] = {"out_dir": out_dir, "overrides": overrides, "next_seq": max(existing, default=0) + 1,
+                              "forward_key": data.get("forward_key", False)}
         return web.json_response({"route": route}, status=201)
 
     async def forward(self, request):
@@ -70,7 +71,7 @@ class RecordProxy:
         headers = _headers(
             request.headers, {"authorization", "x-api-key", "api-key", "host", "content-length", "content-encoding"}
         )
-        headers["Authorization"] = f"Bearer {self.key}"
+        headers["Authorization"] = request.headers.get("Authorization", "") if route["forward_key"] else f"Bearer {self.key}"
         headers["Accept-Encoding"] = "identity"
         status = None
         error = None

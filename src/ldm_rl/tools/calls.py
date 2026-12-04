@@ -104,7 +104,7 @@ def _text(content):
 def classify_kind(request_body: dict) -> Literal[
     "normal", "compaction_history", "compaction_turn_prefix", "other"
 ]:
-    items = request_body.get("input", [])
+    items = request_body.get("input", request_body.get("messages", []))
     systems = [
         _text(item.get("content", "")) for item in items if item.get("role") in ("system", "developer")
     ]
@@ -128,15 +128,21 @@ def parse_response(raw: bytes) -> dict:
     items = {}
     if payload.lstrip().startswith("{"):
         response = json.loads(payload)
+        if "choices" in response:
+            return _parse_chat([response])
     else:
         response = {}
         pending = {}
+        chat_events = []
         # SSE uses blank lines between events; data fields may span multiple lines.
         for block in payload.replace("\r\n", "\n").split("\n\n"):
             data = "\n".join(line[5:].lstrip(" ") for line in block.split("\n") if line.startswith("data:"))
             if not data or data == "[DONE]":
                 continue
             event = json.loads(data)
+            if "choices" in event or chat_events:
+                chat_events.append(event)
+                continue
             kind = event.get("type")
             if kind == "response.output_item.added":
                 pending[event["output_index"]] = event["item"]
@@ -171,6 +177,8 @@ def parse_response(raw: bytes) -> dict:
                 response = event["response"]
             elif kind == "error":
                 response = {"status": "failed", "error": event}
+        if chat_events:
+            return _parse_chat(chat_events)
         for index, item in enumerate(response.get("output", [])):
             pending[index] = item
         for index, item in pending.items():
@@ -202,6 +210,35 @@ def parse_response(raw: bytes) -> dict:
     }
 
 
+def _parse_chat(events):
+    text, reasoning, tools, finish, usage, error = "", "", {}, None, {}, None
+    for event in events:
+        error = event.get("error") or error
+        usage = event.get("usage") or usage
+        for choice in event.get("choices", []):
+            if choice.get("index", 0) != 0:
+                continue
+            part = choice.get("delta") or choice.get("message") or {}
+            text += part.get("content") or ""
+            reasoning += part.get("reasoning_content") or ""
+            for index, call in enumerate(part.get("tool_calls") or []):
+                index = call.get("index", index)
+                item = tools.setdefault(index, {"call_id": "", "name": "", "arguments": ""})
+                item["call_id"] += call.get("id") or ""
+                function = call.get("function") or {}
+                item["name"] += function.get("name") or ""
+                item["arguments"] += function.get("arguments") or ""
+            finish = choice.get("finish_reason") or finish
+    normalized = dict(usage)
+    for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
+        if source in usage:
+            normalized[target] = usage[source]
+    return {"reasoning": [reasoning] if reasoning else [], "text": text,
+            "tool_calls": [tools[index] for index in sorted(tools)], "usage": normalized,
+            "status": "failed" if error or finish is None else "incomplete" if finish == "length" else "completed",
+            "error": error}
+
+
 def build_call_row(
     *, call_id: str, node_id: str, seq: int, request_path: Path, response_path: Path,
     compaction_as_action: bool = True, extra: dict | None = None, next_request_path: Path | None = None,
@@ -213,6 +250,9 @@ def build_call_row(
     next_request = json.loads(next_request_path.read_bytes()) if next_request_path else {}
     results = [item for item in next_request.get("input", [])
                if item.get("type") == "function_call_output" and item.get("call_id") in ids]
+    results += [{"call_id": item["tool_call_id"], "output": item.get("content")}
+                for item in next_request.get("messages", [])
+                if item.get("role") == "tool" and item.get("tool_call_id") in ids]
     return {
         "call_id": call_id,
         "node_id": node_id,

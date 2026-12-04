@@ -12,6 +12,9 @@ class ModelEndpoint:
     api: Literal["openai-responses", "openai-completions"]
     api_key: str = "unused"
     request_overrides: dict = field(default_factory=dict)
+    capture_base_url: str | None = None
+    capture_store_path: str | None = None
+    record: bool = True
 
 
 @dataclass
@@ -36,6 +39,7 @@ class EpisodeRecord:
     calls: Path
     usage: dict
     versions: dict
+    capture: dict | None = None
 
 
 def episode_dir(data_root: Path, spec: EpisodeSpec) -> Path:

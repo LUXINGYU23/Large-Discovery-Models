@@ -125,3 +125,29 @@ def test_stream_deltas_when_done_item_is_omitted():
     ]
     raw = "".join(f"data: {json.dumps(event)}\r\n\r\n" for event in events).encode()
     assert parse_response(raw)["text"] == "hello"
+
+
+def test_chat_stream_tool_results_reasoning_and_truncation(tmp_path):
+    events = [
+        {"choices": [{"index": 0, "delta": {"reasoning_content": "think", "tool_calls": [
+            {"index": 0, "id": "call_1", "function": {"name": "bash", "arguments": '{"x":'}}]}}]},
+        {"choices": [{"index": 0, "delta": {"tool_calls": [
+            {"index": 0, "function": {"arguments": "1}"}}]}, "finish_reason": "tool_calls"}]},
+        {"choices": [], "usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}},
+    ]
+    raw = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode() + b"data: [DONE]\n\n"
+    parsed = parse_response(raw)
+    assert parsed["status"] == "completed" and parsed["reasoning"] == ["think"]
+    assert parsed["tool_calls"] == [{"call_id": "call_1", "name": "bash", "arguments": '{"x":1}'}]
+    assert parsed["usage"]["input_tokens"] == 4
+    assert parse_response(json.dumps({"choices": [{"message": {"content": "x"},
+                                                   "finish_reason": "length"}]}).encode())["status"] == "incomplete"
+    request = tmp_path / "request"
+    response = tmp_path / "response"
+    following = tmp_path / "next"
+    request.write_text(json.dumps({"messages": [{"role": "system", "content": "system"}], "tools": [{}]}))
+    response.write_bytes(raw)
+    following.write_text(json.dumps({"messages": [{"role": "tool", "tool_call_id": "call_1", "content": "ok"}]}))
+    row = build_call_row(call_id="c", node_id="n", seq=1, request_path=request, response_path=response,
+                         next_request_path=following)
+    assert row["kind"] == "normal" and row["tool_results"] == [{"call_id": "call_1", "output": "ok"}]
