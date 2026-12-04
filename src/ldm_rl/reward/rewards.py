@@ -30,9 +30,9 @@ def _record(snapshot, ep, kind, value, status, n_mc, seed):
 
 
 def _early(snapshot, ep, kind, n_mc, seed):
-    if ep["status"] != "ok":
-        value = snapshot.get("failure_reward", 0.0) if ep["status"] == "policy_failure" else None
-        return _record(snapshot, ep, kind, value, "episode_not_ok", n_mc, seed)
+    if ep["status"] == "policy_failure":
+        return _record(snapshot, ep, kind, snapshot.get("failure_reward", 0.0),
+                       "episode_not_ok", n_mc, seed)
     if not snapshot.get("gp") or not snapshot["gp"]["available"]:
         return _record(snapshot, ep, kind, None, "gp_unavailable", n_mc, seed)
     return None
@@ -44,7 +44,7 @@ def _draw(snapshot, ids, features, n_mc, seed):
     return joint_samples(mean, cov, z)
 
 
-def reward_single(snapshot, ep, *, n_mc, seed) -> Reward:
+def reward_single(snapshot, ep, *, n_mc, seed) -> Reward | None:
     """Compute equation 6 for one episode.
 
     snapshot is {snapshot_id, group_id, gp, incumbent: {I_t}, utility,
@@ -53,10 +53,13 @@ def reward_single(snapshot, ep, *, n_mc, seed) -> Reward:
     status, admission: [{canonical_id, reason}], features_by_canonical_id:
     {id: raw feature vector}}. Passed admissions have an ID and no reason;
     already_measured and other rejected positions are excluded. Policy failures
-    receive failure_reward (default 0), infrastructure failures no value.
+    receive failure_reward (default 0); infrastructure failures return None,
+    so the caller does not write a reward row for them.
     """
     if n_mc < 1:
         raise ValueError("n_mc must be positive")
+    if ep["status"] == "infra_failure":
+        return None
     early = _early(snapshot, ep, "qei_single", n_mc, seed)
     if early is not None:
         return early
@@ -73,14 +76,16 @@ def reward_marginal(snapshot, eps, *, n_mc, seed) -> list[Reward]:
 
     snapshot and episodes use reward_single's schema. Removing a path removes
     only candidates absent from every other path. Infrastructure failures are
-    excluded from the actual group size; policy failures remain empty paths.
+    omitted from the returned rows and actual group size; policy failures remain
+    empty paths. Returned rows follow the order of non-infrastructure episodes.
     """
     if n_mc < 1:
         raise ValueError("n_mc must be positive")
+    eps = [ep for ep in eps if ep["status"] != "infra_failure"]
     ids_by_ep = [_ids(ep) for ep in eps]
     pool = list(dict.fromkeys(candidate_id for ids in ids_by_ep for candidate_id in ids))
     early = [_early(snapshot, ep, "qei_marginal", n_mc, seed) for ep in eps]
-    group_size = sum(ep["status"] != "infra_failure" for ep in eps)
+    group_size = len(eps)
     if not pool or all(result is not None for result in early):
         return [result if result is not None else _record(
             snapshot, ep, "qei_marginal", 0.0,

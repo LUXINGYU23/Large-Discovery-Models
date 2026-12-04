@@ -48,11 +48,11 @@ def test_shared_samples_reduce_difference_variance():
 def test_single_path_and_excluded_infrastructure():
     ep = episode("1", ["a", "a", "b"])
     single = reward_single(snapshot(), ep, n_mc=3000, seed=9)
-    marginal, failed = reward_marginal(snapshot(), [ep, episode("2", status="infra_failure")],
-                                        n_mc=3000, seed=9)
+    marginal, = reward_marginal(snapshot(), [episode("0", status="infra_failure"), ep,
+                                             episode("2", status="infra_failure")],
+                                n_mc=3000, seed=9)
     assert marginal.status == "single_path_degenerate"
     assert marginal.value == pytest.approx(single.value, abs=1e-15)
-    assert (failed.status, failed.value) == ("episode_not_ok", None)
 
 
 def test_admission_and_empty_paths():
@@ -76,7 +76,10 @@ def test_failure_and_unavailable_gp():
     for reward_fn in (lambda ep: reward_single(s, ep, n_mc=10, seed=3),
                       lambda ep: reward_marginal(s, [ep], n_mc=10, seed=3)[0]):
         assert (reward_fn(policy).status, reward_fn(policy).value) == ("episode_not_ok", -2)
-        assert (reward_fn(infra).status, reward_fn(infra).value) == ("episode_not_ok", None)
+    assert reward_single(s, infra, n_mc=10, seed=3) is None
+    assert reward_marginal(s, [infra], n_mc=10, seed=3) == []
+    combined = reward_marginal(s, [infra, policy, infra], n_mc=10, seed=3)
+    assert [(r.episode_id, r.status, r.value) for r in combined] == [("policy", "episode_not_ok", -2)]
     s["gp"] = {"available": False}
     for reward in (reward_single(s, episode("ok", ["a"]), n_mc=10, seed=3),
                    reward_marginal(s, [episode("ok", ["a"])], n_mc=10, seed=3)[0]):
