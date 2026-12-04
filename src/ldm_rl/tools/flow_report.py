@@ -147,6 +147,8 @@ def summarize(root):
     nodes, calls, leaves, rounds = [jsonl(tables / f'{name}.jsonl') for name in
                                     ('nodes', 'calls', 'leaves', 'rounds')]
     run = read(campaign / 'run.json') if (campaign / 'run.json').exists() else {}
+    status = read(campaign / 'status.json') if (campaign / 'status.json').exists() else {}
+    checkpoint = read(campaign / 'checkpoint.json') if (campaign / 'checkpoint.json').exists() else {}
     by_node = defaultdict(list)
     for row in calls:
         by_node[row['node_id']].append(row)
@@ -157,6 +159,9 @@ def summarize(root):
               'table_rows': {name: len(rows) for name, rows in zip(('nodes', 'calls', 'leaves', 'rounds'), (nodes, calls, leaves, rounds), strict=True)},
               'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
               'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
+    result['campaign_status'] = {'status': status.get('status'), 'phase': status.get('phase'),
+                                 'next_round': checkpoint.get('state', {}).get('next_round'),
+                                 'budget_counters': status.get('budget', {}).get('counters')}
     exchanges = [row for index in (campaign / 'harness').rglob('provider_index.jsonl')
                  for row in jsonl(index) if row.get('type') == 'provider_exchange']
     result['tts_provider_attempts'] = {'count': len(exchanges), 'http_statuses': dict(
@@ -311,6 +316,7 @@ def markdown(data, comparison=None):
     lines.extend(f'- {name}: `{path}`' for name, path in data['paths'].items())
     lines.extend(['', '## Campaign', '',
         f"- Configuration and execution metadata: {value({key: val for key, val in data['campaign'].items() if key != 'alignment'})}",
+        f"- Campaign status, completed-round checkpoint and scoring counters: {value(data['campaign_status'])}",
         '- Full alignment and guest configuration are recorded in the campaign `run.json`.',
         f"- Successful exported calls and token usage: {value(data['tts_usage'])}",
         (f"- Provider attempts: {value(data['tts_provider_attempts'])}; call kinds: {value(data['call_kinds'])}; "
