@@ -34,18 +34,43 @@ def test_student_pipeline(tmp_path):
                 time.sleep(0.1)
         raise RuntimeError(f"server did not start on port {number}")
 
-    gateway = subprocess.check_output([
+    from urllib.request import ProxyHandler, Request, build_opener
+
+    import yaml
+
+    host = subprocess.check_output([
         "docker", "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"
     ], text=True).strip()
+    capture_port, gateway_port = port(), port()
+    gateway_url = f"http://{host}:{gateway_port}"
+    local_gateway = f"http://127.0.0.1:{gateway_port}"
     children = []
-
-    def server(module, arguments):
-        number = port()
-        children.append(subprocess.Popen([sys.executable, "-m", module, "--listen", f"0.0.0.0:{number}",
-                                          *arguments], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-        ready(number)
-        return f"http://{gateway}:{number}"
-
+    model = {"context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+             "reasoning_visibility": "plaintext", "capabilities": {},
+             "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True}}}
+    providers = {"teacher": {"api": "openai-responses", "base_url": "https://api.deepseek.com/v1",
+                             "auth": {"scheme": "bearer", "key_file": key_file},
+                             "models": {"deepseek-v4-flash": model}},
+                 "relay": {"api": "openai-responses", "base_url": "https://api.deepseek.com",
+                           "auth": {"scheme": "bearer", "key_file": key_file},
+                           "models": {"deepseek-v4-flash": model}}}
+    for provider, api in (("student-responses", "openai-responses"), ("student-chat", "openai-completions")):
+        providers[provider] = {"api": api, "base_url": f"http://127.0.0.1:{capture_port}/v1",
+                               "auth": {"scheme": "session"}, "retry": {"max": 0},
+                               "models": {"deepseek-v4-flash": model}}
+    config_path = tmp_path / "providers.yaml"
+    config_path.write_text(yaml.safe_dump({"providers": providers}))
+    deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
+              "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
+              "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url,
+                          "state_dir": str(root / "gateway")},
+              "scheduler": {"slots": {"episode": int(os.environ.get("LDM_STUDENT_PARALLEL", "2")),
+                                      "campaign": 1, "scorer": 1},
+                            "duty_cycle": 1.0, "lease_sec": 120, "heartbeat_sec": 30,
+                            "retry_backoff_sec": 1, "throttle_ratio": 0.2},
+              "tts": {}, "verify": {"real_providers": ["teacher/deepseek-v4-flash"]}}
+    deploy_path = tmp_path / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
     trainer = tmp_path / "trainer.py"
     placeholder_key = tmp_path / "placeholder-key"
     placeholder_key.write_text("unused")
@@ -58,23 +83,31 @@ assert rewards.is_file() and episodes.is_dir() and snapshots
 print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots": snapshots}))
 ''')
     try:
-        teacher = server("ldm_rl.proxy.record_proxy", ["--upstream", "https://api.deepseek.com",
-                                                       "--key-file", key_file])
-        capture = server("ldm_rl.testing.capture_standin", ["--upstream", "https://api.deepseek.com",
-                                                              "--key-file", key_file, "--store", str(store)])
-        recorder = server("ldm_rl.proxy.record_proxy", ["--upstream", capture, "--key-file", str(placeholder_key)])
+        children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.capture_standin", "--listen",
+            f"127.0.0.1:{capture_port}", "--upstream", local_gateway + "/r/capture-relay",
+            "--key-file", str(placeholder_key), "--store", str(store)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(capture_port)
+        children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(gateway_port)
+        route = {"route": "capture-relay", "provider": "relay", "model": "deepseek-v4-flash",
+                 "record_prefix": "gateway/capture-relay", "record": "index", "output_cap": None,
+                 "tags": {"run_id": "capture-relay", "kind": "episode", "task_id": "capture-relay"}}
+        request = Request(local_gateway + "/_routes", data=json.dumps(route).encode(),
+                          headers={"Content-Type": "application/json"})
+        with build_opener(ProxyHandler({})).open(request) as response:
+            assert response.status == 201
         for api, rounds in (("openai-responses", 3), ("openai-completions", 1)):
             run = "responses" if rounds == 3 else "chat"
             if os.environ.get("LDM_STUDENT_LINE", "all") not in ("all", run):
                 continue
-            args = [sys.executable, "-m", "ldm_rl.cli", "pipeline", "--cases",
+            student = "student-responses" if api == "openai-responses" else "student-chat"
+            args = [sys.executable, "-m", "ldm_rl.cli", "pipeline", "--deploy", str(deploy_path), "--cases",
                     "src/ldm_rl/cases/dev_d085/case.yaml", "--sampling", "sequential",
-                    "--teacher-endpoint", teacher + "/v1", "--student-endpoint", capture + "/v1",
-                    "--student-recording-endpoint", recorder + "/v1", "--capture-store-path", str(store),
-                    "--student-api", api, "--student-rounds", str(rounds), "--data-root", str(root),
-                    "--run-id", run, "--reward", "all", "--m", "4", "--max-parallel",
-                    os.environ.get("LDM_STUDENT_PARALLEL", "2"),
-                    "--train-cmd", f"{sys.executable} {trainer}"]
+                    "--teacher", "teacher/deepseek-v4-flash", "--student", student + "/deepseek-v4-flash",
+                    "--capture-store-path", str(store), "--student-rounds", str(rounds),
+                    "--run-id", run, "--reward", "all", "--m", "4", "--train-cmd", f"{sys.executable} {trainer}"]
             for stage in (None, "campaign", "export", "sample", "reward", "train"):
                 before = (len(list((root / "episodes" / run).rglob("*.request.json"))),
                           len(list((root / "groups" / run).rglob("close.json"))))
@@ -91,12 +124,12 @@ print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots
                 capture_info = record.get("capture")
                 if not capture_info:
                     continue
-                for line in Path(record["calls"]).read_text().splitlines():
+                for line in (root / record["calls"]).read_text().splitlines():
                     row = json.loads(line)
                     assert row["rollout_id"] == capture_info["session_id"]
-                    assert Path(row["request_path"]).read_bytes() == (
+                    assert (root / row["request_path"]).read_bytes() == (
                         Path(capture_info["store_path"]) / f'{row["seq"]}.request.json').read_bytes()
-                    assert Path(row["response_path"]).read_bytes() == (
+                    assert (root / row["response_path"]).read_bytes() == (
                         Path(capture_info["store_path"]) / f'{row["seq"]}.response.bin').read_bytes()
     finally:
         for child in reversed(children):
@@ -157,6 +190,8 @@ def test_gateway_real_and_capture(tmp_path):
     provider_path.write_text(yaml.safe_dump({"providers": {
         "teacher": {"api": "openai-responses", "base_url": "https://api.deepseek.com/v1",
                     "auth": {"scheme": "bearer", "key_file": key_file}, "models": {"deepseek-v4-flash": model}},
+        "relay": {"api": "openai-responses", "base_url": "https://api.deepseek.com",
+                  "auth": {"scheme": "bearer", "key_file": key_file}, "models": {"deepseek-v4-flash": model}},
         "student": {"api": "openai-responses", "base_url": f"http://127.0.0.1:{capture_port}/v1",
                     "auth": {"scheme": "session"}, "retry": {"max": 0}, "models": {"deepseek-v4-flash": model}},
     }}))
@@ -164,15 +199,27 @@ def test_gateway_real_and_capture(tmp_path):
               "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url, "state_dir": str(root / "gateway")}}
     deploy_path = tmp_path / "deploy.yaml"
     deploy_path.write_text(yaml.safe_dump(deploy))
+    from urllib.request import ProxyHandler, Request, build_opener
+
+    placeholder_key = tmp_path / "placeholder-key"
+    placeholder_key.write_text("unused")
     children = []
     try:
         children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.capture_standin", "--listen",
-            f"127.0.0.1:{capture_port}", "--upstream", "https://api.deepseek.com", "--key-file", key_file,
+            f"127.0.0.1:{capture_port}", "--upstream", f"http://127.0.0.1:{gateway_port}/r/capture-relay",
+            "--key-file", str(placeholder_key),
             "--store", str(root / "capture")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         ready(capture_port)
         children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         ready(gateway_port)
+        route = {"route": "capture-relay", "provider": "relay", "model": "deepseek-v4-flash",
+                 "record_prefix": "gateway/capture-relay", "record": "index", "output_cap": None,
+                 "tags": {"run_id": "capture-relay", "kind": "episode", "task_id": "capture-relay"}}
+        request = Request(f"http://127.0.0.1:{gateway_port}/_routes", data=json.dumps(route).encode(),
+                          headers={"Content-Type": "application/json"})
+        with build_opener(ProxyHandler({})).open(request) as response:
+            assert response.status == 201
         ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
                               storage=LocalStorage(root), index=SqliteIndex(root / "index.sqlite"))
         case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
