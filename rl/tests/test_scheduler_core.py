@@ -76,3 +76,17 @@ def test_scheduler_executes_retry_and_skips_prompt_overflow(tmp_path, monkeypatc
     assert sorted(backend.seen) == ["episode:run/s/g/p0-a0", "episode:run/s/g/p0-a1",
                                     "episode:run/s/g/p1-a0"]
     assert all(task.state == "done" for task in queue.list("run"))
+
+
+def test_campaign_terminal_stop_is_not_restarted(tmp_path, monkeypatch):
+    from ldm_rl.scheduler.backend import LocalDockerBackend
+
+    run_dir = tmp_path / "campaigns" / "case" / "run"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text('{"state":"stopped_main_no_brief"}')
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: object())
+    task = Task("campaign:case/run", "campaign", "run", "p",
+                {"case": "case.yaml", "run_dir": str(run_dir), "teacher": "p/model"})
+    result = LocalDockerBackend({"campaign": 1}).run(task, SimpleNamespace())
+    assert result.state == "done"
+    assert result.result["status"] == "stopped_main_no_brief"

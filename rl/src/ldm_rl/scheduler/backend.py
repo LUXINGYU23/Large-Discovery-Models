@@ -74,17 +74,25 @@ class LocalDockerBackend:
             return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
         if task.kind == "campaign":
             from ldm_rl.tts.campaign import run_tts_campaign
+            from ldm_rl.tts.coordinator import MainNoBrief
 
             run_dir = Path(payload["run_dir"])
+            metadata = run_dir / "run.json"
+            if metadata.exists() and json.loads(metadata.read_text()).get("state") == "stopped_main_no_brief":
+                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             checkpoint = run_dir / "checkpoint.json"
             if checkpoint.exists():
                 data = json.loads(checkpoint.read_text())
                 if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
                     return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
-            result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
-                                      seed=payload.get("seed", 0), resume=checkpoint.exists())
-            status = "completed" if result.engine.state.next_round >= case.campaign["rounds"] else "stopped"
-            return TaskResult(task.task_id, "done", {"status": status, "failure": None})
+            try:
+                result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
+                                          seed=payload.get("seed", 0), resume=checkpoint.exists())
+            except MainNoBrief:
+                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
+            if result.engine.state.next_round < case.campaign["rounds"]:
+                return TaskResult(task.task_id, "failed", {"error": "campaign stopped before completing rounds"})
+            return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
         if task.kind == "close":
             from ldm_rl.cases.adapter import CaseAdapter
             from ldm_rl.cli import close, reward
