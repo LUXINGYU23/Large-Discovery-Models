@@ -103,3 +103,18 @@ def test_marginal_draws_pool_once_and_reuses_columns(monkeypatch):
     assert draws == [["a", "b"]]
     assert result[0].value == pytest.approx((2 + 0 + 1) / 3)
     assert result[1].value == pytest.approx((0 + 2 + 0) / 3)
+
+
+def test_tiny_duplicate_covariance_has_zero_marginal_reward(monkeypatch):
+    import ldm_rl.reward.rewards as rewards_module
+
+    variance = 2.0**-60
+    monkeypatch.setattr(rewards_module, "gp_joint", lambda gp, features: (
+        np.zeros(2), np.full((2, 2), variance)
+    ))
+    monkeypatch.setattr(rewards_module.np.random, "default_rng", lambda seed: type(
+        "FixedRng", (), {"standard_normal": lambda self, shape: np.array([[0.0, 1.0]])}
+    )())
+    result = reward_marginal(snapshot(), [episode("1", ["a"]), episode("2", ["b"])],
+                             n_mc=1, seed=1)
+    assert [reward.value for reward in result] == [0.0, 0.0]
