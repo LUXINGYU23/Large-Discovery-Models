@@ -18,6 +18,7 @@ def _serve(api, port):
     script = {"turns": [
         {"function_calls": [{"name": "bash", "arguments": {"command": "echo sidecar-ready"}}]},
         {"function_calls": [{"name": "submit_result", "arguments": {"value": "done"}}]},
+        {"text": "Done."},
     ]}
     web.run_app(create_app(api, script), host="127.0.0.1", port=port, print=None, access_log=None)
 
@@ -73,7 +74,7 @@ def test_protocol_sidecar_turn(tmp_path, api):
                                           provider_authorizer=lambda _: True)
             assert result.submission_status == "accepted"
             assert result.submission == {"value": "done"}
-            assert result.usage["providerCalls"] == 2
+            assert result.usage["providerCalls"] == 3
             assert result.usage["toolCalls"].get("bash") == 1
     finally:
         process.terminate()
