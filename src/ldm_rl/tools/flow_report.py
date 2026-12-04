@@ -81,6 +81,8 @@ def summarize(root):
     result['main_status'] = dict(Counter(n['status'] for n in nodes if n['kind'] == 'main'))
     result['tts_admissions'] = {'reasons': dict(Counter(a['reason'] or 'accepted' for a in admissions)),
                                 'total': len(admissions),
+                                'unrepresentable_fraction': (sum(a['reason'] == 'unrepresentable' for a in admissions)
+                                                             / len(admissions) if admissions else None),
                                 'accepted_fraction': (sum(a['reason'] is None for a in admissions) / len(admissions)
                                                       if admissions else None)}
     retained = [leaf['leaf_id'] for leaf in leaves if leaf['status'] == 'ok']
@@ -152,7 +154,13 @@ def summarize(root):
         record['call_usage'] = usage(jsonl(Path(record['calls'])))
     result['episodes'] = records
     result['episode_status'] = dict(Counter(r['status'] for r in records))
-    result['episode_admissions'] = dict(Counter(a['reason'] or 'accepted' for r in records for a in r['admission']))
+    episode_admissions = [a for record in records for a in record['admission']]
+    result['episode_admissions'] = {
+        'reasons': dict(Counter(a['reason'] or 'accepted' for a in episode_admissions)),
+        'total': len(episode_admissions),
+        'unrepresentable_fraction': (sum(a['reason'] == 'unrepresentable' for a in episode_admissions)
+                                     / len(episode_admissions) if episode_admissions else None),
+    }
     result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
     result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
     rewards = jsonl(root / 'rewards/flow.jsonl')
@@ -192,6 +200,10 @@ def markdown(data):
         'Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as',
         'root and permissions alone do not make `/workspace/inputs` read-only. The diff C fix belongs',
         'to X1RUN; these results do not establish parity with the TTS read-only mount.', '',
+        'The task text used for this run predates the EPINT correction: it did not state that',
+        '`entrainment_gate` must be a three-element array. The separately reported',
+        '`unrepresentable` fractions were observed with that old description; the cause of',
+        'each individual rejection has not been established here.', '',
         f"Data root: `{data['data_root']}`", '', '## Artifacts', '']
     lines.extend(f'- {name}: `{path}`' for name, path in data['paths'].items())
     lines.extend(['', '## Campaign', '',
