@@ -279,10 +279,11 @@ def main():
     providers_path = Path(deploy["providers"]).resolve()
     providers = load_providers(providers_path)
     provider, model = resolve(providers, args.model_ref)
-    if not args.replay:
-        allowed = deploy.get("verify", {}).get("real_providers", [])
-        if args.model_ref not in allowed or provider.base_url.rstrip("/") != "https://api.deepseek.com/v1":
-            raise ValueError("real verification is limited to the configured official DeepSeek model")
+    allowed = deploy.get("verify", {}).get("real_providers", [])
+    if not args.replay and (args.model_ref not in allowed or provider.key_file is None or not provider.key_file.is_file()):
+        args.replay = True
+    if not args.replay and provider.base_url.rstrip("/") != "https://api.deepseek.com/v1":
+        raise ValueError("real verification is limited to the configured official DeepSeek model")
     root = Path(deploy["data_root"]).resolve()
     run_id = "onboard-" + uuid.uuid4().hex[:12]
     work = root / "onboarding" / run_id

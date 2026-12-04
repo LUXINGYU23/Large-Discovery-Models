@@ -54,7 +54,7 @@ def test_onboard_provider(tmp_path):
     deploy_path.write_text(yaml.safe_dump(deploy, sort_keys=False))
     report = root / "report.md"
     command = ["bash", "scripts/onboard_provider.sh", ref, "--deploy", str(deploy_path), "--report", str(report)]
-    if not real:
+    if not real and os.environ.get("LDM_ONBOARD_AUTO") != "1":
         command.append("--replay")
     print(f"ONBOARD_DATA={root}", flush=True)
     result = subprocess.run(command, check=False)
