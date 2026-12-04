@@ -245,6 +245,7 @@ def main():
     parser.add_argument("--replay", action="store_true", help="use a scripted protocol-native upstream")
     parser.add_argument("--case", type=Path, default=Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     deploy = load_deploy(Path(args.deploy).resolve())
     providers_path = Path(deploy["providers"]).resolve()
@@ -293,7 +294,7 @@ def main():
         ctx, _ = open_deployment(deploy_path)
         case = load_case(case_path, m=4)
         run_dir = root / "campaigns" / case.case_id / run_id
-        campaign = run_tts_campaign(case, args.model_ref, run_dir, ctx)
+        campaign = run_tts_campaign(case, args.model_ref, run_dir, ctx, seed=args.seed)
         completed_rounds = campaign.engine.state.next_round
         if completed_rounds != 3:
             raise RuntimeError(f"campaign completed {completed_rounds} rounds, expected 3")
@@ -303,7 +304,7 @@ def main():
         cli("export-tree", "--deploy", deploy_path, "--run-dir", run_dir, "--output", export)
         snapshot = f"{case.case_id}/{run_id}/r0"
         cli("sample", "--deploy", deploy_path, "--case", case_path, "--run-id", run_id,
-            "--snapshot", snapshot, "--model-ref", args.model_ref, "--m", "4")
+            "--snapshot", snapshot, "--model-ref", args.model_ref, "--m", "4", "--seed", str(args.seed))
         episode_root = root / "episodes" / run_id
         record_paths = list(episode_root.rglob("record.json"))
         records = [json.loads(path.read_text()) for path in record_paths]
@@ -354,7 +355,7 @@ def main():
         label = "Replay, not verified against the real provider" if args.replay else "Measured against the official DeepSeek provider"
         text = f'''# {provider.id} onboarding: {model.id}
 
-**{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`.
+**{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`. Seed: {args.seed}.
 
 - TTS: {completed_rounds} rounds. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
 - Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}.
