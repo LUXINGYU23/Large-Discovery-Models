@@ -23,6 +23,16 @@ def _now():
     return datetime.now(UTC).isoformat()
 
 
+def _code_commit():
+    if commit := os.environ.get("LDM_RL_COMMIT"):
+        return commit
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+        capture_output=True, text=True, check=False,
+    )
+    return result.stdout.strip() if result.returncode == 0 else "unknown"
+
+
 class _Selector:
     def __init__(self, adapter):
         self.adapter = adapter
@@ -89,7 +99,7 @@ def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=F
             "base_url": endpoint.base_url, "rounds": case.campaign["rounds"],
             "n": case.candidate["submit_max"], "k": case.bo["selector"]["k"],
             "thinking": profile["model"]["thinking"], "started_at": _now(),
-            "code_commit": os.environ.get("LDM_RL_COMMIT", "unknown"),
+            "code_commit": _code_commit(),
             "threads": {name: os.environ.get(name) for name in
                         ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS")},
         }
@@ -112,9 +122,9 @@ def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=F
         try:
             result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume), recipe)
         except MainNoBrief as exc:
-            metadata.update(stop_reason="main_no_brief", stop_round=exc.round_index, ended_at=_now())
-            atomic_json_write(metadata_path, metadata)
+            metadata.update(stop_reason="main_no_brief", stop_round=exc.round_index)
             raise
-        metadata["ended_at"] = _now()
-        atomic_json_write(metadata_path, metadata)
+        finally:
+            metadata["ended_at"] = _now()
+            atomic_json_write(metadata_path, metadata)
         return result
