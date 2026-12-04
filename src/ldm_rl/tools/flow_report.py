@@ -227,7 +227,7 @@ def summarize(root):
             'round_wall_sec': max(evaluated) - started if evaluated and started is not None else None,
             'selection_wall_sec': selected - expanded if selected is not None and expanded is not None else None,
             'evaluation_wall_sec': max(evaluated) - selected if evaluated and selected is not None else None,
-            'main_new_tokens_estimate': growth, 'main_context_reset': reset,
+            'main_new_tokens_estimate': growth, 'main_prefix_shrink': reset,
             'main_prefix_max_tokens': max(prefixes, default=None),
             'main_prefix_median_tokens': statistics.median(prefixes) if prefixes else None,
             'compaction_calls': sum(c['kind'].startswith('compaction_') for c in rcalls),
@@ -360,8 +360,8 @@ def markdown(data, comparison=None):
         f"- Campaign directory bytes: {data['campaign_disk_bytes']}", '',
         'Each row below is read from the four exported tables, campaign events and recorded files.',
         'Main G sums observed output tokens and positive input growth between normal calls. When',
-        'a context reset occurs, the unobservable input growth inside the removed prefix is omitted;',
-        'reasoning-token replay and compression make G an estimate. Disk bytes cover that round’s branch,',
+        'input falls below the preceding input plus output, the unobservable growth is omitted.',
+        'This can reflect reasoning replay as well as compression; G is an estimate. Disk bytes cover that round’s branch,',
         'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
         'timestamps. Round and expansion start at campaign start or the preceding evaluation event;',
         'Compaction counts are Pi session events; compaction calls are model requests, which can be two per event.',
@@ -373,7 +373,7 @@ def markdown(data, comparison=None):
         u = row['usage']
         lines.append(f"| {row['round']} | {u.get('calls', 0)} / {u.get('input_tokens', 0)} / "
                      f"{u.get('output_tokens', 0)} / {u.get('reasoning_tokens', 0)} / {u.get('cached_tokens', 0)} | "
-                     f"{row['main_new_tokens_estimate']}{' (reset)' if row['main_context_reset'] else ''}; "
+                     f"{row['main_new_tokens_estimate']}{' (input shrink)' if row['main_prefix_shrink'] else ''}; "
                      f"{row['main_prefix_max_tokens']} / "
                      f"{row['main_prefix_median_tokens']} | {row['compaction_events']} / {row['compaction_calls']} / "
                      f"{row['compaction_nodes_inspected']}/{row['nodes']} | "
