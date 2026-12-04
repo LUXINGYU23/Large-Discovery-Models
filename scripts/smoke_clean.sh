@@ -39,15 +39,11 @@ async def response(request):
         turn = {'function_calls': [{'name': 'submit_research', 'arguments': {'brief': 'Explore.'}}]}
     else:
         content = json.dumps(messages[latest])
-        start = 2.0 if 'Round 1 of 2' in content else 1.0
-        if not any(tool.get('name') == 'submit_research' for tool in body['tools']) and 'Round 1 of 2' not in content:
-            # The snapshot for group sampling already contains observations.
-            if 'history' in content.lower() and 'Round 0 of 2' not in content:
-                start = 3.0
+        start = 1.25 if 'Round 1 of 2' in content else 0.5
         base = {'model_weights': [1, 1, 1], 'memory': 1, 'penetration': 1, 'surface_share': 0,
                 'mix': 1, 'wind_power': 1, 'strat': 1, 'mix_depth': 1, 'weather': 0}
         calls = [{'name': 'write', 'arguments': {'path': f'c{i}.json',
-                  'content': json.dumps({**base, 'model_share': start + i * 0.5})}} for i in range(2)]
+                  'content': json.dumps({**base, 'model_share': start + i * 0.25})}} for i in range(2)]
         calls.append({'name': 'submit_candidates', 'arguments': {'candidates': ['c0.json', 'c1.json']}})
         turn = {'function_calls': calls}
     result = _response(turn, body.get('model', 'fake'))
