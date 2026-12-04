@@ -1,0 +1,177 @@
+"""Summarize the recorded flow-validation artifacts without modifying them."""
+
+import argparse
+import json
+import math
+import statistics
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from ldm_rl.tools.calls import parse_response
+from ldm_rl.tts.tree_weights import leaf_path, share_counts
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def jsonl(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+
+
+def size(path):
+    if not path.exists():
+        return 0
+    if path.is_file():
+        return path.stat().st_size
+    return sum(item.stat().st_size for item in path.rglob('*') if item.is_file())
+
+
+def usage(calls):
+    out = Counter()
+    for row in calls:
+        value = row['usage']
+        out['calls'] += 1
+        for field in ('input_tokens', 'output_tokens', 'total_tokens'):
+            out[field] += value.get(field, 0)
+        out['cached_tokens'] += (value.get('input_tokens_details') or {}).get('cached_tokens', 0)
+        out['reasoning_tokens'] += (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0)
+    out['cache_fraction'] = out['cached_tokens'] / out['input_tokens'] if out['input_tokens'] else None
+    return dict(out)
+
+
+def distribution(rows):
+    values = [row['value'] for row in rows if row['value'] is not None]
+    groups = defaultdict(list)
+    for row in rows:
+        groups[(row['snapshot_id'], row['group_id'])].append(row['value'])
+    complete_groups = [v for v in groups.values() if v and all(x is not None for x in v)]
+    return {
+        'rows': len(rows), 'statuses': dict(Counter(row['status'] for row in rows)),
+        'variance_population': statistics.pvariance(values) if values else None,
+        'nonzero_fraction': sum(v != 0 for v in values) / len(values) if values else None,
+        'exact_zero_fraction': sum(v == 0 for v in values) / len(values) if values else None,
+        'all_zero_group_fraction': (sum(all(x == 0 for x in v) for v in complete_groups)
+                                    / len(complete_groups) if complete_groups else None),
+        'groups_complete': len(complete_groups),
+    }
+
+
+def summarize(root):
+    root = Path(root)
+    campaign = root / 'campaigns/dev_d085/flow'
+    tables = root / 'tts_export/dev_d085/flow'
+    nodes, calls, leaves, rounds = [jsonl(tables / f'{name}.jsonl') for name in
+                                    ('nodes', 'calls', 'leaves', 'rounds')]
+    run = read(campaign / 'run.json') if (campaign / 'run.json').exists() else {}
+    by_node = defaultdict(list)
+    for row in calls:
+        by_node[row['node_id']].append(row)
+    result = {'label': 'flow-validation (pre-diff, dev black-box)', 'data_root': str(root),
+              'campaign': run, 'paths': {'campaign': str(campaign), 'tts_export': str(tables),
+              'snapshots': str(root / 'snapshots'), 'episodes': str(root / 'episodes'),
+              'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
+              'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
+              'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
+    admissions = [a for leaf in leaves for a in leaf['admission']]
+    result['tts_admissions'] = {'reasons': dict(Counter(a['reason'] or 'accepted' for a in admissions)),
+                                'total': len(admissions)}
+    retained = [leaf['leaf_id'] for leaf in leaves if leaf['status'] == 'ok']
+    shares = share_counts(nodes, calls, retained)
+    paths = [leaf_path(nodes, calls, leaf['leaf_id']) for leaf in leaves]
+    weighted = Counter()
+    for leaf_id in retained:
+        for call_id in leaf_path(nodes, calls, leaf_id):
+            weighted[call_id] += 1 / shares[call_id]
+    main_ids = {c['call_id'] for n in nodes if n['kind'] == 'main' for c in by_node[n['node_id']]}
+    result['tree_check'] = {'leaves_reaching_root': len(paths), 'leaves': len(leaves),
+                            'retained_leaves': len(retained),
+                            'main_calls_with_descendants': len(main_ids & shares.keys()),
+                            'main_calls_without_descendants': len(main_ids - shares.keys()),
+                            'max_weight_error': max((abs(weighted[i] - 1) for i in main_ids & shares.keys()),
+                                                    default=None)}
+    events = jsonl(campaign / 'events.jsonl')
+    previous_end = 0
+    for row in rounds:
+        t = row['round']
+        current_nodes = [n for n in nodes if n['round'] == t]
+        rcalls = [c for n in current_nodes for c in by_node[n['node_id']]]
+        main = next((n for n in current_nodes if n['kind'] == 'main'), None)
+        main_calls = sorted(by_node[main['node_id']], key=lambda c: c['seq']) if main else []
+        prefixes = [c['usage'].get('input_tokens', 0) for c in main_calls]
+        end = (prefixes[-1] + main_calls[-1]['usage'].get('output_tokens', 0)) if prefixes else None
+        round_leaves = [leaf for leaf in leaves if leaf['round'] == t]
+        round_admissions = [a for leaf in round_leaves for a in leaf['admission']]
+        # Branch snapshots and per-turn provider data; shared campaign files are not apportioned.
+        paths_for_size = [campaign / 'harness/branches' / f'round_{t + 1:04d}',
+                          campaign / 'harness/main/sessions/main_research/turns' / f'main_round_{t + 1:04d}',
+                          campaign / 'inputs' / f'r{t}', campaign / 'gp' / f'r{t}.json',
+                          campaign / 'receipts' / f'r{t + 1}.jsonl']
+        round_events = [event for event in events if event.get('iteration') == t]
+        def event_time(name, round_events=round_events):
+            return next((event['timestamp_unix'] for event in round_events if event['event_type'] == name), None)
+        expanded, selected = event_time('reservoir_expanded'), event_time('candidates_selected')
+        evaluated = [event['timestamp_unix'] for event in round_events if event['event_type'] == 'candidate_evaluated']
+        result['rounds'].append({'round': t, 'usage': usage(rcalls), 'main_usage': usage(main_calls),
+            'selection_wall_sec': selected - expanded if selected is not None and expanded is not None else None,
+            'evaluation_wall_sec': max(evaluated) - selected if evaluated and selected is not None else None,
+            'main_new_tokens_estimate': end - previous_end if end is not None else None,
+            'main_prefix_max_tokens': max(prefixes, default=None),
+            'main_prefix_median_tokens': statistics.median(prefixes) if prefixes else None,
+            'compaction_calls': sum(c['kind'].startswith('compaction_') for c in rcalls),
+            'leaf_status': dict(Counter(l['status'] for l in round_leaves)),
+            'admissions': dict(Counter(a['reason'] or 'accepted' for a in round_admissions)),
+            'pool_size': len(row['pool']), 'selected': row['selected'], 'gp_available': row['gp_available'],
+            'attributed_disk_bytes': sum(size(p) for p in paths_for_size)})
+        if end is not None:
+            previous_end = end
+    result['thinking'] = {
+        'calls_with_reasoning': sum(bool(c['output']['reasoning']) for c in calls),
+        'calls_with_reasoning_in_request': sum(
+            any(item.get('type') == 'reasoning' and any(part.get('type') == 'reasoning_text' and part.get('text')
+                for part in item.get('content', []))
+                for item in read(Path(c['request_path'])).get('input', [])) for c in calls),
+    }
+    result['snapshots'] = jsonl(root / 'snapshots/index.jsonl')
+    records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
+    for record in records:
+        record['disk_bytes'] = size(root / record['episode_id'])
+    result['episodes'] = records
+    result['episode_status'] = dict(Counter(r['status'] for r in records))
+    result['episode_admissions'] = dict(Counter(a['reason'] or 'accepted' for r in records for a in r['admission']))
+    result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
+    result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
+    rewards = jsonl(root / 'rewards/flow.jsonl')
+    result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
+        for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
+    closes = [read(p) for p in sorted((root / 'groups/flow').rglob('close.json'))]
+    for close in closes:
+        measured = [r for r in rewards if r['type'] == 'measured_attribution'
+                    and r['snapshot_id'] == close['snapshot_id'] and r['group_id'] == close['group_id']
+                    and r['status'] in ('ok', 'no_measurement')]
+        incumbent = measured[0]['incumbent'] if measured else None
+        expected = sum(max(v - incumbent, 0) for v in close['Y_t'].values()) if incumbent is not None else 0
+        close['conservation_difference'] = (math.fsum(r['value'] for r in measured) - expected
+                                            if close['status'] == 'complete' else None)
+        close['pool_to_k'] = len(close['C_t']) / close['selector_config']['k']
+    result['group_closes'] = closes
+    result['campaign_disk_bytes'] = size(campaign)
+    result['truncated_tts_calls'] = sum(parse_response(Path(c['response_path']).read_bytes())['status'] == 'incomplete'
+                                        for c in calls)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('data_root', type=Path)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    report = json.dumps(summarize(args.data_root), ensure_ascii=False, indent=2) + '\n'
+    if args.output:
+        args.output.write_text(report)
+    else:
+        print(report, end='')
+
+
+if __name__ == '__main__':
+    main()
