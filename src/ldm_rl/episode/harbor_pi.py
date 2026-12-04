@@ -67,7 +67,9 @@ class LdmPi(Pi):
         )
         thinking = shlex.quote(self.options.reasoning_effort or "high")
         command = (
+            'instruction="$LDM_PI_INSTRUCTION"; unset LDM_PI_INSTRUCTION; '
             f"mkdir -p {shlex.quote(str(session_dir))} && "
+            'printf "%s" "$instruction" | '
             "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent pi --print --mode json "
             f"--session-dir {shlex.quote(str(session_dir))} "
             f"--provider harbor-endpoint --model {shlex.quote(model_id)} "
@@ -75,8 +77,8 @@ class LdmPi(Pi):
             "--no-extensions -e /opt/ldm-agent/submit_candidates.ts "
             f"--no-skills {skill_args} --no-prompt-templates "
             f'--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking {thinking} '
-            f"-- {shlex.quote(instruction)} "
-            f'2>&1 </dev/null | grep -v \'"type":"message_update"\' '
+            f'2>&1 | grep -v \'"type":"message_update"\' '
             f"| stdbuf -oL tee {shlex.quote(str(output_path))}"
         )
-        await self.exec_as_agent(environment, command, env=dict(access.env), cwd="/workspace")
+        env = {**access.env, "LDM_PI_INSTRUCTION": instruction}
+        await self.exec_as_agent(environment, command, env=env, cwd="/workspace")

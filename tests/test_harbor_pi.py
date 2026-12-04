@@ -47,4 +47,6 @@ def test_run_command(monkeypatch):
     assert "--no-prompt-templates" in command and "--thinking high" in command
     assert '"$(cat /opt/ldm-agent/runtime.md)"' in command
     assert "--continue" not in command
+    assert "hello 'world'" not in command
+    assert obj.exec_as_agent.await_args_list[-1].kwargs["env"]["LDM_PI_INSTRUCTION"] == "hello 'world'"
     assert obj.exec_as_agent.await_args_list[-1].kwargs["cwd"] == "/workspace"
