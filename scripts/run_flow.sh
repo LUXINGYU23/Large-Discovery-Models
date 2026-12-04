@@ -179,6 +179,8 @@ rows = []
 for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
     meta = json.loads(line)
     snapshot_id = meta['snapshot_id']
+    if os.environ.get('FLOW_SNAPSHOT') and snapshot_id != os.environ['FLOW_SNAPSHOT']:
+        continue
     snapshot = _snapshot_info(root, snapshot_id, 'group', case)
     eps, _ = _episodes(root, 'flow', snapshot_id, 'group', adapter)
     if len(eps) != 4:
