@@ -49,47 +49,47 @@ def test_forward_record_and_concurrent_routes(tmp_path):
 
         upstream_app = web.Application()
         upstream_app.router.add_post("/v1/{tail:.*}", upstream)
-        async with serve(upstream_app) as upstream_url:
-            async with serve(create_app(upstream_url, "real-secret-key")) as proxy_url:
-                async with ClientSession() as client:
-                    for route in ("one", "two"):
-                        response = await client.post(f"{proxy_url}/_routes", json={
-                            "route": route, "out_dir": str(tmp_path / route),
-                            "request_overrides": {"max_output_tokens": 123},
-                        })
-                        assert response.status == 201
-                        await response.read()
+        async with (serve(upstream_app) as upstream_url,
+                    serve(create_app(upstream_url, "real-secret-key")) as proxy_url,
+                    ClientSession() as client):
+            for route in ("one", "two"):
+                response = await client.post(f"{proxy_url}/_routes", json={
+                    "route": route, "out_dir": str(tmp_path / route),
+                    "request_overrides": {"max_output_tokens": 123},
+                })
+                assert response.status == 201
+                await response.read()
 
-                    headers = {"Authorization": "Bearer fake-container-key", "x-api-key": "fake-container-key"}
-                    async def post(route, path, data):
-                        async with client.post(
-                            f"{proxy_url}/{route}/v1/{path}", json=data, headers=headers
-                        ) as response:
-                            return response.status, await response.read()
+            headers = {"Authorization": "Bearer fake-container-key", "x-api-key": "fake-container-key"}
+            async def post(route, path, data):
+                async with client.post(
+                    f"{proxy_url}/{route}/v1/{path}", json=data, headers=headers
+                ) as response:
+                    return response.status, await response.read()
 
-                    async def stream():
-                        async with client.post(
-                            f"{proxy_url}/one/v1/stream", json={"stream": True}, headers=headers
-                        ) as response:
-                            assert response.status == 200
-                            assert await response.content.readexactly(len(first_chunk)) == first_chunk
-                            first_chunk_received.set()
-                            return first_chunk + await response.read()
+            async def stream():
+                async with client.post(
+                    f"{proxy_url}/one/v1/stream", json={"stream": True}, headers=headers
+                ) as response:
+                    assert response.status == 200
+                    assert await response.content.readexactly(len(first_chunk)) == first_chunk
+                    first_chunk_received.set()
+                    return first_chunk + await response.read()
 
-                    stream_task = asyncio.create_task(stream())
-                    await asyncio.wait_for(first_chunk_sent.wait(), timeout=5)
-                    await asyncio.wait_for(first_chunk_received.wait(), timeout=5)
-                    try:
-                        normal, failure = await asyncio.gather(
-                            post("two", "responses?test=1", {"max_output_tokens": 2, "route": "two"}),
-                            post("two", "error", {"route": "two"}),
-                        )
-                    finally:
-                        finish_stream.set()
-                    stream_bytes = await asyncio.wait_for(stream_task, timeout=5)
-                    assert stream_bytes == first_chunk + second_chunk
-                    assert normal == (200, b'{"ok":true}')
-                    assert failure == (500, b"provider failed")
+            stream_task = asyncio.create_task(stream())
+            await asyncio.wait_for(first_chunk_sent.wait(), timeout=5)
+            await asyncio.wait_for(first_chunk_received.wait(), timeout=5)
+            try:
+                normal, failure = await asyncio.gather(
+                    post("two", "responses?test=1", {"max_output_tokens": 2, "route": "two"}),
+                    post("two", "error", {"route": "two"}),
+                )
+            finally:
+                finish_stream.set()
+            stream_bytes = await asyncio.wait_for(stream_task, timeout=5)
+            assert stream_bytes == first_chunk + second_chunk
+            assert normal == (200, b'{"ok":true}')
+            assert failure == (500, b"provider failed")
 
         one = tmp_path / "one"
         two = tmp_path / "two"
@@ -132,15 +132,14 @@ def test_connection_failure_and_resume_sequence(tmp_path):
         async with serve(web.Application()) as closed_url:
             pass
         (tmp_path / "1.request.json").write_text("{}")
-        async with serve(create_app(closed_url, "real-secret-key")) as proxy_url:
-            async with ClientSession() as client:
-                async with client.post(f"{proxy_url}/_routes", json={
-                    "route": "episode", "out_dir": str(tmp_path), "request_overrides": {},
-                }) as response:
-                    assert response.status == 201
-                async with client.post(f"{proxy_url}/episode/v1/responses", json={}) as response:
-                    assert response.status == 502
-                    await response.read()
+        async with serve(create_app(closed_url, "real-secret-key")) as proxy_url, ClientSession() as client:
+            async with client.post(f"{proxy_url}/_routes", json={
+                "route": "episode", "out_dir": str(tmp_path), "request_overrides": {},
+            }) as response:
+                assert response.status == 201
+            async with client.post(f"{proxy_url}/episode/v1/responses", json={}) as response:
+                assert response.status == 502
+                await response.read()
         entry, = read_index(tmp_path)
         assert entry["seq"] == 2
         assert entry["status"] is None
@@ -148,5 +147,30 @@ def test_connection_failure_and_resume_sequence(tmp_path):
         assert entry["bytes_out"] == 0
         assert (tmp_path / "2.response.bin").read_bytes() == b""
         assert b"real-secret-key" not in (tmp_path / "index.jsonl").read_bytes()
+
+    asyncio.run(exercise())
+
+
+def test_upstream_requests_identity_encoding(tmp_path):
+    async def exercise():
+        received = []
+
+        async def upstream(request):
+            received.append(request.headers["Accept-Encoding"])
+            return web.Response(body=b"uncompressed response")
+
+        app = web.Application()
+        app.router.add_post("/v1/responses", upstream)
+        async with (serve(app) as upstream_url, serve(create_app(upstream_url, "secret")) as proxy_url,
+                    ClientSession() as client):
+            async with client.post(f"{proxy_url}/_routes", json={
+                "route": "episode", "out_dir": str(tmp_path),
+            }) as response:
+                assert response.status == 201
+            async with client.post(f"{proxy_url}/episode/v1/responses", json={},
+                                   headers={"Accept-Encoding": "gzip"}) as response:
+                assert await response.read() == b"uncompressed response"
+        assert received == ["identity"]
+        assert (tmp_path / "1.response.bin").read_bytes() == b"uncompressed response"
 
     asyncio.run(exercise())

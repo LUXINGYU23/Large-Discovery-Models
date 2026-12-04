@@ -1,0 +1,187 @@
+"""Run one Harbor trial and preserve its raw model and agent records."""
+
+import gzip
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+import uuid
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+from urllib.request import ProxyHandler, Request, build_opener
+
+import yaml
+
+from ldm_rl.tools.calls import build_call_row, parse_response
+
+from .spec import EpisodeRecord, episode_dir
+from .status import classify
+
+_TASK_LOCK = threading.Lock()
+
+
+def _write_json(path, value):
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _register(endpoint, out_dir, request_overrides):
+    url = urlsplit(endpoint.base_url)
+    route = "episode-" + uuid.uuid4().hex
+    root = urlunsplit((url.scheme, url.netloc, "", "", ""))
+    body = json.dumps({"route": route, "out_dir": str(out_dir.resolve()),
+                       "request_overrides": request_overrides}).encode()
+    request = Request(root + "/_routes", data=body, headers={"Content-Type": "application/json"})
+    with build_opener(ProxyHandler({})).open(request) as response:
+        response.read()
+    return f"{root}/{route}/v1", url.hostname
+
+
+def _seconds(start, end):
+    return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
+
+
+def _served_model(raw):
+    if raw.startswith(b"\x1f\x8b"):
+        raw = gzip.decompress(raw)
+    payload = raw.decode("utf-8")
+    if payload.lstrip().startswith("{"):
+        return json.loads(payload).get("model")
+    model = None
+    for line in payload.splitlines():
+        if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+            event = json.loads(line[5:].strip())
+            model = (event.get("response") or {}).get("model") or model
+    return model
+
+
+def _tool_time(agent_dir):
+    sessions = list((agent_dir / "pi/sessions").glob("*.jsonl"))
+    if not sessions:
+        return None
+    total = 0.0
+    for session in sessions:
+        start, end = None, None
+        for line in session.read_text().splitlines():
+            entry = json.loads(line)
+            if entry.get("type") != "message":
+                continue
+            message = entry["message"]
+            if message["role"] == "assistant":
+                if end is not None:
+                    total += _seconds(start, end)
+                start = entry["timestamp"] if any(
+                    part.get("type") == "toolCall" for part in message.get("content", [])
+                ) else None
+                end = None
+            elif message["role"] == "toolResult" and start is not None:
+                end = entry["timestamp"]
+        if end is not None:
+            total += _seconds(start, end)
+    return total
+
+
+def _code_commit():
+    result = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() or os.environ.get("LDMRL_CODE_COMMIT")
+
+
+def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.episode.make_task import make_task
+
+    data_root, profile = Path(data_root), Path(profile)
+    out = episode_dir(data_root, spec)
+    record_path = out / "record.json"
+    if record_path.is_file():
+        record = json.loads(record_path.read_text())
+        record.pop("request_overrides", None)
+        record["calls"] = Path(record["calls"])
+        return EpisodeRecord(**record)
+    out.mkdir(parents=True, exist_ok=True)
+    _write_json(out / "spec.json", asdict(spec))
+    config = yaml.safe_load((profile / "profile.yaml").read_text())
+    request_overrides = spec.endpoint.request_overrides or {
+        "max_output_tokens": config["model"]["max_output_tokens"]
+    }
+    proxy = out / "raw/proxy"
+    proxy.mkdir(parents=True, exist_ok=True)
+    base_url, host = _register(spec.endpoint, proxy, request_overrides)
+    snapshot = data_root / "snapshots" / spec.snapshot
+    with _TASK_LOCK:
+        task = make_task(snapshot, case, profile, data_root / "tasks", allowed_hosts=[host])
+    jobs = out / "harbor"
+    jobs.mkdir(exist_ok=True)
+    before = set(jobs.iterdir())
+    started = time.monotonic()
+    env = {**os.environ, "LDM_MODEL_KEY": spec.endpoint.api_key}
+    subprocess.run([
+        "harbor", "run", "-p", str(task), "-a", "ldm_rl.episode.harbor_pi:LdmPi",
+        "-m", f"harbor-endpoint/{spec.endpoint.model}", "--base-url", base_url,
+        "--api-key-name", "LDM_MODEL_KEY", "--ak", f"model_api={spec.endpoint.api}",
+        "--ak", f"thinking={config['model']['thinking']}", "--jobs-dir", str(jobs),
+        "--n-attempts", "1", "--max-retries", "0", "--n-concurrent", "1",
+    ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    wall_time = time.monotonic() - started
+    new_jobs = [path for path in set(jobs.iterdir()) - before if path.is_dir()]
+    trials = list(new_jobs[0].glob("*/result.json")) if len(new_jobs) == 1 else []
+    result = json.loads(trials[0].read_text()) if len(trials) == 1 else {}
+    if len(trials) == 1 and (trials[0].parent / "agent").is_dir():
+        shutil.copytree(trials[0].parent / "agent", out / "raw/agent", dirs_exist_ok=True)
+    status, failure = classify(out)
+
+    submission_file = out / "raw/agent/submission/submission.json"
+    submission, admission = None, []
+    if status == "ok":
+        submitted = json.loads(submission_file.read_text())
+        submission = [item["relative_path"] for item in submitted]
+        files = [submission_file.parent / item["file"] for item in submitted]
+        history = json.loads((snapshot / "visible/history.json").read_text())["observations"]
+        admission = CaseAdapter(case).admit(files, history)
+        (out / "submission").mkdir(exist_ok=True)
+        (out / "submission/admission.jsonl").write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in admission)
+        )
+
+    episode_id = str(out.relative_to(data_root))
+    index = proxy / "index.jsonl"
+    entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda row: row["seq"]) \
+        if index.is_file() else []
+    rows, token_usage, truncated, served_model = [], {}, 0, None
+    for entry in entries:
+        seq = entry["seq"]
+        request = proxy / f"{seq}.request.json"
+        response = proxy / f"{seq}.response.bin"
+        if not response.exists():
+            continue
+        row = build_call_row(call_id=f"{episode_id}:{seq}", node_id=episode_id, seq=seq,
+                             request_path=request, response_path=response,
+                             extra={"rollout_id": spec.rollout_id})
+        rows.append(row)
+        parsed = parse_response(response.read_bytes())
+        served_model = _served_model(response.read_bytes()) or served_model
+        truncated += parsed["status"] == "incomplete"
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            token_usage[key] = token_usage.get(key, 0) + parsed["usage"].get(key, 0)
+        token_usage["cached_tokens"] = token_usage.get("cached_tokens", 0) + (
+            parsed["usage"].get("input_tokens_details") or {}
+        ).get("cached_tokens", 0)
+    calls_path = out / "calls.jsonl"
+    calls_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+    usage = {"calls": len(entries), "truncated": truncated, **token_usage,
+             "model_wait_sec": sum(_seconds(row["t_start"], row["t_end"]) for row in entries),
+             "tool_sec": _tool_time(out / "raw/agent"), "wall_sec": wall_time}
+    versions = {"case_version": case.version, "profile_version": config["version"],
+                "pi_version": (result.get("agent_info") or {}).get("version"),
+                "code_commit": _code_commit(),
+                "model": spec.endpoint.model, "served_model": served_model,
+                "thinking_effective": config["model"]["thinking"]}
+    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
+    data = asdict(record)
+    data["calls"] = str(calls_path)
+    data["request_overrides"] = request_overrides
+    _write_json(record_path, data)
+    return record
