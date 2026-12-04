@@ -59,7 +59,7 @@ export function sessionModelEntry(config: Pick<InitializeFrame, "model" | "piMod
 		thinkingLevelMap: { off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
 		input: ["text"], contextWindow, maxTokens: 32768,
 	};
-	return { ...defaults, ...config.piModel, id: config.model, name: config.model,
+	return { ...(config.piModel ?? defaults), contextWindow: config.piModel?.contextWindow ?? contextWindow, id: config.model, name: config.model,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
 }
 

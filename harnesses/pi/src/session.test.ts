@@ -339,7 +339,6 @@ test("provider model entry uses supplied settings and preserves identity", () =>
 	const piModel = { reasoning: false, input: ["text"], contextWindow: 200000, maxTokens: 8192, compat: { supportsTools: true } };
 	assert.deepEqual(sessionModelEntry({ model: "claude-test", piModel }, 131072), {
 		id: "claude-test", name: "claude-test", ...piModel,
-		thinkingLevelMap: { off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	});
 });
