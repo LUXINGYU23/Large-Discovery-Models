@@ -12,3 +12,5 @@
 The H20 onboarding command returned `REMOTE_RC=0`. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-344e65c810e8`; campaign: `campaigns/dev_d085/onboard-93a46cc24246`; episodes: `episodes/onboard-93a46cc24246`. Unobserved errors and behaviors remain unknown.
 
 Earlier independent DeepSeek protocol probes made four additional real requests. Two oversized requests returned HTTP 400 without usage; two 16-token truncation requests reported 114 total tokens combined. Both Responses and Chat Completions returned plaintext reasoning in those truncation probes; Responses ended in `response.incomplete` / `max_output_tokens`, and Chat ended in `finish_reason: length`.
+
+The protocol A–E gateway regression on H20 at commit `840e81aab040a9dccadd0510afdb8a9e953279fd` used scripted native upstreams for openai-responses and openai-completions. Each API passed all six cases with zero differences (`REMOTE_RC=0` for the combined run). The sidecar image was `ldm-pi-harness:ldmrl-ca29e8bb` (`sha256:54bc5dca4fc291063638697f8f85692103b4bd3d20dd32051fe8deb2eec10635`); these A–E results are replay, not real-provider measurements.
