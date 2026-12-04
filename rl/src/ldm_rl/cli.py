@@ -5,151 +5,208 @@ import fcntl
 import json
 import os
 import subprocess
-import sys
-import uuid
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.episode.run_episode import _call_rows
-from ldm_rl.episode.run_group import run_group
-from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
-from ldm_rl.profile import PROFILE_DIR, load_profile
+from ldm_rl.profile import PROFILE_DIR
 from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
 from ldm_rl.reward.rewards import reward_marginal, reward_single
 from ldm_rl.reward.types import Reward
 from ldm_rl.snapshot.export_snapshots import export_snapshots
 from ldm_rl.snapshot.make_snapshot import make_snapshot
-from ldm_rl.tts.campaign import run_tts_campaign
 from ldm_rl.tts.export_tts_tree import export_tts_tree
 
 
-def campaign(args, case):
-    checkpoint = args.run_dir / "checkpoint.json"
-    if checkpoint.exists() and _read(checkpoint)["state"]["next_round"] >= case.campaign["rounds"]:
-        return {"status": "complete", "run_dir": str(args.run_dir)}
-    result = run_tts_campaign(case, load_profile(), ModelEndpoint(args.endpoint, args.model, "openai-responses"),
-                              args.run_dir, seed=args.seed, resume=args.resume)
-    if result.engine.state.next_round < case.campaign["rounds"]:
-        raise RuntimeError("campaign stopped before completing all rounds")
-    return {"status": "complete", "run_dir": str(args.run_dir)}
+def _run_queue(ctx, queue, run_id, *, close_groups=True):
+    from ldm_rl.scheduler.planning import reconcile_groups
+    from ldm_rl.scheduler.runtime import scheduler
+
+    scheduler(ctx, queue).run(run_id, lambda: reconcile_groups(ctx, queue, run_id, close_groups=close_groups),
+                              allow_close=close_groups)
+    failures = [task for task in queue.list(run_id) if task.state == "failed"
+                and (close_groups or task.kind != "close")]
+    if failures:
+        raise RuntimeError(f"task failed: {failures[0].task_id}: {failures[0].result}")
+
+
+def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
+    from ldm_rl.scheduler.planning import save_group
+
+    group_id = group_id or args.group_id
+    adapter = CaseAdapter(case)
+    folder = args.data_root / "snapshots" / snapshot
+    if not (folder / "meta.json").exists() and args.ctx.storage.exists(f"snapshots/{snapshot}/meta.json"):
+        args.ctx.storage.get_tree(f"snapshots/{snapshot}", folder)
+    prefix = f"episodes/{args.run_id}/{snapshot}/{group_id}/"
+    for key in args.ctx.storage.list(prefix):
+        if key.startswith(prefix) and key.endswith("/record.json") and not (args.data_root / key).exists():
+            args.ctx.storage.get_tree(key.removesuffix("/record.json"), (args.data_root / key).parent)
+    if not (folder / "meta.json").exists():
+        if folder.name != "r0":
+            raise ValueError(f"snapshot does not exist: {snapshot}")
+        make_snapshot(adapter, [], 0, case.campaign["rounds"], folder, ctx=args.ctx)
+    types = () if group_id == "warmup" else (("qei_single", "qei_marginal", "measured")
+                                               if args.reward == "all" else (args.reward,))
+    return save_group(args.ctx, args.queue, case_path=case_path, case=case, run_id=args.run_id,
+                      snapshot=snapshot, group_id=group_id, model_ref=model_ref, m=args.m, seed=args.seed,
+                      profile=args.profile, failure_reward=args.failure_reward, reward_types=list(types),
+                      n_mc=args.n_mc, scorer_parallel=args.scorer_parallel,
+                      capture_store_path=getattr(args, "capture_store_path", None))
+
+
+def _eligible(ctx, case, source):
+    return [row["snapshot_id"] for row in ctx.index.query("snapshots", {"case_id": case.case_id})
+            if row["snapshot_id"].startswith(f"{case.case_id}/{source}/") and row["gp_available"]
+            and row["remaining_evaluations"] >= case.bo["selector"]["k"]]
+
+
+def _plan_campaign(args, path, case):
+    from ldm_rl.index import Task
+    from ldm_rl.providers import resolve
+    from ldm_rl.scheduler.paths import plan_path
+
+    provider, _ = resolve(args.ctx.providers, args.teacher)
+    run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
+    task = Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id,
+                {"case": plan_path(path), "run_dir": str(run_dir), "teacher": args.teacher,
+                 "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})
+    run_dir.mkdir(parents=True, exist_ok=True)
+    key = f"campaigns/{case.case_id}/{args.run_id}/task.json"
+    plan_file = run_dir / "task.json"
+    with (run_dir / ".plan.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not plan_file.exists() and args.ctx.storage.exists(key):
+            plan_file.write_bytes(args.ctx.storage.read_bytes(key))
+        if plan_file.exists():
+            previous = json.loads(plan_file.read_text())
+            if previous["payload"] != task.payload:
+                raise ValueError(f"campaign configuration differs from existing plan: {task.task_id}")
+        else:
+            plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
+            temporary = plan_file.with_suffix(".tmp")
+            temporary.write_bytes(plan)
+            temporary.replace(plan_file)
+            args.ctx.storage.write_bytes(key, plan)
+    args.queue.put([task])
 
 
 def pipeline(args):
     stages = ("campaign", "export", "sample", "reward", "train")
-    start = stages.index(args.from_stage)
-    end = stages.index(args.through_stage)
+    start, end = stages.index(args.from_stage), stages.index(args.through_stage)
     if start > end:
         raise ValueError("--from-stage must not follow --through-stage")
+    enabled = lambda stage: start <= stages.index(stage) <= end
+    args.data_root = args.ctx.data_root
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpus
+    cases = [(path, load_case(path, m=args.m)) for path in args.cases]
+    if args.sampling == "tts" and enabled("campaign"):
+        for path, case in cases:
+            _plan_campaign(args, path, case)
+        _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
+    if args.sampling == "tts" and enabled("export"):
+        for _, case in cases:
+            run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
+            export_tts_tree(run_dir, args.data_root / "tts_export" / case.case_id / args.run_id,
+                            data_root=args.data_root, ctx=args.ctx)
+            export_snapshots(run_dir, args.data_root, ctx=args.ctx)
     results = {}
-    for case_path in args.cases:
-        case = load_case(case_path, m=args.m)
-        adapter = CaseAdapter(case)
-        run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
-        if args.sampling == "tts" and start <= stages.index("campaign") <= end:
-            campaign(SimpleNamespace(run_dir=run_dir, endpoint=args.teacher_endpoint, model=args.teacher_model,
-                                     seed=args.seed, resume=(run_dir / "checkpoint.json").exists()), case)
-        if args.sampling == "tts" and start <= stages.index("export") <= end:
-            tree_dir = args.data_root / "tts_export" / case.case_id / args.run_id
-            tables = [tree_dir / f"{name}.jsonl" for name in ("nodes", "calls", "leaves", "rounds")]
-            batches = list((run_dir / "harness/branches").glob("round_*/leaves.json"))
-            if not all(path.is_file() for path in tables) or len(_lines(tables[-1])) != len(batches):
-                export_tts_tree(run_dir, tree_dir)
-            export_snapshots(run_dir, args.data_root)
+    for path, case in cases:
         source = args.run_id if args.sampling == "tts" else f"{args.run_id}--warmup"
-        snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
-                     if row["case_id"] == case.case_id and row["snapshot_id"].startswith(
-                         f"{case.case_id}/{source}/")]
-        if args.sampling == "sequential" and start <= stages.index("sample") <= end and not snapshots:
+        snapshots = _eligible(args.ctx, case, source)
+        if args.sampling == "sequential" and not snapshots and enabled("sample"):
             initial = f"{case.case_id}/{args.run_id}/r0"
-            base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": "warmup", "snapshot": initial,
-                        "endpoint": args.teacher_endpoint, "model": args.teacher_model, "api": "openai-responses",
-                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
-                        "scorer_parallel": args.scorer_parallel, "failure_reward": args.failure_reward}
-            records = sample(SimpleNamespace(**base), case, adapter)
-            if all(record["status"] == "infra_failure" for record in records):
-                raise RuntimeError(f"warm-up sampling failed: {initial}")
-            if close(SimpleNamespace(**base), case, adapter)["status"] != "complete":
+            _plan_group(args, path, case, initial, args.teacher, "warmup")
+            _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
+            opts = SimpleNamespace(**{**vars(args), "snapshot": initial, "group_id": "warmup"})
+            if close(opts, case, CaseAdapter(case))["status"] != "complete":
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
-            advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": initial}), case, adapter)
-            snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] and advanced["meta"].get("remaining_evaluations", case.bo["selector"]["k"]) >= case.bo["selector"]["k"] else []
-        if start <= stages.index("reward") and end >= stages.index("sample") and not snapshots:
-            raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
-        student_snapshots = []
-        for round_index in range(args.student_rounds if args.sampling == "sequential" else 1):
-            for snapshot in snapshots:
-                base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
-                            "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
-                            "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
-                            "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
-                            "scorer_parallel": args.scorer_parallel,
-                            "capture_base_url": args.student_endpoint if args.student_recording_endpoint or args.student_capture_direct else None,
-                            "recording_endpoint": args.student_recording_endpoint,
-                            "capture_direct": args.student_capture_direct,
-                            "capture_store_path": args.capture_store_path}
-                options = SimpleNamespace(**base)
-                student_snapshots.append(snapshot)
-                if start <= stages.index("sample") <= end:
-                    records = sample(options, case, adapter)
-                    if all(record["status"] == "infra_failure" for record in records):
-                        raise RuntimeError(f"sampling failed: {snapshot}")
-                if start <= stages.index("reward") <= end:
-                    if (args.reward in ("measured", "all") or round_index + 1 < args.student_rounds) and close(options, case, adapter)["status"] != "complete":
-                        for reward_type in (("qei_single", "qei_marginal", "measured")
-                                            if args.reward == "all" else (args.reward,)):
-                            reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
-                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
-                    for reward_type in ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,):
-                        result = reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
-                        if result is not None and any(row["status"] == "pending" for row in result):
-                            raise RuntimeError(f"group is pending: {snapshot}")
-                if args.sampling == "sequential" and round_index + 1 < args.student_rounds:
-                    if (start <= stages.index("sample") <= end < stages.index("reward")
-                            and close(options, case, adapter)["status"] != "complete"):
-                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
-                    advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": snapshot}), case, adapter)
-                    meta = advanced.get("meta", {})
-                    snapshots = ([advanced["snapshot_id"]] if meta.get("gp_available", True)
-                                 and meta.get("remaining_evaluations", case.bo["selector"]["k"]) >= case.bo["selector"]["k"]
-                                 else [])
-        results[case.case_id] = student_snapshots
-    if start <= stages.index("train") <= end:
+            advanced = next_snapshot(SimpleNamespace(**{**vars(opts), "from_snapshot": initial}), case,
+                                     CaseAdapter(case))
+            if advanced["meta"].get("gp_available"):
+                snapshots = [advanced["snapshot_id"]]
+        if end >= stages.index("sample") and start <= stages.index("train") and not snapshots:
+            raise ValueError(f"no eligible snapshots for {case.case_id}")
+        results[case.case_id] = list(snapshots)
+    rounds = args.student_rounds if args.sampling == "sequential" else 1
+    all_snapshots = {case_id: [] for case_id in results}
+    for round_index in range(rounds):
+        for case_id, snapshots in results.items():
+            all_snapshots[case_id].extend(snapshot for snapshot in snapshots if snapshot not in all_snapshots[case_id])
+        if enabled("sample") or enabled("reward"):
+            for path, case in cases:
+                for snapshot in results[case.case_id]:
+                    _plan_group(args, path, case, snapshot, args.student)
+                    if not enabled("sample"):
+                        _, _, ready = _episodes(args.data_root, args.run_id, snapshot, args.group_id,
+                                                CaseAdapter(case), args.m)
+                        if not ready:
+                            raise ValueError(f"sampling is incomplete: {snapshot}")
+            should_close = enabled("reward") or (args.sampling == "sequential" and round_index + 1 < rounds)
+            _run_queue(args.ctx, args.queue, args.run_id, close_groups=should_close)
+            for _, case in cases:
+                for snapshot in results[case.case_id]:
+                    rows = args.ctx.index.query("groups", {"run_id": args.run_id, "snapshot_id": snapshot,
+                                                           "group_id": args.group_id})
+                    if rows and rows[0]["state"] == "all_infra":
+                        raise RuntimeError(f"all paths are infrastructure failures: {snapshot}")
+                    if enabled("reward"):
+                        types = ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,)
+                        reward_file = args.data_root / "groups" / args.run_id / snapshot / args.group_id / "rewards.jsonl"
+                        episodes, _, _ = _episodes(args.data_root, args.run_id, snapshot, args.group_id,
+                                                    CaseAdapter(case), args.m)
+                        expected = {episode["episode_id"] for episode in episodes if episode["status"] != "infra_failure"}
+                        existing = {(row["episode_id"], row["type"]): row for row in _lines(reward_file)
+                                    if row["status"] != "pending"}
+                        for kind in types:
+                            stored_kind = "measured_attribution" if kind == "measured" else kind
+                            if all((episode, stored_kind) in existing and
+                                   (kind == "measured" or (existing[(episode, stored_kind)]["n_mc"] == args.n_mc
+                                    and existing[(episode, stored_kind)]["seed"] == args.seed)) for episode in expected):
+                                continue
+                            opts = SimpleNamespace(**{**vars(args), "snapshot": snapshot, "type": kind})
+                            if any(row["status"] == "pending" for row in reward(opts, case, CaseAdapter(case))):
+                                raise RuntimeError(f"group is pending: {snapshot}")
+        if args.sampling == "sequential" and round_index + 1 < rounds:
+            for _, case in cases:
+                advanced = []
+                for snapshot in results[case.case_id]:
+                    opts = SimpleNamespace(**{**vars(args), "from_snapshot": snapshot})
+                    item = next_snapshot(opts, case, CaseAdapter(case))
+                    if item["meta"].get("gp_available") and item["meta"].get("remaining_evaluations", 0) >= case.bo["selector"]["k"]:
+                        advanced.append(item["snapshot_id"])
+                results[case.case_id] = advanced
+    results = all_snapshots
+    if enabled("train"):
         if not args.train_cmd:
-            print("train stage requires --train-cmd (training integration is not yet available)", file=sys.stderr)
-            return 1
-        if any(not snapshots for snapshots in results.values()):
-            print("no eligible training snapshots", file=sys.stderr)
-            return 1
+            raise ValueError("train stage requires --train-cmd")
+        collect_rewards(args.data_root, args.run_id, storage=args.ctx.storage)
         rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
         kinds = ("qei_single", "qei_marginal", "measured_attribution") if args.reward == "all" else (
             "measured_attribution" if args.reward == "measured" else args.reward,)
-        for case_path in args.cases:
-            case = load_case(case_path, m=args.m)
-            adapter = CaseAdapter(case)
+        for _, case in cases:
+            if not results[case.case_id]:
+                raise ValueError("no eligible training snapshots")
             for snapshot in results[case.case_id]:
-                try:
-                    episodes, _, ready = _episodes(args.data_root, args.run_id, snapshot, args.group_id, adapter, args.m)
-                except ValueError as exc:
-                    print(f"training group incomplete: {snapshot}: {exc}", file=sys.stderr)
-                    return 1
+                episodes, _, ready = _episodes(args.data_root, args.run_id, snapshot, args.group_id,
+                                                CaseAdapter(case), args.m)
                 expected = {ep["episode_id"] for ep in episodes if ep["status"] != "infra_failure"}
-                terminal = {(row["episode_id"], row["type"]) for row in rows
-                            if row["snapshot_id"] == snapshot and row["group_id"] == args.group_id
-                            and row["status"] != "pending"}
-                if not ready or not expected or any((ep, kind) not in terminal for ep in expected for kind in kinds):
-                    print(f"training group incomplete: {snapshot}", file=sys.stderr)
-                    return 1
+                terminal = {(row["episode_id"], row["type"]) for row in rows if row["snapshot_id"] == snapshot
+                            and row["group_id"] == args.group_id and row["status"] != "pending"}
+                if not ready or not expected or any((episode, kind) not in terminal for episode in expected for kind in kinds):
+                    raise ValueError(f"training group incomplete: {snapshot}")
         env = {**os.environ, "LDM_RL_DATA_ROOT": str(args.data_root), "LDM_RL_RUN_ID": args.run_id,
                "LDM_RL_REWARDS": str(args.data_root / "rewards" / f"{args.run_id}.jsonl"),
                "LDM_RL_EPISODES": str(args.data_root / "episodes" / args.run_id),
                "LDM_RL_SNAPSHOTS": json.dumps(results, ensure_ascii=False)}
-        completed = subprocess.run(args.train_cmd, shell=True, env=env, check=False)
-        if completed.returncode:
-            return completed.returncode
+        result = subprocess.run(args.train_cmd, shell=True, env=env, check=False)
+        if result.returncode:
+            return result.returncode
     print(json.dumps(results, ensure_ascii=False))
     return 0
 
@@ -161,18 +218,6 @@ def _read(path):
 def _lines(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
 
-
-def _index_snapshot(data_root, snapshot_id, k):
-    path = data_root / "snapshots/index.jsonl"
-    if any(row["snapshot_id"] == snapshot_id for row in _lines(path)):
-        return
-    meta = _read(data_root / "snapshots" / snapshot_id / "meta.json")
-    if not meta["gp_available"] or meta["remaining_evaluations"] < k:
-        return
-    row = {key: meta[key] for key in ("case_id", "round", "gp_available", "remaining_evaluations")}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as file:
-        file.write(json.dumps({"snapshot_id": snapshot_id, **row}) + "\n")
 
 
 def _episodes(data_root, run_id, snapshot_id, group_id, adapter, m):
@@ -187,9 +232,7 @@ def _episodes(data_root, run_id, snapshot_id, group_id, adapter, m):
     ready = set(by_path) == set(range(m))
     for _, path, spec in (by_path[index] for index in sorted(by_path)):
         record = _read(path)
-        if record["status"] == "infra_failure" and spec["attempt"] == 0 and record["failure"] not in (
-            "prompt_too_long", "unknown"
-        ):
+        if record["status"] == "infra_failure" and spec["attempt"] == 0 and record["failure"] in ("env_error", "provider_error", "throttled"):
             ready = False
         record["rollout_id"] = spec.get("rollout_id")
         features = {}
@@ -222,7 +265,9 @@ def _group_config(args):
         raise ValueError("group size unknown; provide --m for an existing group")
     config = {"m": args.m, "failure_reward": getattr(args, "failure_reward", None) or 0.0}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config) + "\n", encoding="utf-8")
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(config) + "\n", encoding="utf-8")
+    temporary.replace(path)
     return config
 
 
@@ -236,25 +281,16 @@ def _snapshot_info(root, snapshot_id, group_id, case):
 
 
 def sample(args, case, adapter):
-    _group_config(args)
-    folder = args.data_root / "snapshots" / args.snapshot
-    if not (folder / "meta.json").exists():
-        if folder.name != "r0":
-            raise ValueError(f"snapshot does not exist: {args.snapshot}")
-        make_snapshot(adapter, [], 0, case.campaign["rounds"], folder)
-        _index_snapshot(args.data_root, args.snapshot, case.bo["selector"]["k"])
-    capture = getattr(args, "capture_base_url", None)
-    endpoint = ModelEndpoint(getattr(args, "recording_endpoint", None) or args.endpoint, args.model, args.api,
-                             capture_base_url=capture, capture_store_path=getattr(args, "capture_store_path", None),
-                             record=not getattr(args, "capture_direct", False))
-    specs = []
-    for index in range(args.m):
-        rollout = (f"{args.run_id}-{args.snapshot.replace('/', '-')}-{args.group_id}-p{index}-{uuid.uuid4().hex}"
-                   if capture else None)
-        specs.append(EpisodeSpec(args.run_id, args.snapshot, replace(endpoint, api_key=rollout or "unused"),
-                                 args.seed + index, args.group_id, index, rollout_id=rollout))
-    records = run_group(specs, case, args.profile, args.data_root, max_parallel=args.max_parallel)
-    return [asdict(record) for record in records]
+    _plan_group(args, args.case, case, args.snapshot, args.model_ref)
+    _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
+    episodes, _, ready = _episodes(args.data_root, args.run_id, args.snapshot, args.group_id, adapter, args.m)
+    if not ready:
+        raise RuntimeError("episode group is incomplete")
+    if all(record["status"] == "infra_failure" for record in episodes):
+        raise RuntimeError("all group paths are infrastructure failures")
+    for record in episodes:
+        record.pop("features_by_canonical_id", None)
+    return episodes
 
 
 def close(args, case, adapter):
@@ -263,7 +299,7 @@ def close(args, case, adapter):
     if not ready:
         return {"status": "pending", "reason": "group records or infrastructure retry incomplete"}
     if all(ep["status"] == "infra_failure" for ep in episodes):
-        raise ValueError("all group paths are infrastructure failures")
+        return {"status": "all_infra"}
     folder = args.data_root / "snapshots" / args.snapshot
     history = _read(folder / "visible/history.json")["observations"]
     state = _read(folder / "visible/state.json")
@@ -298,6 +334,8 @@ def close(args, case, adapter):
 
         result = close_group(snapshot, episodes, select=select, evaluate=evaluate_concurrently,
                              k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
+    if getattr(args, "ctx", None):
+        _sync_group(args, result)
     return {"status": result.status, "C_t": result.C_t, "X_t": result.X_t,
             "receipt_statuses": {key: value["status"] for key, value in result.receipts.items()}}
 
@@ -332,8 +370,8 @@ def reward(args, case, adapter):
         rewards = reward_measured(episodes, result, utility=case.reward["utility"], incumbent=incumbent)
         if result.status == "complete":
             check_conservation(rewards, result)
-    path = args.data_root / "rewards" / f"{args.run_id}.jsonl"
-    key = lambda row: (row["episode_id"], row["snapshot_id"], row["group_id"], row["type"])
+    path = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id / "rewards.jsonl"
+    key = lambda row: (row["episode_id"], row["type"])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -344,7 +382,56 @@ def reward(args, case, adapter):
         temporary = path.with_suffix(".tmp")
         temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows.values()), encoding="utf-8")
         temporary.replace(path)
+        if getattr(args, "ctx", None):
+            _sync_group(args)
     return [asdict(item) for item in rewards]
+
+
+def _sync_group(args, close_result=None):
+    ctx = args.ctx
+    folder = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id
+    prefix = folder.relative_to(args.data_root).as_posix()
+    ctx.storage.put_tree(prefix, folder, plain=("group.json", "close.json", "rewards.jsonl"))
+    config = _read(folder / "group.json")
+    row = {"run_id": args.run_id, "snapshot_id": args.snapshot, "group_id": args.group_id,
+           "case_id": args.snapshot.split("/")[0], "m": config["m"],
+           "failure_reward": config["failure_reward"]}
+    if close_result is not None:
+        row.update(state="closed" if close_result.status == "complete" else "closing",
+                   pool_size=len(close_result.C_t), selected=close_result.X_t,
+                   receipts_ok=sum(receipt.get("status") == "succeeded" for receipt in close_result.receipts.values()))
+    ctx.index.upsert("groups", [row])
+    from ldm_rl.index.schema import columns
+    allowed = columns("rewards")
+    ctx.index.upsert("rewards", [{key: value for key, value in {"run_id": args.run_id, **reward}.items()
+                                  if key in allowed} for reward in _lines(folder / "rewards.jsonl")])
+
+
+def collect_rewards(data_root, run_id, storage=None):
+    """Rebuild the run-level training input from the per-group reward files."""
+    root = Path(data_root)
+    output = root / "rewards" / f"{run_id}.jsonl"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    if storage is None:
+        for path in sorted((root / "groups" / run_id).rglob("rewards.jsonl")):
+            rows.extend(_lines(path))
+    else:
+        prefix = f"groups/{run_id}/"
+        for key in storage.list(prefix):
+            if key.startswith(prefix) and key.endswith("/rewards.jsonl"):
+                rows.extend(json.loads(line) for line in storage.read_bytes(key).decode().splitlines() if line.strip())
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
+    temporary.replace(output)
+    if storage is not None:
+        storage.write_bytes(f"rewards/{run_id}.jsonl", output.read_bytes())
+    return {"path": str(output), "rows": len(rows)}
 
 
 def next_snapshot(args, case, adapter):
@@ -360,128 +447,188 @@ def next_snapshot(args, case, adapter):
     next_round = state["round"] + 1
     snapshot_id = str(Path(case.case_id) / f"{args.run_id}--{args.group_id}" / f"r{next_round}")
     make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
-                  private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot)
-    _index_snapshot(args.data_root, snapshot_id, case.bo["selector"]["k"])
+                  private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot, ctx=args.ctx)
     return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
 
 
+def rebuild_tasks(ctx, queue, run_id):
+    from ldm_rl.index import Task, rebuild_queue
+
+    tasks, completed_closes = [], []
+    for key in ctx.storage.list("campaigns/"):
+        parts = Path(key).parts
+        if len(parts) == 4 and parts[2] == run_id and parts[3] == "task.json":
+            tasks.append(Task(**json.loads(ctx.storage.read_bytes(key))))
+    prefix = f"groups/{run_id}/"
+    for key in ctx.storage.list(prefix):
+        if not key.startswith(prefix) or not key.endswith("/group.json"):
+            continue
+        plan = json.loads(ctx.storage.read_bytes(key))
+        if "tasks" not in plan:
+            continue
+        tasks.extend(Task(**row) for row in plan["tasks"])
+        payload = plan["close_payload"]
+        close_key = key.removesuffix("group.json") + "close.json"
+        reward_key = key.removesuffix("group.json") + "rewards.jsonl"
+        required = {"measured_attribution" if kind == "measured" else kind for kind in payload["reward_types"]}
+        if ctx.storage.exists(close_key) and ctx.storage.exists(reward_key):
+            close = json.loads(ctx.storage.read_bytes(close_key))
+            rows = [json.loads(line) for line in ctx.storage.read_bytes(reward_key).decode().splitlines() if line.strip()]
+            if close.get("status") == "complete" and required <= {row["type"] for row in rows}:
+                completed_closes.append(Task(f"close:{run_id}/{payload['snapshot']}/{payload['group_id']}",
+                                             "close", run_id, None, payload, state="done",
+                                             result={"status": "complete", "failure": None}))
+        folder = (ctx.data_root / key).parent
+        if not folder.exists():
+            ctx.storage.get_tree(key.removesuffix("/group.json"), folder)
+        for initial in plan["tasks"]:
+            retry_id = initial["task_id"].rsplit("-a", 1)[0] + "-a1"
+            record_key = f"episodes/{retry_id.removeprefix('episode:')}/record.json"
+            if ctx.storage.exists(record_key):
+                payload_retry = json.loads(json.dumps(initial["payload"]))
+                payload_retry["spec"]["attempt"] = 1
+                tasks.append(Task(retry_id, "episode", run_id, initial["provider"], payload_retry, attempt=1))
+    ctx.index.delete("tasks", {"run_id": run_id})
+    rebuilt = rebuild_queue(ctx.storage, queue, run_id, tasks)
+    queue.put(completed_closes)
+    return rebuilt + completed_closes
+
+
 def main(argv=None):
+    from ldm_rl.index import rebuild_index
+    from ldm_rl.providers import resolve
+    from ldm_rl.scheduler.runtime import open_deployment
+
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    command = sub.add_parser("campaign")
-    command.add_argument("--case", type=Path, required=True)
-    command.add_argument("--run-dir", type=Path, required=True)
-    command.add_argument("--endpoint", required=True)
-    command.add_argument("--model", default="deepseek-v4-flash")
-    command.add_argument("--seed", type=int, default=0)
-    command.add_argument("--resume", action="store_true")
-    for name in ("export-tree", "export-snapshots"):
-        command = sub.add_parser(name)
-        command.add_argument("--run-dir", type=Path, required=True)
-        command.add_argument("--output", type=Path, required=True)
-    command = sub.add_parser("rebuild-calls")
-    command.add_argument("episodes_root", type=Path)
     command = sub.add_parser("pipeline")
+    command.add_argument("--deploy", type=Path, required=True)
     command.add_argument("--cases", type=Path, nargs="+", required=True)
     command.add_argument("--sampling", choices=("tts", "sequential"), required=True)
-    command.add_argument("--teacher-endpoint", required=True)
-    command.add_argument("--student-endpoint", required=True)
-    command.add_argument("--teacher-model", default="deepseek-v4-flash")
-    command.add_argument("--student-model", default="deepseek-v4-flash")
-    command.add_argument("--student-api", choices=("openai-responses", "openai-completions"),
-                         default="openai-responses")
-    command.add_argument("--student-recording-endpoint")
-    command.add_argument("--student-capture-direct", action="store_true")
-    command.add_argument("--capture-store-path")
+    command.add_argument("--teacher", required=True)
+    command.add_argument("--student", required=True)
     command.add_argument("--student-rounds", type=int, default=1)
-    command.add_argument("--data-root", type=Path, required=True)
     command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured", "all"), required=True)
     command.add_argument("--gpus", default="")
-    command.add_argument("--from-stage", choices=("campaign", "export", "sample", "reward", "train"),
-                         default="campaign")
-    command.add_argument("--through-stage", choices=("campaign", "export", "sample", "reward", "train"),
-                         default="train")
+    command.add_argument("--from-stage", choices=("campaign", "export", "sample", "reward", "train"), default="campaign")
+    command.add_argument("--through-stage", choices=("campaign", "export", "sample", "reward", "train"), default="train")
     command.add_argument("--train-cmd")
     command.add_argument("--run-id", default="pipeline")
     command.add_argument("--group-id", default="g0")
     command.add_argument("--m", type=int, default=2)
-    command.add_argument("--max-parallel", type=int, default=2)
+    command.add_argument("--profile", type=Path, default=PROFILE_DIR)
     command.add_argument("--scorer-parallel", type=int, default=4)
     command.add_argument("--failure-reward", type=float, default=0.0)
     command.add_argument("--seed", type=int, default=0)
     command.add_argument("--n-mc", type=int, default=2048)
+    command.add_argument("--capture-store-path")
+    command = sub.add_parser("campaign")
+    command.add_argument("--deploy", type=Path, required=True)
+    command.add_argument("--case", type=Path, required=True)
+    command.add_argument("--teacher", required=True)
+    command.add_argument("--run-id", required=True)
+    command.add_argument("--seed", type=int, default=0)
+    for name in ("export-tree", "export-snapshots"):
+        command = sub.add_parser(name)
+        command.add_argument("--deploy", type=Path, required=True)
+        command.add_argument("--run-dir", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
+    command = sub.add_parser("rebuild-calls")
+    command.add_argument("--deploy", type=Path, required=True)
+    command.add_argument("episodes_root", type=Path)
+    for name in ("index", "queue", "rewards"):
+        command = sub.add_parser(name)
+        actions = command.add_subparsers(dest="action", required=True)
+        choices = ("rebuild", "export") if name == "index" else (("rebuild",) if name == "queue" else ("collect",))
+        for action in choices:
+            item = actions.add_parser(action)
+            item.add_argument("--deploy", type=Path, required=True)
+            if action != "export":
+                item.add_argument("--run-id", required=True)
+            else:
+                item.add_argument("--table", required=True, choices=("snapshots", "episodes", "groups", "rewards", "campaigns"))
+                item.add_argument("--output", type=Path)
     for name in ("sample", "close", "reward", "next-snapshot"):
         command = sub.add_parser(name)
+        command.add_argument("--deploy", type=Path, required=True)
         command.add_argument("--case", type=Path, required=True)
-        command.add_argument("--data-root", type=Path, required=True)
         command.add_argument("--run-id", required=True)
         command.add_argument("--group-id", default="g0")
         command.add_argument("--from-snapshot" if name == "next-snapshot" else "--snapshot", required=True)
-        if name in ("close", "reward"):
-            command.add_argument("--m", type=int, help="group size for runs created before group metadata")
-        if name in ("sample", "close", "reward"):
-            command.add_argument("--failure-reward", type=float)
-        if name == "close":
-            command.add_argument("--scorer-parallel", type=int, default=4)
+        command.add_argument("--m", type=int, default=2 if name == "sample" else None)
+        command.add_argument("--failure-reward", type=float, default=0.0 if name == "sample" else None)
+        command.add_argument("--seed", type=int, default=0)
+        command.add_argument("--n-mc", type=int, default=2048)
+        command.add_argument("--scorer-parallel", type=int, default=4)
         if name == "sample":
-            command.add_argument("--endpoint", required=True, help="recording proxy base URL")
-            command.add_argument("--model", default="deepseek-v4-flash")
-            command.add_argument("--api", choices=("openai-responses", "openai-completions"),
-                                 default="openai-responses")
-            command.add_argument("--m", type=int, required=True)
-            command.add_argument("--max-parallel", type=int, default=2)
+            command.add_argument("--model-ref", required=True)
             command.add_argument("--profile", type=Path, default=PROFILE_DIR)
-            command.add_argument("--seed", type=int, default=0)
+            command.add_argument("--capture-store-path")
+            command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured", "all"), default="all")
         if name == "reward":
             command.add_argument("--type", choices=("qei_single", "qei_marginal", "measured"), required=True)
-            command.add_argument("--n-mc", type=int, default=2048)
-            command.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
-    if args.command == "pipeline" and args.student_rounds < 1:
-        parser.error("--student-rounds must be positive")
-    if args.command == "pipeline" and args.student_capture_direct and os.environ.get("LDM_ALLOW_DIRECT_CAPTURE") != "1":
-        parser.error("direct capture is for tests only; use --student-recording-endpoint for capture in series")
-    if args.command == "pipeline" and args.student_capture_direct and args.student_recording_endpoint:
-        parser.error("choose direct capture or a recording endpoint")
-    if getattr(args, "m", None) is not None and args.m < 1:
-        parser.error("--m must be positive")
-    if getattr(args, "scorer_parallel", 1) < 1:
-        parser.error("--scorer-parallel must be positive")
-    if args.command == "rebuild-calls":
-        before = after = count = 0
-        for record_path in args.episodes_root.rglob("record.json"):
+    if (getattr(args, "m", None) is not None and args.m < 1) or getattr(args, "student_rounds", 1) < 1 or getattr(args, "scorer_parallel", 1) < 1:
+        parser.error("m, student-rounds and scorer-parallel must be positive")
+    args.ctx, args.queue = open_deployment(args.deploy)
+    args.data_root = args.ctx.data_root
+    if args.command == "pipeline":
+        return pipeline(args)
+    if args.command == "index":
+        if args.action == "rebuild":
+            for table in ("episodes", "groups", "rewards", "campaigns"):
+                args.ctx.index.delete(table, {"run_id": args.run_id})
+            for row in args.ctx.index.query("snapshots"):
+                args.ctx.index.delete("snapshots", {"snapshot_id": row["snapshot_id"]})
+            result = rebuild_index(args.ctx.storage, args.ctx.index, args.run_id)
+        else:
+            rows = args.ctx.index.query(args.table)
+            text = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
+            if args.output:
+                args.output.parent.mkdir(parents=True, exist_ok=True)
+                args.output.write_text(text, encoding="utf-8")
+            else:
+                print(text, end="")
+            return 0
+    elif args.command == "queue":
+        result = {"tasks": len(rebuild_tasks(args.ctx, args.queue, args.run_id))}
+    elif args.command == "rewards":
+        result = collect_rewards(args.data_root, args.run_id, args.ctx.storage)
+    elif args.command == "campaign":
+        case = load_case(args.case)
+        _plan_campaign(args, args.case, case)
+        _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
+        result = {"run_dir": str(args.data_root / "campaigns" / case.case_id / args.run_id)}
+    elif args.command in ("export-tree", "export-snapshots"):
+        if args.command == "export-tree":
+            result = export_tts_tree(args.run_dir, args.output, data_root=args.data_root, ctx=args.ctx)
+        else:
+            result = export_snapshots(args.run_dir, args.output, ctx=args.ctx)
+    elif args.command == "rebuild-calls":
+        count = 0
+        for record_path in args.episodes_root.resolve().rglob("record.json"):
             if any(".interrupted-" in part for part in record_path.parts):
                 continue
             folder = record_path.parent
-            record = _read(record_path)
-            spec = _read(folder / "spec.json")
-            calls = folder / "calls.jsonl"
-            before += len(calls.read_text().splitlines()) if calls.exists() else 0
-            _, rows = _call_rows(folder / "raw/proxy", record["episode_id"], spec.get("rollout_id"))
-            calls.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
-            after += len(rows)
+            record, spec = _read(record_path), _read(folder / "spec.json")
+            provider, model = resolve(args.ctx.providers, spec["endpoint"]["provider"] + "/" + spec["endpoint"]["model"])
+            _, rows, _ = _call_rows(folder / "raw/proxy", record["episode_id"], spec.get("rollout_id"), provider, model, args.data_root)
+            (folder / "calls.jsonl").write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+            args.ctx.storage.put_tree(folder.relative_to(args.data_root).as_posix(), folder,
+                                      plain=("spec.json", "record.json", "calls.jsonl"))
             count += 1
-        print(json.dumps({"episodes": count, "before": before, "after": after}))
-        return 0
-    if args.command == "pipeline":
-        return pipeline(args)
-    if args.command == "campaign":
-        print(json.dumps(campaign(args, load_case(args.case)), ensure_ascii=False))
-        return 0
-    if args.command in ("export-tree", "export-snapshots"):
-        result = (export_tts_tree if args.command == "export-tree" else export_snapshots)(args.run_dir, args.output)
-        print(json.dumps(result, ensure_ascii=False, default=str))
-        return 0
-    case = load_case(args.case, m=args.m if args.command == "sample" else 4)
-    adapter = CaseAdapter(case)
-    action = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command]
-    result = action(args, case, adapter)
+        result = {"episodes": count}
+    else:
+        case = load_case(args.case, m=args.m or 4)
+        adapter = CaseAdapter(case)
+        result = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command](args, case, adapter)
+        if args.command == "close" and result["status"] != "complete":
+            print(json.dumps(result, ensure_ascii=False, default=str))
+            return 1
+        if args.command == "reward" and any(row["status"] == "pending" for row in result):
+            print(json.dumps(result, ensure_ascii=False, default=str))
+            return 1
     print(json.dumps(result, ensure_ascii=False, default=str))
-    if (args.command == "close" and result["status"] != "complete") or (
-        args.command == "reward" and any(row["status"] == "pending" for row in result)
-    ):
-        print("group or receipts pending", file=sys.stderr)
-        return 1
     return 0
 
 

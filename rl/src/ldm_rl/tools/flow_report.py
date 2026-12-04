@@ -8,7 +8,6 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from ldm_rl.tools.calls import parse_response
 from ldm_rl.tts.tree_weights import leaf_path, share_counts
 
 
@@ -35,8 +34,8 @@ def usage(calls):
         out['calls'] += 1
         for field in ('input_tokens', 'output_tokens', 'total_tokens'):
             out[field] += value.get(field, 0)
-        out['cached_tokens'] += (value.get('input_tokens_details') or {}).get('cached_tokens', 0)
-        out['reasoning_tokens'] += (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0)
+        out['cached_tokens'] += value.get('cached_tokens', (value.get('input_tokens_details') or {}).get('cached_tokens', 0))
+        out['reasoning_tokens'] += value.get('reasoning_tokens', (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0))
     out['cache_fraction'] = out['cached_tokens'] / out['input_tokens'] if out['input_tokens'] else None
     return dict(out)
 
@@ -62,13 +61,13 @@ def main_growth(calls, previous_end):
     return growth, previous_end, reset
 
 
-def session_timing(nodes, calls):
+def session_timing(nodes, calls, data_root=Path(".")):
     """Use Pi message timestamps; leaf session headers mark their fork time."""
     by_node = Counter(call['node_id'] for call in calls)
     mains = sorted((node for node in nodes if node['kind'] == 'main'), key=lambda n: n['round'])
     result = {}
     for node in nodes:
-        files = list((Path(node['session_dir']) / 'pi-session').glob('*.jsonl'))
+        files = list((data_root / node['session_dir'] / 'pi-session').glob('*.jsonl'))
         if len(files) != 1:
             continue
         entries = jsonl(files[0])
@@ -140,10 +139,10 @@ def distribution(rows):
     }
 
 
-def summarize(root):
+def summarize(root, index=None, *, case_id="dev_d085", run_id="flow", group_id="group", throttle_ratio=None):
     root = Path(root)
-    campaign = root / 'campaigns/dev_d085/flow'
-    tables = root / 'tts_export/dev_d085/flow'
+    campaign = root / 'campaigns' / case_id / run_id
+    tables = root / 'tts_export' / case_id / run_id
     nodes, calls, leaves, rounds = [jsonl(tables / f'{name}.jsonl') for name in
                                     ('nodes', 'calls', 'leaves', 'rounds')]
     run = read(campaign / 'run.json') if (campaign / 'run.json').exists() else {}
@@ -154,10 +153,10 @@ def summarize(root):
         by_node[row['node_id']].append(row)
     label = ('flow-validation (post-diff, dev black-box)' if root.name.startswith('flow2-')
              else 'flow-validation (pre-diff, dev black-box)')
-    result = {'label': label, 'data_root': str(root),
+    result = {'label': label, 'data_root': str(root), 'case_id': case_id, 'run_id': run_id, 'group_id': group_id,
               'campaign': run, 'paths': {'campaign': str(campaign), 'tts_export': str(tables),
               'snapshots': str(root / 'snapshots'), 'episodes': str(root / 'episodes'),
-              'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
+              'groups': str(root / 'groups'), 'rewards': str(root / 'rewards' / f'{run_id}.jsonl')},
               'table_rows': {name: len(rows) for name, rows in zip(('nodes', 'calls', 'leaves', 'rounds'), (nodes, calls, leaves, rounds), strict=True)},
               'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
               'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
@@ -166,8 +165,14 @@ def summarize(root):
                                  'budget_counters': status.get('budget', {}).get('counters')}
     exchanges = [row for index in (campaign / 'harness').rglob('provider_index.jsonl')
                  for row in jsonl(index) if row.get('type') == 'provider_exchange']
-    result['tts_provider_attempts'] = {'count': len(exchanges), 'http_statuses': dict(
-        Counter(str(row['response']['status']) for row in exchanges))}
+    attempts_file = campaign / 'gateway/attempts.jsonl'
+    campaign_attempts = jsonl(attempts_file)
+    result['tts_provider_attempts'] = {
+        'count': len(campaign_attempts) if attempts_file.exists() else len(exchanges),
+        'logical_calls': len(exchanges),
+        'http_statuses': dict(Counter(str(row.get('status')) for row in campaign_attempts)) if attempts_file.exists()
+        else dict(Counter(str(row['response']['status']) for row in exchanges)),
+    }
     admissions = [a for leaf in leaves for a in leaf['admission']]
     result['main_status'] = dict(Counter(n['status'] for n in nodes if n['kind'] == 'main'))
     result['tts_admissions'] = {'reasons': dict(Counter(a['reason'] or 'accepted' for a in admissions)),
@@ -190,7 +195,7 @@ def summarize(root):
                             'main_calls_without_descendants': len(main_ids - shares.keys()),
                             'max_weight_error': max((abs(weighted[i] - 1) for i in main_ids & shares.keys()),
                                                     default=None)}
-    timings = session_timing(nodes, calls)
+    timings = session_timing(nodes, calls, root)
     events = jsonl(campaign / 'events.jsonl')
     previous_end = 0
     for row in rounds:
@@ -244,15 +249,24 @@ def summarize(root):
         'calls_with_reasoning_in_request': sum(
             any(item.get('type') == 'reasoning' and any(part.get('type') == 'reasoning_text' and part.get('text')
                 for part in item.get('content', []))
-                for item in read(Path(c['request_path'])).get('input', [])) for c in calls),
+                for item in read(root / c['request_path']).get('input', [])) for c in calls),
     }
-    result['snapshots'] = jsonl(root / 'snapshots/index.jsonl')
-    records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
+    from ldm_rl.index import SqliteIndex
+
+    local_index = root / 'index/ldmrl.sqlite'
+    snapshots = (index.query('snapshots') if index is not None else
+                 SqliteIndex(local_index).query('snapshots') if local_index.exists() else
+                 jsonl(root / 'snapshots/index.jsonl'))
+    result['snapshots'] = [row for row in snapshots
+                           if row['snapshot_id'].startswith(f'{case_id}/{run_id}/') and row.get('gp_available', True)]
+    records = [read(p) for p in sorted((root / 'episodes' / run_id).rglob('record.json'))]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
-        record['call_usage'] = usage(jsonl(Path(record['calls'])))
+        record['call_usage'] = usage(jsonl(root / record['calls']))
     result['episodes'] = records
     result['episode_status'] = dict(Counter(r['status'] for r in records))
+    result['queue_wait_sec'] = sum(r.get('usage', {}).get('queue_wait_sec', 0) for r in records)
+    result['throttle_ratio'] = throttle_ratio
     episode_admissions = [a for record in records for a in record['admission']]
     result['episode_admissions'] = {
         'reasons': dict(Counter(a['reason'] or 'accepted' for a in episode_admissions)),
@@ -260,16 +274,22 @@ def summarize(root):
         'unrepresentable_fraction': (sum(a['reason'] == 'unrepresentable' for a in episode_admissions)
                                      / len(episode_admissions) if episode_admissions else None),
     }
-    episode_exchanges = [entry for record in records
-                         for entry in jsonl(root / record['episode_id'] / 'raw/proxy/index.jsonl')]
-    result['episode_provider_attempts'] = {'count': len(episode_exchanges),
+    episode_exchanges = []
+    logical_calls = 0
+    for record in records:
+        proxy = root / record['episode_id'] / 'raw/proxy'
+        logical = jsonl(proxy / 'index.jsonl')
+        attempts = jsonl(proxy / 'attempts.jsonl')
+        logical_calls += len(logical)
+        episode_exchanges.extend(attempts if (proxy / 'attempts.jsonl').exists() else logical)
+    result['episode_provider_attempts'] = {'count': len(episode_exchanges), 'logical_calls': logical_calls,
         'http_statuses': dict(Counter(str(entry.get('status')) for entry in episode_exchanges)),
         'errors': sum(bool(entry.get('error')) for entry in episode_exchanges),
         'error_types': dict(Counter(entry['error'] for entry in episode_exchanges if entry.get('error'))),
         'truncated': sum(record['usage']['truncated'] for record in records)}
-    result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
-    result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
-    rewards = jsonl(root / 'rewards/flow.jsonl')
+    result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(root / r['calls'])))
+    result['episode_usage'] = usage([c for r in records for c in jsonl(root / r['calls'])])
+    rewards = jsonl(root / 'rewards' / f'{run_id}.jsonl')
     result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
         for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
     grouped_rewards = defaultdict(list)
@@ -279,7 +299,7 @@ def summarize(root):
         {'snapshot_id': snapshot_id, 'group_id': group_id, 'type': kind, **distribution(group)}
         for (snapshot_id, group_id, kind), group in sorted(grouped_rewards.items())
     ]
-    closes = [read(p) for p in sorted((root / 'groups/flow').rglob('close.json'))]
+    closes = [read(p) for p in sorted((root / 'groups' / run_id).rglob('close.json'))]
     for close in closes:
         measured = [r for r in rewards if r['type'] == 'measured_attribution'
                     and r['snapshot_id'] == close['snapshot_id'] and r['group_id'] == close['group_id']
@@ -292,8 +312,7 @@ def summarize(root):
         close['pool_to_k'] = len(close['C_t']) / close['selector_config']['k']
     result['group_closes'] = closes
     result['campaign_disk_bytes'] = size(campaign)
-    result['truncated_tts_calls'] = sum(parse_response(Path(c['response_path']).read_bytes())['status'] == 'incomplete'
-                                        for c in calls)
+    result['truncated_tts_calls'] = sum(c.get('stop_reason') == 'length' for c in calls)
     return result
 
 
@@ -305,7 +324,7 @@ def batch2_checks(data):
     for record in data['episodes']:
         episode = record['episode_id']
         for snapshot_id in snapshot_ids:
-            prefix = f'episodes/flow/{snapshot_id}/group/'
+            prefix = f"episodes/{data.get('run_id', 'flow')}/{snapshot_id}/{data.get('group_id', 'group')}/"
             if episode.startswith(prefix):
                 paths[snapshot_id].add(episode[len(prefix):].split('-', 1)[0])
                 break
@@ -386,6 +405,7 @@ def markdown(data, comparison=None):
     lines.extend(['', '## Snapshots and episodes', '',
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
+        f"- Episode queue wait seconds: {data['queue_wait_sec']}; throttle ratio (current deployment): {data['throttle_ratio']}",
         f"- Episode provider attempts: {value(data['episode_provider_attempts'])}",
         '  Attempts without a complete provider response have no confirmed token usage in these sums.',
         f"- Episode call kinds: {value(data['episode_call_kinds'])}; usage: {value(data['episode_usage'])}",
@@ -446,11 +466,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data_root', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--deploy', type=Path)
+    parser.add_argument('--case-id', default='dev_d085')
+    parser.add_argument('--run-id', default='flow')
+    parser.add_argument('--group-id', default='group')
     parser.add_argument('--markdown', action='store_true')
     parser.add_argument('--comparison-root', type=Path)
     args = parser.parse_args()
-    data = summarize(args.data_root)
-    comparison = summarize(args.comparison_root) if args.comparison_root else None
+    index = None
+    throttle_ratio = None
+    if args.deploy:
+        from ldm_rl.scheduler.runtime import open_deployment
+
+        ctx, _ = open_deployment(args.deploy)
+        if ctx.data_root != args.data_root.resolve():
+            parser.error("data_root differs from deployment")
+        index = ctx.index
+        throttle_ratio = ctx.deploy.get("scheduler", {}).get("throttle_ratio", 0.2)
+    data = summarize(args.data_root, index=index, case_id=args.case_id, run_id=args.run_id, group_id=args.group_id,
+                     throttle_ratio=throttle_ratio)
+    comparison = summarize(args.comparison_root, case_id=args.case_id, run_id=args.run_id, group_id=args.group_id) if args.comparison_root else None
     report = markdown(data, comparison) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)

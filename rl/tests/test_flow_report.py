@@ -174,3 +174,47 @@ def test_zero_measured_improvement_is_reported_from_receipt(tmp_path):
     close = summarize(tmp_path)['group_closes'][0]
     assert close['total_improvement'] == 0.0
     assert close['conservation_difference'] == 0.0
+
+
+def test_report_reads_configured_snapshot_index(tmp_path):
+    from types import SimpleNamespace
+
+    index = SimpleNamespace(query=lambda table: [{"snapshot_id": "dev_d085/flow/r1", "gp_available": True},
+                                                {"snapshot_id": "other/run/r1", "gp_available": True}])
+    assert summarize(tmp_path, index=index)["snapshots"] == [{"snapshot_id": "dev_d085/flow/r1", "gp_available": True}]
+
+
+def test_report_includes_queue_and_throttle_threshold(tmp_path):
+    report = summarize(tmp_path, throttle_ratio=0.2)
+    assert report['queue_wait_sec'] == 0
+    assert report['throttle_ratio'] == 0.2
+    assert 'Episode queue wait seconds: 0; throttle ratio (current deployment): 0.2' in markdown(report)
+
+
+def test_report_counts_retried_gateway_attempts(tmp_path):
+    episode = tmp_path / 'episodes/flow/dev_d085/flow/r1/group/p0-a0'
+    proxy = episode / 'raw/proxy'
+    proxy.mkdir(parents=True)
+    (episode / 'record.json').write_text(json.dumps({
+        'episode_id': episode.relative_to(tmp_path).as_posix(),
+        'calls': (episode / 'calls.jsonl').relative_to(tmp_path).as_posix(),
+        'status': 'ok', 'failure': None, 'admission': [],
+        'usage': {'truncated': 0, 'queue_wait_sec': 3.0},
+    }))
+    (episode / 'calls.jsonl').write_text('')
+    (proxy / 'index.jsonl').write_text('{"status":200}\n')
+    (proxy / 'attempts.jsonl').write_text('{"status":429,"error":null}\n{"status":200,"error":null}\n')
+    report = summarize(tmp_path, throttle_ratio=0.2)
+    assert report['episode_provider_attempts']['count'] == 2
+    assert report['episode_provider_attempts']['logical_calls'] == 1
+    assert report['episode_provider_attempts']['http_statuses'] == {'429': 1, '200': 1}
+    assert report['queue_wait_sec'] == 3.0
+
+
+def test_report_reads_legacy_snapshot_export_without_creating_database(tmp_path):
+    snapshot_index = tmp_path / 'snapshots/index.jsonl'
+    snapshot_index.parent.mkdir(parents=True)
+    snapshot_index.write_text('{"snapshot_id":"dev_d085/flow/r1","gp_available":true}\n')
+    report = summarize(tmp_path)
+    assert len(report['snapshots']) == 1
+    assert not (tmp_path / 'index/ldmrl.sqlite').exists()
