@@ -7,7 +7,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings } from "./session.js";
+import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
 import { promptCwdExtension } from "./prompt-cwd.js";
 import { TurnExecutionError } from "./protocol.js";
 import { HistoryController, HistoryRecoveryError } from "./history.js";
@@ -333,4 +333,12 @@ test("a length stop after successful native compaction gets one bounded continua
   await prototype.promptWithTimeout.call(context,"research",{wallTimeSeconds:2});
   assert.equal(calls,2);assert.equal(JSON.parse(await readFile(join(root,"history-recovery.json"),"utf8")).continuations,1);
  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test("provider model entry uses supplied settings and preserves identity", () => {
+	const piModel = { reasoning: false, input: ["text"], contextWindow: 200000, maxTokens: 8192, compat: { supportsTools: true } };
+	assert.deepEqual(sessionModelEntry({ model: "claude-test", piModel }, 131072), {
+		id: "claude-test", name: "claude-test", ...piModel,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+	});
 });

@@ -256,3 +256,34 @@ test("null output limit omits SDK caps for research and native summaries", async
   for (let i=1;i<=2;i++) assert(!("max_output_tokens" in JSON.parse(await readFile(join(root,"provider",`t-provider-${i}.request.bin`),"utf8"))));
  } finally {await proxy.endTurn("research");await proxy.close();await new Promise<void>(resolve => upstream.close(()=>resolve()));}
 });
+
+test("gateway receives the original bytes and sidecar request ID", async () => {
+	let body = Buffer.alloc(0);
+	let requestId: string | undefined;
+	const upstream = createServer(async (request, response) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of request) chunks.push(Buffer.from(chunk));
+		body = Buffer.concat(chunks);
+		requestId = request.headers["x-ldm-request-id"] as string | undefined;
+		response.end("ok");
+	});
+	await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+	const address = upstream.address();
+	assert(address && typeof address !== "string");
+	const root = await mkdtemp(join(tmpdir(), "ldm-gateway-proxy-"));
+	const proxy = new ProviderProxy(`http://127.0.0.1:${address.port}/r/route`, "unused", "campaign", {}, true);
+	try {
+		await proxy.start();
+		await proxy.beginTurn("profile", "session", "turn", root, async () => true);
+		const original = Buffer.from('{ "model" : "x", "input": ["é"] }\n');
+		const response = await fetch(proxy.baseUrl("profile") + "/responses", { method: "POST", body: original });
+		await response.text();
+		await proxy.endTurn("profile");
+		assert.deepEqual(body, original);
+		assert.equal(requestId, "turn-provider-1");
+		assert.deepEqual(await readFile(join(root, "provider/turn-provider-1.request.bin")), original);
+	} finally {
+		await proxy.close();
+		await new Promise<void>((resolve, reject) => upstream.close((error) => error ? reject(error) : resolve()));
+	}
+});
