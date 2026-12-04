@@ -137,6 +137,7 @@ try:
     else:
         raise RuntimeError('recording proxy did not start')
     endpoint = ModelEndpoint(f'http://{gateway}:{port}/v1', 'deepseek-v4-flash', 'openai-responses')
+    total_infra, total_paths = 0, 0
     for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
         snapshot = json.loads(line)['snapshot_id']
         specs = [EpisodeSpec('flow', snapshot, endpoint, 42 + i, 'group', i,
@@ -145,10 +146,13 @@ try:
                             max_parallel=int(os.environ.get('FLOW_MAX_PARALLEL', '2')))
         print(snapshot, [(record.status, record.failure) for record in records], flush=True)
         infra = sum(record.status == 'infra_failure' for record in records)
+        total_infra += infra
+        total_paths += len(records)
         pool = {a['canonical_id'] for record in records if record.status == 'ok'
                 for a in record.admission if a['reason'] is None}
-        if infra >= 2 or not pool:
-            raise RuntimeError(f'systemic group problem: {snapshot}: infra={infra}, pool={len(pool)}')
+        if infra >= 2 or (total_infra >= 4 and total_infra / total_paths >= 0.25) or not pool:
+            raise RuntimeError(f'systemic group problem: {snapshot}: infra={infra}, '
+                               f'cumulative_infra={total_infra}/{total_paths}, pool={len(pool)}')
 finally:
     proxy.terminate()
     proxy.wait(timeout=10)
