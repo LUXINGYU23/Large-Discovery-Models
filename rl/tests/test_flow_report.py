@@ -174,3 +174,10 @@ def test_zero_measured_improvement_is_reported_from_receipt(tmp_path):
     close = summarize(tmp_path)['group_closes'][0]
     assert close['total_improvement'] == 0.0
     assert close['conservation_difference'] == 0.0
+
+
+def test_report_reads_configured_snapshot_index(tmp_path):
+    from types import SimpleNamespace
+
+    index = SimpleNamespace(query=lambda table: [{"snapshot_id": "case/source/r1"}])
+    assert summarize(tmp_path, index=index)["snapshots"] == [{"snapshot_id": "case/source/r1"}]

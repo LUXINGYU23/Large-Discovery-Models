@@ -71,6 +71,6 @@ case "${1:-all}" in
   all) python -m ldm_rl.cli pipeline "${common[@]}" --through-stage reward
        python -m ldm_rl.cli rewards collect --deploy "$DEPLOY" --run-id "$RUN_ID" ;;
   report) : "${DATA_ROOT:?set DATA_ROOT to the deploy data_root}"
-          python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md" ;;
+          python -m ldm_rl.tools.flow_report "$DATA_ROOT" --deploy "$DEPLOY" --markdown --output "$DATA_ROOT/report.md" ;;
   *) echo "usage: $0 {tts|watch|export|groups|rewards|all|report}" >&2; exit 2 ;;
 esac

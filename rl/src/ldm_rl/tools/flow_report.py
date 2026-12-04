@@ -139,7 +139,7 @@ def distribution(rows):
     }
 
 
-def summarize(root):
+def summarize(root, index=None):
     root = Path(root)
     campaign = root / 'campaigns/dev_d085/flow'
     tables = root / 'tts_export/dev_d085/flow'
@@ -247,7 +247,7 @@ def summarize(root):
     }
     from ldm_rl.index import SqliteIndex
 
-    result['snapshots'] = SqliteIndex(root / 'index/ldmrl.sqlite').query('snapshots')
+    result['snapshots'] = (index or SqliteIndex(root / 'index/ldmrl.sqlite')).query('snapshots')
     records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
@@ -446,10 +446,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data_root', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--deploy', type=Path)
     parser.add_argument('--markdown', action='store_true')
     parser.add_argument('--comparison-root', type=Path)
     args = parser.parse_args()
-    data = summarize(args.data_root)
+    index = None
+    if args.deploy:
+        from ldm_rl.scheduler.runtime import open_deployment
+
+        ctx, _ = open_deployment(args.deploy)
+        if ctx.data_root != args.data_root.resolve():
+            parser.error("data_root differs from deployment")
+        index = ctx.index
+    data = summarize(args.data_root, index=index)
     comparison = summarize(args.comparison_root) if args.comparison_root else None
     report = markdown(data, comparison) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if args.output:
