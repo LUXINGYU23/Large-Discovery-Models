@@ -265,6 +265,7 @@ def summarize(root):
     result['episode_provider_attempts'] = {'count': len(episode_exchanges),
         'http_statuses': dict(Counter(str(entry.get('status')) for entry in episode_exchanges)),
         'errors': sum(bool(entry.get('error')) for entry in episode_exchanges),
+        'error_types': dict(Counter(entry['error'] for entry in episode_exchanges if entry.get('error'))),
         'truncated': sum(record['usage']['truncated'] for record in records)}
     result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
     result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
