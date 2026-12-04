@@ -16,7 +16,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
-from ldm_rl.tools.calls import build_call_row, parse_response
+from ldm_rl.tools.calls import build_call_row, parse_response, successful_response
 
 from .spec import EpisodeRecord, episode_dir
 from .status import classify
@@ -89,6 +89,26 @@ def _code_commit():
     return result.stdout.strip() or os.environ.get("LDMRL_CODE_COMMIT")
 
 
+def _call_rows(proxy, episode_id, rollout_id):
+    index = proxy / "index.jsonl"
+    entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda row: row["seq"]) \
+        if index.is_file() else []
+    rows = []
+    for i, entry in enumerate(entries):
+        seq = entry["seq"]
+        response = proxy / f"{seq}.response.bin"
+        if not successful_response(entry.get("status"), entry.get("error"), response):
+            continue
+        next_request = proxy / f"{entries[i + 1]['seq']}.request.json" if i + 1 < len(entries) else None
+        rows.append(build_call_row(
+            call_id=f"{episode_id}:{seq}", node_id=episode_id, seq=seq,
+            request_path=proxy / f"{seq}.request.json", response_path=response,
+            next_request_path=next_request if next_request and next_request.is_file() else None,
+            extra={"rollout_id": rollout_id},
+        ))
+    return entries, rows
+
+
 def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     from ldm_rl.cases.adapter import CaseAdapter
     from ldm_rl.episode.make_task import make_task
@@ -99,6 +119,8 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     if record_path.is_file():
         record = json.loads(record_path.read_text())
         record.pop("request_overrides", None)
+        record.pop("seed", None)
+        record.pop("thread_env", None)
         record["calls"] = Path(record["calls"])
         return EpisodeRecord(**record)
     out.mkdir(parents=True, exist_ok=True)
@@ -147,20 +169,10 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
         )
 
     episode_id = str(out.relative_to(data_root))
-    index = proxy / "index.jsonl"
-    entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda row: row["seq"]) \
-        if index.is_file() else []
-    rows, token_usage, truncated, served_model = [], {}, 0, None
-    for entry in entries:
-        seq = entry["seq"]
-        request = proxy / f"{seq}.request.json"
-        response = proxy / f"{seq}.response.bin"
-        if not response.exists():
-            continue
-        row = build_call_row(call_id=f"{episode_id}:{seq}", node_id=episode_id, seq=seq,
-                             request_path=request, response_path=response,
-                             extra={"rollout_id": spec.rollout_id})
-        rows.append(row)
+    entries, rows = _call_rows(proxy, episode_id, spec.rollout_id)
+    token_usage, truncated, served_model = {}, 0, None
+    for row in rows:
+        response = Path(row["response_path"])
         parsed = parse_response(response.read_bytes())
         served_model = _served_model(response.read_bytes()) or served_model
         truncated += parsed["status"] == "incomplete"
@@ -174,14 +186,20 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     usage = {"calls": len(entries), "truncated": truncated, **token_usage,
              "model_wait_sec": sum(_seconds(row["t_start"], row["t_end"]) for row in entries),
              "tool_sec": _tool_time(out / "raw/agent"), "wall_sec": wall_time}
+    thinking = [json.loads((proxy / f"{entry['seq']}.request.json").read_text()).get("reasoning", {}).get("effort")
+                for entry in entries if (proxy / f"{entry['seq']}.request.json").is_file()]
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),
                 "code_commit": _code_commit(),
                 "model": spec.endpoint.model, "served_model": served_model,
-                "thinking_effective": config["model"]["thinking"]}
+                "thinking_effective": thinking[-1] if thinking else None}
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
     data = asdict(record)
     data["calls"] = str(calls_path)
     data["request_overrides"] = request_overrides
+    data["seed"] = spec.seed
+    data["thread_env"] = {key: os.environ.get(key) for key in
+                          ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS",
+                           "NUMEXPR_NUM_THREADS")}
     _write_json(record_path, data)
     return record

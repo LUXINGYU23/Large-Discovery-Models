@@ -64,3 +64,6 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
     changed = make_task(snapshot, new_case, profile, tmp_path / "tasks", allowed_hosts=["proxy"])
     assert changed != tasks[1]
     assert tomllib.loads((changed / "task.toml").read_text())["metadata"]["case_version"] == "2"
+    other_proxy = make_task(snapshot, case, profile, tmp_path / "tasks", allowed_hosts=["other-proxy"])
+    assert other_proxy != tasks[1]
+    assert tomllib.loads((other_proxy / "task.toml").read_text())["environment"]["allowed_hosts"] == ["other-proxy"]

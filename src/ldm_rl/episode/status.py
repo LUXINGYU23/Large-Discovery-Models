@@ -4,6 +4,7 @@ import gzip
 import json
 from pathlib import Path
 
+from ldm_rl.tools.calls import successful_response
 
 def _context_overflow(proxy_dir, entry):
     response = proxy_dir / f"{entry['seq']}.response.bin"
@@ -17,9 +18,8 @@ def _context_overflow(proxy_dir, entry):
     return (body.get("error") or {}).get("code") == "context_length_exceeded"
 
 
-def _successful(entry):
-    status = entry.get("status")
-    return status is not None and 200 <= status < 300 and not entry.get("error")
+def _successful(proxy, entry):
+    return successful_response(entry.get("status"), entry.get("error"), proxy / f"{entry['seq']}.response.bin")
 
 
 def classify(episode_dir: Path) -> tuple[str, str | None]:
@@ -46,11 +46,13 @@ def classify(episode_dir: Path) -> tuple[str, str | None]:
         if index.is_file() else []
     if entries and _context_overflow(proxy, entries[0]):
         return "infra_failure", "prompt_too_long"
-    if not any(_successful(entry) for entry in entries):
+    if not any(_successful(proxy, entry) for entry in entries):
         return "infra_failure", "provider_error"
     last = entries[-1]
     last_status = last.get("status")
     if last.get("error") or last_status is None or last_status >= 500 or last_status in (401, 403):
+        return "infra_failure", "provider_error"
+    if 200 <= last_status < 300 and not _successful(proxy, last):
         return "infra_failure", "provider_error"
     if exception_type == "AgentTimeoutError":
         return "policy_failure", "timeout"

@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from urllib.parse import quote
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -27,7 +28,8 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
     shared_profile = profile.resolve() == PROFILE_DIR.resolve()
     config = load_profile() if shared_profile else yaml.safe_load((profile / "profile.yaml").read_text())
     snapshot_id = f"{meta['case_id']}/{meta['source_run']}/r{meta['round']}"
-    task_dir = out_dir / snapshot_id / config["version"] / str(case["version"])
+    hosts_key = quote(json.dumps(sorted(set(allowed_hosts)), separators=(",", ":")), safe="")
+    task_dir = out_dir / snapshot_id / config["version"] / str(case["version"]) / hosts_key
     if task_dir.exists():
         return task_dir
 
