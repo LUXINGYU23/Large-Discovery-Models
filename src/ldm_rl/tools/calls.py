@@ -235,6 +235,14 @@ def successful_response(status, error, response_path):
         return False
     try:
         parsed = parse_response(response_path.read_bytes())
-    except (ValueError, UnicodeDecodeError, EOFError):
+    except (ValueError, UnicodeDecodeError, EOFError, OSError):
         return False
     return not parsed["error"] and parsed["status"] in ("completed", "incomplete")
+
+
+def next_dialogue_request(paths):
+    """Skip Pi's internal compaction calls to find the next conversation request."""
+    for path in paths:
+        if path.is_file() and not classify_kind(json.loads(path.read_bytes())).startswith("compaction_"):
+            return path
+    return None

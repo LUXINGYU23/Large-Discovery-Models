@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ldm_rl.tools.calls import build_call_row, successful_response
+from ldm_rl.tools.calls import build_call_row, next_dialogue_request, successful_response
 
 
 def _read_json(path):
@@ -37,12 +37,10 @@ def _calls(turn_dir, node_id, compaction_as_action, next_turn=None):
         response = turn_dir / entry["response"]["artifact"]
         if not successful_response(entry["response"].get("status"), entry.get("error"), response):
             continue
-        if i + 1 < len(entries):
-            next_request = turn_dir / entries[i + 1]["request"]["artifact"]
-        elif continuation:
-            next_request = next_turn / continuation[0]["request"]["artifact"]
-        else:
-            next_request = None
+        next_request = next_dialogue_request(
+            [turn_dir / later["request"]["artifact"] for later in entries[i + 1:]]
+            + [next_turn / later["request"]["artifact"] for later in continuation]
+        )
         request_id = entry["requestId"]
         seq = int(request_id.rsplit("-provider-", 1)[1])
         rows.append(build_call_row(

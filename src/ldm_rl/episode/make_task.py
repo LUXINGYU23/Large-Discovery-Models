@@ -2,9 +2,9 @@
 
 import json
 import shutil
-from urllib.parse import quote
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import quote
 
 import yaml
 

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ldm_rl.tools.calls import successful_response
 
+
 def _context_overflow(proxy_dir, entry):
     response = proxy_dir / f"{entry['seq']}.response.bin"
     if not response.is_file():

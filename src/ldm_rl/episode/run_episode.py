@@ -16,7 +16,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
-from ldm_rl.tools.calls import build_call_row, parse_response, successful_response
+from ldm_rl.tools.calls import build_call_row, next_dialogue_request, parse_response, successful_response
 
 from .spec import EpisodeRecord, episode_dir
 from .status import classify
@@ -99,11 +99,11 @@ def _call_rows(proxy, episode_id, rollout_id):
         response = proxy / f"{seq}.response.bin"
         if not successful_response(entry.get("status"), entry.get("error"), response):
             continue
-        next_request = proxy / f"{entries[i + 1]['seq']}.request.json" if i + 1 < len(entries) else None
+        next_request = next_dialogue_request([proxy / f"{later['seq']}.request.json" for later in entries[i + 1:]])
         rows.append(build_call_row(
             call_id=f"{episode_id}:{seq}", node_id=episode_id, seq=seq,
             request_path=proxy / f"{seq}.request.json", response_path=response,
-            next_request_path=next_request if next_request and next_request.is_file() else None,
+            next_request_path=next_request,
             extra={"rollout_id": rollout_id},
         ))
     return entries, rows
@@ -186,7 +186,7 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     usage = {"calls": len(entries), "truncated": truncated, **token_usage,
              "model_wait_sec": sum(_seconds(row["t_start"], row["t_end"]) for row in entries),
              "tool_sec": _tool_time(out / "raw/agent"), "wall_sec": wall_time}
-    thinking = [json.loads((proxy / f"{entry['seq']}.request.json").read_text()).get("reasoning", {}).get("effort")
+    thinking = [(json.loads((proxy / f"{entry['seq']}.request.json").read_text()).get("reasoning") or {}).get("effort")
                 for entry in entries if (proxy / f"{entry['seq']}.request.json").is_file()]
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),

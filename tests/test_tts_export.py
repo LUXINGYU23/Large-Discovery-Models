@@ -157,3 +157,16 @@ def test_main_continuation_matches_next_turn(tmp_path):
     write_jsonl(second / "provider_index.jsonl", [add_call(second, "second", 1, "tool-result")])
     row = _calls(first, "main", True, second)[0]
     assert len(row["tool_results"]) == 1 and not row["tool_results_missing"]
+
+
+def test_compaction_does_not_hide_next_tool_result(tmp_path):
+    from ldm_rl.tts.export_tts_tree import _calls
+
+    turn = tmp_path / "turn"
+    write_jsonl(turn / "provider_index.jsonl", [
+        add_call(turn, "turn", 1, "tool"),
+        add_call(turn, "turn", 2, "history"),
+        add_call(turn, "turn", 3, "tool-result"),
+    ])
+    row = _calls(turn, "node", True)[0]
+    assert len(row["tool_results"]) == 1 and not row["tool_results_missing"]
