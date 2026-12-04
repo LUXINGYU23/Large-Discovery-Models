@@ -111,8 +111,17 @@ def test_retry_restart_and_index(tmp_path):
                     record = rows(directory / 'index.jsonl')[0]
                     assert record['attempts'] == 2 and record['queue_wait_sec'] >= 2
                     assert (await (await client.get(base + '/_status')).json())['providers']['p']['inflight'] == 0
+                    stats = await (await client.get(base + '/_routes/r1')).json()
+                    assert stats['calls'] == 1 and stats['attempts'] == 2
+                    assert stats['inflight'] == stats['queued'] == 0 and stats['queue_wait_sec'] >= 2
                     metrics = await (await client.get(base + '/metrics')).text()
-                    assert 'ldmrl_gateway_retries_total' in metrics and 'ldmrl_gateway_calls_total' in metrics
+                    labels = 'provider="p",model="model",run_id="run",kind="episode"'
+                    assert f'ldmrl_gateway_retries_total{{{labels}}} 1.0' in metrics
+                    assert f'ldmrl_gateway_calls_total{{{labels},outcome="ok"}} 1.0' in metrics
+                    assert f'ldmrl_gateway_attempts_total{{{labels},status="429"}} 1.0' in metrics
+                    assert f'ldmrl_gateway_attempts_total{{{labels},status="200"}} 1.0' in metrics
+                    assert f'ldmrl_gateway_cooldown_seconds_total{{{labels}}} 2.0' in metrics
+                    assert f'ldmrl_gateway_queue_wait_seconds_count{{{labels}}} 1' in metrics
                 async with TestServer(create_app(*settings)) as gw:
                     base = str(gw.make_url('/')).rstrip('/')
                     resp = await client.post(base + '/_routes', json=spec(record='index', cap=7))
