@@ -191,3 +191,30 @@ def test_campaign_resume_and_exports(tmp_path, monkeypatch):
     for name in ('export-tree', 'export-snapshots'):
         assert cli.main([name, '--run-dir', str(run), '--output', str(tmp_path / 'out')]) == 0
     assert [entry[0] for entry in calls[1:]] == ['tree', 'snapshots']
+
+
+def test_pipeline_sequential_reuses_warmup_snapshot(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, 'sample', lambda args, *rest: calls.append(('sample', args.snapshot, args.endpoint))
+                        or [{'status': 'ok'}])
+    monkeypatch.setattr(cli, 'close', lambda *args: calls.append(('close',)) or {'status': 'complete'})
+    monkeypatch.setattr(cli, 'reward', lambda *args: calls.append(('reward',)))
+
+    def advance(args, *rest):
+        calls.append(('advance',))
+        index = tmp_path / 'snapshots/index.jsonl'
+        index.parent.mkdir(parents=True, exist_ok=True)
+        snapshot = 'dev_d085/pipeline--warmup/r1'
+        index.write_text(json.dumps({'case_id': 'dev_d085', 'snapshot_id': snapshot}) + '\n')
+        return {'snapshot_id': snapshot, 'meta': {'gp_available': True}}
+
+    monkeypatch.setattr(cli, 'next_snapshot', advance)
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'sequential', '--teacher-endpoint', 'teacher-proxy',
+            '--student-endpoint', 'student-proxy', '--data-root', str(tmp_path), '--reward', 'qei_single',
+            '--through-stage', 'reward']
+    assert cli.main(args) == 0
+    assert calls == [('sample', 'dev_d085/pipeline/r0', 'teacher-proxy'), ('close',), ('advance',),
+                     ('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]
+    calls.clear()
+    assert cli.main(args) == 0
+    assert calls == [('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]

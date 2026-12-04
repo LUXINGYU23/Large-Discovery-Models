@@ -52,9 +52,10 @@ def pipeline(args):
         if args.sampling == "tts" and start <= stages.index("export") <= end:
             export_tts_tree(run_dir, args.data_root / "tts_export" / case.case_id / args.run_id)
             export_snapshots(run_dir, args.data_root)
+        source = args.run_id if args.sampling == "tts" else f"{args.run_id}--warmup"
         snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
                      if row["case_id"] == case.case_id and row["snapshot_id"].startswith(
-                         f"{case.case_id}/{args.run_id}/")]
+                         f"{case.case_id}/{source}/")]
         if args.sampling == "sequential" and start <= stages.index("sample") <= end and not snapshots:
             initial = f"{case.case_id}/{args.run_id}/r0"
             base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": "warmup", "snapshot": initial,
@@ -67,10 +68,6 @@ def pipeline(args):
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
             advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": initial}), case, adapter)
             snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] else []
-        if args.sampling == "sequential":
-            snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
-                         if row["case_id"] == case.case_id and row["snapshot_id"].startswith(
-                             f"{case.case_id}/{args.run_id}--warmup/")]
         if start <= stages.index("reward") and end >= stages.index("sample") and not snapshots:
             raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
         for snapshot in snapshots:

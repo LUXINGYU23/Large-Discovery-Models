@@ -27,7 +27,7 @@ python -m ldm_rl.cli export-snapshots --run-dir "$DATA_ROOT/campaigns/dev_d085/r
 python -m ldm_rl.cli pipeline --cases src/ldm_rl/cases/dev_d085/case.yaml --sampling tts --teacher-endpoint "$TEACHER_ENDPOINT" --student-endpoint "$RECORDING_PROXY_ENDPOINT" --data-root "$DATA_ROOT" --run-id run --reward measured --gpus 0 --from-stage campaign --through-stage reward
 ```
 
-`campaign` 初次运行去掉 `--resume`；中断后加上。pipeline 按 campaign、export、sample、reward、train 运行，`--from-stage` 选择起点，`--through-stage` 选择终点；已完成 campaign、episode 和奖励复用，导出可安全重做。`--sampling sequential` 先用教师从 r0 组采、结算生成 r1，再由学生组采；需 r1 已达到 GP 最小观测数。奖励选 `qei_single`、`qei_marginal` 或 `measured`，后者自动结算并要求已有 incumbent。用同一 run ID 从 reward 续跑可追加其他类型。训练尚未接入；训练阶段必须提供 `--train-cmd '实际训练命令'`，其环境包含 `LDM_RL_DATA_ROOT`、`LDM_RL_RUN_ID` 和 `CUDA_VISIBLE_DEVICES`。未配置时非零退出。调用方负责训练命令自己的续跑和完成判断。
+`campaign` 初次运行去掉 `--resume`；中断后加上。pipeline 按 campaign、export、sample、reward、train 运行，`--from-stage` 选择起点，`--through-stage` 选择终点；已完成 campaign、episode 和奖励复用，导出可安全重做。`--sampling sequential` 先用教师从 r0 组采（教师端点须为记录代理）、结算生成 r1，再由学生组采；需 r1 已达到 GP 最小观测数。奖励选 `qei_single`、`qei_marginal` 或 `measured`，后者自动结算并要求已有 incumbent。用同一 run ID 从 reward 续跑可追加其他类型。训练尚未接入；训练阶段必须提供 `--train-cmd '实际训练命令'`，其环境包含 `LDM_RL_DATA_ROOT`、`LDM_RL_RUN_ID` 和 `CUDA_VISIBLE_DEVICES`。未配置时非零退出。调用方负责训练命令自己的续跑和完成判断。
 
 ## 数据与限制
 
