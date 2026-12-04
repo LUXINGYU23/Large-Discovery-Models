@@ -16,6 +16,8 @@ from .loop import Scheduler
 
 def open_deployment(path):
     deploy = load_deploy(Path(path))
+    if os.environ.get("LDM_RL_COMMIT"):
+        os.environ.setdefault("LDMRL_CODE_COMMIT", os.environ["LDM_RL_COMMIT"])
     root = Path(deploy["data_root"]).expanduser().resolve()
     config = dict(deploy["storage"])
     backend = config.pop("backend")

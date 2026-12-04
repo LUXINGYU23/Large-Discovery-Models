@@ -123,10 +123,13 @@ def test_deployment_bypasses_proxy_for_gateway(tmp_path, monkeypatch):
                                      "gateway": {"url": "http://172.30.0.1:8900"}, "scheduler": {}}))
     monkeypatch.setenv("NO_PROXY", "example.org")
     monkeypatch.setenv("no_proxy", "localhost")
+    monkeypatch.setenv("LDM_RL_COMMIT", "commit-id")
+    monkeypatch.delenv("LDMRL_CODE_COMMIT", raising=False)
     ctx, _ = open_deployment(deploy)
     assert ctx.gateway_url == "http://172.30.0.1:8900"
     assert os.environ["NO_PROXY"] == "example.org,172.30.0.1"
     assert os.environ["no_proxy"] == "localhost,172.30.0.1"
+    assert os.environ["LDMRL_CODE_COMMIT"] == "commit-id"
 
 
 def test_provider_budget_accounts_for_leaves_and_gateway_backpressure(tmp_path):

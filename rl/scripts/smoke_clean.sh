@@ -25,12 +25,12 @@ from pathlib import Path
 from aiohttp import web
 from ldm_rl.testing.fake_model import _events, _response
 
-seen = set()
 async def response(request):
     body = await request.json()
     model = body.get('model')
-    if model in ('retry-provider', 'retry-throttled') and model not in seen:
-        seen.add(model)
+    episodes = Path(sys.argv[1]).parent / 'data/episodes/inject'
+    finished = any(episodes.rglob(f'{model}/p0-a0/record.json')) if model else False
+    if model in ('retry-provider', 'retry-throttled') and not finished:
         status = 500 if model == 'retry-provider' else 429
         return web.json_response({'error': {'message': 'injected failure', 'type': 'server_error'}},
                                  status=status, headers={'Retry-After': '0'})
@@ -371,10 +371,20 @@ for snap in snapshots:
     assert runs[0] == runs[1], (snap.name, runs)
 print('EQUIVALENCE_OK snapshots=19 paths=76 reward_types=3')
 PYCOMPARE
+fi
+
+if [[ ${SMOKE_EQUIVALENCE:-0} == 1 || ${SMOKE_RETRY_ONLY:-0} == 1 ]]; then
+  if [[ ${SMOKE_EQUIVALENCE:-0} == 1 ]]; then
+    inject_deploy="$root/pooled.yaml"
+    inject_snapshot=dev_d085/pooled/r1
+  else
+    inject_deploy="$root/deploy.yaml"
+    inject_snapshot=dev_d085/pipeline/r1
+  fi
   for model in retry-provider retry-throttled no-retry-long; do
     set +e
-    python -m ldm_rl.cli sample --deploy "$root/pooled.yaml" --case "$root/case/case.yaml" \
-      --run-id inject --snapshot dev_d085/pooled/r1 --group-id "$model" --m 1 --model-ref "fake/$model"
+    python -m ldm_rl.cli sample --deploy "$inject_deploy" --case "$root/case/case.yaml" \
+      --run-id inject --snapshot "$inject_snapshot" --group-id "$model" --m 1 --model-ref "fake/$model"
     result=$?
     set -e
     if [[ $model == no-retry-long ]]; then
@@ -383,10 +393,10 @@ PYCOMPARE
       (( result == 0 )) || exit "$result"
     fi
   done
-  python - "$root/data" <<'PYRETRY'
+  python - "$root/data" "$inject_snapshot" <<'PYRETRY'
 import json, sys
 from pathlib import Path
-root = Path(sys.argv[1]) / 'episodes/inject/dev_d085/pooled/r1'
+root = Path(sys.argv[1]) / 'episodes/inject' / sys.argv[2]
 for model, failure in [('retry-provider', 'provider_error'), ('retry-throttled', 'throttled'),
                        ('no-retry-long', 'prompt_too_long')]:
     folder = root / model
