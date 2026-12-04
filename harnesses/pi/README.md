@@ -105,6 +105,21 @@ The sidecar declares its package SemVer at startup; the client binds every
 subsequent JSONL request and response to that release and one campaign. The
 Python client requires protocol 0.3.0 at startup, before sending credentials
 or initialization. Rebuild stale sidecar images; other versions are rejected.
+The `initialize` frame selects the Pi provider with `api` (for example,
+`anthropic-messages`, `google-generative-ai`, `openai-completions`, or
+`openai-responses`). Legacy `wireApi: "responses"` selects `openai-responses`;
+when both fields are present they must agree. Optional `piModel` supplies Pi
+model properties such as `reasoning`, `compat`, `thinkingLevelMap`, `input`,
+`contextWindow`, and `maxTokens`. Its context window takes precedence over
+`alignment.contextWindow`. Without `piModel`, existing model defaults apply.
+`baseUrl` is the provider base URL or the gateway route URL.
+`providerRequestBody` is only supported for Responses. Leave it absent for a
+gateway route; the gateway applies its configured output cap. Set
+`alignment.gateway: true` to attach each recorded request ID as
+`x-ldm-request-id`. Use a placeholder API key when the gateway supplies
+provider credentials. With no request-body overrides the proxy forwards the
+original bytes unchanged.
+
 Callers supply a hard provider budget through the task-neutral
 `provider_authorizer` callback on `HarnessClient.run_turn`. The proxy sends a
 `provider_authorization_requested` frame containing the profile, turn, unique

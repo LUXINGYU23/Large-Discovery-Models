@@ -92,6 +92,8 @@ export interface ForkSource {
 }
 
 export interface AlignmentConfig {
+	gateway?: boolean;
+	contextWindow?: number;
 	builtinTools?: Array<"read" | "bash" | "edit" | "write">;
 	appendSystemPrompt?: string;
 	agentsGuestPath?: string;
@@ -110,7 +112,9 @@ export interface InitializeFrame extends CommonFrame {
 	type: "initialize";
 	artifactRoot: string;
 	baseUrl: string;
-	wireApi: "responses";
+	api: string;
+	wireApi?: "responses";
+	piModel?: Record<string, unknown>;
 	model: string;
 	thinking: ThinkingLevel;
 	providerRequestBody?: Record<string, unknown>;
@@ -671,7 +675,10 @@ export function parseFrame(line: string): InputFrame {
 	}
 
 	exactKeys(data, [
-		"type", "requestId", "protocolVersion", "campaignId", "artifactRoot", "baseUrl", "wireApi",
+		"type", "requestId", "protocolVersion", "campaignId", "artifactRoot", "baseUrl",
+		...(data.api === undefined ? [] : ["api"]),
+		...(data.wireApi === undefined ? [] : ["wireApi"]),
+		...(data.piModel === undefined ? [] : ["piModel"]),
 		"model", "thinking", "taskId", "caseId", "seed", "submissionContractJson", "submissionContractSha256", "profileSetSha256",
 		"guestRuntime", "profiles", "toolExtensions", "mcpServers", "networkPolicy", "limits", "context7Enabled",
 		...(data.providerRequestBody === undefined ? [] : ["providerRequestBody"]),
@@ -716,7 +723,11 @@ export function parseFrame(line: string): InputFrame {
 	const thinking = string(data.thinking, "thinking") as ThinkingLevel;
 	const thinkingLevels: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 	if (!thinkingLevels.includes(thinking)) throw new ProtocolError("invalid_frame", `invalid thinking level: ${thinking}`);
-	if (data.wireApi !== "responses") throw new ProtocolError("invalid_frame", "wireApi must be responses");
+	if (data.wireApi !== undefined && data.wireApi !== "responses") throw new ProtocolError("invalid_frame", "wireApi must be responses");
+	const api = data.api === undefined ? (data.wireApi === "responses" ? "openai-responses" : undefined) : string(data.api, "api");
+	if (!api) throw new ProtocolError("invalid_frame", "api or wireApi is required");
+	if (data.wireApi !== undefined && api !== "openai-responses") throw new ProtocolError("invalid_frame", "api and wireApi disagree");
+	if (data.providerRequestBody !== undefined && api !== "openai-responses") throw new ProtocolError("invalid_frame", "providerRequestBody requires openai-responses");
 	if (typeof data.context7Enabled !== "boolean") {
 		throw new ProtocolError("invalid_frame", "context7Enabled must be boolean");
 	}
@@ -743,6 +754,7 @@ export function parseFrame(line: string): InputFrame {
 	}
 	const solPi = data.solPi === undefined ? undefined : record(data.solPi, "solPi");
 	const alignment = data.alignment === undefined ? undefined : record(data.alignment, "alignment") as AlignmentConfig;
+	if (alignment?.gateway !== undefined && typeof alignment.gateway !== "boolean") throw new ProtocolError("invalid_frame", "alignment.gateway must be boolean");
 	const toolExtensions = parseToolExtensions(data.toolExtensions);
 	const mcpServers = parseMcpServers(data.mcpServers);
 	const availableTools = new Set([
@@ -771,7 +783,9 @@ export function parseFrame(line: string): InputFrame {
 		type: "initialize",
 		artifactRoot: string(data.artifactRoot, "artifactRoot"),
 		baseUrl: string(data.baseUrl, "baseUrl"),
-		wireApi: "responses",
+		api,
+		...(data.wireApi === undefined ? {} : { wireApi: "responses" as const }),
+		...(data.piModel === undefined ? {} : { piModel: record(data.piModel, "piModel") }),
 		model: string(data.model, "model"),
 		thinking,
 		...(data.providerRequestBody === undefined ? {} : { providerRequestBody: record(data.providerRequestBody, "providerRequestBody") }),

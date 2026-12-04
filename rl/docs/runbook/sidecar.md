@@ -1,0 +1,51 @@
+# Pi sidecar runbook
+
+The sidecar runs Pi inside a container and starts a Gondolin guest for task
+execution. The host authorizes each provider call and records the exchange.
+The guest image must already be present in the configured cache.
+
+## Build
+
+From the repository root, build the pinned sidecar image on H20:
+
+```sh
+rl/scripts/build_sidecar_image.sh
+```
+
+The image is named `ldm-pi-harness:ldmrl-<eight-character commit>`. The build
+checks that the installed Pi coding agent is version 0.85.1. Build the
+`dev_d085` guest on H20 using the repository's remote runner:
+
+```sh
+rl/scripts/remote_run.sh --slot sidecar --threads 4 --timeout 3600 -- bash scripts/build_guest.sh
+```
+
+`GONDOLIN_CACHE_DIR` selects the guest cache; the default is the shared H20
+Gondolin cache. For another task, use the Pi task guest builder with that task's
+recipe and configure the resulting image and cache in the deployment.
+
+## Initialize and provider routing
+
+The initialize frame's `api` names a Pi API. `wireApi: "responses"` is the
+legacy alias for `openai-responses`; if both are sent they must agree. An
+optional `piModel` supplies `reasoning`, `compat`, `thinkingLevelMap`, `input`,
+`contextWindow`, and `maxTokens`. The sidecar supplies the model identity and
+zero cost. The `piModel.contextWindow` value takes precedence over
+`alignment.contextWindow`. Without `piModel` the existing model defaults apply.
+
+`baseUrl` identifies the provider or gateway route. `providerRequestBody` is
+allowed only for Responses and applies to ordinary Responses requests; leave it
+absent when a gateway route sets the output cap. Empty overrides leave request
+bytes unchanged. Set `alignment.gateway` to `true` to forward the recorded
+request ID in `x-ldm-request-id` and give the sidecar a placeholder API key.
+The gateway holds the actual provider key. Other initialization fields and
+turn authorization are described in [the sidecar README](../../../harnesses/pi/README.md).
+
+## Upgrading Pi
+
+Update the pinned Pi dependencies together and update the Dockerfile's version
+assertion. Rebuild the image and task guest, run the sidecar and Python harness
+tests, and rerun diff A–E for every supported API using the provider fixtures.
+Check the resulting requests, tool results, submission validation, compaction,
+and continuation behavior before using the new image for sampling. Provider
+reasoning replay (diff F) must also be checked for each teacher model.

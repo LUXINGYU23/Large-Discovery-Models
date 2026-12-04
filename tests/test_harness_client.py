@@ -651,3 +651,22 @@ def test_maximum_validation_attempts_rejects_the_turn(tmp_path: Path) -> None:
     assert attempts == [1, 2, 3]
     assert result[0].submission_status == "rejected"
     assert result[0].validation_errors == (error,)
+
+
+def test_pi_provider_configuration_payload(tmp_path):
+    config = PiHarnessConfig(
+        artifact_root=tmp_path, base_url="https://provider.example", model="test",
+        profiles=(HarnessProfile("research", Path("/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign", task_id="fixture", case_id="case", seed=0,
+        submission_contract=_candidate_contract(), guest_runtime=TEST_GUEST_RUNTIME,
+    )
+    assert config.initialize_payload()["api"] == "openai-responses"
+    assert config.initialize_payload()["wireApi"] == "responses"
+    model = {"contextWindow": 200000, "maxTokens": 8192}
+    payload = replace(config, api="anthropic-messages", pi_model=model, alignment={"gateway": True}).initialize_payload()
+    assert payload["api"] == "anthropic-messages"
+    assert payload["piModel"] == model
+    assert payload["alignment"]["gateway"] is True
+    assert "wireApi" not in payload
+    with pytest.raises(ValueError, match="requires openai-responses"):
+        replace(config, api="anthropic-messages", provider_request_body={"temperature": 0})

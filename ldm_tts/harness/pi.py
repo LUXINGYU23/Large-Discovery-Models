@@ -49,6 +49,8 @@ class PiHarnessConfig(HarnessPoolConfig):
     guest_runtime: PiGuestRuntime
     tool_extensions: tuple[HarnessToolExtension, ...] = ()
     mcp_servers: tuple[HarnessMcpServer, ...] = ()
+    api: str = "openai-responses"
+    pi_model: dict[str, Any] | None = None
     thinking: str = "off"
     network_policy: HarnessNetworkPolicy = field(default_factory=HarnessNetworkPolicy)
     context7_enabled: bool = True
@@ -59,6 +61,10 @@ class PiHarnessConfig(HarnessPoolConfig):
     alignment: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
+        if not self.api.strip():
+            raise ValueError("harness api is required")
+        if self.provider_request_body and self.api != "openai-responses":
+            raise ValueError("provider_request_body requires openai-responses")
         if not self.base_url.strip() or not self.model.strip():
             raise ValueError("harness base_url and model are required")
         super().__post_init__()
@@ -124,7 +130,9 @@ class PiHarnessConfig(HarnessPoolConfig):
         return {
             **super().initialize_payload(),
             "baseUrl": self.base_url,
-            "wireApi": "responses",
+            "api": self.api,
+            **({"wireApi": "responses"} if self.api == "openai-responses" else {}),
+            **({"piModel": self.pi_model} if self.pi_model is not None else {}),
             "model": self.model,
             "thinking": self.thinking,
             "guestRuntime": self.guest_runtime.to_dict(),
