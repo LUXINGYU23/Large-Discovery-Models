@@ -1,0 +1,5 @@
+# DeepSeek: preliminary observations
+
+The following is a partial observation for `deepseek/deepseek-v4-flash`, not a completed provider onboarding. The gateway forwarded two deliberately oversized requests to the official DeepSeek endpoint, one using Responses and one using Chat Completions. The provider returned HTTP 400 and `application/json` in both cases. The error object had `type` and `code` equal to `invalid_request_error`, a null `param`, and a message describing the maximum context length and requested token counts. The message reported a maximum of 1,048,576 tokens and a request of 1,300,095 tokens, including 64 completion tokens. No usage was returned for either error. These numbers describe those two responses; they are not a substitute for a configured model limit.
+
+The H20 capture at commit `1b90795820db7756ee0987df906a9ddc87d00654` used two real requests and returned `REMOTE_RC=0`. The key was read by the gateway from its configured file. The three-round campaign, four-episode group, reasoning replay comparison, cache hit rate, truncation response, tool-call shape, and rate-limit behavior remain unmeasured in this onboarding run.
