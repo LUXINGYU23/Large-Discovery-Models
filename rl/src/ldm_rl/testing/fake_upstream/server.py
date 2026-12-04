@@ -84,7 +84,7 @@ class FakeUpstream:
             body = json.loads(raw)
             route = request.match_info.get("tail", "").split("/")[0]
             # Prefixes before the protocol endpoint provide independent script cursors.
-            if route in ("v1", "responses", "chat", "models"):
+            if route in ("v1", "v1beta", "responses", "chat", "models"):
                 route = "default"
             script = self.script.get("routes", {}).get(route, self.script.get("default")) if "routes" in self.script else self.script
             if script is None:
