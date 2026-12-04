@@ -29,7 +29,7 @@ python -c 'from pathlib import Path; from ldm_rl.providers import load_providers
 For an existing deployment, add the `example` mapping under its existing `providers` mapping instead of replacing other entries. A configuration check confirms that the entry loads; it does not verify model behavior. Run the onboarding workflow from `rl/`, using a deployment file that specifies a data root, local scheduler, reachable gateway host, sidecar image, and guest paths:
 
 ```sh
-LDM_ONBOARD_DEPLOY=/path/to/deploy.yaml scripts/onboard_provider.sh example/fake --replay
+LDM_ONBOARD_DEPLOY=/path/to/deploy.yaml scripts/onboard_provider.sh example/fake
 ```
 
 The script starts its own gateway, runs a three-round campaign and an m=4 episode group, compares visible reasoning with the following request, probes truncation and overflow, and writes `docs/providers/example.md`. `--replay` replaces the selected provider's upstream with a local scripted native-protocol server. The script also selects replay automatically if the reference is absent from `verify.real_providers` or its key file is absent. Replay pages are marked as unverified against the real provider. For a real run, omit `--replay` and list the exact reference in `verify.real_providers`; only the official DeepSeek endpoint is authorized. The gateway reads the configured key file. Use `--report /path/to/page.md` to select another output path. Inspect the page and raw records, then update the [capability matrix](matrix.md), identifying measured results, replay and unknowns.
