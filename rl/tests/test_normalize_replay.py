@@ -1,0 +1,37 @@
+"""Exercise the four Pi adapters with recorded protocol streams."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from ldm_rl.normalize import classify_call, normalize_responses
+
+
+def sse(*events):
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-responses", (Path(__file__).parent / "fixtures/calls/tool.response.bin").read_bytes()),
+    ("openai-completions", sse(
+        {"id": "x", "model": "fake", "choices": [{"index": 0, "delta": {"role": "assistant", "content": "hello"}, "finish_reason": None}]},
+        {"id": "x", "model": "fake", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+    ) + b"data: [DONE]\n\n"),
+    ("anthropic-messages", sse(
+        {"type": "message_start", "message": {"id": "x", "type": "message", "role": "assistant", "model": "fake", "content": [], "stop_reason": None, "usage": {"input_tokens": 2, "output_tokens": 0}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "hello"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None}, "usage": {"output_tokens": 1}},
+        {"type": "message_stop"},
+    )),
+    ("google-generative-ai", sse({"modelVersion": "fake", "candidates": [{"index": 0, "content": {"role": "model", "parts": [{"text": "hello"}]}, "finishReason": "STOP"}], "usageMetadata": {"promptTokenCount": 2, "candidatesTokenCount": 1, "totalTokenCount": 3}})),
+])
+def test_four_api_replay(tmp_path, api, body):
+    path = tmp_path / "response.bin"
+    path.write_bytes(body)
+    result = normalize_responses([{"id": "one", "api": api, "model": "fake", "context_window": 32000,
+                                   "status": 200, "content_type": "text/event-stream", "response_path": str(path)}])["one"]
+    assert classify_call({"outcome": "ok"}, result["message"], result["overflow"]) == "completed", result
+    assert result["message"]["content"], result
