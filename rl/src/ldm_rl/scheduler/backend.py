@@ -82,8 +82,9 @@ class LocalDockerBackend:
                 if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
                     return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
             result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
-                                      payload.get("seed", 0), checkpoint.exists())
-            return TaskResult(task.task_id, "done", {"status": result.status, "failure": None})
+                                      seed=payload.get("seed", 0), resume=checkpoint.exists())
+            status = "completed" if result.engine.state.next_round >= case.campaign["rounds"] else "stopped"
+            return TaskResult(task.task_id, "done", {"status": status, "failure": None})
         if task.kind == "close":
             from ldm_rl.cases.adapter import CaseAdapter
             from ldm_rl.cli import close, reward

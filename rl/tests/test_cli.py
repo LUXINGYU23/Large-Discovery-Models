@@ -111,6 +111,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     missing.unlink()
     marginal = ['reward', *shared, '--snapshot', snapshot1, '--type', 'qei_marginal']
     assert cli.main(marginal) == 1
+    cli.collect_rewards(tmp_path, 'run')
     rows = [json.loads(line) for line in (tmp_path / 'rewards/run.jsonl').read_text().splitlines()]
     assert [row['status'] for row in rows if row['snapshot_id'] == snapshot1] == ['pending']
     assert cli.main(['close', *shared, '--snapshot', snapshot1]) == 1
@@ -133,6 +134,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     assert cli.main(close1) == cli.main(close1) == 0
     assert len(evaluated) == 4
     assert cli.main(measured) == cli.main(measured) == 0
+    cli.collect_rewards(tmp_path, "run")
     rows = [json.loads(line) for line in (tmp_path / "rewards/run.jsonl").read_text().splitlines()]
     assert len(rows) == 10
     assert all(row["status"] == "gp_unavailable" for row in rows if row["snapshot_id"] == snapshot0)
@@ -188,8 +190,8 @@ def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
     events.clear()
     assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
     assert events == [('close',), ('reward', 'measured')]
-    rewards = tmp_path / 'rewards/pipeline.jsonl'
-    rewards.parent.mkdir()
+    rewards = tmp_path / 'groups/pipeline/dev_d085/pipeline/r1/g0/rewards.jsonl'
+    rewards.parent.mkdir(parents=True)
     rewards.write_text(''.join(json.dumps({'episode_id': str(i), 'snapshot_id': 'dev_d085/pipeline/r1',
                                            'group_id': 'g0', 'type': 'measured_attribution', 'status': 'ok'})
                                + '\n' for i in range(2)))
@@ -325,6 +327,7 @@ def test_pipeline_failure_paths_and_retry(tmp_path, monkeypatch, retry_status):
         assert cli.main([*args, '--reward', kind]) == 0
     assert sorted((index, attempt) for index, attempt, _ in calls) == [(0, 0), (1, 0), (1, 1), (2, 0), (3, 0)]
     assert all(api == 'openai-completions' for _, _, api in calls)
+    cli.collect_rewards(tmp_path, 'pipeline')
     rows = [json.loads(line) for line in (tmp_path / 'rewards/pipeline.jsonl').read_text().splitlines()]
     expected = 4 if retry_status == 'ok' else 3
     assert len(rows) == 3 * expected
@@ -423,5 +426,6 @@ def test_concurrent_reward_writers_preserve_groups(tmp_path, monkeypatch):
     for worker in workers:
         worker.join(20)
         assert worker.exitcode == 0
+    cli.collect_rewards(tmp_path, "run")
     rows = cli._lines(tmp_path / "rewards/run.jsonl")
     assert {row["group_id"] for row in rows} == {str(i) for i in range(8)}
