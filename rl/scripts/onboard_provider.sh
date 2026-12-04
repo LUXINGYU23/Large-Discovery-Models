@@ -26,7 +26,7 @@ from ldm_rl.providers import load_deploy, load_providers, resolve
 from ldm_rl.providers.config import _read_yaml
 from ldm_rl.scheduler.runtime import open_deployment
 from ldm_rl.testing.fake_upstream.wire import encode
-from ldm_rl.tools.diff_requests import reasoning_replay
+from ldm_rl.tools.diff_requests import probe_usage, reasoning_replay
 from ldm_rl.tts.campaign import run_tts_campaign
 
 
@@ -218,13 +218,8 @@ def probe(gateway_url, provider, model, run_id, api, real):
                         shapes.append({"finishReason": candidate["finishReason"]})
                 if "error" in event:
                     shapes.append({"error": event["error"]})
-            usage = {}
-            for event in events:
-                values = (event.get("usage") or (event.get("response") or {}).get("usage") or
-                          (event.get("message") or {}).get("usage") or event.get("usageMetadata") or {})
-                usage.update(values)
             observed.append({"kind": kind, "status": status, "content_type": content_type,
-                             "shapes": shapes, "usage": usage or None})
+                             "shapes": shapes, "usage": probe_usage(events)})
     finally:
         send(gateway_url + "/_routes/" + route, method="DELETE")
     return observed

@@ -448,6 +448,16 @@ def diff_sessions(
 
 
 
+def probe_usage(events: list[dict]) -> dict | None:
+    """Merge cumulative usage fields emitted in different native stream events."""
+    usage = {}
+    for event in events:
+        values = (event.get("usage") or (event.get("response") or {}).get("usage") or
+                  (event.get("message") or {}).get("usage") or event.get("usageMetadata") or {})
+        usage.update(values)
+    return usage or None
+
+
 def reasoning_replay(root, rows, api):
     checked = matched = no_next = 0
     for row in rows:

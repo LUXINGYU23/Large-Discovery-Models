@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.diff_requests import diff_requests, diff_sessions, reasoning_replay
+from ldm_rl.tools.diff_requests import diff_requests, diff_sessions, probe_usage, reasoning_replay
 
 
 def request():
@@ -346,3 +346,10 @@ def test_reasoning_replay_requires_new_occurrence(tmp_path):
     assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 0, 0)
     request2.write_text(json.dumps({"input": [thought, thought]}))
     assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 1, 0)
+
+
+def test_probe_usage_combines_anthropic_start_and_delta():
+    events = [{"type": "message_start", "message": {"usage": {"input_tokens": 10, "output_tokens": 0}}},
+              {"type": "message_delta", "usage": {"output_tokens": 16}}]
+    assert probe_usage(events) == {"input_tokens": 10, "output_tokens": 16}
+    assert probe_usage([{"error": {"message": "overflow"}}]) is None
