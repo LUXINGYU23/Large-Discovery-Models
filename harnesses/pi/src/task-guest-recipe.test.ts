@@ -23,6 +23,13 @@ test("custom image directory and explicit unpinned base", async () => {
 		assert.deepEqual(recipe.baseImageDigests, []);
 		await writeFile(join(dir, "guest-image.json"), JSON.stringify({ ...descriptor, requireDigestPinnedBase: true }));
 		await assert.rejects(loadTaskGuestRecipe("test", dir), /digest-pinned/);
+		const digest = "a".repeat(64);
+		await writeFile(join(dir, "Dockerfile"), `FROM example@sha256:${digest}\n`);
+		await writeFile(join(dir, "guest-image.json"), JSON.stringify(descriptor));
+		assert.deepEqual((await loadTaskGuestRecipe("test", dir)).baseImageDigests, [`sha256:${digest}`]);
+		assert.deepEqual(parseTaskGuestCommand(["--task", "test", "--cache-dir", dir]), {
+			taskId: "test", cacheDir: resolve(dir),
+		});
 		assert.deepEqual(parseTaskGuestCommand(["--task", "test", "--cache-dir", dir, "--image-dir", dir]), {
 			taskId: "test", cacheDir: resolve(dir), imageDir: resolve(dir),
 		});
