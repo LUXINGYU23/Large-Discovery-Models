@@ -21,6 +21,17 @@ from ldm_rl.tts.export_tts_tree import export_tts_tree
 
 @pytest.mark.skipif(os.environ.get("LDM_TTS_INTEGRATION") != "1", reason="H20 sidecar integration only")
 def test_one_round_fake_model(tmp_path, monkeypatch):
+    import ldm_rl.tts.expander as expander_module
+
+    classify = expander_module.classify_leaf
+    errors = []
+
+    def capture_error(root, profile, turn, error):
+        if error:
+            errors.append(error)
+        return classify(root, profile, turn, error)
+
+    monkeypatch.setattr(expander_module, "classify_leaf", capture_error)
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     case = replace(case, candidate={**case.candidate, "submit_max": 2},
                    bo={**case.bo, "selector": {**case.bo["selector"], "k": 1}},
@@ -56,11 +67,11 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
             except OSError:
                 time.sleep(0.1)
         endpoint = SimpleNamespace(base_url=f"http://localhost:{port}/v1", model="fake", api="openai-responses")
-        run = tmp_path / "run"
+        run = Path(os.environ["LDM_TTS_RUN_DIR"]) if "LDM_TTS_RUN_DIR" in os.environ else tmp_path / "run"
         result = run_tts_campaign(case, profile, endpoint, run)
         assert result.engine.state.next_round == 1
         leaves = json.loads((run / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
-        assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves)
+        assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves), (leaves, errors)
         assert len(result.engine.state.observations) == 1
         export_tts_tree(run, tmp_path / "tables")
         assert len((tmp_path / "tables/leaves.jsonl").read_text().splitlines()) == 4
