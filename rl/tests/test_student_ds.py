@@ -120,11 +120,13 @@ print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots
                 if stage:
                     assert before == after
             records = [json.loads(p.read_text()) for p in (root / "episodes" / run).rglob("record.json")]
-            for record in records:
-                capture_info = record.get("capture")
-                if not capture_info:
-                    continue
-                for line in (root / record["calls"]).read_text().splitlines():
+            captured = [record for record in records if record.get("capture")]
+            assert captured
+            for record in captured:
+                capture_info = record["capture"]
+                call_lines = (root / record["calls"]).read_text().splitlines()
+                assert call_lines
+                for line in call_lines:
                     row = json.loads(line)
                     assert row["rollout_id"] == capture_info["session_id"]
                     assert (root / row["request_path"]).read_bytes() == (

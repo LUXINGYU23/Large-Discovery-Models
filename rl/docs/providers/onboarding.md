@@ -36,4 +36,4 @@ The script starts its own gateway, runs a three-round campaign and an m=4 episod
 
 Supporting a new Pi API requires changes in three protocol-specific places: add its defaults in `src/ldm_rl/providers/apis.py`, implement its request view in `src/ldm_rl/normalize/request.py`, and add its scripted wire behavior in `src/ldm_rl/testing/fake_upstream/`. Exercise Pi replay normalization and the gateway A–E comparison for the new API before registering provider capabilities. The gateway forwards native protocol paths and does not need a provider-specific adapter.
 
-The example configuration and the validation command above were run on H20 at commit `215619a963dc5da80ec31a2cf49d3b3f09552b98`; the command exited 0 (`REMOTE_RC=0`). No model request was made by that check.
+A prior version of this example was checked for configuration loading on H20 at commit `215619a963dc5da80ec31a2cf49d3b3f09552b98`, with `REMOTE_RC=0`; that check made no model request.
