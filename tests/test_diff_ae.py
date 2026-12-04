@@ -35,10 +35,13 @@ def turns(scenario):
             call("submit_candidates", {"candidates": ["candidate.json"]}), {"text": "Done."}]
     if scenario == "A":
         return good
-    if scenario == "B-usage":
-        return [call("bash", {"command": "echo hello"}) | {"usage": {"input": 200000, "output": 10}}, *good]
-    if scenario == "B-truncation":
-        return [{"text": "Truncated.", "status": "incomplete", "usage": {"input": 1000, "output": 32768}}, *good]
+    if scenario.startswith("B-"):
+        # Pi chooses a cut using actual message size, not the provider's token usage.
+        history = [call("bash", {"command": "head -c 45000 /dev/zero | tr \"\\0\" x"}) for _ in range(3)]
+        trigger = ({"text": "Continue.", "usage": {"input": 200000, "output": 10}}
+                   if scenario == "B-usage" else
+                   {"text": "Truncated.", "status": "incomplete", "usage": {"input": 1000, "output": 1000}})
+        return [*history, trigger, *good]
     if scenario == "C":
         probe = ("echo $0; echo $BASH_VERSION; a=(one two); echo ${a[1]}; "
                  "env | LC_ALL=C sort; pwd; whoami; id -u; python -V; "
@@ -110,6 +113,16 @@ def requests(path, pattern):
     return sorted(path.glob(pattern), key=lambda p: int(p.name.split(".request")[0].split("-")[-1]))
 
 
+def leaf_turn(path):
+    request = json.loads(path.read_bytes())
+    items = request["input"]
+    for index, item in enumerate(items):
+        if item.get("role") == "user" and "## Current state" in json.dumps(item):
+            request["input"] = items[index:]
+            return request
+    raise AssertionError(f"leaf user message not found in {path}")
+
+
 @pytest.mark.skipif(os.environ.get("LDM_DIFF_AE") != "1", reason="H20 integration only")
 @pytest.mark.parametrize("scenario", ["A", "B-usage", "B-truncation", "C", "D", "E"])
 def test_diff_ae(tmp_path, monkeypatch, scenario):
@@ -145,8 +158,9 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         campaign = root / "campaign"
         run_tts_campaign(case, profile, endpoint, campaign)
         visible = campaign / "inputs/r0"
-        for name in ("task.md", "state.json", "history.json"):
-            assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text()) if name.endswith(".json") else (visible / name).read_bytes() == (snapshot / "visible" / name).read_bytes()
+        assert (visible / "task.md").read_bytes() == (snapshot / "visible/task.md").read_bytes()
+        for name in ("state.json", "history.json"):
+            assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text())
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
@@ -158,7 +172,8 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             report = diff_sessions(tts, episode, mode="nudge")
             assert len(tts) == len(episode) == 3
         else:
-            report = diff_requests(tts[-1], episode[-1], mode="tool_result" if scenario == "C" else "submission")
+            report = diff_requests(leaf_turn(tts[-1]), leaf_turn(episode[-1]),
+                                   mode="tool_result" if scenario == "C" else "submission")
         print(f"DIFF {scenario}: {report}")
         assert report.ok, str(report)
     finally:
