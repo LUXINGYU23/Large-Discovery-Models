@@ -9,7 +9,8 @@ from pathlib import Path
 
 from aiohttp import ClientSession, web
 
-from ldm_rl.proxy.record_proxy import create_app as proxy_app
+from ldm_rl.gateway.server import create_app as gateway_app
+from ldm_rl.providers.config import ModelSpec, ProviderConfig
 from ldm_rl.testing.fake_model import create_app as fake_app
 
 PI = '/Aidata/shared/xingyulu/ldm-rl/cache/node/pi-0.85.1/node_modules/.bin/pi'
@@ -46,14 +47,19 @@ async def main():
         ]
         prompts = ('First turn.', 'Second turn. ' + 'x' * 5000, 'Third turn.')
     fake, fake_port = await serve(fake_app(script, records))
-    proxy, port = await serve(proxy_app(f'http://127.0.0.1:{fake_port}', 'dummy'))
+    model = ModelSpec('fake', 100000, 4096, 'off', 'none', {}, {'input': ['text']})
+    provider = ProviderConfig('fake', 'openai-responses', f'http://127.0.0.1:{fake_port}/v1',
+                              'none', None, {}, {'max': 0}, 'max_output_tokens', {'fake': model})
+    proxy, port = await serve(gateway_app({'fake': provider}, root, root / 'gateway', 'http://127.0.0.1'))
     try:
         async with (
             ClientSession() as session,
-            session.post(f'http://127.0.0.1:{port}/_routes', json={'route': 'calls', 'out_dir': str(out)}) as response,
+            session.post(f'http://127.0.0.1:{port}/_routes', json={'route': 'calls', 'provider': 'fake', 'model': 'fake', 'record_prefix': 'out',
+                  'record': 'full', 'output_cap': None,
+                  'tags': {'run_id': 'calls', 'kind': 'episode', 'task_id': 'calls'}}) as response,
         ):
             assert response.status == 201
-        models = {'providers': {'fake': {'baseUrl': f'http://127.0.0.1:{port}/calls/v1', 'api': 'openai-responses', 'apiKey': 'dummy', 'models': [{'id': 'fake', 'contextWindow': 100000, 'maxTokens': 4096}]}}}
+        models = {'providers': {'fake': {'baseUrl': f'http://127.0.0.1:{port}/r/calls', 'api': 'openai-responses', 'apiKey': 'dummy', 'models': [{'id': 'fake', 'contextWindow': 100000, 'maxTokens': 4096}]}}}
         (config / 'models.json').write_text(json.dumps(models))
         (config / 'settings.json').write_text(json.dumps({'compaction': {'enabled': True, 'reserveTokens': 10000, 'keepRecentTokens': 1000}}))
         env = dict(os.environ, PI_CODING_AGENT_DIR=str(config))

@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
+api=openai-responses
+if [[ ${1:-} == --api && $# == 2 ]]; then
+  api=$2
+elif (( $# )); then
+  echo "Usage: $0 [--api API]" >&2
+  exit 2
+fi
+case "$api" in
+  openai-responses|openai-completions|anthropic-messages|google-generative-ai) ;;
+  *) echo "Unsupported API: $api" >&2; exit 2 ;;
+esac
+export LDM_DIFF_API="$api"
 export LDM_DIFF_AE=1
 revision=${LDM_RL_COMMIT:-$(git rev-parse HEAD)}
 export LDM_TTS_SIDECAR_IMAGE=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}

@@ -33,3 +33,16 @@ On H20, `scripts/remote_run.sh --slot promptfix -- scripts/run_diff_ae.sh` at co
 ## Aligned provider and configurable context rerun (READYTTS)
 
 On H20, `scripts/remote_run.sh --slot readytts-diff --threads 4 --timeout 2400 -- bash scripts/run_diff_ae.sh` at ldm-rl commit `46b4ec255309732f0caaa91795b17f708cc8d682`, LDM commit `8a65a450fa2a1c03ebab2f24eb8fec3249891465`, and sidecar image `sha256:cb2e333964278c77a7965d5fea2fd386a8229135db37523d3ef4f01c67b8fef9` returned **6 passed, REMOTE_RC=0**. A, B (usage and truncation), C, D and E each reported `No differences`, with the allowances above. The pinned build asserted Pi 0.85.1. This is the fake-model gate; real inherited reasoning is checked separately in the READYTTS run.
+
+## Gateway and protocol-native A–E rerun
+
+On H20 at commit `840e81aab040a9dccadd0510afdb8a9e953279fd`, the gateway and scripted protocol-native upstream were tested with Pi 0.85.1 and sidecar image `ldm-pi-harness:ldmrl-ca29e8bb` (`sha256:54bc5dca4fc291063638697f8f85692103b4bd3d20dd32051fe8deb2eec10635`). Each API was run with `bash scripts/run_diff_ae.sh --api <api>` inside the remote snapshot. The combined invocation returned `REMOTE_RC=0`. These are replay tests; no real provider was called.
+
+| API | A | B: usage | B: truncation | C | D | E | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `openai-responses` | 0 | 0 | 0 | 0 | 0 | 0 | 6 passed |
+| `openai-completions` | 0 | 0 | 0 | 0 | 0 | 0 | 6 passed |
+| `anthropic-messages` | 0 | 0 | 0 | 0 | 0 | 0 | 6 passed |
+| `google-generative-ai` | 0 | 0 | 0 | 0 | 0 | 0 | 6 passed |
+
+Each zero means no differences in the request view and relevant raw fields after the allowances described above. Google places the read-only filesystem error inside `response.error`, where the same `ERRNO_30` / `EROFS` allowance applies. Anthropic can move its cache breakpoint when history grows; the comparison recognizes the prior history while checking the new nudge fields. Per-provider reasoning replay F is recorded separately in the provider pages.
