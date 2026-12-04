@@ -1,0 +1,185 @@
+"""Compare Responses requests captured from the TTS leaf (a) and Episode (b)."""
+
+import argparse
+import copy
+import difflib
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+Mode = Literal["first", "compaction", "tool_result", "submission", "nudge"]
+
+# Only differences explicitly permitted by the design.  Text rules apply to the
+# indicated context, not arbitrary request fields or tool definitions.
+WHITELIST = {
+    "prompt_cache_key": "13.1: random cache/session identifiers",
+    "session_id": "13.1: random cache/session identifiers",
+    "call_id": "13.1: random identifiers",
+    "system_cwd": "13.1 #6: working directory line if alignment cannot be achieved",
+    "system_pi_docs": "13.1: three Pi documentation paths",
+    "tool_host_kernel": "13.3 C / 13.4: host name and kernel version",
+}
+
+
+@dataclass
+class DiffReport:
+    differences: list[str]
+
+    @property
+    def ok(self) -> bool:
+        return not self.differences
+
+    def __str__(self) -> str:
+        return "\n".join(self.differences) if self.differences else "No differences"
+
+
+def _load(value: Path | dict) -> dict:
+    if isinstance(value, Path):
+        return json.loads(value.read_bytes())
+    return copy.deepcopy(value)
+
+
+def _text(value):
+    if isinstance(value, str):
+        return value
+    return "".join(part.get("text", "") for part in value if isinstance(part, dict))
+
+
+def _system_text(text):
+    text = re.sub(r"(?m)^(Current working directory: ).*$", r"\1<cwd>", text)
+    return re.sub(
+        r"(?m)^(- (?:Main documentation|Additional docs|Examples): )\S+",
+        r"\1<pi-path>",
+        text,
+    )
+
+
+def _normalize(value, *, system=False, tool=False):
+    if isinstance(value, dict):
+        system = system or value.get("role") in ("system", "developer")
+        return {
+            key: _normalize(item, system=system, tool=tool)
+            for key, item in value.items()
+            if key not in ("prompt_cache_key", "session_id", "call_id")
+        }
+    if isinstance(value, list):
+        return [_normalize(item, system=system, tool=tool) for item in value]
+    if isinstance(value, str):
+        if system:
+            value = _system_text(value)
+        if tool:
+            value = re.sub(r"(?m)^(hostname\s*[:=]\s*)\S+", r"\1<hostname>", value, flags=re.IGNORECASE)
+            value = re.sub(r"(?m)^(Linux\s+)\S+(\s+)\S+", r"\1<hostname>\2<kernel>", value)
+        return value
+    return value
+
+
+def _compare(a, b, path, differences):
+    if isinstance(a, dict) and isinstance(b, dict):
+        for key in sorted(a.keys() | b.keys()):
+            child = f"{path}.{key}"
+            if key not in a:
+                differences.append(f"{child}: missing in a; b={b[key]!r}")
+            elif key not in b:
+                differences.append(f"{child}: a={a[key]!r}; missing in b")
+            else:
+                _compare(a[key], b[key], child, differences)
+    elif isinstance(a, list) and isinstance(b, list):
+        for i in range(max(len(a), len(b))):
+            child = f"{path}[{i}]"
+            if i >= len(a):
+                differences.append(f"{child}: missing in a; b={b[i]!r}")
+            elif i >= len(b):
+                differences.append(f"{child}: a={a[i]!r}; missing in b")
+            else:
+                _compare(a[i], b[i], child, differences)
+    elif a != b or type(a) is not type(b):
+        if isinstance(a, str) and isinstance(b, str) and ("\n" in a or "\n" in b or max(len(a), len(b)) > 120):
+            lines = difflib.unified_diff(a.splitlines(), b.splitlines(), fromfile="a", tofile="b", lineterm="")
+            differences.append(f"{path}:\n" + "\n".join(lines))
+        else:
+            differences.append(f"{path}: a={a!r}; b={b!r}")
+
+
+def _required(items, label, differences):
+    if not items:
+        differences.append(f"{label}: no matching items")
+    return items
+
+
+def _compaction(value, *, content=False):
+    if isinstance(value, dict):
+        message_content = value.get("role") not in ("system", "developer")
+        return {
+            k: _compaction(v, content=(content and k == "text") or (message_content and k in ("content", "output")))
+            for k, v in value.items()
+        }
+    if isinstance(value, list):
+        return [_compaction(v, content=content) for v in value]
+    if isinstance(value, str) and content:
+        # Pi wraps the conversation and optional prior summary in these tags.
+        if "<conversation>" in value:
+            return re.sub(r"(?s)<(conversation|previous-summary)>.*?</\1>", r"<\1>...</\1>", value)
+        return "<conversation content>"
+    return value
+
+
+def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode) -> DiffReport:
+    """Compare a TTS leaf request to an Episode request; A's leaf message is a prefix extension."""
+    if mode not in ("first", "compaction", "tool_result", "submission", "nudge"):
+        raise ValueError(f"unknown mode: {mode}")
+    left, right = _normalize(_load(a)), _normalize(_load(b))
+    differences = []
+    if mode == "first":
+        for side, request in (("a", left), ("b", right)):
+            inputs = request.pop("input", [])
+            users = [item for item in inputs if item.get("role") == "user"]
+            systems = [item for item in inputs if item.get("role") in ("system", "developer")]
+            _required(users, f"{side}.input user", differences)
+            request["input"] = systems
+            if users:
+                request["last_user"] = users[-1]
+        left_user, right_user = left.pop("last_user", None), right.pop("last_user", None)
+        _compare(left, right, "$", differences)
+        if left_user is not None and right_user is not None:
+            leaf_text = _text(left_user.pop("content", ""))
+            episode_text = _text(right_user.pop("content", ""))
+            _compare(left_user, right_user, "$.last_user", differences)
+            if not leaf_text.startswith(episode_text):
+                _compare(leaf_text, episode_text, "$.last_user.content (prefix)", differences)
+    elif mode == "compaction":
+        # Preserve request parameters and the instruction portions of summary prompts.
+        for request in (left, right):
+            if "input" in request:
+                request["input"] = _compaction(request["input"])
+        _compare(left, right, "$", differences)
+    else:
+        def select(request, side):
+            items = request.get("input", [])
+            if mode == "nudge":
+                selected = [item for item in items if item.get("role") == "user"][1:]
+            else:
+                selected = [item for item in items if item.get("type") == "function_call_output"]
+                if mode == "tool_result":
+                    selected = [_normalize(item, tool=True) for item in selected]
+            return _required(selected, f"{side}.input {mode}", differences)
+
+        _compare(select(left, "a"), select(right, "b"), "$.input", differences)
+    return DiffReport(differences)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("a", type=Path, help="TTS leaf request")
+    parser.add_argument("b", type=Path, help="Episode request")
+    parser.add_argument("--mode", required=True, choices=("first", "compaction", "tool_result", "submission", "nudge"))
+    args = parser.parse_args()
+    report = diff_requests(args.a, args.b, mode=args.mode)
+    print(report)
+    return 0 if report.ok else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
