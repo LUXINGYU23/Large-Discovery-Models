@@ -1,28 +1,39 @@
-# ldm-rl
+# LDM reinforcement learning
 
-LDM post-training: episode environment (Harbor + Pi), TTS teacher sampling, trajectory rewards.
+This directory contains the LDM post-training framework: teacher tree search,
+episode sampling, trajectory export, and rewards. It uses `ldm_tts` and the Pi
+harness in the parent LDM repository; both are taken from the same commit.
 
-Layout (see the plan §9.4): `src/ldm_rl/{cases,profile,episode,proxy,snapshot,tts,reward,testing,tools}`, `tests/`, `scripts/`.
+- `src/ldm_rl/`: cases, profiles, episodes, proxy, snapshots, TTS and rewards.
+- `tests/`: framework tests; `scripts/`: remote execution and image builds.
+- `docs/DELIVERY.md`: dependencies, operational commands and current limitations.
 
-Tests never run on the control machine; use `scripts/remote_run.sh` (compute node).
+## Quick start
 
-## Running tests
+Use Python 3.12 and install the dependencies in `pyproject.toml` plus the
+Discovery Suite. From this directory, make both the parent repository and
+`src/` available on `PYTHONPATH`, then run `python -m ldm_rl.cli --help`.
+For the provided d085 environment, build the sidecar with
+`scripts/build_sidecar_image.sh`; its image tag is `ldm-pi-harness:ldmrl-`
+followed by the first eight characters of the repository commit. See
+[delivery](docs/DELIVERY.md) for the guest, agent images and pipeline commands.
 
-Commit your changes, then run `scripts/remote_run.sh` to test the committed HEAD on H20.
-Uncommitted changes are ignored. Each invocation creates a separate snapshot; the three
-most recent snapshots per slot are retained, along with any still running. Use
-`--slot NAME`, `--threads N` (1–8, default 4), and `--timeout SECONDS` as needed:
+## Tests on H20
+
+Commit changes first: the runner archives the entire repository at `HEAD`,
+ignores uncommitted changes, and runs commands from `rl/` in a separate H20
+snapshot. It prints the commit and actual remote exit code.
 
 ```sh
-scripts/remote_run.sh -- python -m pytest -q tests/test_smoke_env.py
-scripts/remote_run.sh -- node --experimental-strip-types --test tests/example.test.ts
-scripts/remote_run.sh --worktree /path/to/sidecar --no-venv -- bash -c 'npm ci && npm test'
+scripts/remote_run.sh --threads 4 -- python -m pytest -q
+scripts/remote_run.sh --threads 4 --timeout 5400 -- bash scripts/smoke_clean.sh
+scripts/remote_run.sh --no-venv -- bash -c 'cd ../harnesses/pi && npm ci && npm test'
 ```
 
-The Python environment is shared at `cache/venv-py312` under the remote project root
-and synced to the snapshot's `pyproject.toml`; `--no-venv` skips this step. npm's
-download cache is `cache/npm`. For Node dependencies, install packages
-on H20 into a versioned directory under `cache/node/` (for example
-`cache/node/pi-0.85.1`) and use its absolute paths from the command or test; snapshots
-are separate from this cache. Set `LDMRL_REMOTE=h20` to select H20 (the default);
-H100 configuration is pending.
+`--worktree /path/to/worktree` selects another worktree of this repository.
+The runner uses the shared H20 Python 3.12 environment and Discovery Suite
+cache identified by `scripts/remote_deps.env`. If that cache is absent, provide
+a local Discovery Suite checkout with `--ds-path /path/to/discovery-suite` or
+`LDMRL_DS_PATH`; it is uploaded to the H20 cache. `--no-venv` skips Python
+setup. H20 connection settings are read from `~/.config/swarm-ldm/h20_conn.json`.
+The runner retains recent snapshots and limits CPU threads; GPU is disabled.

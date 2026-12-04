@@ -37,7 +37,7 @@ The host has 224 logical CPUs. Load and idle include other users' work.
 The 8-concurrency rows were **not run**: the two-second preflight showed
 memory headroom below the required 30%, even though CPU idle was above 93%.
 The 91,248-byte raw log, including per-container samples and private receipts,
-was retrieved to `/home/lu/workspaces/ldm-rl/tmp/a13-scorer-raw.log`.
+was retrieved to `a local temporary log`.
 It is not a complete lifetime profile, and repeating the same candidate does
 not characterize all possible candidates or other machines.
 

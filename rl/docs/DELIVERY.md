@@ -9,12 +9,12 @@ scripts/remote_run.sh --threads 4 --timeout 5400 -- python -m pytest -q
 
 ## 依赖与镜像
 
-Python 3.12，项目依赖见 `pyproject.toml`（Harbor 0.27.0、numpy、PyYAML、aiohttp），还需 LDM 的 `ldm_tts` 和 Discovery Suite；`scripts/remote_run.sh` 准备固定版本及 venv。需 Docker、Compose、KVM、Pi 0.85.1 及 Gondolin guest 缓存。H20 禁用 GPU，限制线程数并使用 nice；远程入口处理这些设置。
+Python 3.12，项目依赖见 `pyproject.toml`（Harbor 0.27.0、numpy、PyYAML、aiohttp），还需 LDM 的 `ldm_tts` 和 Discovery Suite；`scripts/remote_run.sh` 使用本仓 LDM、准备 Discovery Suite 缓存及 venv。需 Docker、Compose、KVM、Pi 0.85.1 及 Gondolin guest 缓存。H20 禁用 GPU，限制线程数并使用 nice；远程入口处理这些设置。
 
 - d085 评分镜像 `ldm-discovery-bench100:d085`：由 Discovery Bench 环境提供；本仓无构建脚本。
 - d085 黑盒基础镜像 `ldmrl-blackbox:d085` 和 agent `ldmrl-dev-agent:d085`：`scripts/build_agent_image.sh`，以前述评分镜像为基础，剥离评分器后构建 agent。
-- sidecar `ldm-pi-harness:ldmrl-8a65a450`：`scripts/build_sidecar_image.sh`，固定 Dockerfile 为 `scripts/sidecar.pinned.Dockerfile`；版本依实际构建的 alignment 源码变化。
-- d085 Gondolin guest：`scripts/build_guest.sh /path/to/LDM`；配方与元数据在 `src/ldm_rl/cases/dev_d085/guest/`，构建缓存默认 `/Aidata/shared/xingyulu/ldm-rl/cache/gondolin`。本仓 d313 配置尚未提供完整的镜像和 guest 构建流程。
+- sidecar `ldm-pi-harness:ldmrl-<本仓 commit 前 8 位>`：`scripts/build_sidecar_image.sh`，固定 Dockerfile 为 `scripts/sidecar.pinned.Dockerfile`；版本依实际构建的仓库提交变化。
+- d085 Gondolin guest：`scripts/build_guest.sh`；配方与元数据在 `src/ldm_rl/cases/dev_d085/guest/`，构建缓存默认 `/Aidata/shared/xingyulu/ldm-rl/cache/gondolin`。本仓 d313 配置尚未提供完整的镜像和 guest 构建流程。
 
 教师 TTS 设置 `LDM_TTS_SIDECAR_IMAGE`、`LDM_TTS_GUEST_TASK_ID=dev_d085`、`LDM_TTS_GUEST_DIR=src/ldm_rl/cases/dev_d085/guest`、`LDM_TTS_GUEST_CACHE`、`LDM_TTS_KEY_FILE`。真实教师 key 文件约定为 H20 `/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key`；只传文件路径，不把密钥写入命令、日志或产物。Episode 学生端点必须是已启动的记录代理地址，代理也从 key 文件读密钥。假模型冒烟自行创建临时假 key、假端点和代理，无真实调用。
 

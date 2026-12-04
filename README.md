@@ -772,3 +772,8 @@ See the task guides for domain-specific customization:
 - [nanoGPT task guide](tasks/nanogpt/README.md)
 - [Small-molecule task guide](tasks/small_molecule/README.md)
 - [Antibody task guide](tasks/antibody/README.md)
+
+## Reinforcement learning
+
+The [RL framework](rl/README.md) provides teacher tree search, episode sampling,
+trajectory export, and rewards using this repository's LDM and Pi harness.

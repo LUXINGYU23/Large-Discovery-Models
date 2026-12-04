@@ -2,7 +2,8 @@
 set -euo pipefail
 root=$(mktemp -d "${TMPDIR:-/tmp}/d31-clean-XXXXXX")
 echo "SMOKE_DATA=$root"
-export LDM_TTS_SIDECAR_IMAGE=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-8a65a450}
+revision=${LDM_RL_COMMIT:-$(git rev-parse HEAD)}
+export LDM_TTS_SIDECAR_IMAGE=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}
 export LDM_TTS_GUEST_TASK_ID=dev_d085
 export LDM_TTS_GUEST_DIR=${LDM_TTS_GUEST_DIR:-src/ldm_rl/cases/dev_d085/guest}
 export LDM_TTS_GUEST_CACHE=${LDM_TTS_GUEST_CACHE:-/Aidata/shared/xingyulu/ldm-rl/cache/gondolin}

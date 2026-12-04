@@ -9,8 +9,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LDM = Path('/home/lu/workspaces/ldm-rl/ref/Large-Discovery-Models')
-DS = Path('/home/lu/workspaces/ldm-rl/ref/discovery-suite-h20')
 HOT = '/Aidata/shared/xingyulu/ldm-rl'
 
 
@@ -43,6 +41,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worktree', default='.', help='git worktree to snapshot (default: current directory)')
     parser.add_argument('--slot')
+    parser.add_argument('--ds-path', default=os.environ.get('LDMRL_DS_PATH'),
+                        help='local Discovery Suite source if the H20 cache is absent (or LDMRL_DS_PATH)')
     parser.add_argument('--no-venv', action='store_true', help='skip Python environment setup')
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--timeout', type=int, default=5400)
@@ -73,23 +73,21 @@ def main():
     else:
         raise SystemExit('no H20 relay available')
     inner = conn['inner']
-    ldm = f"{HOT}/cache/ldm/{deps['LDM_COMMIT']}"
     ds = f"{HOT}/cache/ds/{deps['DS_TAG']}"
     if not args.no_venv:
-        for dest, archive in (
-            (ldm, ['git', '-C', str(LDM), 'archive', deps['LDM_COMMIT'], 'ldm_tts']),
-            (ds, ['tar', '--exclude=__pycache__', '-cf', '-', '-C', str(DS), 'discovery_suite',
-                  '-C', str(DS / 'tasks'), '.']),  # catalog reads SUITE.parent/discovery_suite_cases.json
-        ):
-            if run_ssh(relay, inner, f'test -d {shlex.quote(dest)}').returncode:
-                upload(relay, inner, archive, dest)
+        if run_ssh(relay, inner, f'test -d {shlex.quote(ds)}').returncode:
+            if not args.ds_path:
+                raise SystemExit('Discovery Suite cache missing: set --ds-path or LDMRL_DS_PATH')
+            ds_source = Path(args.ds_path).expanduser().resolve()
+            upload(relay, inner, ['tar', '--exclude=__pycache__', '-cf', '-',
+                   '-C', str(ds_source), 'discovery_suite', '-C', str(ds_source / 'tasks'), '.'], ds)
     # Each invocation owns a distinct directory, including repeated runs of one commit.
     venv = '' if args.no_venv else f'''
 export UV_SYSTEM_CERTS=1 UV_CONCURRENT_DOWNLOADS=1 UV_HTTP_RETRIES=8
 export UV_PROJECT_ENVIRONMENT={HOT}/cache/venv-py312
 (
   flock -x 8
-  /home/zsgpu/.local/bin/uv sync --inexact --project "$snapshot" --python /usr/bin/python3.12 --group dev --no-install-project
+  /home/zsgpu/.local/bin/uv sync --inexact --project "$snapshot/rl" --python /usr/bin/python3.12 --group dev --no-install-project
 ) 8>{HOT}/cache/venv-py312.lock
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 '''
@@ -115,10 +113,11 @@ for old in $(ls -td {snapshot_pattern} 2>/dev/null | tail -n +4); do
 done
 {venv}
 export npm_config_cache={HOT}/cache/npm
-export PYTHONPATH="$snapshot/src:{ldm}:{ds}"
+export PYTHONPATH="$snapshot/rl/src:$snapshot:{ds}"
+export LDM_RL_COMMIT={sha}
 export OMP_NUM_THREADS={args.threads} MKL_NUM_THREADS={args.threads} OPENBLAS_NUM_THREADS={args.threads}
 export NUMEXPR_NUM_THREADS={args.threads} TORCH_NUM_THREADS={args.threads} CUDA_VISIBLE_DEVICES="" TMPDIR="$runtmp"
-cd "$snapshot"
+cd "$snapshot/rl"
 set +e
 timeout {args.timeout} nice -n 10 {shlex.join(command)}
 rc=$?

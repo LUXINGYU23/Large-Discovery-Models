@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-ldm_root=${1:?usage: build_guest.sh /path/to/LDM}
+ldm_root=$(cd "$root/.." && pwd)
 cache=${GONDOLIN_CACHE_DIR:-/Aidata/shared/xingyulu/ldm-rl/cache/gondolin}
 # Gondolin's builder stores its APK and helper caches under os.homedir().
 # Keep these build assets inside the project cache without changing HOME.
