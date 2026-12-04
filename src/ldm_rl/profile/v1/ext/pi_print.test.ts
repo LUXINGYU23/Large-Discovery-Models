@@ -45,6 +45,7 @@ test("Pi print mode continues twice and persists a submission", { skip: !piBin &
       env: { ...process.env, PI_CODING_AGENT_DIR: join(root, "agent"), LDM_WORKSPACE: workspace,
         LDM_LOG_ROOT: join(root, "logs"), LDM_CONTRACT_PATH: join(root, "contract.json"), LDM_NUDGE_MAX: "2" },
     });
+    child.stdin.end();
     let output = "";
     child.stdout.on("data", (data) => { output += data; });
     child.stderr.on("data", (data) => { output += data; });
