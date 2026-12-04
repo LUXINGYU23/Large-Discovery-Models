@@ -3,6 +3,7 @@
 import json
 import multiprocessing
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -153,14 +154,17 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         spec = EpisodeSpec("diff", "dev_d085/diff/r0",
                            ModelEndpoint(f"http://{gateway}:{proxy_port}/v1", "fake", "openai-responses"),
                            42, "single", 0)
-        run_episode(spec, case, PROFILE_DIR, root)
         endpoint = ModelEndpoint(f"http://localhost:{fake_port}/v1", "fake", "openai-responses")
         campaign = root / "campaign"
         run_tts_campaign(case, profile, endpoint, campaign)
         visible = campaign / "inputs/r0"
-        assert (visible / "task.md").read_bytes() == (snapshot / "visible/task.md").read_bytes()
         for name in ("state.json", "history.json"):
             assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text())
+        assert (visible / "task.md").read_bytes() == (snapshot / "visible/task.md").read_bytes()
+        # Both sides must see byte-identical inputs, including JSON key order.
+        shutil.rmtree(snapshot / "visible")
+        shutil.copytree(visible, snapshot / "visible")
+        run_episode(spec, case, PROFILE_DIR, root)
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
