@@ -35,11 +35,17 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }),
     executionMode: "sequential",
     async execute(_toolCallId, params) {
-      if (accepted) throw new Error(`${name} may be called only once per turn`);
       attempt += 1;
-      const result = await checkCandidates(workspace, params.candidates, contract);
       const attemptRoot = join(submissionRoot, "attempts", String(attempt).padStart(4, "0"));
       await mkdir(attemptRoot, { recursive: true });
+      if (accepted) {
+        const message = `${name} may be called only once per turn`;
+        await writeFile(join(attemptRoot, "validation.json"), JSON.stringify({
+          attemptIndex: attempt, submission: params, decision: "retry", errors: [message],
+        }, null, 2));
+        throw new Error(message);
+      }
+      const result = await checkCandidates(workspace, params.candidates, contract);
       const decision = result.errors.length ? "retry" : "accept";
       await writeFile(join(attemptRoot, "validation.json"), JSON.stringify({
         attemptIndex: attempt, submission: params, decision, errors: result.errors,

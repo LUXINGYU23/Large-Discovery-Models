@@ -47,6 +47,9 @@ test("submission attempts, ordered copies, and bounded nudges", { skip: !extensi
     assert.deepEqual(submission.map((item: { relative_path: string }) => item.relative_path), ["b.json", "a.json", "b.json"]);
     assert.deepEqual(await Promise.all(submission.map((item: { file: string }) => readFile(join(submissionRoot, item.file), "utf8"))), ["two", "one", "two"]);
     await assert.rejects(tool.execute("3", { candidates: ["a.json"] }), /only once per turn/);
+    const repeated = JSON.parse(await readFile(join(submissionRoot, "attempts/0003/validation.json"), "utf8"));
+    assert.equal(repeated.decision, "retry");
+    assert.deepEqual(repeated.submission, { candidates: ["a.json"] });
     onEnd();
     assert.equal(nudges.length, 2);
   } finally {
