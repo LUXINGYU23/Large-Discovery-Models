@@ -2,18 +2,102 @@
 
 import argparse
 import json
+import os
+import subprocess
+import sys
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.episode.run_group import run_group
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
-from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.profile import PROFILE_DIR, load_profile
 from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
 from ldm_rl.reward.rewards import reward_marginal, reward_single
 from ldm_rl.reward.types import append_rewards
+from ldm_rl.snapshot.export_snapshots import export_snapshots
 from ldm_rl.snapshot.make_snapshot import make_snapshot
+from ldm_rl.tts.campaign import run_tts_campaign
+from ldm_rl.tts.export_tts_tree import export_tts_tree
+
+
+def campaign(args, case):
+    checkpoint = args.run_dir / "checkpoint.json"
+    if checkpoint.exists() and _read(checkpoint)["state"]["next_round"] >= case.campaign["rounds"]:
+        return {"status": "complete", "run_dir": str(args.run_dir)}
+    result = run_tts_campaign(case, load_profile(), ModelEndpoint(args.endpoint, args.model, "openai-responses"),
+                              args.run_dir, seed=args.seed, resume=args.resume)
+    if result.engine.state.next_round < case.campaign["rounds"]:
+        raise RuntimeError("campaign stopped before completing all rounds")
+    return {"status": "complete", "run_dir": str(args.run_dir)}
+
+
+def pipeline(args):
+    stages = ("campaign", "export", "sample", "reward", "train")
+    start = stages.index(args.from_stage)
+    end = stages.index(args.through_stage)
+    if start > end:
+        raise ValueError("--from-stage must not follow --through-stage")
+    os.environ["CUDA_VISIBLE_DEVICES"] = args.gpus
+    results = {}
+    for case_path in args.cases:
+        case = load_case(case_path, m=args.m)
+        adapter = CaseAdapter(case)
+        run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
+        if args.sampling == "tts" and start <= stages.index("campaign") <= end:
+            campaign(SimpleNamespace(run_dir=run_dir, endpoint=args.teacher_endpoint, model=args.teacher_model,
+                                     seed=args.seed, resume=(run_dir / "checkpoint.json").exists()), case)
+        if args.sampling == "tts" and start <= stages.index("export") <= end:
+            export_tts_tree(run_dir, args.data_root / "tts_export" / case.case_id / args.run_id)
+            export_snapshots(run_dir, args.data_root)
+        snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
+                     if row["case_id"] == case.case_id and row["snapshot_id"].startswith(
+                         f"{case.case_id}/{args.run_id}/")]
+        if args.sampling == "sequential" and start <= stages.index("sample") <= end and not snapshots:
+            initial = f"{case.case_id}/{args.run_id}/r0"
+            base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": "warmup", "snapshot": initial,
+                        "endpoint": args.teacher_endpoint, "model": args.teacher_model, "api": "openai-responses",
+                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR}
+            records = sample(SimpleNamespace(**base), case, adapter)
+            if any(record["status"] != "ok" for record in records):
+                raise RuntimeError(f"warm-up sampling failed: {initial}")
+            if close(SimpleNamespace(**base), case, adapter)["status"] != "complete":
+                raise RuntimeError(f"warm-up group unresolved: {initial}")
+            advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": initial}), case, adapter)
+            snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] else []
+        if args.sampling == "sequential":
+            snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
+                         if row["case_id"] == case.case_id and row["snapshot_id"].startswith(
+                             f"{case.case_id}/{args.run_id}--warmup/")]
+        if start <= stages.index("reward") and end >= stages.index("sample") and not snapshots:
+            raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
+        for snapshot in snapshots:
+            base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
+                        "endpoint": args.student_endpoint, "model": args.student_model, "api": "openai-responses",
+                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
+                        "type": args.reward, "n_mc": args.n_mc}
+            options = SimpleNamespace(**base)
+            if start <= stages.index("sample") <= end:
+                records = sample(options, case, adapter)
+                if any(record["status"] != "ok" for record in records):
+                    raise RuntimeError(f"sampling failed: {snapshot}")
+            if start <= stages.index("reward") <= end:
+                if args.reward == "measured" and close(options, case, adapter)["status"] != "complete":
+                    raise RuntimeError(f"group has unresolved receipts: {snapshot}")
+                reward(options, case, adapter)
+        results[case.case_id] = snapshots
+    if start <= stages.index("train") <= end:
+        if not args.train_cmd:
+            print("train stage requires --train-cmd (training integration is not yet available)", file=sys.stderr)
+            return 1
+        env = {**os.environ, "LDM_RL_DATA_ROOT": str(args.data_root), "LDM_RL_RUN_ID": args.run_id}
+        completed = subprocess.run(args.train_cmd, shell=True, env=env, check=False)
+        if completed.returncode:
+            return completed.returncode
+    print(json.dumps(results, ensure_ascii=False))
+    return 0
 
 
 def _read(path):
@@ -164,6 +248,38 @@ def next_snapshot(args, case, adapter):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    command = sub.add_parser("campaign")
+    command.add_argument("--case", type=Path, required=True)
+    command.add_argument("--run-dir", type=Path, required=True)
+    command.add_argument("--endpoint", required=True)
+    command.add_argument("--model", default="deepseek-v4-flash")
+    command.add_argument("--seed", type=int, default=0)
+    command.add_argument("--resume", action="store_true")
+    for name in ("export-tree", "export-snapshots"):
+        command = sub.add_parser(name)
+        command.add_argument("--run-dir", type=Path, required=True)
+        command.add_argument("--output", type=Path, required=True)
+    command = sub.add_parser("pipeline")
+    command.add_argument("--cases", type=Path, nargs="+", required=True)
+    command.add_argument("--sampling", choices=("tts", "sequential"), required=True)
+    command.add_argument("--teacher-endpoint", required=True)
+    command.add_argument("--student-endpoint", required=True)
+    command.add_argument("--teacher-model", default="deepseek-v4-flash")
+    command.add_argument("--student-model", default="deepseek-v4-flash")
+    command.add_argument("--data-root", type=Path, required=True)
+    command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured"), required=True)
+    command.add_argument("--gpus", default="")
+    command.add_argument("--from-stage", choices=("campaign", "export", "sample", "reward", "train"),
+                         default="campaign")
+    command.add_argument("--through-stage", choices=("campaign", "export", "sample", "reward", "train"),
+                         default="train")
+    command.add_argument("--train-cmd")
+    command.add_argument("--run-id", default="pipeline")
+    command.add_argument("--group-id", default="g0")
+    command.add_argument("--m", type=int, default=2)
+    command.add_argument("--max-parallel", type=int, default=2)
+    command.add_argument("--seed", type=int, default=0)
+    command.add_argument("--n-mc", type=int, default=2048)
     for name in ("sample", "close", "reward", "next-snapshot"):
         command = sub.add_parser(name)
         command.add_argument("--case", type=Path, required=True)
@@ -185,6 +301,15 @@ def main(argv=None):
             command.add_argument("--n-mc", type=int, default=2048)
             command.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.command == "pipeline":
+        return pipeline(args)
+    if args.command == "campaign":
+        print(json.dumps(campaign(args, load_case(args.case)), ensure_ascii=False))
+        return 0
+    if args.command in ("export-tree", "export-snapshots"):
+        result = (export_tts_tree if args.command == "export-tree" else export_snapshots)(args.run_dir, args.output)
+        print(json.dumps(result, ensure_ascii=False, default=str))
+        return 0
     case = load_case(args.case, m=args.m if args.command == "sample" else 4)
     adapter = CaseAdapter(case)
     action = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command]
