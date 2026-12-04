@@ -1,0 +1,654 @@
+event: response.created
+data: {"type":"response.created","response":{"id":"9719691f-2838-426e-aac6-7a5c9aebb124","object":"response","created_at":1796375072,"status":"in_progress","background":false,"completed_at":null,"content_filters":null,"error":null,"frequency_penalty":0.0,"incomplete_details":null,"instructions":null,"max_output_tokens":32768,"max_tool_calls":null,"model":"deepseek-flash","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":{"effort":"high","summary":"auto"},"safety_identifier":null,"service_tier":"default","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":null},"tool_choice":"auto","tools":[{"type":"function","name":"read","description":"Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.","parameters":{"type":"object","required":["path"],"properties":{"path":{"type":"string","description":"Path to the file to read (relative or absolute)"},"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},"limit":{"type":"number","description":"Maximum number of lines to read"}}},"strict":false},{"type":"function","name":"bash","description":"Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.","parameters":{"type":"object","required":["command"],"properties":{"command":{"type":"string","description":"Shell command to execute"},"timeout":{"type":"number","description":"Timeout in seconds (optional, no default timeout)"}}},"strict":false},{"type":"function","name":"edit","description":"Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.","parameters":{"type":"object","required":["path","edits"],"properties":{"path":{"type":"string","description":"Path to the file to edit (relative or absolute)"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},"newText":{"type":"string","description":"Replacement text for this targeted edit."}}},"description":"One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."}}},"strict":false},{"type":"function","name":"write","description":"Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.","parameters":{"type":"object","required":["path","content"],"properties":{"path":{"type":"string","description":"Path to the file to write (relative or absolute)"},"content":{"type":"string","description":"Content to write to the file"}}},"strict":false},{"type":"function","name":"submit_candidates","description":"Submit the complete structured result. Validation errors must be repaired before resubmission.","parameters":{"type":"object","additionalProperties":false,"properties":{"candidates":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string"}}},"required":["candidates"]},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":0}
+
+event: response.in_progress
+data: {"type":"response.in_progress","response":{"id":"9719691f-2838-426e-aac6-7a5c9aebb124","object":"response","created_at":1796375072,"status":"in_progress","background":false,"completed_at":null,"content_filters":null,"error":null,"frequency_penalty":0.0,"incomplete_details":null,"instructions":null,"max_output_tokens":32768,"max_tool_calls":null,"model":"deepseek-flash","moderation":null,"output":[],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":{"effort":"high","summary":"auto"},"safety_identifier":null,"service_tier":"default","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":null},"tool_choice":"auto","tools":[{"type":"function","name":"read","description":"Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.","parameters":{"type":"object","required":["path"],"properties":{"path":{"type":"string","description":"Path to the file to read (relative or absolute)"},"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},"limit":{"type":"number","description":"Maximum number of lines to read"}}},"strict":false},{"type":"function","name":"bash","description":"Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.","parameters":{"type":"object","required":["command"],"properties":{"command":{"type":"string","description":"Shell command to execute"},"timeout":{"type":"number","description":"Timeout in seconds (optional, no default timeout)"}}},"strict":false},{"type":"function","name":"edit","description":"Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.","parameters":{"type":"object","required":["path","edits"],"properties":{"path":{"type":"string","description":"Path to the file to edit (relative or absolute)"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},"newText":{"type":"string","description":"Replacement text for this targeted edit."}}},"description":"One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."}}},"strict":false},{"type":"function","name":"write","description":"Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.","parameters":{"type":"object","required":["path","content"],"properties":{"path":{"type":"string","description":"Path to the file to write (relative or absolute)"},"content":{"type":"string","description":"Content to write to the file"}}},"strict":false},{"type":"function","name":"submit_candidates","description":"Submit the complete structured result. Validation errors must be repaired before resubmission.","parameters":{"type":"object","additionalProperties":false,"properties":{"candidates":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string"}}},"required":["candidates"]},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":null,"user":null,"metadata":{}},"sequence_number":1}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","item":{"type":"message","id":"d2a0606d-45ab-405f-887f-c3662515c2d1","status":"in_progress","content":[],"phase":"final_answer","role":"assistant"},"output_index":0,"sequence_number":2}
+
+event: response.content_part.added
+data: {"type":"response.content_part.added","content_index":0,"item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","output_index":0,"part":{"type":"output_text","annotations":[],"logprobs":[],"text":""},"sequence_number":3}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"I","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":4}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"'ve","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":5}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" submitted","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":6}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" four","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":7}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" informative","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":8}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" probes","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":9}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" around","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":10}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":11}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" best","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":12}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-known","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":13}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" basin","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":14}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":15}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"objective","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":16}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":17}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"0","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":18}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":19}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"780","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":20}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"4","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":21}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"):\n\n","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":22}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":23}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" **","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":24}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":25}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"c","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":26}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"and","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":27}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_r","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":28}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"11","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":29}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_m","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":30}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ix","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":31}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"max","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":32}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".json","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":33}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":34}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"**","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":35}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" —","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":36}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" aggressive","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":37}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" continuation","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":38}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" of","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":39}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":40}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" proven","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":41}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" strong","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":42}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-m","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":43}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ixing","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":44}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" trend","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":45}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":46}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"mix","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":47}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":48}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"3","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":49}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":50}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"0","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":51}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":52}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" wind","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":53}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_p","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":54}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ower","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":55}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":56}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"5","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":57}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":58}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"0","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":59}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":60}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" mix","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":61}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_depth","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":62}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":63}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"21","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":64}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":65}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" strat","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":66}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":67}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"2","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":68}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":")\n","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":69}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":70}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" **","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":71}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":72}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"c","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":73}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"and","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":74}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_r","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":75}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"11","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":76}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":77}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ret","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":78}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ain","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":79}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".json","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":80}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":81}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"**","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":82}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" —","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":83}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" unt","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":84}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"ested","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":85}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" retention","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":86}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"/model","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":87}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-sh","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":88}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"are","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":89}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" direction","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":90}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":91}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"model","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":92}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":93}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"share","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":94}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":95}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"1","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":96}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":97}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"6","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":98}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":99}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" memory","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":100}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":101}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"48","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":102}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" d","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":103}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":104}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" surface","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":105}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":106}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"share","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":107}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" ","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":108}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"0","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":109}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":110}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"8","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":111}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":")\n","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":112}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":113}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" **","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":114}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":115}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"c","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":116}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"and","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":117}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_r","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":118}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"11","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":119}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_d","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":120}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"mem","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":121}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".json","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":122}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":123}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"**","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":124}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" —","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":125}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" structural","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":126}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" test","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":127}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" of","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":128}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":129}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" optional","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":130}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" depth","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":131}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-m","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":132}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"emory","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":133}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" term","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":134}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" on","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":135}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":136}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" good","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":137}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" base","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":138}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"\n","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":139}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"-","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":140}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" **","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":141}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":142}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"c","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":143}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"and","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":144}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_r","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":145}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"11","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":146}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":147}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"weather","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":148}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".json","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":149}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"`","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":150}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"**","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":151}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" —","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":152}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" weather","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":153}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" sensitivity","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":154}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":155}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"0","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":156}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":157}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"8","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":158}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":")","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":159}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" on","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":160}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":161}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" good","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":162}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" base","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":163}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"\n\n","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":164}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"These","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":165}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" separate","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":166}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":167}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" supported","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":168}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" refinement","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":169}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":170}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"more","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":171}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" mixing","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":172}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" depth","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":173}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"/","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":174}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"energy","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":175}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"),","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":176}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" a","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":177}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" viable","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":178}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" alternative","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":179}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":180}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"heat","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":181}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" retention","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":182}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" via","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":183}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" memory","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":184}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"/share","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":185}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"),","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":186}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" and","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":187}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" structural","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":188}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" controls","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":189}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" (","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":190}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"depth","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":191}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"_m","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":192}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":"emory","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":193}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":",","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":194}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" weather","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":195}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":")","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":196}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" so","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":197}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":198}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" next","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":199}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" round","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":200}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" can","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":201}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" allocate","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":202}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":203}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" remaining","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":204}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" budget","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":205}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" to","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":206}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" whichever","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":207}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" factor","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":208}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" actually","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":209}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" moves","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":210}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" the","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":211}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":" objective","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":212}
+
+event: response.output_text.delta
+data: {"type":"response.output_text.delta","content_index":0,"delta":".","item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":213}
+
+event: response.output_text.done
+data: {"type":"response.output_text.done","content_index":0,"item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","logprobs":[],"output_index":0,"sequence_number":214,"text":"I've submitted four informative probes around the best-known basin (objective 0.7804):\n\n- **`cand_r11_mixmax.json`** — aggressive continuation of the proven strong-mixing trend (mix 3.0, wind_power 5.0, mix_depth 21, strat 2)\n- **`cand_r11_retain.json`** — untested retention/model-share direction (model_share 1.6, memory 48 d, surface_share 0.8)\n- **`cand_r11_dmem.json`** — structural test of the optional depth-memory term on the good base\n- **`cand_r11_weather.json`** — weather sensitivity (0.8) on the good base\n\nThese separate the supported refinement (more mixing depth/energy), a viable alternative (heat retention via memory/share), and structural controls (depth_memory, weather) so the next round can allocate the remaining budget to whichever factor actually moves the objective."}
+
+event: response.content_part.done
+data: {"type":"response.content_part.done","content_index":0,"item_id":"d2a0606d-45ab-405f-887f-c3662515c2d1","output_index":0,"part":{"type":"output_text","annotations":[],"logprobs":[],"text":"I've submitted four informative probes around the best-known basin (objective 0.7804):\n\n- **`cand_r11_mixmax.json`** — aggressive continuation of the proven strong-mixing trend (mix 3.0, wind_power 5.0, mix_depth 21, strat 2)\n- **`cand_r11_retain.json`** — untested retention/model-share direction (model_share 1.6, memory 48 d, surface_share 0.8)\n- **`cand_r11_dmem.json`** — structural test of the optional depth-memory term on the good base\n- **`cand_r11_weather.json`** — weather sensitivity (0.8) on the good base\n\nThese separate the supported refinement (more mixing depth/energy), a viable alternative (heat retention via memory/share), and structural controls (depth_memory, weather) so the next round can allocate the remaining budget to whichever factor actually moves the objective."},"sequence_number":215}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"message","id":"d2a0606d-45ab-405f-887f-c3662515c2d1","status":"completed","content":[{"type":"output_text","annotations":[],"logprobs":[],"text":"I've submitted four informative probes around the best-known basin (objective 0.7804):\n\n- **`cand_r11_mixmax.json`** — aggressive continuation of the proven strong-mixing trend (mix 3.0, wind_power 5.0, mix_depth 21, strat 2)\n- **`cand_r11_retain.json`** — untested retention/model-share direction (model_share 1.6, memory 48 d, surface_share 0.8)\n- **`cand_r11_dmem.json`** — structural test of the optional depth-memory term on the good base\n- **`cand_r11_weather.json`** — weather sensitivity (0.8) on the good base\n\nThese separate the supported refinement (more mixing depth/energy), a viable alternative (heat retention via memory/share), and structural controls (depth_memory, weather) so the next round can allocate the remaining budget to whichever factor actually moves the objective."}],"phase":"final_answer","role":"assistant"},"output_index":0,"sequence_number":216}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"9719691f-2838-426e-aac6-7a5c9aebb124","object":"response","created_at":1796375072,"status":"completed","background":false,"completed_at":1796375074,"content_filters":null,"error":null,"frequency_penalty":0.0,"incomplete_details":null,"instructions":null,"max_output_tokens":32768,"max_tool_calls":null,"model":"deepseek-flash","moderation":null,"output":[{"type":"message","id":"d2a0606d-45ab-405f-887f-c3662515c2d1","status":"completed","content":[{"type":"output_text","annotations":[],"logprobs":[],"text":"I've submitted four informative probes around the best-known basin (objective 0.7804):\n\n- **`cand_r11_mixmax.json`** — aggressive continuation of the proven strong-mixing trend (mix 3.0, wind_power 5.0, mix_depth 21, strat 2)\n- **`cand_r11_retain.json`** — untested retention/model-share direction (model_share 1.6, memory 48 d, surface_share 0.8)\n- **`cand_r11_dmem.json`** — structural test of the optional depth-memory term on the good base\n- **`cand_r11_weather.json`** — weather sensitivity (0.8) on the good base\n\nThese separate the supported refinement (more mixing depth/energy), a viable alternative (heat retention via memory/share), and structural controls (depth_memory, weather) so the next round can allocate the remaining budget to whichever factor actually moves the objective."}],"phase":"final_answer","role":"assistant"}],"parallel_tool_calls":true,"presence_penalty":0.0,"previous_response_id":null,"prompt_cache_key":null,"prompt_cache_retention":null,"reasoning":{"effort":"high","summary":"auto"},"safety_identifier":null,"service_tier":"default","store":false,"temperature":1.0,"text":{"format":{"type":"text"},"verbosity":null},"tool_choice":"auto","tools":[{"type":"function","name":"read","description":"Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.","parameters":{"type":"object","required":["path"],"properties":{"path":{"type":"string","description":"Path to the file to read (relative or absolute)"},"offset":{"type":"number","description":"Line number to start reading from (1-indexed)"},"limit":{"type":"number","description":"Maximum number of lines to read"}}},"strict":false},{"type":"function","name":"bash","description":"Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.","parameters":{"type":"object","required":["command"],"properties":{"command":{"type":"string","description":"Shell command to execute"},"timeout":{"type":"number","description":"Timeout in seconds (optional, no default timeout)"}}},"strict":false},{"type":"function","name":"edit","description":"Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.","parameters":{"type":"object","required":["path","edits"],"properties":{"path":{"type":"string","description":"Path to the file to edit (relative or absolute)"},"edits":{"type":"array","items":{"type":"object","required":["oldText","newText"],"properties":{"oldText":{"type":"string","description":"Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},"newText":{"type":"string","description":"Replacement text for this targeted edit."}}},"description":"One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."}}},"strict":false},{"type":"function","name":"write","description":"Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.","parameters":{"type":"object","required":["path","content"],"properties":{"path":{"type":"string","description":"Path to the file to write (relative or absolute)"},"content":{"type":"string","description":"Content to write to the file"}}},"strict":false},{"type":"function","name":"submit_candidates","description":"Submit the complete structured result. Validation errors must be repaired before resubmission.","parameters":{"type":"object","additionalProperties":false,"properties":{"candidates":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"string"}}},"required":["candidates"]},"strict":false}],"top_logprobs":0,"top_p":1.0,"truncation":"disabled","usage":{"input_tokens":14021,"input_tokens_details":{"cached_tokens":13824},"output_tokens":211,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":14232},"user":null,"metadata":{}},"sequence_number":217}
+
