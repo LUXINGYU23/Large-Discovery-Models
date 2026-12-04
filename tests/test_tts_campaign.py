@@ -164,6 +164,7 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                 run_tts_campaign(case, profile, endpoint, run)
             metadata = json.loads((run / "run.json").read_text())
             assert metadata["stop_reason"] == "main_no_brief" and metadata["stop_round"] == 0
+            assert metadata["ended_at"]
             assert json.loads((run / "status.json").read_text())["status"] == "failed"
             recovery.value = True
             result = run_tts_campaign(case, profile, endpoint, run, resume=True)
