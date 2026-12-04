@@ -57,5 +57,5 @@ def test_onboard_provider(tmp_path):
     result = subprocess.run(command, check=False)
     assert result.returncode == 0
     text = report.read_text()
-    assert "TTS: 3 rounds" in text and "Episode records: 4" in text
+    assert "TTS: 3 rounds" in text and "Episode group: m=4" in text
     assert ("Measured against the official DeepSeek" if real else "Replay, not verified") in text

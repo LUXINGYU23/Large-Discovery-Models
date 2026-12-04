@@ -303,7 +303,14 @@ def main():
         cli("sample", "--deploy", deploy_path, "--case", case_path, "--run-id", run_id,
             "--snapshot", snapshot, "--model-ref", args.model_ref, "--m", "4")
         episode_root = root / "episodes" / run_id
-        records = [json.loads(path.read_text()) for path in episode_root.rglob("record.json")]
+        record_paths = list(episode_root.rglob("record.json"))
+        records = [json.loads(path.read_text()) for path in record_paths]
+        latest = {}
+        for path, record in zip(record_paths, records, strict=True):
+            spec = json.loads((path.parent / "spec.json").read_text())
+            position, attempt = spec["path_idx"], spec.get("attempt", 0)
+            if position not in latest or attempt > latest[position][0]:
+                latest[position] = (attempt, record)
         rows = lines(export / "calls.jsonl")
         for record in records:
             rows.extend(lines(root / record["calls"]))
@@ -337,8 +344,8 @@ def main():
                           "native_request_fields": sorted(native_request)}
         rates = sum(row.get("status") == 429 for row in attempts)
         retry_after = sum(row.get("status") == 429 and row.get("retry_after_sec") is not None for row in attempts)
-        if len(records) < 4 or failures:
-            raise RuntimeError(f"episode records={len(records)}, missing tool results={failures}")
+        if set(latest) != set(range(4)) or any(record["status"] == "infra_failure" for _, record in latest.values()) or failures:
+            raise RuntimeError(f"episode paths={sorted(latest)}, missing tool results={failures}")
         visible = sum(bool(row.get("output", {}).get("reasoning")) for row in rows)
         if model.reasoning_visibility == "plaintext" and not visible:
             raise RuntimeError("registered plaintext reasoning was not observed")
@@ -347,12 +354,13 @@ def main():
 
 **{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`.
 
-- TTS: {completed_rounds} rounds. Episode records: {len(records)}, statuses: {dict(Counter(r["status"] for r in records))}.
+- TTS: {completed_rounds} rounds. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
+- Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}.
 - Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session.
 - Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
 - Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
 - Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. Observed shape: `{tool_shape}`. The native request and response bytes are retained in the run records.
-- Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses; {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
+- Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses ({rates / len(attempts) if attempts else 0:.2%} of attempts); {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
 
 Data root: `{root}`; campaign: `{run_dir}`; episodes: `{episode_root}`. Cross-turn reasoning replay and unobserved errors are unknown.
 '''
