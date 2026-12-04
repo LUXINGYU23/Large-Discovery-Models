@@ -11,7 +11,7 @@ from ldm_rl.episode.spec import EpisodeRecord, episode_dir
 CASE = Path("src/ldm_rl/cases/dev_d085/case.yaml")
 
 
-def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
+def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     created, evaluated = [], []
 
     def run_group(specs, case, profile, data_root, *, max_parallel):
@@ -88,3 +88,4 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
     assert all(row["status"] == "gp_unavailable" for row in rows if row["snapshot_id"] == snapshot0)
     assert all(row["value"] is not None for row in rows if row["snapshot_id"] == snapshot1)
     assert len({(row["snapshot_id"], row["episode_id"], row["type"]) for row in rows}) == len(rows)
+    assert "private scorer diagnostic" not in capsys.readouterr().out

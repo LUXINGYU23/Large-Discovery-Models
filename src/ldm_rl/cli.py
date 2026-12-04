@@ -110,8 +110,10 @@ def close(args, case, adapter):
             receipt["utility"] = sign * float(public["metrics"][case.metric])
         return receipt
 
-    return asdict(close_group(snapshot, episodes, select=select, evaluate=evaluate,
-                              k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"]))
+    result = close_group(snapshot, episodes, select=select, evaluate=evaluate,
+                         k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
+    return {"status": result.status, "C_t": result.C_t, "X_t": result.X_t,
+            "receipt_statuses": {key: value["status"] for key, value in result.receipts.items()}}
 
 
 def reward(args, case, adapter):
