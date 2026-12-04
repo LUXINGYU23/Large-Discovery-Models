@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,8 +24,7 @@ def test_examples_and_pi_entry(monkeypatch):
     }
     from ldm_rl.episode.harbor_pi import LdmPi
 
-    monkeypatch.setenv("LDM_PROFILE_CONTEXT_WINDOW", str(model.context_window))
-    monkeypatch.setenv("LDM_PROFILE_MAX_TOKENS", str(model.max_output_tokens))
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", json.dumps(pi_models_entry(model)))
     agent = SimpleNamespace(options=SimpleNamespace(model_api=provider.api))
     access = SimpleNamespace(execution_base_url="http://gateway")
     existing = LdmPi._build_custom_models_json(agent, access, model.id)
