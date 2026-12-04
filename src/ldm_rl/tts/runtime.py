@@ -83,7 +83,7 @@ class TeacherPi:
         self.guest = load_pi_guest_runtime(self.task_id, self.guest_dir)
         self.alignment = {
             "builtinTools": ["read", "bash", "edit", "write"],
-            "appendSystemPrompt": (PROFILE_DIR / profile["runtime_md"]).read_text(),
+            "appendSystemPrompt": (PROFILE_DIR / profile["runtime_md"]).read_text().rstrip("\n"),
             "agentsGuestPath": "/workspace/AGENTS.md",
             "promptCwd": "/workspace",
             "shell": ["/bin/bash", "-c"],
@@ -96,12 +96,6 @@ class TeacherPi:
             "continuationText": "No submission has been accepted. Address any validation errors, "
             "use the available tools as needed, and call submit_candidates with the complete result.",
         }
-        self.alignment["guestEnv"].update({
-            name: os.environ.get(name, "4") for name in (
-                "OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-                "NUMEXPR_NUM_THREADS", "TORCH_NUM_THREADS",
-            )
-        })
 
     def __enter__(self):
         self.run_dir.mkdir(parents=True, exist_ok=True)

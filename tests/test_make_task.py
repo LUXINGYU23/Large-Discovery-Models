@@ -48,6 +48,8 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
     for number, task in enumerate(tasks):
         assert f"Round {number} of 20" in (task / "instruction.md").read_text()
         assert json.loads((task / "environment/inputs/state.json").read_text())["round"] == number
+        compose = yaml.safe_load((task / "environment/docker-compose.yaml").read_text())
+        assert compose["services"]["main"]["volumes"] == ["./inputs:/workspace/inputs:ro"]
         assert not list(task.rglob("private"))
         assert "secret" not in str(list(task.rglob("*")))
         assert json.loads((task / "environment/ldm-agent/contract.json").read_text()) == {

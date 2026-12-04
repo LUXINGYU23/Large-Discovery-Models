@@ -28,7 +28,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       properties: {
         candidates: {
           type: "array", minItems: 1, maxItems: contract.n,
-          items: { type: "string", minLength: 1, maxLength: 1024 },
+          items: { type: "string" },
         },
       },
       required: ["candidates"],
