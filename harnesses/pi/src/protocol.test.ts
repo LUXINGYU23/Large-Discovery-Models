@@ -79,6 +79,7 @@ test("parseFrame accepts the explicit responses configuration", () => {
 	assert.equal(frame.type, "initialize");
 	if (frame.type === "initialize") {
 		assert.equal(frame.thinking, "max");
+		assert.equal(frame.api, "openai-responses");
 		assert.deepEqual(frame.providerRequestBody, { temperature: 0.5, reasoning: { effort: "max" } });
 		assert.deepEqual(frame.submissionContract, submissionContract);
 		assert.equal(frame.guestRuntime.imageRef, "ldm/synthonbench-research:aaaaaaaaaaaa");
@@ -96,6 +97,17 @@ test("parseFrame accepts the explicit responses configuration", () => {
 	assert.deepEqual(aligned.alignment, alignment);
 	const { providerRequestBody: _options, ...withoutOptions } = input;
 	assert.equal(parseFrame(JSON.stringify(withoutOptions)).type, "initialize");
+	const { wireApi: _wireApi, ...modern } = withoutOptions;
+	const piModel = { reasoning: false, input: ["text"], contextWindow: 200000, maxTokens: 8192 };
+	const anthropic = parseFrame(JSON.stringify({ ...modern, api: "anthropic-messages", piModel, alignment: { gateway: true } }));
+	if (anthropic.type !== "initialize") assert.fail("expected initialize frame");
+	assert.equal(anthropic.api, "anthropic-messages");
+	assert.deepEqual(anthropic.piModel, piModel);
+	assert.equal(anthropic.alignment?.gateway, true);
+	assert.throws(() => parseFrame(JSON.stringify({ ...withoutOptions, api: "anthropic-messages" })), /disagree/);
+	assert.throws(() => parseFrame(JSON.stringify({ ...modern, api: "anthropic-messages", providerRequestBody: {} })), /requires openai-responses/);
+	assert.throws(() => parseFrame(JSON.stringify({ ...modern, api: "anthropic-messages", alignment: { gateway: "yes" } })), /gateway/);
+
 	const plugin = parseFrame(JSON.stringify({
 		...input,
 		solPi: { version: 1, actionFusion: true, observationPack: true, onlineContextCompact: true },
