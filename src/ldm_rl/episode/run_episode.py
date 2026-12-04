@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
@@ -34,7 +34,7 @@ def _register(endpoint, out_dir):
     body = json.dumps({"route": route, "out_dir": str(out_dir.resolve()),
                        "request_overrides": endpoint.request_overrides}).encode()
     request = Request(root + "/_routes", data=body, headers={"Content-Type": "application/json"})
-    with urlopen(request) as response:
+    with build_opener(ProxyHandler({})).open(request) as response:
         response.read()
     return f"{root}/{route}/v1", url.hostname
 
