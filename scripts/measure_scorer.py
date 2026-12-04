@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure CaseAdapter scoring on H20; print the raw observations as JSON."""
+"""Measure CaseAdapter scoring on H20; print raw observations as JSON."""
 
 import concurrent.futures
 import json
@@ -40,36 +40,44 @@ def idle_fraction(first, second):
     return ((b[3] + b[4]) - (a[3] + a[4])) / (sum(b[:8]) - sum(a[:8]))
 
 
-def sample_stats(stop, samples, hosts):
+def sample_cgroups(stop, cidfiles, lock, samples, hosts):
+    next_host = 0
     while not stop.is_set():
-        hosts.append(host_sample())
-        names = subprocess.run(
-            ["docker", "ps", "--filter", "name=" + PREFIX, "--format", "{{.Names}}"],
-            capture_output=True, text=True, check=True,
-        ).stdout.splitlines()
-        if names:
-            result = subprocess.run(
-                ["docker", "stats", "--no-stream", "--format", "{{json .}}", *names],
-                capture_output=True, text=True, check=False,
-            )
-            samples.extend({"time": time.time(), **json.loads(line)} for line in result.stdout.splitlines())
-        else:
-            stop.wait(0.2)
+        now = time.monotonic()
+        if now >= next_host:
+            hosts.append(host_sample())
+            next_host = now + 0.5
+        with lock:
+            active = list(cidfiles.items())
+        for name, cidfile in active:
+            try:
+                cid = cidfile.read_text().strip()
+                group = Path("/sys/fs/cgroup/system.slice") / f"docker-{cid}.scope"
+                cpu = dict(line.split() for line in (group / "cpu.stat").read_text().splitlines())
+                memory = int((group / "memory.peak").read_text())
+            except (FileNotFoundError, ProcessLookupError):
+                continue  # Container not started yet or already exited.
+            samples.append({"name": name, "monotonic": time.monotonic(),
+                            "cpu_usec": int(cpu["usage_usec"]), "memory_peak_bytes": memory})
+        stop.wait(0.05)
 
 
 def main():
     real_popen = subprocess.Popen
     local = threading.local()
-    names = []
+    cidfiles = {}
     lock = threading.Lock()
 
     def named_popen(args, *pos, **kwargs):
         if isinstance(args, list) and args[:2] == ["docker", "run"]:
             args = list(args)
             name = PREFIX + local.job
-            args[args.index("--name") + 1] = name
+            cidfile = Path(os.environ["TMPDIR"]) / (name + ".cid")
+            index = args.index("--name")
+            args[index + 1] = name
+            args[index:index] = ["--cidfile", str(cidfile)]
             with lock:
-                names.append(name)
+                cidfiles[name] = cidfile
         return real_popen(args, *pos, **kwargs)
 
     def evaluate(adapter, candidate, job):
@@ -104,7 +112,7 @@ def main():
                     continue
                 samples, hosts = [], []
                 stop = threading.Event()
-                sampler = threading.Thread(target=sample_stats, args=(stop, samples, hosts))
+                sampler = threading.Thread(target=sample_cgroups, args=(stop, cidfiles, lock, samples, hosts))
                 sampler.start()
                 try:
                     with concurrent.futures.ThreadPoolExecutor(max_workers=concurrency) as pool:
@@ -114,13 +122,24 @@ def main():
                 finally:
                     stop.set()
                     sampler.join()
-                stage.update(evaluations=evaluations, docker_samples=samples, host_samples=hosts)
+                stage.update(evaluations=evaluations, cgroup_samples=samples, host_samples=hosts)
                 stage["wall_median_sec"] = statistics.median(item["seconds"] for item in evaluations)
                 stage["wall_max_sec"] = max(item["seconds"] for item in evaluations)
                 stage["failures"] = sum(item["public"]["status"] != "succeeded" for item in evaluations)
+                for evaluation in evaluations:
+                    own = [sample for sample in samples if sample["name"] == evaluation["name"]]
+                    evaluation["memory_peak_bytes"] = max(
+                        (sample["memory_peak_bytes"] for sample in own), default=None)
+                    evaluation["cpu_peak_cores"] = max((
+                        (b["cpu_usec"] - a["cpu_usec"]) / 1e6 / (b["monotonic"] - a["monotonic"])
+                        for a, b in zip(own, own[1:])
+                    ), default=None)
     result["finished"] = time.strftime("%FT%T%z")
     print(json.dumps(result, ensure_ascii=False), flush=True)
-    if any(stage.get("failures", 0) for stage in result["stages"]):
+    if any(stage.get("failures", 0) or any(
+        item["cpu_peak_cores"] is None or item["memory_peak_bytes"] is None
+        for item in stage.get("evaluations", [])
+    ) for stage in result["stages"]):
         raise SystemExit(1)
 
 
