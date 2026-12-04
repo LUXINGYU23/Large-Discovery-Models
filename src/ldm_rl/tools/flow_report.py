@@ -387,6 +387,7 @@ def markdown(data, comparison=None):
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
         f"- Episode provider attempts: {value(data['episode_provider_attempts'])}",
+        '  Attempts without a complete provider response have no confirmed token usage in these sums.',
         f"- Episode call kinds: {value(data['episode_call_kinds'])}; usage: {value(data['episode_usage'])}",
         '', '| Episode | Status / failure | Calls, truncation, token and timing usage | Disk bytes |',
         '| --- | --- | --- | --- |'])
@@ -429,7 +430,7 @@ def markdown(data, comparison=None):
             f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",
             f"- Snapshot groups closed: {len(data['group_closes'])}; expected: {len(data['snapshots'])}.",
             f"- Groups with measurements but zero total improvement: {sum(bool(c['Y_t']) and c['total_improvement'] == 0 for c in data['group_closes'])}.",
-            f"- Measured reward distribution: {value(data['reward_distribution']['measured_attribution'])}.",
+            f"- Measured reward distribution: {value({key: val for key, val in data['reward_distribution']['measured_attribution'].items() if key != 'variance_population'})}.",
             f"- Compaction events by round: {value({str(r['round']): r['compaction_events'] for r in data['rounds'] if r['compaction_events']})}.",
             f"- Compaction requests by round: {value({str(r['round']): r['compaction_calls'] for r in data['rounds'] if r['compaction_calls']})}.",
             f"- FLOW baseline (`{comparison['data_root']}`): {value(comparable(comparison))}",
