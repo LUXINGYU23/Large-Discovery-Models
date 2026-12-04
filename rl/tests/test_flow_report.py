@@ -188,7 +188,7 @@ def test_report_includes_queue_and_throttle_threshold(tmp_path):
     report = summarize(tmp_path, throttle_ratio=0.2)
     assert report['queue_wait_sec'] == 0
     assert report['throttle_ratio'] == 0.2
-    assert 'Episode queue wait seconds: 0; throttle ratio: 0.2' in markdown(report)
+    assert 'Episode queue wait seconds: 0; throttle ratio (current deployment): 0.2' in markdown(report)
 
 
 def test_report_counts_retried_gateway_attempts(tmp_path):

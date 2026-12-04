@@ -401,7 +401,7 @@ def markdown(data, comparison=None):
     lines.extend(['', '## Snapshots and episodes', '',
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
-        f"- Episode queue wait seconds: {data['queue_wait_sec']}; throttle ratio: {data['throttle_ratio']}",
+        f"- Episode queue wait seconds: {data['queue_wait_sec']}; throttle ratio (current deployment): {data['throttle_ratio']}",
         f"- Episode provider attempts: {value(data['episode_provider_attempts'])}",
         '  Attempts without a complete provider response have no confirmed token usage in these sums.',
         f"- Episode call kinds: {value(data['episode_call_kinds'])}; usage: {value(data['episode_usage'])}",
