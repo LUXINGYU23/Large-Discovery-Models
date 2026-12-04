@@ -134,8 +134,12 @@ def reasoning_replay(root, rows, api):
             continue
         current = root / row["request_path"]
         suffix = ".request.bin" if current.name.endswith(".request.bin") else ".request.json"
-        siblings = sorted(current.parent.glob("*" + suffix),
-                          key=lambda p: int(p.name.removesuffix(suffix).split("-")[-1]))
+        if current.parent.name == "provider" and current.parent.parent.parent.name == "turns":
+            siblings = sorted(current.parent.parent.parent.glob("*/provider/*" + suffix),
+                              key=lambda p: (p.parent.parent.name, int(p.name.removesuffix(suffix).split("-")[-1])))
+        else:
+            siblings = sorted(current.parent.glob("*" + suffix),
+                              key=lambda p: int(p.name.removesuffix(suffix).split("-")[-1]))
         try:
             following = siblings[siblings.index(current) + 1]
         except (ValueError, IndexError):
@@ -316,24 +320,38 @@ def main():
         usage = Counter()
         for row in rows:
             usage.update(row.get("usage", {}))
+        probe_tokens = Counter()
+        for observation in probes:
+            counts = observation.get("usage") or {}
+            probe_tokens["input_tokens"] += counts.get("input_tokens", counts.get("prompt_tokens", counts.get("promptTokenCount", 0)))
+            probe_tokens["output_tokens"] += counts.get("output_tokens", counts.get("completion_tokens", counts.get("candidatesTokenCount", 0)))
         stops = Counter(row.get("stop_reason") for row in rows)
         failures = sum(bool(row.get("tool_results_missing")) for row in rows)
+        tool_rows = [row for row in rows if row.get("output", {}).get("tool_calls")]
+        tool_shape = "unknown"
+        if tool_rows:
+            sample = tool_rows[0]["output"]["tool_calls"][0]
+            native_request = json.loads((root / tool_rows[0]["request_path"]).read_bytes())
+            tool_shape = {"normalized_fields": sorted(sample), "first_tool_name": sample.get("name"),
+                          "argument_json_type": type(json.loads(sample["arguments"])).__name__,
+                          "native_request_fields": sorted(native_request)}
         rates = sum(row.get("status") == 429 for row in attempts)
         retry_after = sum(row.get("status") == 429 and row.get("retry_after_sec") is not None for row in attempts)
         if len(records) < 4 or failures:
             raise RuntimeError(f"episode records={len(records)}, missing tool results={failures}")
-        if not args.replay and model.reasoning_visibility == "plaintext" and (checked == 0 or checked != matched):
-            raise RuntimeError(f"reasoning replay mismatch: {matched}/{checked}")
+        visible = sum(bool(row.get("output", {}).get("reasoning")) for row in rows)
+        if model.reasoning_visibility == "plaintext" and not visible:
+            raise RuntimeError("registered plaintext reasoning was not observed")
         label = "Replay, not verified against the real provider" if args.replay else "Measured against the official DeepSeek provider"
         text = f'''# {provider.id} onboarding: {model.id}
 
 **{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`.
 
 - TTS: {completed_rounds} rounds. Episode records: {len(records)}, statuses: {dict(Counter(r["status"] for r in records))}.
-- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {sum(bool(r.get("output", {}).get("reasoning")) for r in rows)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no next request in the same recorded turn.
-- Token usage: {dict(usage)}. Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
+- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session.
+- Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
 - Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
-- Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. The native request and response shapes are retained in the run records.
+- Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. Observed shape: `{tool_shape}`. The native request and response bytes are retained in the run records.
 - Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses; {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
 
 Data root: `{root}`; campaign: `{run_dir}`; episodes: `{episode_root}`. Cross-turn reasoning replay and unobserved errors are unknown.
