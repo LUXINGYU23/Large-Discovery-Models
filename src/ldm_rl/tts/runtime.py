@@ -67,7 +67,7 @@ class TeacherPi:
 
     def __init__(
         self, case, profile, endpoint, run_dir, *, key_file, sidecar_image,
-        guest_dir, guest_cache, seed=0, cpus=4, memory="8g",
+        guest_dir, guest_cache, seed=0, cpus=4, memory="8g", guest_memory_mb=8192,
     ):
         self.case = case
         self.profile = profile
@@ -81,13 +81,15 @@ class TeacherPi:
         self.stack = ExitStack()
         self.url = urlsplit(endpoint.base_url)
         self.port = self.url.port or (443 if self.url.scheme == "https" else 80)
-        self.guest = load_pi_guest_runtime("discovery_suite", self.guest_dir)
+        self.task_id = os.environ.get("LDM_TTS_GUEST_TASK_ID", "discovery_suite")
+        self.guest = load_pi_guest_runtime(self.task_id, self.guest_dir)
         self.alignment = {
             "builtinTools": ["read", "bash", "edit", "write"],
             "appendSystemPrompt": (PROFILE_DIR / profile["runtime_md"]).read_text(),
             "agentsGuestPath": "/workspace/AGENTS.md",
             "promptCwd": "/workspace",
             "shell": ["/bin/bash", "-c"],
+            "guestResources": {"cpus": cpus, "memoryMb": guest_memory_mb},
             "guestEnv": json.loads((self.guest_dir / "env.json").read_text()),
             "readOnlyMounts": {"/workspace/inputs": "/inputs"},
             "budgetMessage": False,
@@ -174,7 +176,7 @@ class TeacherPi:
         )}
         config = PiHarnessConfig(
             artifact_root=Path("/artifacts"), base_url=self.endpoint.base_url,
-            model=self.endpoint.model, campaign_id=self.run_dir.name, task_id="discovery_suite",
+            model=self.endpoint.model, campaign_id=self.run_dir.name, task_id=self.task_id,
             case_id=self.case.case_id, seed=self.seed, profiles=tuple(profiles),
             submission_contract=contract, guest_runtime=self.guest, tool_extensions=(),
             mcp_servers=(), context7_enabled=False, thinking=self.profile["model"]["thinking"],

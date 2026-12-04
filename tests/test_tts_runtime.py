@@ -14,6 +14,7 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
     guest.mkdir()
     (guest / "env.json").write_text(json.dumps({"PATH": "/usr/bin", "HOME": "/root"}))
     monkeypatch.setattr(runtime, "load_pi_guest_runtime", lambda *_: SimpleNamespace(to_dict=lambda: {}))
+    monkeypatch.setenv("LDM_TTS_GUEST_TASK_ID", "dev_d085")
     key = tmp_path / "key"
     key.write_text("fake-secret")
     inputs = tmp_path / "inputs"
@@ -36,6 +37,8 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
         assert "fake-secret" not in json.dumps(config.initialize_payload())
         assert config.alignment["readOnlyMounts"] == {"/workspace/inputs": "/inputs"}
         assert config.alignment["builtinTools"] == ["read", "bash", "edit", "write"]
+        assert config.alignment["guestResources"] == {"cpus": 4, "memoryMb": 8192}
+        assert config.task_id == "dev_d085"
         assert "submit_research" in config.alignment["continuationText"]
         assert config.provider_request_body == {"max_output_tokens": 32768}
         assert not config.tool_extensions and not config.mcp_servers and not config.context7_enabled

@@ -80,7 +80,12 @@ def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=F
             "case_id": case.case_id, "case_version": case.version, "profile_version": profile["version"],
             "selector": case.bo["selector"], "seed": seed, "sidecar_image": image_id,
             "guest_image": case.images.get("task_image"), "model": endpoint.model,
-            "guest": os.environ.get("LDM_TTS_GUEST_LABEL", "lightweight-ds (format only)"),
+            "guest": os.environ.get(
+                "LDM_TTS_GUEST_LABEL",
+                "lightweight-ds (format only)"
+                if os.environ.get("LDM_TTS_GUEST_TASK_ID", "discovery_suite") == "discovery_suite"
+                else "same-source",
+            ),
             "base_url": endpoint.base_url, "rounds": case.campaign["rounds"],
             "n": case.candidate["submit_max"], "k": case.bo["selector"]["k"],
             "thinking": profile["model"]["thinking"], "started_at": _now(),
