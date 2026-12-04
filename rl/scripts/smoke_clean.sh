@@ -164,6 +164,60 @@ for row in snapshots:
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
 print('SMOKE_OK')
 PYVERIFY
+cat > "$root/train-check.py" <<'PYTRAIN'
+import json, os
+from pathlib import Path
+assert Path(os.environ['LDM_RL_REWARDS']).is_file()
+assert Path(os.environ['LDM_RL_EPISODES']).is_dir()
+assert json.loads(os.environ['LDM_RL_SNAPSHOTS'])
+with Path(os.environ['LDM_RL_DATA_ROOT'], 'train-runs').open('a') as output:
+    output.write('train\n')
+PYTRAIN
+export LDM_RL_DATA_ROOT="$root/data"
+python - "$root/data" "$root/stage-before.json" <<'PYSTAGEBEFORE'
+import json, sys
+from pathlib import Path
+root, target = map(Path, sys.argv[1:])
+counts = {p.relative_to(root).as_posix(): len(p.read_text().splitlines())
+          for p in root.rglob('index.jsonl') if 'raw/proxy' in p.as_posix() or '/gateway/' in p.as_posix()}
+target.write_text(json.dumps(counts))
+PYSTAGEBEFORE
+for stage in campaign export sample reward train; do
+  python -m ldm_rl.cli pipeline --deploy "$root/deploy.yaml" --cases "$root/case/case.yaml" --sampling tts \
+    --teacher fake/fake --student fake/fake --reward all --m 2 --from-stage "$stage" --through-stage train \
+    --train-cmd "python $root/train-check.py"
+done
+python - "$root/data" "$root/stage-before.json" <<'PYSTAGEAFTER'
+import json, sys
+from pathlib import Path
+root, before = map(Path, sys.argv[1:])
+counts = {p.relative_to(root).as_posix(): len(p.read_text().splitlines())
+          for p in root.rglob('index.jsonl') if 'raw/proxy' in p.as_posix() or '/gateway/' in p.as_posix()}
+assert counts == json.loads(before.read_text())
+assert len((root / 'train-runs').read_text().splitlines()) == 5
+print('STAGES_OK entries=5 no_new_requests=true')
+PYSTAGEAFTER
+group_rewards=$(find "$root/data/groups/pipeline" -name rewards.jsonl -print -quit)
+cp "$group_rewards" "$root/rewards-saved.jsonl"
+python - "$group_rewards" <<'PYCORRUPT'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+lines = path.read_text().splitlines()
+assert lines
+path.write_text('\n'.join(lines[:-1]) + '\n')
+PYCORRUPT
+set +e
+python -m ldm_rl.cli pipeline --deploy "$root/deploy.yaml" --cases "$root/case/case.yaml" --sampling tts \
+  --teacher fake/fake --student fake/fake --reward all --m 2 --from-stage train --through-stage train \
+  --train-cmd "python $root/train-check.py" > "$root/incomplete.log" 2>&1
+incomplete_rc=$?
+set -e
+cp "$root/rewards-saved.jsonl" "$group_rewards"
+python -m ldm_rl.cli rewards collect --deploy "$root/deploy.yaml" --run-id pipeline >/dev/null
+(( incomplete_rc != 0 )) || { echo 'incomplete training group was accepted' >&2; exit 1; }
+[[ $(wc -l < "$root/data/train-runs") -eq 5 ]] || { echo 'training ran for an incomplete group' >&2; exit 1; }
+echo 'TRAIN_CHECK_OK incomplete_group_rejected=true'
 
 if [[ ${SMOKE_EQUIVALENCE:-0} == 1 ]]; then
   source_root=${SMOKE_SNAPSHOT_SOURCE:-/Aidata/shared/xingyulu/ldm-rl/runs/flow2-cee4a3d/snapshots/dev_d085/flow}
