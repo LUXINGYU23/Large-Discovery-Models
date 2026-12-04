@@ -132,9 +132,12 @@ def normalize_probe(request):
     before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
     memory, rest = memory.split("MEMORY_END\n", 1)
     assert "Mem:" in memory and "Swap:" in memory
+    print("PROBE_MEMORY:\n" + memory.rstrip())
+    print("PROBE_INPUT_ENTRIES:", sorted(entries))
     outputs[0]["output"] = before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest
     denied = outputs[4]["output"]
     assert "ERRNO_30" in denied or "EROFS" in denied, denied
+    print("PROBE_READ_ONLY:", denied)
     outputs[4]["output"] = "<read-only filesystem>"
     return request
 
