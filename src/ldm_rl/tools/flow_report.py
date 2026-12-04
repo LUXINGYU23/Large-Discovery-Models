@@ -161,12 +161,71 @@ def summarize(root):
     return result
 
 
+
+def markdown(data):
+    def value(obj):
+        return json.dumps(obj, ensure_ascii=False, sort_keys=True)
+
+    lines = ['# Flow validation (pre-diff, dev black-box)', '',
+        'Development integration data only; not formal SFT data.', '',
+        f"Data root: `{data['data_root']}`", '', '## Artifacts', '']
+    lines.extend(f'- {name}: `{path}`' for name, path in data['paths'].items())
+    lines.extend(['', '## Campaign', '',
+        f"- Configuration and execution metadata: {value(data['campaign'])}",
+        f"- Successful exported calls and token usage: {value(data['tts_usage'])}",
+        f"- Call kinds: {value(data['call_kinds'])}; incomplete responses: {data['truncated_tts_calls']}",
+        f"- Leaf statuses: {value(data['leaf_status'])}; admissions: {value(data['tts_admissions'])}",
+        f"- Tree paths and 1/k check: {value(data['tree_check'])}",
+        f"- Reasoning text: {value(data['thinking'])}",
+        f"- Campaign directory bytes: {data['campaign_disk_bytes']}", '',
+        'Each row below is read from the four exported tables, campaign events and recorded files.',
+        'Main G is the difference in the last main response input plus output token count across rounds;',
+        'it is an estimate, especially when compaction occurs. Disk bytes cover that round’s branch,',
+        'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
+        'timestamps; separate TTS generation, provider wait and tool times are not recorded here.', '',
+        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Selection / evaluation seconds |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |'])
+    for row in data['rounds']:
+        u = row['usage']
+        lines.append(f"| {row['round']} | {u.get('calls', 0)} / {u.get('input_tokens', 0)} / "
+                     f"{u.get('output_tokens', 0)} / {u.get('reasoning_tokens', 0)} / {u.get('cached_tokens', 0)} | "
+                     f"{row['main_new_tokens_estimate']}; {row['main_prefix_max_tokens']} / "
+                     f"{row['main_prefix_median_tokens']} | {row['compaction_calls']} | "
+                     f"{value(row['leaf_status'])}; {value(row['admissions'])} | {row['pool_size']}; "
+                     f"{len(row['selected']) if row['selected'] is not None else None} | "
+                     f"{row['attributed_disk_bytes']} | {row['selection_wall_sec']} / {row['evaluation_wall_sec']} |")
+    lines.extend(['', '## Snapshots and episodes', '',
+        f"- Eligible snapshot index: {value(data['snapshots'])}",
+        f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
+        f"- Episode call kinds: {value(data['episode_call_kinds'])}; usage: {value(data['episode_usage'])}",
+        '', '| Episode | Status / failure | Calls, truncation, token and timing usage | Disk bytes |',
+        '| --- | --- | --- | --- |'])
+    for ep in data['episodes']:
+        lines.append(f"| `{ep['episode_id']}` | {ep['status']} / {ep['failure']} | "
+                     f"{value(ep['usage'])} | {ep['disk_bytes']} |")
+    lines.extend(['', '## Rewards and group closure', '',
+                  'Variance is population variance across non-null rewards; fractions exclude null values.', ''])
+    for kind, stats in data['reward_distribution'].items():
+        lines.append(f'- {kind}: {value(stats)}')
+    for close in data['group_closes']:
+        lines.append(f"- `{close['snapshot_id']}`: status={close['status']}, pool={len(close['C_t'])}, "
+                     f"k={close['selector_config']['k']}, pool/k={close['pool_to_k']}, "
+                     f"selected={len(close['X_t'])}, measured={len(close['Y_t'])}, "
+                     f"receipt statuses={value(dict(Counter(r['status'] for r in close['receipts'].values())))}, "
+                     f"conservation difference={close['conservation_difference']}.")
+    lines.extend(['', 'Unknown or pending evaluations are not retried automatically. Null values indicate',
+                  'unavailable measurements; an empty list does not establish a passing criterion.', ''])
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data_root', type=Path)
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--markdown', action='store_true')
     args = parser.parse_args()
-    report = json.dumps(summarize(args.data_root), ensure_ascii=False, indent=2) + '\n'
+    data = summarize(args.data_root)
+    report = markdown(data) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)
     else:
