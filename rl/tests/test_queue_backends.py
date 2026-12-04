@@ -66,3 +66,12 @@ def test_expiry_owner_and_provider_capacity(queue):
     assert obj.heartbeat(run_id, "b", 5)
     obj.release(run_id, "b", time.time() + 60)
     assert not obj.lease("c", {"episode": 1}, {"p": 1}, 5)
+
+
+def test_campaign_uses_leaf_capacity(queue):
+    _, _, obj, run_id = queue
+    obj.put([Task(run_id, "campaign", run_id, "p", {"leaves": 3})])
+    assert not obj.lease("a", {"campaign": 1}, {"p": 2}, 5)
+    assert len(obj.lease("a", {"campaign": 1}, {"p": 3}, 5)) == 1
+    assert obj.inflight()["p"] == 3
+    obj.finish(run_id, "a", "done", {"status": "completed"})

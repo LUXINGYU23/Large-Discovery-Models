@@ -71,11 +71,12 @@ class SqlQueue:
                 kind, provider = row["kind"], row["provider"]
                 if free.get(kind, 0) <= 0:
                     continue
-                if kind != "close" and provider is not None and provider_free.get(provider, 0) <= 0:
+                weight = row["payload"].get("leaves", 1) if kind == "campaign" else 1
+                if kind != "close" and provider is not None and provider_free.get(provider, 0) < weight:
                     continue
                 free[kind] -= 1
                 if kind != "close" and provider is not None:
-                    provider_free[provider] -= 1
+                    provider_free[provider] -= weight
                 conn.execute(f"UPDATE tasks SET state='leased', lease_owner={self.p}, lease_until={self.p} "
                              f"WHERE task_id={self.p}", (worker_id, now + lease_sec, row["task_id"]))
                 row.update(state="leased", lease_owner=worker_id, lease_until=now + lease_sec)
@@ -121,10 +122,15 @@ class SqlQueue:
 
     def inflight(self):
         with self.index.connect() as conn:
-            rows = conn.execute(f"SELECT provider, COUNT(*) FROM tasks WHERE state='leased' "
+            rows = conn.execute(f"SELECT provider, kind, payload FROM tasks WHERE state='leased' "
                                 f"AND lease_until>{self.p} AND kind IN ('episode', 'campaign') "
-                                "AND provider IS NOT NULL GROUP BY provider", (time.time(),)).fetchall()
-            return dict(rows)
+                                "AND provider IS NOT NULL", (time.time(),)).fetchall()
+            counts = {}
+            for provider, kind, payload in rows:
+                row = decode({"payload": payload})
+                weight = row["payload"].get("leaves", 1) if kind == "campaign" else 1
+                counts[provider] = counts.get(provider, 0) + weight
+            return counts
 
 
 class SqliteQueue(SqlQueue):

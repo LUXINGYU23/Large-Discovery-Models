@@ -51,3 +51,36 @@ def test_rebuild_from_records_and_plan(tmp_path):
     rebuild_queue(store, queue, "run", tasks)
     assert len(queue.list("run", state="done")) == 1
     assert len(queue.list("run", state="pending")) == 1
+
+
+def test_flow2_rebuild_when_available(tmp_path):
+    root = os.environ.get("LDMRL_TEST_FLOW2")
+    if not root:
+        pytest.skip("LDMRL_TEST_FLOW2 is not configured")
+    from pathlib import Path
+
+    root = Path(root)
+    records = [p for p in (root / "episodes" / "flow").rglob("record.json")
+               if ".interrupted-" not in p.parent.name]
+    assert records
+    idx = SqliteIndex(tmp_path / "flow.sqlite")
+    for _ in range(2):
+        counts = rebuild_index(LocalStorage(root), idx, "flow")
+        assert counts["episodes"] == len(records)
+        assert len(idx.query("episodes", {"run_id": "flow"})) == len(records)
+
+
+def test_100k_query_benchmark(index):
+    import time
+
+    if not os.environ.get("LDMRL_TEST_BENCH"):
+        pytest.skip("LDMRL_TEST_BENCH is not configured")
+    run = "benchmark-" + uuid.uuid4().hex
+    index.upsert("episodes", [{"episode_id": f"{run}/{i}", "run_id": run,
+                                "snapshot_id": f"{run}/{i % 1000}"} for i in range(100000)])
+    start = time.perf_counter()
+    rows = index.query("episodes", {"snapshot_id": f"{run}/1"})
+    elapsed = time.perf_counter() - start
+    print(f"{type(index).__name__} 100k equality query: {elapsed:.6f}s ({len(rows)} rows)")
+    assert len(rows) == 100
+    index.delete("episodes", {"run_id": run})
