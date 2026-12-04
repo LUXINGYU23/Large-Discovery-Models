@@ -29,3 +29,7 @@ Earlier H20 runs exposed a prompt newline and schema mismatch, an insufficiently
 ## Profile v1.1 rerun (PROMPTFIX)
 
 On H20, `scripts/remote_run.sh --slot promptfix -- scripts/run_diff_ae.sh` at commit `3f25a4b4d6192f140dba5f0fbd7c28afcf9616eb` returned **6 passed, REMOTE_RC=0**. A, B (usage and truncation), C, D and E each reported `No differences`, with the same allowances described above. This rerun uses the updated shared profile and the fake model.
+
+## Aligned provider and configurable context rerun (READYTTS)
+
+On H20, `scripts/remote_run.sh --slot readytts-diff --threads 4 --timeout 2400 -- bash scripts/run_diff_ae.sh` at ldm-rl commit `46b4ec255309732f0caaa91795b17f708cc8d682`, LDM commit `8a65a450fa2a1c03ebab2f24eb8fec3249891465`, and sidecar image `sha256:cb2e333964278c77a7965d5fea2fd386a8229135db37523d3ef4f01c67b8fef9` returned **6 passed, REMOTE_RC=0**. A, B (usage and truncation), C, D and E each reported `No differences`, with the allowances above. The pinned build asserted Pi 0.85.1. This is the fake-model gate; real inherited reasoning is checked separately in the READYTTS run.
