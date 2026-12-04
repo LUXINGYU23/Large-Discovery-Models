@@ -26,8 +26,10 @@ def _run_queue(ctx, queue, run_id, *, close_groups=True):
     from ldm_rl.scheduler.planning import reconcile_groups
     from ldm_rl.scheduler.runtime import scheduler
 
-    scheduler(ctx, queue).run(run_id, lambda: reconcile_groups(ctx, queue, run_id, close_groups=close_groups))
-    failures = [task for task in queue.list(run_id) if task.state == "failed"]
+    scheduler(ctx, queue).run(run_id, lambda: reconcile_groups(ctx, queue, run_id, close_groups=close_groups),
+                              allow_close=close_groups)
+    failures = [task for task in queue.list(run_id) if task.state == "failed"
+                and (close_groups or task.kind != "close")]
     if failures:
         raise RuntimeError(f"task failed: {failures[0].task_id}: {failures[0].result}")
 
@@ -136,6 +138,11 @@ def pipeline(args):
             for path, case in cases:
                 for snapshot in results[case.case_id]:
                     _plan_group(args, path, case, snapshot, args.student)
+                    if not enabled("sample"):
+                        _, _, ready = _episodes(args.data_root, args.run_id, snapshot, args.group_id,
+                                                CaseAdapter(case), args.m)
+                        if not ready:
+                            raise ValueError(f"sampling is incomplete: {snapshot}")
             should_close = enabled("reward") or (args.sampling == "sequential" and round_index + 1 < rounds)
             _run_queue(args.ctx, args.queue, args.run_id, close_groups=should_close)
             for _, case in cases:

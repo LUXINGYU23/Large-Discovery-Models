@@ -51,7 +51,7 @@ class Scheduler:
             self.queue.put([Task(retry_id, "episode", task.run_id, task.provider, payload,
                                  attempt=1, not_before=not_before)])
 
-    def run(self, run_id, reconcile=lambda: None):
+    def run(self, run_id, reconcile=lambda: None, *, allow_close=True):
         running = {}
         heartbeat = time.monotonic()
         max_workers = sum(self.backend.slots().values())
@@ -82,16 +82,27 @@ class Scheduler:
                 free = dict(self.capacity)
                 for task in running.values():
                     free[task.kind] -= 1
+                if not allow_close:
+                    free["close"] = 0
                 # Serialize admission across local schedulers so the inflight snapshot is fresh.
                 with self.lock_path.open("a") as lock:
                     fcntl.flock(lock, fcntl.LOCK_EX)
+                    index = getattr(self.queue, "index", None)
+                    if index is not None:
+                        active = {kind: 0 for kind in free}
+                        for row in index.query("tasks", {"state": "leased"}):
+                            if row["lease_until"] and row["lease_until"] > time.time() and row["kind"] in active:
+                                active[row["kind"]] += 1
+                        for kind in free:
+                            free[kind] = min(free[kind], max(0, self.capacity[kind] - active[kind]))
                     leased = self.queue.lease(self.worker_id, free, self.provider_free(), self.config["lease_sec"])
                 for task in leased:
                     running[pool.submit(self.backend.run, task, self.ctx)] = task
-                tasks = self.queue.list(run_id)
+                tasks = [task for task in self.queue.list(run_id) if allow_close or task.kind != "close"]
                 if not running and all(task.state in {"done", "failed"} for task in tasks):
                     self.retry_completed(run_id)
                     reconcile()
-                    if all(task.state in {"done", "failed"} for task in self.queue.list(run_id)):
+                    if all(task.state in {"done", "failed"} for task in self.queue.list(run_id)
+                           if allow_close or task.kind != "close"):
                         return
                 time.sleep(1)

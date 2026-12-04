@@ -90,3 +90,14 @@ def test_campaign_terminal_stop_is_not_restarted(tmp_path, monkeypatch):
     result = LocalDockerBackend({"campaign": 1}).run(task, SimpleNamespace())
     assert result.state == "done"
     assert result.result["status"] == "stopped_main_no_brief"
+
+
+def test_sampling_stage_leaves_close_tasks_pending(tmp_path):
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    queue.put([Task("close:run/s/g", "close", "run", None, {})])
+    backend = SimpleNamespace(slots=lambda: {"episode": 1, "campaign": 0, "close": 1})
+    context = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": {
+        "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 5}}, providers={})
+    scheduler = Scheduler(queue, backend, context, lambda: {"providers": {}})
+    scheduler.run("run", allow_close=False)
+    assert queue.list("run", kind="close")[0].state == "pending"
