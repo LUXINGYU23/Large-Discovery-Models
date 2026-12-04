@@ -1,0 +1,17 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "resp_ac6d509f799743b8aafa66ab260e8bd7", "object": "response", "created_at": 0, "model": "fake", "status": "in_progress", "error": null, "incomplete_details": null, "output": [], "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "output_index": 0, "item": {"id": "msg_4c9d6387f09f4242931fb9b6bb1a4fd3", "type": "message", "role": "assistant", "status": "completed", "content": []}}
+
+event: response.output_text.delta
+data: {"type": "response.output_text.delta", "output_index": 0, "content_index": 0, "item_id": "msg_4c9d6387f09f4242931fb9b6bb1a4fd3", "delta": "Summary of the conversation."}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "msg_4c9d6387f09f4242931fb9b6bb1a4fd3", "type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Summary of the conversation.", "annotations": []}]}}
+
+event: response.completed
+data: {"type": "response.completed", "response": {"id": "resp_ac6d509f799743b8aafa66ab260e8bd7", "object": "response", "created_at": 0, "model": "fake", "status": "completed", "error": null, "incomplete_details": null, "output": [{"id": "msg_4c9d6387f09f4242931fb9b6bb1a4fd3", "type": "message", "role": "assistant", "status": "completed", "content": [{"type": "output_text", "text": "Summary of the conversation.", "annotations": []}]}], "usage": {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}}}
+
+data: [DONE]
+
