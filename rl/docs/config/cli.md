@@ -1,0 +1,12 @@
+# Command line
+
+Commands use `python -m ldm_rl.cli` and a deployment file passed as `--deploy`. The deployment supplies the data root, providers, gateway, storage, database and scheduler settings. Provider references have the form `provider/model`.
+
+- `pipeline --cases CASE... --sampling tts|sequential --teacher REF --student REF --reward qei_single|qei_marginal|measured|all` plans campaigns and episode groups. `--run-id`, `--group-id`, `--m`, `--seed`, `--n-mc`, `--failure-reward`, `--scorer-parallel`, `--profile`, `--capture-store-path`, `--student-rounds`, `--gpus` and `--train-cmd` configure the run.
+- `--from-stage` and `--through-stage` select inclusive stages in order: `campaign`, `export`, `sample`, `reward`, `train`. The training stage requires `--train-cmd`; it checks that every non-infrastructure episode has a terminal reward before running the command.
+- `campaign --case CASE --teacher REF --run-id RUN` runs or resumes a campaign. `export-tree --run-dir DIR --output DIR` and `export-snapshots --run-dir DIR --output DATA_ROOT` export its data.
+- `sample --case CASE --run-id RUN --snapshot ID --model-ref REF --m M` plans one group. `close`, `reward --type TYPE`, and `next-snapshot --from-snapshot ID` operate on a group identified by `--case`, `--run-id`, `--group-id` and the snapshot.
+- `rebuild-calls EPISODES_ROOT` regenerates call rows from gateway records. `rewards collect --run-id RUN` rebuilds the run-level reward input from group files.
+- `index rebuild --run-id RUN` rebuilds index rows from stored artifacts; `index export --table TABLE [--output FILE]` exports JSONL. `queue rebuild --run-id RUN` rebuilds planned tasks from saved group plans and completion files.
+
+Old endpoint and API flags are replaced by `--teacher REF`, `--student REF`, or `--model-ref REF` plus `--deploy`. Configure model API, limits and authentication in the provider file, and configure gateway and resources in the deployment file. Real keys belong in the configured key files and are read by the gateway.

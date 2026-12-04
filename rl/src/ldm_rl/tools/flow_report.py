@@ -246,11 +246,13 @@ def summarize(root):
                 for part in item.get('content', []))
                 for item in read(Path(c['request_path'])).get('input', [])) for c in calls),
     }
-    result['snapshots'] = jsonl(root / 'snapshots/index.jsonl')
+    from ldm_rl.index import SqliteIndex
+
+    result['snapshots'] = SqliteIndex(root / 'index/ldmrl.sqlite').query('snapshots')
     records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
-        record['call_usage'] = usage(jsonl(Path(record['calls'])))
+        record['call_usage'] = usage(jsonl(root / record['calls']))
     result['episodes'] = records
     result['episode_status'] = dict(Counter(r['status'] for r in records))
     episode_admissions = [a for record in records for a in record['admission']]
@@ -267,8 +269,8 @@ def summarize(root):
         'errors': sum(bool(entry.get('error')) for entry in episode_exchanges),
         'error_types': dict(Counter(entry['error'] for entry in episode_exchanges if entry.get('error'))),
         'truncated': sum(record['usage']['truncated'] for record in records)}
-    result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
-    result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
+    result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(root / r['calls'])))
+    result['episode_usage'] = usage([c for r in records for c in jsonl(root / r['calls'])])
     rewards = jsonl(root / 'rewards/flow.jsonl')
     result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
         for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
@@ -292,7 +294,7 @@ def summarize(root):
         close['pool_to_k'] = len(close['C_t']) / close['selector_config']['k']
     result['group_closes'] = closes
     result['campaign_disk_bytes'] = size(campaign)
-    result['truncated_tts_calls'] = sum(parse_response(Path(c['response_path']).read_bytes())['status'] == 'incomplete'
+    result['truncated_tts_calls'] = sum(parse_response((root / c['response_path']).read_bytes())['status'] == 'incomplete'
                                         for c in calls)
     return result
 

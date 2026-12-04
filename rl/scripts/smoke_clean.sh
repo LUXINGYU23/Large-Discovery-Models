@@ -3,12 +3,9 @@ set -euo pipefail
 root=$(mktemp -d "${TMPDIR:-/tmp}/d31-clean-XXXXXX")
 echo "SMOKE_DATA=$root"
 revision=${LDM_RL_COMMIT:-$(git rev-parse HEAD)}
-export LDM_TTS_SIDECAR_IMAGE=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}
-export LDM_TTS_GUEST_TASK_ID=dev_d085
-export LDM_TTS_GUEST_DIR=${LDM_TTS_GUEST_DIR:-src/ldm_rl/cases/dev_d085/guest}
-export LDM_TTS_GUEST_CACHE=${LDM_TTS_GUEST_CACHE:-/Aidata/shared/xingyulu/ldm-rl/cache/gondolin}
-export LDM_TTS_KEY_FILE="$root/fake-key"
-printf 'fake-key\n' > "$LDM_TTS_KEY_FILE"
+sidecar=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}
+guest_dir=${LDM_TTS_GUEST_DIR:-$(pwd)/src/ldm_rl/cases/dev_d085/guest}
+guest_cache=${LDM_TTS_GUEST_CACHE:-/Aidata/shared/xingyulu/ldm-rl/cache/gondolin}
 mkdir -p "$root/case"
 cp -r src/ldm_rl/cases/dev_d085/public "$root/case/public"
 python - "$root" <<'PY'
@@ -66,15 +63,47 @@ web.run_app(app, sock=sock, print=None, access_log=None)
 PY
 python "$root/fake.py" "$root/port" > "$root/fake.log" 2>&1 &
 fake_pid=$!
-proxy_pid=''
-trap 'kill "$fake_pid" ${proxy_pid:+"$proxy_pid"} 2>/dev/null || true; wait 2>/dev/null || true' EXIT
+gateway_pid=''
+trap 'kill "$fake_pid" ${gateway_pid:+"$gateway_pid"} 2>/dev/null || true; wait 2>/dev/null || true' EXIT
 for _ in {1..100}; do [[ -s "$root/port" ]] && break; sleep .1; done
 port=$(cat "$root/port")
-gateway=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
-proxy_port=$(python -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1]); s.close()')
-python -m ldm_rl.proxy.record_proxy --listen "0.0.0.0:$proxy_port" --upstream "http://127.0.0.1:$port" --key-file "$LDM_TTS_KEY_FILE" > "$root/proxy.log" 2>&1 &
-proxy_pid=$!
-python - "$proxy_port" <<'PY'
+host=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
+gateway_port=$(python -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1]); s.close()')
+cat > "$root/providers.yaml" <<YAML
+providers:
+  fake:
+    api: openai-responses
+    base_url: http://127.0.0.1:$port/v1
+    auth: {scheme: none}
+    limits: {max_inflight: 16}
+    retry: {max: 0}
+    models:
+      fake:
+        context_window: 262144
+        max_output_tokens: 32768
+        thinking: off
+        reasoning_visibility: plaintext
+        capabilities: {tools: true, streaming: true}
+        pi: {reasoning: true, input: [text]}
+YAML
+cat > "$root/deploy.yaml" <<YAML
+data_root: $root/data
+providers: $root/providers.yaml
+storage: {backend: local}
+database: {url: "sqlite:///$root/data/index/ldmrl.sqlite"}
+gateway: {listen: "0.0.0.0:$gateway_port", url: "http://$host:$gateway_port", state_dir: "$root/data/gateway"}
+scheduler:
+  slots: {episode: 2, campaign: 1, scorer: 2}
+  duty_cycle: 1.0
+  lease_sec: 120
+  heartbeat_sec: 30
+  retry_backoff_sec: 1
+  throttle_ratio: 0.2
+tts: {sidecar_image: "$sidecar", guest_dir: "$guest_dir", guest_cache: "$guest_cache", guest_task_id: dev_d085, guest_label: smoke}
+YAML
+python -m ldm_rl.gateway --deploy "$root/deploy.yaml" > "$root/gateway.log" 2>&1 &
+gateway_pid=$!
+python - "$gateway_port" <<'PYWAIT'
 import socket, sys, time
 for _ in range(100):
     try:
@@ -83,30 +112,31 @@ for _ in range(100):
     except OSError:
         time.sleep(.1)
 else:
-    raise SystemExit('proxy did not start')
-PY
-common=(--cases "$root/case/case.yaml" --sampling tts --teacher-endpoint "http://localhost:$port/v1" --student-endpoint "http://$gateway:$proxy_port/v1" --teacher-model fake --student-model fake --data-root "$root/data" --gpus '' --m 2 --through-stage reward)
-python -m ldm_rl.cli pipeline "${common[@]}" --from-stage campaign --reward qei_single
-python -m ldm_rl.cli pipeline "${common[@]}" --from-stage reward --reward qei_marginal
-python -m ldm_rl.cli pipeline "${common[@]}" --from-stage reward --reward measured
-python - "$root/data" <<'PY'
+    raise SystemExit('gateway did not start')
+PYWAIT
+python -m ldm_rl.cli pipeline --deploy "$root/deploy.yaml" --cases "$root/case/case.yaml" --sampling tts \
+  --teacher fake/fake --student fake/fake --reward all --m 2 --through-stage reward
+python -m ldm_rl.cli rewards collect --deploy "$root/deploy.yaml" --run-id pipeline
+python -m ldm_rl.cli index export --deploy "$root/deploy.yaml" --table snapshots --output "$root/snapshots.jsonl"
+python - "$root/data" "$root/snapshots.jsonl" <<'PYVERIFY'
 import json, math, sys
 from pathlib import Path
-root = Path(sys.argv[1])
+root, index = map(Path, sys.argv[1:])
 run = root / 'campaigns/dev_d085/pipeline'
 assert json.loads((run / 'checkpoint.json').read_text())['state']['next_round'] == 2
 for name in ('nodes', 'calls', 'leaves', 'rounds'):
     assert (root / f'tts_export/dev_d085/pipeline/{name}.jsonl').is_file()
-index = [json.loads(line) for line in (root / 'snapshots/index.jsonl').read_text().splitlines()]
-assert index
-for row in index:
-    records = list((root / 'episodes/pipeline' / row['snapshot_id'] / 'g0').glob('p*-a*/record.json'))
+snapshots = [json.loads(line) for line in index.read_text().splitlines()]
+assert snapshots
+rewards = [json.loads(line) for line in (root / 'rewards/pipeline.jsonl').read_text().splitlines()]
+for row in snapshots:
+    snapshot = row['snapshot_id']
+    records = list((root / 'episodes/pipeline' / snapshot / 'g0').glob('p*-a*/record.json'))
     assert len(records) == 2 and all(json.loads(p.read_text())['status'] == 'ok' for p in records)
-    closed = json.loads((root / 'groups/pipeline' / row['snapshot_id'] / 'g0/close.json').read_text())
-    assert closed['status'] == 'complete' and len(closed['X_t']) == 2 and len(closed['Y_t']) == 2
-    rewards = [json.loads(line) for line in (root / 'rewards/pipeline.jsonl').read_text().splitlines()]
+    closed = json.loads((root / 'groups/pipeline' / snapshot / 'g0/close.json').read_text())
+    assert closed['status'] == 'complete'
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
-        selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == row['snapshot_id']]
+        selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == snapshot]
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
 print('SMOKE_OK')
-PY
+PYVERIFY

@@ -67,6 +67,9 @@ class LocalDockerBackend:
             values["endpoint"] = ModelEndpoint(**values["endpoint"])
             spec = EpisodeSpec(**values)
             record_path = episode_dir(ctx.data_root, spec) / "record.json"
+            prefix = record_path.parent.relative_to(ctx.data_root).as_posix()
+            if not record_path.exists() and ctx.storage.exists(prefix + "/record.json"):
+                ctx.storage.get_tree(prefix, record_path.parent)
             if record_path.exists():
                 record = json.loads(record_path.read_text())
                 return TaskResult(task.task_id, "done", {"status": record["status"], "failure": record["failure"]})
@@ -97,11 +100,11 @@ class LocalDockerBackend:
             from ldm_rl.cases.adapter import CaseAdapter
             from ldm_rl.cli import close, reward
 
-            args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id)
+            args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
             adapter = CaseAdapter(case)
             result = close(args, case, adapter)
             if result["status"] != "complete":
-                return TaskResult(task.task_id, "done", {"status": result["status"], "failure": None})
+                return TaskResult(task.task_id, "done", {"status": "pending", "failure": None})
             for kind in payload["reward_types"]:
                 args.type = kind
                 reward(args, case, adapter)
