@@ -2,9 +2,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from aiohttp import ClientSession, ClientPayloadError, web
-from aiohttp.test_utils import TestServer
 import pytest
+from aiohttp import ClientPayloadError, ClientSession, web
+from aiohttp.test_utils import TestServer
 
 from ldm_rl.gateway import create_app
 

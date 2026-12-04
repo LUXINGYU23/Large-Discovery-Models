@@ -6,9 +6,9 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from aiohttp import ClientSession
 from aiohttp.test_utils import TestServer
-import pytest
 
 from ldm_rl.gateway import create_app
 
