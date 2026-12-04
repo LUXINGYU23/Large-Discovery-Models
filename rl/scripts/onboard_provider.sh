@@ -26,6 +26,7 @@ from ldm_rl.providers import load_deploy, load_providers, resolve
 from ldm_rl.providers.config import _read_yaml
 from ldm_rl.scheduler.runtime import open_deployment
 from ldm_rl.testing.fake_upstream.wire import encode
+from ldm_rl.tools.diff_requests import reasoning_replay
 from ldm_rl.tts.campaign import run_tts_campaign
 
 
@@ -126,44 +127,6 @@ def fake_server(api, port):
 
 def lines(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
-
-
-def reasoning_replay(root, rows, api):
-    checked = matched = no_next = 0
-    for row in rows:
-        thoughts = row.get("output", {}).get("reasoning", [])
-        if not thoughts:
-            continue
-        current = root / row["request_path"]
-        suffix = ".request.bin" if current.name.endswith(".request.bin") else ".request.json"
-        if current.parent.name == "provider" and current.parent.parent.parent.name == "turns":
-            siblings = sorted(current.parent.parent.parent.glob("*/provider/*" + suffix),
-                              key=lambda p: (p.parent.parent.name, int(p.name.removesuffix(suffix).split("-")[-1])))
-        else:
-            siblings = sorted(current.parent.glob("*" + suffix),
-                              key=lambda p: int(p.name.removesuffix(suffix).split("-")[-1]))
-        try:
-            following = siblings[siblings.index(current) + 1]
-        except (ValueError, IndexError):
-            no_next += 1
-            continue
-        body = json.loads(following.read_bytes())
-        if api == "openai-responses":
-            source = [item for item in body.get("input", []) if item.get("type") == "reasoning"]
-        elif api == "openai-completions":
-            source = [item.get("reasoning_content", "") for item in body.get("messages", [])
-                      if item.get("role") == "assistant"]
-        elif api == "anthropic-messages":
-            source = [part for item in body.get("messages", []) for part in
-                      (item.get("content") if isinstance(item.get("content"), list) else [])
-                      if part.get("type") in ("thinking", "redacted_thinking")]
-        else:
-            source = [part for item in body.get("contents", []) for part in item.get("parts", [])
-                      if part.get("thought")]
-        encoded = json.dumps(source, ensure_ascii=False)
-        checked += 1
-        matched += int(all(json.dumps(text, ensure_ascii=False)[1:-1] in encoded for text in thoughts))
-    return checked, matched, no_next
 
 
 def native_tool_shape(path, api):

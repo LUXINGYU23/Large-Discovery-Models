@@ -6,6 +6,7 @@ import difflib
 import itertools
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -444,6 +445,47 @@ def diff_sessions(
             if len(post) == 2:
                 _compare(post[0], post[1], "$.post_compaction", differences)
     return DiffReport(differences)
+
+
+
+def reasoning_replay(root, rows, api):
+    checked = matched = no_next = 0
+    for row in rows:
+        thoughts = row.get("output", {}).get("reasoning", [])
+        if not thoughts:
+            continue
+        current = root / row["request_path"]
+        suffix = ".request.bin" if current.name.endswith(".request.bin") else ".request.json"
+        if current.parent.name == "provider" and current.parent.parent.parent.name == "turns":
+            siblings = sorted(current.parent.parent.parent.glob("*/provider/*" + suffix),
+                              key=lambda p: (p.parent.parent.name, int(p.name.removesuffix(suffix).split("-")[-1])))
+        else:
+            siblings = sorted(current.parent.glob("*" + suffix),
+                              key=lambda p: int(p.name.removesuffix(suffix).split("-")[-1]))
+        try:
+            following = siblings[siblings.index(current) + 1]
+        except (ValueError, IndexError):
+            no_next += 1
+            continue
+        def reasoning_items(body):
+            if api == "openai-responses":
+                return [item for item in body.get("input", []) if item.get("type") == "reasoning"]
+            if api == "openai-completions":
+                return [item.get("reasoning_content", "") for item in body.get("messages", [])
+                        if item.get("role") == "assistant"]
+            if api == "anthropic-messages":
+                return [part for item in body.get("messages", []) for part in
+                        (item.get("content") if isinstance(item.get("content"), list) else [])
+                        if part.get("type") in ("thinking", "redacted_thinking")]
+            return [part for item in body.get("contents", []) for part in item.get("parts", [])
+                    if part.get("thought")]
+        before = json.dumps(reasoning_items(json.loads(current.read_bytes())), ensure_ascii=False)
+        after = json.dumps(reasoning_items(json.loads(following.read_bytes())), ensure_ascii=False)
+        checked += 1
+        matched += int(all(after.count(json.dumps(text, ensure_ascii=False)[1:-1]) >=
+                           before.count(json.dumps(text, ensure_ascii=False)[1:-1]) + count
+                           for text, count in Counter(thoughts).items()))
+    return checked, matched, no_next
 
 
 def main():

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
+from ldm_rl.tools.diff_requests import diff_requests, diff_sessions, reasoning_replay
 
 
 def request():
@@ -334,3 +334,15 @@ def test_anthropic_nudge_tracks_moving_cache_breakpoint():
     changed["messages"][-1] = user("Submit")
     report = diff_sessions([first, second], [first, changed], mode="nudge", api="anthropic-messages")
     assert not report.ok and "cache_control" in str(report)
+
+
+def test_reasoning_replay_requires_new_occurrence(tmp_path):
+    request1 = tmp_path / "1.request.json"
+    request2 = tmp_path / "2.request.json"
+    thought = {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "same thought"}]}
+    request1.write_text(json.dumps({"input": [thought]}))
+    request2.write_text(json.dumps({"input": [thought]}))
+    rows = [{"request_path": "1.request.json", "output": {"reasoning": ["same thought"]}}]
+    assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 0, 0)
+    request2.write_text(json.dumps({"input": [thought, thought]}))
+    assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 1, 0)
