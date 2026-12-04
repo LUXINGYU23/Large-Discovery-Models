@@ -152,7 +152,9 @@ def summarize(root):
     by_node = defaultdict(list)
     for row in calls:
         by_node[row['node_id']].append(row)
-    result = {'label': 'flow-validation (pre-diff, dev black-box)', 'data_root': str(root),
+    label = ('flow-validation (post-diff, dev black-box)' if root.name.startswith('flow2-')
+             else 'flow-validation (pre-diff, dev black-box)')
+    result = {'label': label, 'data_root': str(root),
               'campaign': run, 'paths': {'campaign': str(campaign), 'tts_export': str(tables),
               'snapshots': str(root / 'snapshots'), 'episodes': str(root / 'episodes'),
               'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
@@ -298,7 +300,7 @@ def markdown(data, comparison=None):
     def value(obj):
         return json.dumps(obj, ensure_ascii=False, sort_keys=True)
 
-    if comparison is None:
+    if 'pre-diff' in data['label']:
         title = 'Flow validation (pre-diff, dev black-box)'
         notes = ['Development integration data only; not formal SFT data.', '',
             'Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as',

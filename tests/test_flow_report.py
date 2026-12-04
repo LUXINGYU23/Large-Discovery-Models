@@ -83,8 +83,9 @@ def test_session_timing_excludes_inherited_messages(tmp_path):
 
 
 def test_post_diff_comparison_marks_incomplete_runs(tmp_path):
-    report = summarize(tmp_path)
+    report = summarize(tmp_path / 'flow2-test')
     rendered = markdown(report, report)
+    assert report['label'] == 'flow-validation (post-diff, dev black-box)'
     assert 'post-diff, dev black-box' in rendered
     assert 'Completed exported rounds: 0 / None' in rendered
     assert 'campaign_calls_per_round": null' in rendered
