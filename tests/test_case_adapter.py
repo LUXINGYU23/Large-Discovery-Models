@@ -77,8 +77,8 @@ def test_admission_preserves_duplicate_positions_and_excludes_history(adapter, t
     assert results[0]["canonical_id"] is not None
     assert results[0]["reason"] is results[1]["reason"] is None
     assert [item["reason"] for item in results[2:]] == [
-        "invalid_candidate",
-        "invalid_candidate",
+        "invalid_candidate_file",
+        "unrepresentable",
         "already_measured",
     ]
     assert results[4]["canonical_id"] == measured_id
