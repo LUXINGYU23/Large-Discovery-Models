@@ -151,6 +151,12 @@ def test_real_episode_pipeline(tmp_path):
             (root / "epint-summary.json").write_text(json.dumps(report, indent=2))
         print("EPINT_SUMMARY", json.dumps(report), flush=True)
     finally:
+        totals = {key: 0 for key in ("calls", "attempts", "input_tokens", "output_tokens", "cached_tokens", "total_tokens")}
+        for path in (root / "episodes").rglob("record.json"):
+            usage = json.loads(path.read_text()).get("usage", {})
+            for key in totals:
+                totals[key] += usage.get(key, 0) or 0
+        print("EPINT_USAGE", json.dumps(totals), flush=True)
         gateway.terminate()
         gateway.wait(timeout=10)
 
