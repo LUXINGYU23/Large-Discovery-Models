@@ -103,3 +103,26 @@ def test_register_session_preserves_request_and_sequence(tmp_path, monkeypatch):
     assert sent[0]["output_cap"] is None and sent[0]["start_seq"] == 2
     assert sent[0]["record_prefix"] == str(proxy.relative_to(tmp_path))
     assert replace(spec, attempt=1).endpoint.api_key == "session"
+
+
+def test_tool_time_counts_overlapping_tool_calls_once(tmp_path):
+    sessions = tmp_path / "pi/sessions"
+    sessions.mkdir(parents=True)
+    entries = [
+        {"type": "message", "timestamp": "2026-01-01T00:00:00Z",
+         "message": {"role": "assistant", "content": [{"type": "toolCall"}, {"type": "toolCall"}]}},
+        {"type": "message", "timestamp": "2026-01-01T00:00:01Z", "message": {"role": "toolResult"}},
+        {"type": "message", "timestamp": "2026-01-01T00:00:03Z", "message": {"role": "toolResult"}},
+        {"type": "message", "timestamp": "2026-01-01T00:00:06Z",
+         "message": {"role": "assistant", "content": [{"type": "toolCall"}]}},
+        {"type": "message", "timestamp": "2026-01-01T00:00:08Z", "message": {"role": "toolResult"}},
+    ]
+    (sessions / "session.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    assert run_module._tool_time(tmp_path) == 5.0
+    assert run_module._tool_time(tmp_path / "missing") is None
+
+
+def test_code_commit_from_archive_environment(monkeypatch):
+    monkeypatch.setattr(run_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=""))
+    monkeypatch.setenv("LDMRL_CODE_COMMIT", "commit-from-runner")
+    assert run_module._code_commit() == "commit-from-runner"
