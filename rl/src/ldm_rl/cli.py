@@ -156,7 +156,18 @@ def pipeline(args):
                         raise RuntimeError(f"all paths are infrastructure failures: {snapshot}")
                     if enabled("reward"):
                         types = ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,)
+                        reward_file = args.data_root / "groups" / args.run_id / snapshot / args.group_id / "rewards.jsonl"
+                        episodes, _, _ = _episodes(args.data_root, args.run_id, snapshot, args.group_id,
+                                                    CaseAdapter(case), args.m)
+                        expected = {episode["episode_id"] for episode in episodes if episode["status"] != "infra_failure"}
+                        existing = {(row["episode_id"], row["type"]): row for row in _lines(reward_file)
+                                    if row["status"] != "pending"}
                         for kind in types:
+                            stored_kind = "measured_attribution" if kind == "measured" else kind
+                            if all((episode, stored_kind) in existing and
+                                   (kind == "measured" or (existing[(episode, stored_kind)]["n_mc"] == args.n_mc
+                                    and existing[(episode, stored_kind)]["seed"] == args.seed)) for episode in expected):
+                                continue
                             opts = SimpleNamespace(**{**vars(args), "snapshot": snapshot, "type": kind})
                             if any(row["status"] == "pending" for row in reward(opts, case, CaseAdapter(case))):
                                 raise RuntimeError(f"group is pending: {snapshot}")
@@ -530,8 +541,8 @@ def main(argv=None):
         command.add_argument("--run-id", required=True)
         command.add_argument("--group-id", default="g0")
         command.add_argument("--from-snapshot" if name == "next-snapshot" else "--snapshot", required=True)
-        command.add_argument("--m", type=int, default=2)
-        command.add_argument("--failure-reward", type=float, default=0.0)
+        command.add_argument("--m", type=int, default=2 if name == "sample" else None)
+        command.add_argument("--failure-reward", type=float, default=0.0 if name == "sample" else None)
         command.add_argument("--seed", type=int, default=0)
         command.add_argument("--n-mc", type=int, default=2048)
         command.add_argument("--scorer-parallel", type=int, default=4)
@@ -543,7 +554,7 @@ def main(argv=None):
         if name == "reward":
             command.add_argument("--type", choices=("qei_single", "qei_marginal", "measured"), required=True)
     args = parser.parse_args(argv)
-    if getattr(args, "m", 1) < 1 or getattr(args, "student_rounds", 1) < 1 or getattr(args, "scorer_parallel", 1) < 1:
+    if (getattr(args, "m", None) is not None and args.m < 1) or getattr(args, "student_rounds", 1) < 1 or getattr(args, "scorer_parallel", 1) < 1:
         parser.error("m, student-rounds and scorer-parallel must be positive")
     args.ctx, args.queue = open_deployment(args.deploy)
     args.data_root = args.ctx.data_root
@@ -590,7 +601,7 @@ def main(argv=None):
             count += 1
         result = {"episodes": count}
     else:
-        case = load_case(args.case, m=args.m)
+        case = load_case(args.case, m=args.m or 4)
         adapter = CaseAdapter(case)
         result = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command](args, case, adapter)
         if args.command == "close" and result["status"] != "complete":

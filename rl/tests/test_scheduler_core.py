@@ -101,3 +101,25 @@ def test_sampling_stage_leaves_close_tasks_pending(tmp_path):
     scheduler = Scheduler(queue, backend, context, lambda: {"providers": {}})
     scheduler.run("run", allow_close=False)
     assert queue.list("run", kind="close")[0].state == "pending"
+
+
+def test_deployment_bypasses_proxy_for_gateway(tmp_path, monkeypatch):
+    import os
+
+    import yaml
+
+    from ldm_rl.scheduler.runtime import open_deployment
+
+    providers = tmp_path / "providers.yaml"
+    providers.write_text("providers: {}\n")
+    deploy = tmp_path / "deploy.yaml"
+    deploy.write_text(yaml.safe_dump({"data_root": str(tmp_path / "data"), "providers": str(providers),
+                                     "storage": {"backend": "local"},
+                                     "database": {"url": f"sqlite:///{tmp_path}/data/index/db.sqlite"},
+                                     "gateway": {"url": "http://172.30.0.1:8900"}, "scheduler": {}}))
+    monkeypatch.setenv("NO_PROXY", "example.org")
+    monkeypatch.setenv("no_proxy", "localhost")
+    ctx, _ = open_deployment(deploy)
+    assert ctx.gateway_url == "http://172.30.0.1:8900"
+    assert os.environ["NO_PROXY"] == "example.org,172.30.0.1"
+    assert os.environ["no_proxy"] == "localhost,172.30.0.1"

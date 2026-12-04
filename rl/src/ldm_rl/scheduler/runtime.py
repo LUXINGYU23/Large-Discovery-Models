@@ -19,7 +19,12 @@ def open_deployment(path):
     root = Path(deploy["data_root"]).expanduser().resolve()
     config = dict(deploy["storage"])
     backend = config.pop("backend")
-    storage = LocalStorage(root) if backend == "local" else S3Storage(**config)
+    if backend == "local":
+        storage = LocalStorage(root)
+    elif backend == "s3":
+        storage = S3Storage(**config)
+    else:
+        raise ValueError(f"unknown storage backend: {backend}")
     database = deploy["database"]
     url = database["url"]
     if url.startswith("sqlite:///"):
