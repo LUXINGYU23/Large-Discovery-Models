@@ -7,7 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.flow_report import distribution, main_growth, markdown, session_timing, summarize, usage
+from ldm_rl.tools.flow_report import (
+    batch2_checks,
+    distribution,
+    main_growth,
+    markdown,
+    session_timing,
+    summarize,
+    usage,
+)
 
 
 def test_reward_distribution_excludes_pending_and_counts_group_zero():
@@ -86,6 +94,7 @@ def test_post_diff_comparison_marks_incomplete_runs(tmp_path):
     report = summarize(tmp_path / 'flow2-test')
     rendered = markdown(report, report)
     assert report['label'] == 'flow-validation (post-diff, dev black-box)'
+    assert not any(batch2_checks(report).values())
     assert 'post-diff, dev black-box' in rendered
     assert 'Completed exported rounds: 0 / None' in rendered
     assert 'campaign_calls_per_round": null' in rendered

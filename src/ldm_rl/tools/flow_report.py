@@ -297,6 +297,34 @@ def summarize(root):
 
 
 
+
+def batch2_checks(data):
+    snapshot_ids = {row['snapshot_id'] for row in data['snapshots']}
+    paths = defaultdict(set)
+    for record in data['episodes']:
+        episode = record['episode_id']
+        for snapshot_id in snapshot_ids:
+            prefix = f'episodes/flow/{snapshot_id}/group/'
+            if episode.startswith(prefix):
+                paths[snapshot_id].add(episode[len(prefix):].split('-', 1)[0])
+                break
+    closed = {close['snapshot_id'] for close in data['group_closes'] if close['status'] == 'complete'}
+    reward_types = defaultdict(set)
+    for group in data['reward_groups']:
+        reward_types[group['snapshot_id']].add(group['type'])
+    return {
+        'campaign_completed_20_rounds': (data['campaign'].get('rounds') == 20
+            and data['campaign_status']['status'] == 'completed'
+            and data['campaign_status']['next_round'] == 20 and len(data['rounds']) == 20),
+        'four_tables_and_eligible_snapshots': bool(snapshot_ids) and all(data['table_rows'].values()),
+        'four_paths_per_snapshot': bool(snapshot_ids) and all(len(paths[snapshot]) == 4 for snapshot in snapshot_ids),
+        'all_groups_closed': bool(snapshot_ids) and closed == snapshot_ids,
+        'three_reward_types_per_group': bool(snapshot_ids) and all(
+            reward_types[snapshot] == {'qei_single', 'qei_marginal', 'measured_attribution'}
+            for snapshot in snapshot_ids),
+    }
+
+
 def markdown(data, comparison=None):
     def value(obj):
         return json.dumps(obj, ensure_ascii=False, sort_keys=True)
@@ -395,6 +423,7 @@ def markdown(data, comparison=None):
                                                    if key != 'variance_population'}
                                             for kind, stats in run['reward_distribution'].items()}}
         lines.extend(['', '## Batch 2 checks and FLOW comparison', '',
+            f"- Technical checks for this development case: {value(batch2_checks(data))}",
             f"- Completed exported rounds: {len(data['rounds'])} / {data['campaign'].get('rounds')}.",
             f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",
             f"- Snapshot groups closed: {len(data['group_closes'])}; expected: {len(data['snapshots'])}.",
