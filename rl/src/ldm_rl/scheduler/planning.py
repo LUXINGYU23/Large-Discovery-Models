@@ -4,9 +4,10 @@ import fcntl
 import json
 import uuid
 from dataclasses import asdict
-from pathlib import Path
 
 from ldm_rl.index import Task
+
+from .paths import plan_path
 
 RETRYABLE = {"env_error", "provider_error", "throttled"}
 
@@ -30,6 +31,12 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
             raise ValueError("group configuration differs from the existing plan")
         if plan and "tasks" in plan:
             tasks = [Task(**item) for item in plan["tasks"]]
+            previous = tasks[0].payload
+            endpoint = previous["spec"]["endpoint"]
+            if (endpoint["provider"], endpoint["model"], previous["spec"]["seed"], previous["case"], previous["profile"]) != (
+                provider.id, model.id, seed, plan_path(case_path), plan_path(profile)
+            ):
+                raise ValueError("group model, seed, case or profile differs from the existing plan")
         else:
             tasks = []
             for index in range(m):
@@ -39,9 +46,9 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
                 spec = EpisodeSpec(run_id, snapshot, endpoint, seed + index, group_id, index, rollout_id=rollout)
                 task_id = f"episode:{run_id}/{snapshot}/{group_id}/p{index}-a0"
                 tasks.append(Task(task_id, "episode", run_id, provider.id,
-                                  {"spec": asdict(spec), "case": str(Path(case_path).resolve()),
-                                   "profile": str(Path(profile).resolve()), "m": m}))
-            close_payload = {"case": str(Path(case_path).resolve()), "snapshot": snapshot, "group_id": group_id,
+                                  {"spec": asdict(spec), "case": plan_path(case_path),
+                                   "profile": plan_path(profile), "m": m}))
+            close_payload = {"case": plan_path(case_path), "snapshot": snapshot, "group_id": group_id,
                              "m": m, "failure_reward": failure_reward, "reward_types": reward_types,
                              "n_mc": n_mc, "seed": seed, "scorer_parallel": scorer_parallel}
             plan = {"m": m, "failure_reward": failure_reward, "tasks": [asdict(t) for t in tasks],

@@ -11,6 +11,8 @@ from ldm_rl.index import Index, Task
 from ldm_rl.providers.config import ProviderConfig
 from ldm_rl.storage import Storage
 
+from .paths import resolve_path
+
 
 @dataclass
 class RunContext:
@@ -58,7 +60,7 @@ class LocalDockerBackend:
         from ldm_rl.cases.config import load_case
 
         payload = task.payload
-        case = load_case(Path(payload["case"]), m=payload.get("m", 4))
+        case = load_case(resolve_path(payload["case"]), m=payload.get("m", 4))
         if task.kind == "episode":
             from ldm_rl.episode.run_episode import run_episode
             from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
@@ -66,6 +68,9 @@ class LocalDockerBackend:
             values = dict(payload["spec"])
             values["endpoint"] = ModelEndpoint(**values["endpoint"])
             spec = EpisodeSpec(**values)
+            snapshot = ctx.data_root / "snapshots" / spec.snapshot
+            if not (snapshot / "meta.json").exists() and ctx.storage.exists(f"snapshots/{spec.snapshot}/meta.json"):
+                ctx.storage.get_tree(f"snapshots/{spec.snapshot}", snapshot)
             record_path = episode_dir(ctx.data_root, spec) / "record.json"
             prefix = record_path.parent.relative_to(ctx.data_root).as_posix()
             if not record_path.exists() and ctx.storage.exists(prefix + "/record.json"):
@@ -73,7 +78,7 @@ class LocalDockerBackend:
             if record_path.exists():
                 record = json.loads(record_path.read_text())
                 return TaskResult(task.task_id, "done", {"status": record["status"], "failure": record["failure"]})
-            record = run_episode(spec, case, Path(payload["profile"]), ctx)
+            record = run_episode(spec, case, resolve_path(payload["profile"]), ctx)
             return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
         if task.kind == "campaign":
             from ldm_rl.tts.campaign import run_tts_campaign
@@ -84,6 +89,9 @@ class LocalDockerBackend:
             if metadata.exists() and json.loads(metadata.read_text()).get("state") == "stopped_main_no_brief":
                 return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             checkpoint = run_dir / "checkpoint.json"
+            campaign_prefix = run_dir.relative_to(ctx.data_root).as_posix()
+            if not checkpoint.exists() and ctx.storage.exists(campaign_prefix + "/checkpoint.json"):
+                ctx.storage.get_tree(campaign_prefix, run_dir)
             if checkpoint.exists():
                 data = json.loads(checkpoint.read_text())
                 if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:

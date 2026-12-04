@@ -14,7 +14,7 @@ from .loop import Scheduler
 
 def open_deployment(path):
     deploy = load_deploy(Path(path))
-    root = Path(deploy["data_root"])
+    root = Path(deploy["data_root"]).expanduser().resolve()
     config = dict(deploy["storage"])
     backend = config.pop("backend")
     storage = LocalStorage(root) if backend == "local" else S3Storage(**config)

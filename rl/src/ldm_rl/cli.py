@@ -38,6 +38,12 @@ def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
     group_id = group_id or args.group_id
     adapter = CaseAdapter(case)
     folder = args.data_root / "snapshots" / snapshot
+    if not (folder / "meta.json").exists() and args.ctx.storage.exists(f"snapshots/{snapshot}/meta.json"):
+        args.ctx.storage.get_tree(f"snapshots/{snapshot}", folder)
+    prefix = f"episodes/{args.run_id}/{snapshot}/{group_id}/"
+    for key in args.ctx.storage.list(prefix):
+        if key.endswith("/record.json") and not (args.data_root / key).exists():
+            args.ctx.storage.get_tree(key.removesuffix("/record.json"), (args.data_root / key).parent)
     if not (folder / "meta.json").exists():
         if folder.name != "r0":
             raise ValueError(f"snapshot does not exist: {snapshot}")
@@ -59,16 +65,28 @@ def _eligible(ctx, case, source):
 def _plan_campaign(args, path, case):
     from ldm_rl.index import Task
     from ldm_rl.providers import resolve
+    from ldm_rl.scheduler.paths import plan_path
 
     provider, _ = resolve(args.ctx.providers, args.teacher)
     run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
     task = Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id,
-                {"case": str(path.resolve()), "run_dir": str(run_dir), "teacher": args.teacher,
+                {"case": plan_path(path), "run_dir": str(run_dir), "teacher": args.teacher,
                  "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})
-    plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
     run_dir.mkdir(parents=True, exist_ok=True)
-    (run_dir / "task.json").write_bytes(plan)
-    args.ctx.storage.write_bytes(f"campaigns/{case.case_id}/{args.run_id}/task.json", plan)
+    key = f"campaigns/{case.case_id}/{args.run_id}/task.json"
+    plan_file = run_dir / "task.json"
+    with (run_dir / ".plan.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not plan_file.exists() and args.ctx.storage.exists(key):
+            plan_file.write_bytes(args.ctx.storage.read_bytes(key))
+        if plan_file.exists():
+            previous = json.loads(plan_file.read_text())
+            if previous["payload"] != task.payload:
+                raise ValueError(f"campaign configuration differs from existing plan: {task.task_id}")
+        else:
+            plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
+            plan_file.write_bytes(plan)
+            args.ctx.storage.write_bytes(key, plan)
     args.queue.put([task])
 
 
