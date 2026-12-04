@@ -292,9 +292,29 @@ def build_call_row(
     next_request = json.loads(next_request_path.read_bytes()) if next_request_path else {}
     next_api = api or ("openai-completions" if "messages" in next_request else "openai-responses")
     results = [item for item in request_view(next_api, next_request).tool_results if item["call_id"] in ids]
-    if api is None and next_api == "openai-responses":
+    if next_api == "openai-responses":
         results = [item for item in next_request.get("input", [])
                    if item.get("type") == "function_call_output" and item.get("call_id") in ids]
+    elif next_api == "google-generative-ai":
+        # Google can omit IDs entirely. Pi then generates a fresh ID on every replay,
+        # so pair the next request's function responses by name and occurrence.
+        responses = [part["functionResponse"] for item in next_request.get("contents", [])
+                     for part in item.get("parts", []) if "functionResponse" in part]
+        pending = list(output["tool_calls"])
+        matched = {}
+        for i, result in enumerate(responses):
+            match = next((call for call in pending if call["call_id"] == result.get("id")), None)
+            if match is not None:
+                matched[i] = match
+                pending.remove(match)
+        for i, result in enumerate(responses):
+            if i not in matched:
+                match = next((call for call in pending if call["name"] == result.get("name")), None)
+                if match is not None:
+                    matched[i] = match
+                    pending.remove(match)
+        results = [{"call_id": matched[i]["call_id"], "output": result.get("response")}
+                   for i, result in enumerate(responses) if i in matched]
     row = {
         "call_id": call_id, "node_id": node_id, "seq": seq, "kind": kind,
         "is_action": kind == "normal" or (kind.startswith("compaction_") and compaction_as_action),
@@ -325,9 +345,9 @@ def successful_response(status, error, response_path):
     return not parsed["error"] and parsed["status"] in ("completed", "incomplete")
 
 
-def next_dialogue_request(paths):
+def next_dialogue_request(paths, api: str | None = None):
     """Skip Pi's internal compaction calls to find the next conversation request."""
     for path in paths:
-        if path.is_file() and not classify_kind(json.loads(path.read_bytes())).startswith("compaction_"):
+        if path.is_file() and not classify_kind(json.loads(path.read_bytes()), api).startswith("compaction_"):
             return path
     return None

@@ -71,3 +71,29 @@ def test_row_from_pi_message_and_gateway_index(tmp_path):
     assert row["usage"] == {"input_tokens": 10, "output_tokens": 3, "cached_tokens": 2,
                             "cache_write_tokens": 1, "total_tokens": 13}
     assert row["attempts"] == 2 and row["queue_wait_sec"] == 1.5
+
+
+def test_google_tool_results_without_stable_ids(tmp_path):
+    import json
+
+    from ldm_rl.tools.calls import build_call_row
+
+    request, response, following = [tmp_path / name for name in ("req", "res", "next")]
+    request.write_text('{}')
+    response.write_bytes(b'raw')
+    following.write_text(json.dumps({"contents": [{"role": "user", "parts": [
+        {"functionResponse": {"name": "f", "response": {"output": "one"}}},
+        {"functionResponse": {"name": "f", "id": "original-id", "response": {"output": "two"}}},
+    ]}]}))
+    message = {"model": "m", "stopReason": "toolUse", "usage": {}, "content": [
+        {"type": "toolCall", "id": "replayed-1", "name": "f", "arguments": {}},
+        {"type": "toolCall", "id": "replayed-2", "name": "f", "arguments": {}},
+    ]}
+    row = build_call_row(call_id="c", node_id="n", seq=1, request_path=request,
+                         response_path=response, next_request_path=following, api="google-generative-ai",
+                         normalized={"message": message})
+    assert row["tool_results"] == [
+        {"call_id": "replayed-1", "output": {"output": "one"}},
+        {"call_id": "replayed-2", "output": {"output": "two"}},
+    ]
+    assert row["tool_results_missing"] is False
