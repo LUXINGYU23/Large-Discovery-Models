@@ -159,7 +159,6 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
     assert case.images["task_image"] == "ldmrl-blackbox:d085"
     case = replace(case, campaign={**case.campaign, "rounds": 1})
     profile = load_profile()
-    profile["limits"]["wall_time_sec"] = 120
     root = tmp_path / scenario
     root.mkdir()
     key = root / "key"
