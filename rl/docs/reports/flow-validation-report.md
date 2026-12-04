@@ -2,7 +2,7 @@
 
 Development integration data only; not formal SFT data.
 
-Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as
+Known pre-diff limitation (D038): in this base, the Episode container runs as
 root and permissions alone do not make `/workspace/inputs` read-only. The diff C fix belongs
 to X1RUN; these results do not establish parity with the TTS read-only mount.
 

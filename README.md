@@ -775,5 +775,6 @@ See the task guides for domain-specific customization:
 
 ## Reinforcement learning
 
-The [RL framework](rl/README.md) provides teacher tree search, episode sampling,
-trajectory export, and rewards using this repository's LDM and Pi harness.
+The [RL framework](rl/README.md) provides provider-independent teacher tree search,
+episode sampling, trajectory export, and group rewards using LDM and the Pi harness.
+It starts on a single machine and exposes interfaces for future multi-machine use.

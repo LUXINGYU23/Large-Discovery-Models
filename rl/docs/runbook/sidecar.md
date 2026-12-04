@@ -6,7 +6,7 @@ The guest image must already be present in the configured cache.
 
 ## Build
 
-From the repository root, build the pinned sidecar image on H20:
+From the repository root, invoke the remote build wrapper to build the pinned sidecar image on H20:
 
 ```sh
 rl/scripts/build_sidecar_image.sh
