@@ -185,6 +185,8 @@ class Gateway:
                 spec.get("model") not in self.providers[spec["provider"]].models or
                 not isinstance(spec.get("start_seq"), int) or spec["start_seq"] < 1):
             raise web.HTTPBadRequest(text="Invalid route")
+        if self.providers[spec["provider"]].auth_scheme == "session" and spec.get("output_cap") is not None:
+            raise web.HTTPBadRequest(text="Session routes require a null output cap")
         if route in self.routes:
             if self.routes[route].spec != spec or self.routes[route].closing:
                 raise web.HTTPConflict()

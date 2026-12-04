@@ -1,6 +1,5 @@
 import asyncio
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 from aiohttp import ClientSession, ClientPayloadError, web
@@ -179,6 +178,8 @@ def test_session_and_nested_cap(tmp_path):
             async with TestServer(create_app({'p': session}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
                 base = str(gw.make_url('/')).rstrip('/')
                 async with ClientSession() as client:
+                    rejected = await client.post(base + '/_routes', json=spec(cap=7))
+                    assert rejected.status == 400
                     await register(client, base, spec())
                     payload = b'{"keep":  42}'
                     async with client.post(base + '/r/r1/test', data=payload,
