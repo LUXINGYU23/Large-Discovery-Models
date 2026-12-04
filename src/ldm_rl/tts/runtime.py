@@ -98,6 +98,8 @@ class TeacherPi:
             "readOnlyMounts": {"/workspace/inputs": "/inputs"},
             "budgetMessage": False,
             "nativeHistory": True,
+            "contextWindow": profile["model"]["context_window"],
+            "compaction": json.loads((PROFILE_DIR / "settings.json").read_text())["compaction"],
             "maxContinuations": profile["nudge"]["max"],
             "continuationText": "No submission has been accepted. Address any validation errors, "
             "use the available tools as needed, and call submit_candidates with the complete result.",
