@@ -48,9 +48,11 @@ async def main():
     fake, fake_port = await serve(fake_app(script, records))
     proxy, port = await serve(proxy_app(f'http://127.0.0.1:{fake_port}', 'dummy'))
     try:
-        async with ClientSession() as session:
-            async with session.post(f'http://127.0.0.1:{port}/_routes', json={'route': 'calls', 'out_dir': str(out)}) as response:
-                assert response.status == 201
+        async with (
+            ClientSession() as session,
+            session.post(f'http://127.0.0.1:{port}/_routes', json={'route': 'calls', 'out_dir': str(out)}) as response,
+        ):
+            assert response.status == 201
         models = {'providers': {'fake': {'baseUrl': f'http://127.0.0.1:{port}/calls/v1', 'api': 'openai-responses', 'apiKey': 'dummy', 'models': [{'id': 'fake', 'contextWindow': 100000, 'maxTokens': 4096}]}}}
         (config / 'models.json').write_text(json.dumps(models))
         (config / 'settings.json').write_text(json.dumps({'compaction': {'enabled': True, 'reserveTokens': 10000, 'keepRecentTokens': 1000}}))

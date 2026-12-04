@@ -127,6 +127,7 @@ def parse_response(raw: bytes) -> dict:
         response = json.loads(payload)
     else:
         response = {}
+        pending = {}
         # SSE uses blank lines between events; data fields may span multiple lines.
         for block in payload.replace("\r\n", "\n").split("\n\n"):
             data = "\n".join(line[5:].lstrip(" ") for line in block.split("\n") if line.startswith("data:"))
@@ -134,12 +135,45 @@ def parse_response(raw: bytes) -> dict:
                 continue
             event = json.loads(data)
             kind = event.get("type")
-            if kind == "response.output_item.done":
-                items[event["output_index"]] = event["item"]
+            if kind == "response.output_item.added":
+                pending[event["output_index"]] = event["item"]
+            elif kind == "response.output_item.done":
+                index = event["output_index"]
+                items[index] = event["item"]
+                pending.pop(index, None)
+            elif kind in ("response.output_text.delta", "response.refusal.delta"):
+                item = pending.get(event["output_index"])
+                if item is not None:
+                    parts = item.setdefault("content", [])
+                    if not parts:
+                        parts.append({"type": "output_text", "text": ""})
+                    parts[0]["text"] += event["delta"]
+            elif kind in ("response.reasoning_text.delta", "response.reasoning_summary_text.delta"):
+                item = pending.get(event["output_index"])
+                if item is not None:
+                    field = "summary" if kind == "response.reasoning_summary_text.delta" else "content"
+                    parts = item.setdefault(field, [])
+                    if not parts:
+                        parts.append({"text": ""})
+                    parts[0]["text"] += event["delta"]
+            elif kind == "response.function_call_arguments.delta":
+                item = pending.get(event["output_index"])
+                if item is not None:
+                    item["arguments"] = item.get("arguments", "") + event["delta"]
+            elif kind == "response.function_call_arguments.done":
+                item = pending.get(event["output_index"])
+                if item is not None:
+                    item["arguments"] = event["arguments"]
             elif kind in ("response.completed", "response.incomplete", "response.failed"):
                 response = event["response"]
             elif kind == "error":
                 response = {"status": "failed", "error": event}
+        for index, item in enumerate(response.get("output", [])):
+            pending[index] = item
+        for index, item in pending.items():
+            items.setdefault(index, item)
+        if not response:
+            response = {"status": "failed", "error": {"message": "Stream ended without a terminal event"}}
     if not items:
         items = dict(enumerate(response.get("output", [])))
     reasoning, text, tool_calls = [], [], []
