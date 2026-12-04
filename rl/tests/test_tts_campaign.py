@@ -572,6 +572,11 @@ def test_fake_campaign_through_gateway(tmp_path, gateway_host, rounds):
                               deploy=deployment, storage=LocalStorage(root), index=SqliteIndex(root / "index/db.sqlite"))
         result = run_tts_campaign(case, "fake/fake", run, ctx)
         assert result.engine.state.next_round == rounds
+        for round_number in range(1, rounds + 1):
+            leaves_path = run / "harness/branches" / f"round_{round_number:04d}" / "leaves.json"
+            leaves = json.loads(leaves_path.read_text())["leaves"]
+            assert len(leaves) == 4 and all(leaf["status"] == "ok" for leaf in leaves)
+            assert any(item["reason"] is None for leaf in leaves for item in leaf["admission"])
         index = [json.loads(line) for line in (run / "gateway/index.jsonl").read_text().splitlines()]
         exchanges = [json.loads(line) for path in (run / "harness").rglob("provider_index.jsonl")
                      for line in path.read_text().splitlines() if json.loads(line).get("type") == "provider_exchange"]
