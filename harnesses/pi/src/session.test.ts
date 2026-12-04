@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
+import type { Message } from "@earendil-works/pi-ai";
 import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -25,7 +26,7 @@ test("aligned forks replay inherited thinking as reasoning inputs", async () => 
 				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 			stopReason: "stop", timestamp: Date.now() });
 		const fork = SessionManager.forkFrom(parent.getSessionFile()!, root, join(root, "leaf"));
-		const messages = fork.buildSessionContext().messages;
+		const messages = fork.buildSessionContext().messages as Message[];
 		const model = { id: "test-model", provider: leaf.providerId, api: "openai-responses", input: ["text"] } as never;
 		const input = convertResponsesMessages(model, { messages }, new Set());
 		assert.deepEqual(input.filter(item => "type" in item && item.type === "reasoning"), [reasoning]);
