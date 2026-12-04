@@ -115,8 +115,14 @@ def summarize(root):
         def event_time(name, round_events=round_events):
             return next((event['timestamp_unix'] for event in round_events if event['event_type'] == name), None)
         expanded, selected = event_time('reservoir_expanded'), event_time('candidates_selected')
+        prior = [event['timestamp_unix'] for event in events
+                 if event['event_type'] == 'campaign_started' or
+                 (event['event_type'] == 'candidate_evaluated' and event.get('iteration', -1) < t)]
+        started = max(prior) if prior else None
         evaluated = [event['timestamp_unix'] for event in round_events if event['event_type'] == 'candidate_evaluated']
         result['rounds'].append({'round': t, 'usage': usage(rcalls), 'main_usage': usage(main_calls),
+            'expansion_wall_sec': expanded - started if expanded is not None and started is not None else None,
+            'round_wall_sec': max(evaluated) - started if evaluated and started is not None else None,
             'selection_wall_sec': selected - expanded if selected is not None and expanded is not None else None,
             'evaluation_wall_sec': max(evaluated) - selected if evaluated and selected is not None else None,
             'main_new_tokens_estimate': end - previous_end if end is not None else None,
@@ -140,6 +146,7 @@ def summarize(root):
     records = [read(p) for p in sorted((root / 'episodes/flow').rglob('record.json'))]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
+        record['call_usage'] = usage(jsonl(Path(record['calls'])))
     result['episodes'] = records
     result['episode_status'] = dict(Counter(r['status'] for r in records))
     result['episode_admissions'] = dict(Counter(a['reason'] or 'accepted' for r in records for a in r['admission']))
@@ -187,8 +194,9 @@ def markdown(data):
         'Main G is the difference in the last main response input plus output token count across rounds;',
         'it is an estimate, especially when compaction occurs. Disk bytes cover that round’s branch,',
         'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
-        'timestamps; separate TTS generation, provider wait and tool times are not recorded here.', '',
-        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Selection / evaluation seconds |',
+        'timestamps. Round and expansion start at campaign start or the preceding evaluation event;',
+        'separate TTS generation, provider wait and tool times are not recorded here.', '',
+        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds |',
         '| --- | --- | --- | --- | --- | --- | --- | --- |'])
     for row in data['rounds']:
         u = row['usage']
@@ -198,7 +206,8 @@ def markdown(data):
                      f"{row['main_prefix_median_tokens']} | {row['compaction_calls']} | "
                      f"{value(row['leaf_status'])}; {value(row['admissions'])} | {row['pool_size']}; "
                      f"{len(row['selected']) if row['selected'] is not None else None} | "
-                     f"{row['attributed_disk_bytes']} | {row['selection_wall_sec']} / {row['evaluation_wall_sec']} |")
+                     f"{row['attributed_disk_bytes']} | {row['round_wall_sec']} / {row['expansion_wall_sec']} / "
+                     f"{row['selection_wall_sec']} / {row['evaluation_wall_sec']} |")
     lines.extend(['', '## Snapshots and episodes', '',
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
@@ -207,7 +216,7 @@ def markdown(data):
         '| --- | --- | --- | --- |'])
     for ep in data['episodes']:
         lines.append(f"| `{ep['episode_id']}` | {ep['status']} / {ep['failure']} | "
-                     f"{value(ep['usage'])} | {ep['disk_bytes']} |")
+                     f"{value(ep['usage'])}; token detail={value(ep['call_usage'])} | {ep['disk_bytes']} |")
     lines.extend(['', '## Rewards and group closure', '',
                   'Variance is population variance across non-null rewards; fractions exclude null values.', ''])
     for kind, stats in data['reward_distribution'].items():
