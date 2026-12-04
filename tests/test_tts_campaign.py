@@ -3,7 +3,9 @@
 import json
 import multiprocessing
 import os
+import signal
 import socket
+import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -18,6 +20,8 @@ from ldm_rl.tts.export_tts_tree import export_tts_tree
 
 
 def _fake_server(port, candidate, fault, recovery):
+    import asyncio
+
     from aiohttp import web
 
     from ldm_rl.testing.fake_model import _events, _response
@@ -31,6 +35,10 @@ def _fake_server(port, candidate, fault, recovery):
         challenge = not main and "Role: challenge." in json.dumps(messages)
         if main and fault == "main_no_brief" and not recovery.value:
             turn = {"text": "No brief."}
+        elif challenge and fault == "interrupt" and not recovery.value:
+            while not recovery.value:
+                await asyncio.sleep(0.1)
+            turn = {"text": "Interrupted."}
         elif challenge and fault == "provider_error":
             return web.json_response({"error": {"message": "injected server error"}}, status=500)
         elif challenge and fault == "no_submission":
@@ -106,7 +114,50 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                 time.sleep(0.1)
         endpoint = SimpleNamespace(base_url=f"http://localhost:{port}/v1", model="fake", api="openai-responses")
         run = Path(os.environ["LDM_TTS_RUN_DIR"]) if "LDM_TTS_RUN_DIR" in os.environ else tmp_path / "run"
-        if fault == "main_no_brief":
+        if fault == "interrupt":
+            worker = multiprocessing.Process(target=run_tts_campaign, args=(case, profile, endpoint, run))
+            worker.start()
+            branch = run / "harness/branches/round_0001"
+            deadline = time.monotonic() + 90
+            committed = []
+            while time.monotonic() < deadline:
+                committed = list((branch / "turns").glob("*/turn_committed.json"))
+                if committed:
+                    break
+                if worker.exitcode is not None:
+                    break
+                time.sleep(0.2)
+            if not committed or not worker.is_alive():
+                if worker.is_alive():
+                    worker.terminate()
+                    worker.join(timeout=10)
+                pytest.fail("no leaf committed before interruption")
+            counts = {}
+            for path in committed:
+                payload = json.loads(path.read_text())
+                index = branch / "sessions" / payload["profileId"] / "turns" / payload["turnId"] / "provider_index.jsonl"
+                counts[index] = len(index.read_text().splitlines())
+            os.kill(worker.pid, signal.SIGKILL)
+            worker.join(timeout=10)
+            assert worker.exitcode == -signal.SIGKILL
+            command = ["docker", "ps", "-aq", "--filter", f"label=ldm.science.run={run.resolve()}"]
+            try:
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    ids = subprocess.check_output(command, text=True).split()
+                    if not ids:
+                        break
+                    time.sleep(0.5)
+                assert not ids, f"sidecar containers survived parent death: {ids}"
+            finally:
+                ids = subprocess.check_output(command, text=True).split()
+                if ids:
+                    subprocess.run(["docker", "rm", "-f", *ids], check=True, capture_output=True)
+            recovery.value = True
+            result = run_tts_campaign(case, profile, endpoint, run, resume=True)
+            for index, count in counts.items():
+                assert len(index.read_text().splitlines()) == count
+        elif fault == "main_no_brief":
             from ldm_rl.tts.coordinator import MainNoBrief
 
             with pytest.raises(MainNoBrief):
@@ -121,7 +172,7 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
         assert result.engine.state.next_round == rounds
         for t in range(rounds):
             leaves = json.loads((run / f"harness/branches/round_{t + 1:04d}/leaves.json").read_text())["leaves"]
-            if fault and fault != "main_no_brief":
+            if fault and fault not in ("main_no_brief", "interrupt"):
                 assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves[:3]), (leaves, errors)
                 expected = {
                     "provider_error": ("infra_failure", "provider_error"),
