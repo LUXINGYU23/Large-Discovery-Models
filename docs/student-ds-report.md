@@ -61,6 +61,10 @@ Population variances were respectively `1.8103358307327428e-05`, `1.060579777849
 
 The initial pipeline and each `--from-stage` value (`campaign`, `export`, `sample`, `reward`, `train`) exited 0. Every resume preserved the same 67 recorded requests and two group closure files. The substitute training command checked and printed the reward file, episode root, and snapshot list; it exited 0.
 
+The Responses integration test also performed an additional chat run in its own data root (`stu-35de7b3b5d7b43d99b9ad87d1f9418ba`), using code `792bb57` and two concurrent paths. It completed with four successful warm-up paths and four successful student paths. Warm-up used 34 calls / 242900 input / 24297 output / 267197 total tokens; student used 32 calls / 394575 input / 25582 output / 420157 total tokens. Raw cached inputs were 227968 and 358400 respectively; neither group had truncations. All 32 student request/response pairs matched by session and sequence. Initial execution and all five stage resumes exited 0 with requests and closures unchanged at 66 and 2.
+
+In this additional group the pool was 16, `k=2`, and closure was complete. `qei_single` rewards were `[0.0149317178, 0.0082084460, 0.0113987082, 0.0069191918]`, population variance `9.61194568e-6`, nonzero 4/4; `qei_marginal` was `[0.0059205245, 0.0021774909, 0.0025615567, 0.0016349114]`, variance `2.81000101e-6`, nonzero 4/4. Measured rewards were all zero (one `ok`, three `no_measurement`), conserving the zero positive improvement over the incumbent; its variance was 0 and the all-zero group share was 1/1. All qEI statuses were `ok`.
+
 ## Interface assumptions for Yihang
 
 - Y2: an independently usable capture endpoint accepts a bearer credential as the per-rollout session ID, and the endpoint address is reachable from the Pi container. Confirm address allocation, session creation, retry semantics, and the lifetime and uniqueness of IDs.
