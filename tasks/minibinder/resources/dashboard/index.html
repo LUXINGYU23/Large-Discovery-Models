@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Minibinder 实验看板</title>
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <main>
+    <header><h1>Minibinder 实验看板</h1><p id="session"></p></header>
+    <p id="progress" role="status" aria-live="polite">正在读取实验状态</p>
+    <section>
+      <h2>各轮进度</h2>
+      <div class="scroll"><table><thead><tr><th>轮次</th><th>已发单</th><th>待回执</th><th>回执已保存</th><th>LDM 已入库</th><th>有效测量</th><th>失败</th></tr></thead><tbody id="rounds"></tbody></table></div>
+    </section>
+    <section>
+      <h2>实验记录</h2>
+      <div class="controls">
+        <label>轮次 <select id="round"><option value="">全部轮次</option></select></label>
+        <label>检测 <select id="assay"><option value="">全部检测</option><option value="supernatant_binding">上清检测</option><option value="purified_affinity">定量亲和力</option></select></label>
+        <label>状态 <select id="state"><option value="">全部状态</option><option value="awaiting receipt">待回执</option><option value="receipt saved">回执已保存</option><option value="ingested">LDM 已入库</option><option value="invalid">测量失败</option></select></label>
+        <a id="template-csv">下载待测 CSV</a><a id="template-json">下载待测 JSON</a>
+      </div>
+      <div class="scroll"><table><thead><tr><th>轮次</th><th>样品</th><th>检测</th><th>来源</th><th>状态</th><th>结果</th><th>操作</th></tr></thead><tbody id="items"></tbody></table></div>
+      <p id="empty" hidden>当前筛选条件下没有实验记录。</p>
+    </section>
+    <section id="bulk">
+      <h2>批量回填</h2>
+      <div class="controls">
+        <label>格式 <select id="format"><option value="csv">CSV</option><option value="json">JSON</option></select></label>
+        <label>上传文件 <input id="file" type="file" accept=".csv,.json,text/csv,application/json"></label>
+      </div>
+      <label for="batch">粘贴 CSV 或 JSON</label>
+      <textarea id="batch" rows="6"></textarea>
+      <div class="controls"><button id="preview">预览匹配结果</button><button id="commit" disabled>确认提交可接受行</button></div>
+      <p id="import-status" role="status" aria-live="polite"></p>
+      <div class="scroll" id="import-results" hidden><table><thead><tr><th>行</th><th>样品／实验</th><th>结果</th><th>状态</th></tr></thead><tbody id="import-rows"></tbody></table></div>
+    </section>
+  </main>
+  <dialog id="detail">
+    <div class="controls dialog-header"><h2>样品详情</h2><button id="close" class="secondary">关闭</button></div>
+    <dl id="fields"></dl>
+    <form id="receipt">
+      <h3>回填检测</h3>
+      <label>结果状态 <select id="outcome"><option value="valid">有效测量</option><option value="expression_failed">表达失败</option><option value="qc_failed">质控失败</option><option value="not_quantifiable">无法定量</option></select></label>
+      <label id="binding-field">结合判定 <select id="binding"><option value="">请选择</option><option value="true">阳性</option><option value="false">阴性</option></select></label>
+      <div id="affinity-fields">
+        <div class="controls">
+          <label>结果形式 <select id="relation"><option value="eq">精确值</option><option value="lt">小于</option><option value="le">小于等于</option><option value="gt">大于</option><option value="ge">大于等于</option><option value="interval">区间</option></select></label>
+          <label>单位 <select id="unit"><option>nM</option><option>uM</option><option>pM</option><option>mM</option><option>M</option><option>fM</option></select></label>
+        </div>
+        <label id="value-field">K_D <input id="value" type="number" step="any" min="0"></label>
+        <div id="interval-fields" class="controls"><label>下界 <input id="lower" type="number" step="any" min="0"></label><label>上界 <input id="upper" type="number" step="any" min="0"></label></div>
+      </div>
+      <label id="reason-field">原因 <input id="reason"></label>
+      <label>报告引用 <input id="report"></label>
+      <button id="save">保存回执</button>
+    </form>
+    <p id="receipt-status" role="status" aria-live="polite"></p>
+  </dialog>
+</body>
+</html>

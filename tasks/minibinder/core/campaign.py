@@ -1,0 +1,128 @@
+"""Fixed-panel WP01 campaign on the shared streaming controller."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import time
+from collections import Counter
+from contextlib import nullcontext
+from threading import Event
+
+from ldm_tts.async_runtime import CampaignConfig, Controller, ESClient, FixedProposer, PacingDecision, RuntimeOptions
+from ldm_tts.async_runtime.wire import digest
+from ldm_tts.engine.run_store import atomic_json_write
+
+from .lab_service import TOKEN_VAR, endpoints, serve
+from .live_dashboard import serve_dashboard
+from .protocol import AMINO_ACIDS, ROUNDS, SLOTS, AssayCodec, make_candidate
+
+
+def candidate_panel(args):
+    if args.candidates:
+        rows = json.loads(args.candidates.read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            raise ValueError("candidate panel must be a JSON array")
+    elif args.backend != "wet":
+        rng = random.Random(args.seed)
+        rows = [{"round": index // args.per_round + 1,
+                 "sequence": "".join(rng.choices(sorted(AMINO_ACIDS), k=40 + index % 61))}
+                for index in range(ROUNDS * args.per_round)]
+    else:
+        raise ValueError("wet campaigns require an explicit candidate panel")
+    candidates = []
+    for index, item in enumerate(rows, 1):
+        if not isinstance(item, dict) or not {"sequence", "round"} <= item.keys() or \
+                item.keys() - {"candidate_id", "sequence", "round"}:
+            raise ValueError(f"invalid candidate panel row {index}")
+        candidates.append(make_candidate(item.get("candidate_id", f"candidate-{index:03}"),
+                                         item["sequence"], args.target_construct, item["round"]))
+    if Counter(c.payload["round"] for c in candidates) != {i: args.per_round for i in range(1, ROUNDS + 1)}:
+        raise ValueError(f"panel must contain {args.per_round} candidates in each of the six rounds")
+    for attribute in ("candidate_id", "canonical_key"):
+        if len({getattr(c, attribute) for c in candidates}) != len(candidates):
+            raise ValueError(f"duplicate {attribute} in the candidate panel")
+    return tuple(sorted(candidates, key=lambda c: c.payload["round"]))
+
+
+class AssayRounds:
+    name = "fixed_assay_rounds"
+    version = "1"
+
+    def __init__(self, per_round):
+        self.per_round = per_round
+
+    def decide(self, view):
+        if view.outstanding and view.budget.upper % self.per_round == 0:
+            return PacingDecision("wait", "awaiting_round_settlement")
+        return PacingDecision("dispatch")
+
+
+class AssayPanel(FixedProposer):
+    def __init__(self, candidates, per_round):
+        super().__init__(candidates, name="minibinder_fixed_panel")
+        self.per_round = per_round
+
+    def propose(self, view):
+        round_number = view.budget.upper // self.per_round + 1
+        return tuple(candidate for candidate in self.candidates if candidate.payload["round"] == round_number)
+
+
+def run(args, task_spec):
+    if not 1 <= args.per_round <= SLOTS or (args.backend == "wet" and args.per_round != SLOTS):
+        raise ValueError(f"per-round quota must be between 1 and {SLOTS}; wet runs use {SLOTS}")
+    if args.backend == "wet" and args.target_construct == "mock-target-v1":
+        raise ValueError("wet campaigns require an explicit target construct")
+    panel = candidate_panel(args)
+    config = CampaignConfig(
+        args.campaign_id, budget=len(panel), concurrency=args.per_round, seed=args.seed,
+        extra={"backend": args.backend, "target_construct": args.target_construct,
+               "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round},
+    )
+    if args.dry_run:
+        print(json.dumps({"task": task_spec.to_dict(), "config": config.to_json()}, indent=2))
+        return 0
+    directory = args.out_dir.resolve()
+    context = serve(directory, args.backend) if args.embedded else nullcontext(endpoints(directory))
+    dashboard = serve_dashboard(args, directory) if args.dashboard_port is not None else nullcontext()
+    with context as urls:
+        if urls["backend"] != args.backend:
+            raise ValueError("the service backend does not match the campaign")
+        with Controller(
+            directory / "controller.sqlite3", config,
+            codec=AssayCodec(), client=ESClient(urls["es_url"], token=os.environ.get(TOKEN_VAR), timeout=3),
+            proposer=AssayPanel(panel, args.per_round), pacing=AssayRounds(args.per_round),
+            options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
+        ) as controller, dashboard:
+            atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
+            deadline = None if args.wait_seconds is None else time.monotonic() + args.wait_seconds
+            while not controller.finished:
+                progressed = controller.step()
+                view = controller.view()
+                if view.paused:
+                    raise RuntimeError(f"campaign paused: {', '.join(view.paused)}")
+                if deadline is not None and time.monotonic() >= deadline and not controller.finished:
+                    raise TimeoutError("campaign remains pending; resume with the same arguments")
+                if not progressed:
+                    time.sleep(0.1)
+            view = controller.view()
+            observations = controller.observations()
+            summary = {
+                "campaign_id": config.campaign_id, "source": args.backend,
+                "budget": view.budget.to_dict(), "pending": view.outstanding, "observations": len(observations),
+                "valid_measurements": sum(
+                    obs.evaluation.metadata.get("receipt", {}).get("outcome") == "valid" for obs in observations
+                ),
+                "stop_reason": view.stop_reason,
+            }
+            atomic_json_write(directory / "summary.json", summary)
+            print(json.dumps(summary), flush=True)
+            if len(observations) != config.budget:
+                raise RuntimeError("campaign ended before all planned assay receipts were ingested")
+            if args.dashboard_port is not None:
+                try:
+                    Event().wait()
+                except KeyboardInterrupt:
+                    pass
+    return 0

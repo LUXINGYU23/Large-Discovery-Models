@@ -1,0 +1,10 @@
+name: minibinder_mock
+task: minibinder
+algorithm: fixed
+mode: mock
+description: Complete six-round mock-oracle campaign over the shared experiment service.
+args:
+  backend: dry
+  embedded: true
+  per-round: 32
+  wait-seconds: 60

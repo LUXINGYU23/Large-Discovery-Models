@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "task_id": "minibinder",
+  "qualification": "draft",
+  "benchmark": {
+    "source_url": "local://minibinder-wp01-assay-protocol",
+    "source_commit": "unqualified"
+  },
+  "proposal_provider": {
+    "kind": "deterministic",
+    "requires_endpoint_preflight": false,
+    "supports_collection": false
+  },
+  "metrics": {
+    "reported": [
+      {
+        "name": "binding_detected",
+        "direction": "maximize",
+        "description": "Valid supernatant binding detection, encoded as 0 or 1 in numeric history."
+      },
+      {
+        "name": "kd_molar",
+        "direction": "minimize",
+        "description": "Exact affinity in molar units; bounds remain in typed receipt metadata."
+      }
+    ],
+    "optimized": [
+      {
+        "name": "kd_molar",
+        "direction": "minimize",
+        "description": "Affinity endpoint for later optimization; WP01 uses fixed-order admission."
+      }
+    ],
+    "diagnostic": []
+  },
+  "evaluation": {
+    "datasets": [
+      "mock"
+    ],
+    "settings": {
+      "contract": "minibinder.assay v1",
+      "rounds": ["supernatant_binding", "supernatant_binding", "supernatant_binding", "purified_affinity", "purified_affinity", "purified_affinity"],
+      "default_quota_per_round": 32
+    },
+    "per_candidate_limits": {}
+  },
+  "budget": {"expensive_evaluation_attempts": 192},
+  "profiles": {}
+}

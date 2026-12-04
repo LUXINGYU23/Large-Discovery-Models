@@ -1,0 +1,33 @@
+:root { font: 15px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #203047; background: #f0f4f7; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { width: min(1180px, 100%); margin: auto; padding: 24px 20px 48px; }
+header { border-bottom: 3px solid #2d7082; padding: 8px 0; }
+h1, h2, h3 { margin: 0 0 .55rem; color: #15364a; }
+h1 { font-size: 1.86rem; }
+h2 { font-size: 1.17rem; }
+p { margin: .5rem 0; }
+section { border: 1px solid #d1dce5; border-radius: 9px; padding: 1rem; margin-top: 1rem; background: white; }
+table { border-collapse: collapse; width: 100%; }
+.scroll { overflow-x: auto; }
+th, td { text-align: left; padding: .42rem .55rem; border-bottom: 1px solid #dce5eb; vertical-align: top; }
+th { background: #e8f1f5; white-space: nowrap; }
+td { overflow-wrap: anywhere; }
+tbody tr:nth-child(even) { background: #f8fafb; }
+.controls { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; margin: .55rem 0; }
+button, select, input, textarea { font: inherit; }
+input, select, textarea { border: 1px solid #889dad; border-radius: 4px; padding: .28rem .4rem; color: inherit; background: white; }
+textarea { width: 100%; }
+button { background: #1c6276; border: 1px solid #1c6276; color: white; padding: .35rem .65rem; border-radius: 5px; cursor: pointer; }
+button.secondary { background: white; color: #1c6276; }
+button:disabled { background: #dae3e8; color: #435a68; border-color: #dae3e8; cursor: default; }
+a { color: #155c81; }
+a[href] { text-decoration: underline; }
+dialog { width: min(640px, 95vw); max-height: 90vh; overflow: auto; border: 1px solid #94a9b9; border-radius: 10px; padding: 1.2rem; }
+dialog::backdrop { background: #20304788; }
+dialog dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .2rem .8rem; margin: .7rem 0 1rem; }
+dt { font-weight: 600; }
+dd { margin: 0; overflow-wrap: anywhere; }
+dialog form > label, dialog form > div > label { display: block; margin: .55rem 0; }
+.dialog-header { justify-content: space-between; }
+[hidden] { display: none !important; }

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "task_id": "minibinder",
+  "description": "Minibinder asynchronous assay request and receipt contract.",
+  "async": {
+    "experiment_codec": "tasks.minibinder.core.protocol:AssayCodec",
+    "executors": {
+      "minibinder.assay": "tasks.minibinder.core.assays:make_executor"
+    }
+  }
+}
