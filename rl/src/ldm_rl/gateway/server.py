@@ -81,8 +81,7 @@ class Limiter:
                 self.refill()
                 if request.transport is None or request.transport.is_closing():
                     raise ConnectionError("client disconnected while queued")
-                # A request larger than a full bucket may proceed once the bucket is full.
-                charge = min(cost, self.tpm) if self.tpm else 0
+                charge = cost if self.tpm else 0
                 delay = max(0.0, self.cooldown - time.monotonic())
                 if self.rpm and self.requests < 1:
                     delay = max(delay, (1 - self.requests) * 60 / self.rpm)
@@ -374,6 +373,14 @@ class Gateway:
                         retrying = False
                     if response is not None and request.transport is not None:
                         request.transport.close()
+                    if retrying and response_file is None:
+                        response_file = f'{seq}.a{attempt}.response.bin'
+                        if final_file:
+                            final_file.close()
+                            final_file = None
+                            (route.directory / f'{seq}.response.bin').replace(route.directory / response_file)
+                        else:
+                            (route.directory / response_file).write_bytes(b'')
                 finally:
                     if final_file:
                         final_file.close()

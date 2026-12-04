@@ -164,3 +164,59 @@ def test_concurrency_and_broken_stream(tmp_path):
                     assert records[-1]['outcome'] == 'stream_broken' and records[-1]['attempts'] == 1
                     assert count == 65
     asyncio.run(run())
+
+
+def test_session_and_nested_cap(tmp_path):
+    async def run():
+        received = []
+        async def upstream(request):
+            received.append((await request.read(), request.headers.get('Authorization')))
+            return web.Response(body=b'{}')
+        app = web.Application()
+        app.router.add_post('/test', upstream)
+        async with TestServer(app) as up:
+            session = provider(up.make_url('/'), None, scheme='session')
+            async with TestServer(create_app({'p': session}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec())
+                    payload = b'{"keep":  42}'
+                    async with client.post(base + '/r/r1/test', data=payload,
+                                           headers={'Authorization': 'session-id'}) as resp:
+                        await resp.read()
+                    assert received == [(payload, 'session-id')]
+                    assert (tmp_path / 'records/r1/1.request.json').read_bytes() == payload
+                    assert (await client.delete(base + '/_routes/r1')).status == 200
+            nested = provider(up.make_url('/'), None, scheme='none', field='generationConfig.maxOutputTokens')
+            async with TestServer(create_app({'p': nested}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(cap=9))
+                    async with client.post(base + '/r/r1/test', json={'generationConfig': {'temperature': 1}}) as resp:
+                        await resp.read()
+                    assert json.loads(received[-1][0]) == {'generationConfig': {'temperature': 1, 'maxOutputTokens': 9}}
+    asyncio.run(run())
+
+
+def test_rpm_bucket(tmp_path):
+    async def run():
+        arrival = []
+        async def upstream(request):
+            arrival.append(asyncio.get_running_loop().time())
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/test', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none', limits={'rpm': 60})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(record='index'))
+                    async def send():
+                        async with client.post(base + '/r/r1/test', data=b'{}') as resp:
+                            assert await resp.read() == b'ok'
+                    await asyncio.gather(*(send() for _ in range(64)))
+                    assert len(arrival) == 64
+                    assert arrival[-1] - arrival[0] >= 3.8
+                    assert len(rows(tmp_path / 'records/r1/index.jsonl')) == 64
+    asyncio.run(run())
