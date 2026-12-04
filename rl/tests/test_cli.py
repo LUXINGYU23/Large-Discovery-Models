@@ -53,3 +53,29 @@ def test_group_sync_indexes_string_utility(tmp_path):
     args = SimpleNamespace(ctx=ctx, data_root=tmp_path, run_id="run", snapshot="case/r1", group_id="g")
     cli._sync_group(args)
     assert index.query("rewards", {"episode_id": "ep"})[0]["utility"] == "improvement_over_incumbent"
+
+
+def test_group_reward_rows_match_run_collection(tmp_path, monkeypatch):
+    from dataclasses import asdict
+
+    from ldm_rl.reward.types import Reward
+
+    snapshots = ("case/source/r1", "case/source/r2")
+    expected = []
+    monkeypatch.setattr(cli, "_snapshot_info", lambda root, snapshot, group, case: {
+        "snapshot_id": snapshot, "group_id": group, "utility": "improvement_over_incumbent",
+        "incumbent": {"I_t": 1.0}, "gp": {"available": False}})
+    monkeypatch.setattr(cli, "_episodes", lambda root, run, snapshot, group, adapter, m: (
+        [{"episode_id": f"{snapshot}/p{i}", "rollout_id": None, "status": "policy_failure"} for i in range(m)], {}, True))
+    for snapshot in snapshots:
+        args = SimpleNamespace(data_root=tmp_path, run_id="run", snapshot=snapshot, group_id="g", m=2,
+                               failure_reward=-2.0, n_mc=16, seed=11, type="qei_single")
+        for kind in ("qei_single", "qei_marginal"):
+            args.type = kind
+            rows = cli.reward(args, SimpleNamespace(), None)
+            expected.extend({**asdict(Reward(**row)), "failure_reward": -2.0} for row in rows)
+    cli.collect_rewards(tmp_path, "run")
+    actual = cli._lines(tmp_path / "rewards/run.jsonl")
+    assert sorted(actual, key=lambda row: (row["episode_id"], row["type"])) == sorted(
+        expected, key=lambda row: (row["episode_id"], row["type"]))
+    assert len(actual) == 8 and all(row["value"] == -2.0 for row in actual)
