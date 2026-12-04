@@ -179,7 +179,7 @@ def output_text(slot):
         if isinstance(value, list):
             return "".join(text(part) for part in value)
         if isinstance(value, dict):
-            for key in ("output", "result", "content", "text"):
+            for key in ("output", "result", "content", "text", "error"):
                 if key in value:
                     return text(value[key])
         return str(value)
@@ -194,7 +194,7 @@ def set_output(slot, text):
             assert len(value) == 1
             value[0] = replace(value[0])
         elif isinstance(value, dict):
-            key = next(key for key in ("output", "result", "content", "text") if key in value)
+            key = next(key for key in ("output", "result", "content", "text", "error") if key in value)
             value[key] = replace(value[key])
         else:
             raise TypeError(f"unsupported tool output: {type(value).__name__}")
