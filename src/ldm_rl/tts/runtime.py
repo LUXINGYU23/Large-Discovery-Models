@@ -65,7 +65,8 @@ class TeacherPi:
 
     def __init__(
         self, case, profile, endpoint, run_dir, *, key_file, sidecar_image,
-        guest_dir, guest_cache, seed=0, cpus=4, memory="8g", guest_memory_mb=8192,
+        guest_dir, guest_cache, seed=0, cpus=4, guest_memory_mb=8192,
+        sidecar_cpu_overhead=1, sidecar_memory_overhead_mb=1024,
     ):
         self.case = case
         self.profile = profile
@@ -75,7 +76,12 @@ class TeacherPi:
         self.sidecar_image = sidecar_image
         self.guest_dir = Path(guest_dir).resolve()
         self.guest_cache = Path(guest_cache).resolve()
-        self.seed, self.cpus, self.memory = seed, cpus, memory
+        self.seed = seed
+        self.sidecar_resources = {
+            "cpus": case.campaign["leaves"] * cpus + sidecar_cpu_overhead,
+            "memory_mb": case.campaign["leaves"] * guest_memory_mb + sidecar_memory_overhead_mb,
+            "cpu_overhead": sidecar_cpu_overhead, "memory_overhead_mb": sidecar_memory_overhead_mb,
+        }
         self.stack = ExitStack()
         self.url = urlsplit(endpoint.base_url)
         self.port = self.url.port or (443 if self.url.scheme == "https" else 80)
@@ -160,7 +166,8 @@ class TeacherPi:
         command[2:2] = [
             "--pull=never", "--network=none", f"--add-host={self.url.hostname}:127.0.0.1",
             "--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--entrypoint=node",
-            "--label", f"ldm.science.run={self.run_dir}", f"--cpus={self.cpus}", f"--memory={self.memory}",
+            "--label", f"ldm.science.run={self.run_dir}", f"--cpus={self.sidecar_resources['cpus']}",
+            f"--memory={self.sidecar_resources['memory_mb']}m",
         ]
         command.append("/pi-entry.cjs")
         wall = self.profile["limits"]["wall_time_sec"]

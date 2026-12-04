@@ -55,12 +55,14 @@ class _Selector:
 
 
 class _Evaluator:
-    def __init__(self, adapter, expander, run_dir):
-        self.adapter, self.expander, self.run_dir = adapter, expander, run_dir
+    def __init__(self, adapter, run_dir):
+        self.adapter, self.run_dir = adapter, run_dir
 
     def evaluate(self, candidate):
+        budget = json.loads((self.run_dir / "budget.json").read_text())
+        round_index = budget["metadata"]["engine_active_selection"]["round_idx"]
         public, private = self.adapter.evaluate(candidate)
-        path = self.run_dir / "receipts" / f"r{self.expander.round_index + 1}.jsonl"
+        path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n")
@@ -71,7 +73,10 @@ class _Evaluator:
                                 metadata={"public_receipt": public})
 
 
-def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=False):
+def run_tts_campaign(
+    case, profile, endpoint, run_dir: Path, *, seed=0, resume=False,
+    sidecar_cpu_overhead=1, sidecar_memory_overhead_mb=1024,
+):
     """Run or resume one campaign; runtime paths come from LDM_TTS_* environment variables."""
     run_dir = Path(run_dir).resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -107,7 +112,9 @@ def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=F
         case, profile, endpoint, run_dir, seed=seed, key_file=os.environ["LDM_TTS_KEY_FILE"],
         sidecar_image=sidecar, guest_dir=os.environ["LDM_TTS_GUEST_DIR"],
         guest_cache=os.environ["LDM_TTS_GUEST_CACHE"],
+        sidecar_cpu_overhead=sidecar_cpu_overhead, sidecar_memory_overhead_mb=sidecar_memory_overhead_mb,
     ) as runtime:
+        metadata["sidecar_resources"] = runtime.sidecar_resources
         metadata["alignment"] = runtime.alignment
         metadata["guest_image"] = runtime.guest.image_ref
         atomic_json_write(metadata_path, metadata)
@@ -117,7 +124,7 @@ def run_tts_campaign(case, profile, endpoint, run_dir: Path, *, seed=0, resume=F
                                 target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
         spec = candidate_task_spec(adapter.ds_id, bo_pool_size=case.bo["selector"]["pool_size"], seed=seed)
         recipe = CampaignRecipe(task_spec=spec, expander=expander, candidate_domain=adapter.domain,
-                                evaluator=_Evaluator(adapter, expander, run_dir), selector=_Selector(adapter),
+                                evaluator=_Evaluator(adapter, run_dir), selector=_Selector(adapter),
                                 surrogate_encoder=adapter.encoder)
         try:
             result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume), recipe)
