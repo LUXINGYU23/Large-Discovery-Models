@@ -1,8 +1,8 @@
 """Load deployment-owned provider and model configuration without reading keys."""
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
-import re
 
 import yaml
 
