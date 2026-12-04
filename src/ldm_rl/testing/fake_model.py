@@ -18,7 +18,8 @@ and/or ``text``), ``text``, ``function_calls`` (name and arguments), ``usage``
 (input, output, reasoning, cached), ``status: incomplete``, ``delay`` in seconds,
 and ``error`` (http_500, disconnect, context_overflow, or unauthorized). The
 ``compaction`` object has the same shape. Arguments may be YAML objects or JSON
-strings. Recorded request bodies are the original bytes, one file per request.
+strings. Recorded request bodies are the original bytes, one file per request;
+the leading sequence number orders requests within a server run.
 """
 
 import argparse
@@ -170,13 +171,16 @@ class FakeModel:
         self.script = script
         self.record_dir = Path(record_dir) if record_dir else None
         self.cursors = {}
+        self.request_count = 0
         if self.record_dir:
             self.record_dir.mkdir(parents=True, exist_ok=True)
 
     async def handle(self, request):
         raw = await request.read()
         if self.record_dir:
-            (self.record_dir / f"{uuid.uuid4().hex}.request.bin").write_bytes(raw)
+            self.request_count += 1
+            name = f"{self.request_count:06d}-{uuid.uuid4().hex}.request.bin"
+            (self.record_dir / name).write_bytes(raw)
         body = json.loads(raw)
         route = request.match_info.get("route") or "default"
         if "routes" in self.script:

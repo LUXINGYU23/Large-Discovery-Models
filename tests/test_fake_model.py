@@ -81,7 +81,10 @@ def test_stream_response_and_recording(tmp_path):
             "input_tokens_details": {"cached_tokens": 42},
             "output_tokens_details": {"reasoning_tokens": 7},
         }
-        assert [p.read_bytes() for p in tmp_path.iterdir()] == [raw]
+        recorded = list(tmp_path.iterdir())
+        assert len(recorded) == 1
+        assert recorded[0].name.startswith("000001-")
+        assert recorded[0].read_bytes() == raw
 
     run_server_test({"turns": [turn]}, check, tmp_path)
 
@@ -123,7 +126,7 @@ def test_delay():
     run_server_test({"turns": [{"delay": 0.1, "text": "done"}]}, check)
 
 
-def test_routes_compaction_and_non_streaming():
+def test_routes_compaction_and_non_streaming(tmp_path):
     script = {"turns": [{"text": "first"}, {"text": "second"}], "compaction": {"text": "summary"}}
     requests = [
         "The messages above are a conversation to summarize.",
@@ -150,8 +153,11 @@ def test_routes_compaction_and_non_streaming():
         assert await send(session, b, {"input": []}) == "first"
         assert await send(session, a, {"input": []}) == "second"
         assert await send(session, b, {"input": []}) == "second"
+        records = sorted(tmp_path.iterdir())
+        assert [p.name[:6] for p in records] == [f"{n:06d}" for n in range(1, 8)]
+        assert json.loads(records[0].read_bytes())["input"] == []
 
-    run_server_test(script, check)
+    run_server_test(script, check, tmp_path)
 
 
 def test_named_scripts_and_tools_exclude_compaction():
