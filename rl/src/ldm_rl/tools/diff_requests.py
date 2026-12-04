@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from ldm_rl.normalize import request_view
+from ldm_rl.normalize import normalize_responses, request_view
 from ldm_rl.tools.calls import classify_kind, parse_response
 
 Mode = Literal["first", "compaction", "tool_result", "submission", "nudge"]
@@ -119,7 +119,7 @@ def _compaction(value, *, content=False):
     if isinstance(value, dict):
         message_content = value.get("role") not in ("system", "developer")
         return {
-            k: _compaction(v, content=(content and k == "text") or (message_content and k in ("content", "output")))
+            k: _compaction(v, content=(content and k == "text") or (message_content and k in ("content", "output", "parts")))
             for k, v in value.items()
         }
     if isinstance(value, list):
@@ -258,24 +258,25 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
     return DiffReport(differences)
 
 
-def _summary_index(requests, side, differences):
+def _summary_index(requests, side, differences, api="openai-responses"):
     for index, request in enumerate(requests):
-        if classify_kind(request).startswith("compaction_"):
+        if classify_kind(request, api).startswith("compaction_"):
             return index
     differences.append(f"{side}: no compaction request")
     return None
 
 
-def _post_compaction_shape(request):
+def _post_compaction_shape(request, api="openai-responses"):
+    key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
     return {
-        "messages": [item.get("role", item.get("type")) for item in request.get("input", [])],
+        "messages": [item.get("role", item.get("type")) for item in request.get(key, [])],
         "tools": request.get("tools", []),
     }
 
 
-def _preceding_usage(requests, bodies, summary_index, responses, side, differences):
+def _preceding_usage(requests, bodies, summary_index, responses, side, differences, api="openai-responses"):
     previous = next((i for i in range(summary_index - 1, -1, -1)
-                     if classify_kind(bodies[i]) == "normal"), None)
+                     if classify_kind(bodies[i], api) == "normal"), None)
     if previous is None:
         differences.append(f"{side}: no normal request before compaction")
         return None
@@ -298,21 +299,33 @@ def _preceding_usage(requests, bodies, summary_index, responses, side, differenc
         raw = response.read_bytes()
     else:
         raw = json.dumps(response).encode()
-    usage = parse_response(raw)["usage"]
+    if api == "openai-responses":
+        usage = parse_response(raw)["usage"]
+    elif isinstance(response, dict):
+        usage = response.get("usage")
+    elif isinstance(response, Path):
+        item = {"id": 0, "api": api, "model": bodies[previous].get("model", "fake"),
+                "context_window": 262144, "status": 200, "content_type": "text/event-stream",
+                "response_path": str(response.resolve())}
+        normalized = normalize_responses([item])[0]
+        usage = (normalized.get("message") or {}).get("usage")
+    else:
+        usage = None
     if not usage:
         differences.append(f"{side}: preceding response has no usage")
         return None
     return usage
 
 
-def _nudges(requests, side, differences):
-    normal = [request for request in requests if classify_kind(request) == "normal"]
+def _nudges(requests, side, differences, api="openai-responses"):
+    normal = [request for request in requests if classify_kind(request, api) == "normal"]
     if not normal:
         differences.append(f"{side}: no normal request")
         return []
     nudges = []
     for previous, current in itertools.pairwise(normal):
-        before, after = previous.get("input", []), current.get("input", [])
+        key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+        before, after = previous.get(key, []), current.get(key, [])
         if after[:len(before)] != before:
             differences.append(f"{side}: cannot identify new messages after context changed")
             continue
@@ -324,10 +337,13 @@ def _nudges(requests, side, differences):
             last_user = next((i for i in range(len(preceding) - 1, -1, -1)
                               if preceding[i].get("role") == "user"), -1)
             turn = preceding[last_user + 1:]
-            has_assistant = any(entry.get("role") == "assistant" for entry in turn)
-            has_tool = any(entry.get("type") in ("function_call", "function_call_output") for entry in turn)
+            has_assistant = any(entry.get("role") in ("assistant", "model") for entry in turn)
+            has_tool = any(entry.get("type") in ("function_call", "function_call_output") or
+                           entry.get("role") == "tool" or
+                           any(token in json.dumps(entry) for token in ("tool_use", "tool_result", "functionCall", "functionResponse"))
+                           for entry in turn)
             if has_assistant and not has_tool:
-                nudges.append(_text(item.get("content", "")))
+                nudges.append(request_view(api, {key: [item]}).last_user)
             elif not has_assistant and not has_tool:
                 differences.append(f"{side}: cannot identify the preceding assistant turn")
     return nudges
@@ -336,6 +352,7 @@ def _nudges(requests, side, differences):
 def diff_sessions(
     seq_a: list[Path | dict], seq_b: list[Path | dict], *, mode: Literal["compaction", "nudge"],
     responses_a: list[Path | dict] | None = None, responses_b: list[Path | dict] | None = None,
+    api: str = "openai-responses",
 ) -> DiffReport:
     """Compare ordered requests and, for compaction, their corresponding Responses API responses.
 
@@ -347,30 +364,31 @@ def diff_sessions(
     left, right = [[_load(item) for item in seq] for seq in (seq_a, seq_b)]
     differences = []
     if mode == "nudge":
-        _compare(_nudges(left, "a", differences), _nudges(right, "b", differences), "$.nudges", differences)
+        _compare(_nudges(left, "a", differences, api), _nudges(right, "b", differences, api), "$.nudges", differences)
     else:
-        indices = [_summary_index(seq, side, differences) for seq, side in ((left, "a"), (right, "b"))]
+        indices = [_summary_index(seq, side, differences, api) for seq, side in ((left, "a"), (right, "b"))]
         if all(index is not None for index in indices):
             a_index, b_index = indices
             _compare(a_index + 1, b_index + 1, "$.compaction.request_number", differences)
-            usage_a = _preceding_usage(seq_a, left, a_index, responses_a, "a", differences)
-            usage_b = _preceding_usage(seq_b, right, b_index, responses_b, "b", differences)
+            usage_a = _preceding_usage(seq_a, left, a_index, responses_a, "a", differences, api)
+            usage_b = _preceding_usage(seq_b, right, b_index, responses_b, "b", differences, api)
             if usage_a is not None and usage_b is not None:
                 _compare(usage_a, usage_b, "$.preceding_usage", differences)
             summaries = []
             for seq, index in ((left, a_index), (right, b_index)):
                 summary = copy.deepcopy(seq[index])
-                summary["input"] = _compaction(summary.get("input", []))
+                key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+                summary[key] = _compaction(summary.get(key, []))
                 summaries.append(summary)
             differences.extend(f"$.summary{item[1:]}" if item.startswith("$") else item
-                               for item in diff_requests(*summaries, mode="first").differences)
+                               for item in diff_requests(*summaries, mode="first", api=api).differences)
             post = []
             for side, seq, index in (("a", left, a_index), ("b", right, b_index)):
-                next_normal = next((item for item in seq[index + 1:] if classify_kind(item) == "normal"), None)
+                next_normal = next((item for item in seq[index + 1:] if classify_kind(item, api) == "normal"), None)
                 if next_normal is None:
                     differences.append(f"{side}: no normal request after compaction")
                 else:
-                    post.append(_post_compaction_shape(next_normal))
+                    post.append(_post_compaction_shape(next_normal, api))
             if len(post) == 2:
                 _compare(post[0], post[1], "$.post_compaction", differences)
     return DiffReport(differences)
@@ -387,8 +405,6 @@ def main():
     parser.add_argument("--responses-b", type=Path, help="JSON array of responses for session b")
     args = parser.parse_args()
     if args.session:
-        if args.api != "openai-responses":
-            parser.error("session comparisons currently require openai-responses")
         if args.mode not in ("compaction", "nudge"):
             parser.error("--session requires compaction or nudge mode")
         def read_sequence(path):
@@ -397,7 +413,7 @@ def main():
         responses_a = read_sequence(args.responses_a) if args.responses_a else None
         responses_b = read_sequence(args.responses_b) if args.responses_b else None
         report = diff_sessions(read_sequence(args.a), read_sequence(args.b), mode=args.mode,
-                               responses_a=responses_a, responses_b=responses_b)
+                               responses_a=responses_a, responses_b=responses_b, api=args.api)
     else:
         if args.responses_a or args.responses_b:
             parser.error("--responses-a and --responses-b require --session")

@@ -261,3 +261,41 @@ def test_native_tool_results_check_wire_and_semantics(api, body):
         changed["contents"][0]["parts"][0]["functionResponse"]["response"]["output"] = "error"
     report = diff_requests(body, changed, mode="submission", api=api)
     assert "raw_results" in str(report) and "view.tool_results" in str(report)
+
+
+@pytest.mark.parametrize("api", ["openai-completions", "anthropic-messages", "google-generative-ai"])
+def test_native_session_compaction_and_nudges(api):
+    from ldm_rl.tools.calls import HISTORY_PROMPT, SUMMARY_SYSTEM
+
+    def body(system, user, tools=True):
+        if api == "openai-completions":
+            result = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        elif api == "anthropic-messages":
+            result = {"system": system, "messages": [{"role": "user", "content": [{"type": "text", "text": user}]}]}
+        else:
+            result = {"systemInstruction": {"parts": [{"text": system}]},
+                      "contents": [{"role": "user", "parts": [{"text": user}]}]}
+        if tools:
+            result["tools"] = [{"name": "read"}]
+        return result
+
+    normal = body("System", "Task")
+    summary = body(SUMMARY_SYSTEM, "<conversation>history</conversation>\n" + HISTORY_PROMPT, tools=False)
+    responses = [{"usage": {"input": 200000}}, {}, {}]
+    sequence = [normal, summary, normal]
+    assert diff_sessions(sequence, copy.deepcopy(sequence), mode="compaction", api=api,
+                         responses_a=responses, responses_b=responses).ok
+    changed = copy.deepcopy(sequence)
+    changed[-1]["tools"] = [{"name": "write"}]
+    assert "post_compaction" in str(diff_sessions(sequence, changed, mode="compaction", api=api,
+                                                   responses_a=responses, responses_b=responses))
+    next_request = copy.deepcopy(normal)
+    key = "contents" if api == "google-generative-ai" else "messages"
+    if api == "google-generative-ai":
+        next_request[key].extend([{"role": "model", "parts": [{"text": "Done"}]},
+                                  {"role": "user", "parts": [{"text": "Submit"}]}])
+    else:
+        next_request[key].extend([{"role": "assistant", "content": "Done"},
+                                  {"role": "user", "content": "Submit"}])
+    assert diff_sessions([normal, next_request], [normal, next_request], mode="nudge", api=api).ok
+    assert not diff_sessions([normal, next_request], [normal], mode="nudge", api=api).ok
