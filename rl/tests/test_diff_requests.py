@@ -209,3 +209,35 @@ def test_real_pi_recordings():
     assert diff_requests(a, b, mode="first").ok
     report = diff_requests(a, changed, mode="first")
     assert not report.ok and "Shared instruction" in str(report) and "Changed instruction" in str(report)
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-completions", {"messages": [{"role": "system", "content": "System"},
+                                         {"role": "user", "content": "Task"}],
+                             "tools": [{"type": "function", "function": {"name": "read"}}],
+                             "max_completion_tokens": 12}),
+    ("anthropic-messages", {"system": [{"type": "text", "text": "System"}],
+                            "messages": [{"role": "user", "content": [{"type": "text", "text": "Task"}]}],
+                            "tools": [{"name": "read"}], "max_tokens": 12}),
+    ("google-generative-ai", {"systemInstruction": {"parts": [{"text": "System"}]},
+                               "contents": [{"role": "user", "parts": [{"text": "Task"}]}],
+                               "tools": [{"functionDeclarations": [{"name": "read"}]}],
+                               "generationConfig": {"maxOutputTokens": 12}}),
+])
+def test_native_first_checks_prefix_and_raw_fields(api, body):
+    episode = copy.deepcopy(body)
+    leaf = copy.deepcopy(body)
+    seq_key = "contents" if api == "google-generative-ai" else "messages"
+    content_key = "parts" if api == "google-generative-ai" else "content"
+    user = leaf[seq_key][-1]
+    if isinstance(user[content_key], str):
+        user[content_key] += " branch"
+    else:
+        user[content_key][0]["text"] += " branch"
+    assert diff_requests(leaf, episode, mode="first", api=api).ok
+    changed = copy.deepcopy(leaf)
+    changed["tools"][0]["unexpected"] = True
+    assert not diff_requests(changed, episode, mode="first", api=api).ok
+    assert not diff_requests(episode, leaf, mode="first", api=api).ok
+    with pytest.raises(ValueError, match="not implemented"):
+        diff_requests(leaf, episode, mode="submission", api=api)

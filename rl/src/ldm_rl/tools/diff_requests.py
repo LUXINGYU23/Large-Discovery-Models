@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ldm_rl.normalize import request_view
 from ldm_rl.tools.calls import classify_kind, parse_response
 
 Mode = Literal["first", "compaction", "tool_result", "submission", "nudge"]
@@ -131,10 +132,62 @@ def _compaction(value, *, content=False):
     return value
 
 
-def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode) -> DiffReport:
+def _native_first(a, b, api):
+    """Compare protocol-native first requests and their independent semantic views."""
+    differences = []
+    seq_key = "contents" if api == "google-generative-ai" else "messages"
+    content_key = "parts" if api == "google-generative-ai" else "content"
+    raw = []
+    views = []
+    for side, original in (("a", a), ("b", b)):
+        view = request_view(api, original)
+        views.append(view)
+        body = copy.deepcopy(original)
+        if api == "anthropic-messages" and "system" in body:
+            body["system"] = _normalize(body["system"], system=True)
+        elif api == "google-generative-ai" and "systemInstruction" in body:
+            body["systemInstruction"] = _normalize(body["systemInstruction"], system=True)
+        items = body.get(seq_key, [])
+        users = [item for item in items if item.get("role") == "user"]
+        _required(users, f"{side}.{seq_key} user", differences)
+        systems = [item for item in items if item.get("role") in ("system", "developer")]
+        if users:
+            last = copy.deepcopy(users[-1])
+            def mask(value):
+                if isinstance(value, str):
+                    return "<user text>"
+                if isinstance(value, list):
+                    return [mask(item) for item in value]
+                if isinstance(value, dict):
+                    return {key: mask(item) if key in ("text", "content", "parts") else item
+                            for key, item in value.items()}
+                return value
+            last[content_key] = mask(last.get(content_key, ""))
+            systems.append(last)
+        body[seq_key] = systems
+        raw.append(_normalize(body, root=True))
+    _compare(raw[0], raw[1], "$", differences)
+    for attr in ("system", "has_tools", "thinking_effective", "max_output_tokens_effective"):
+        left, right = (getattr(view, attr) for view in views)
+        if attr == "system":
+            left, right = _system_text(left), _system_text(right)
+        _compare(left, right, f"$.view.{attr}", differences)
+    if not views[0].last_user.startswith(views[1].last_user):
+        _compare(views[0].last_user, views[1].last_user, "$.view.last_user (prefix)", differences)
+    return DiffReport(differences)
+
+
+def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
+                  api: str = "openai-responses") -> DiffReport:
     """Compare a TTS leaf request to an Episode request; A's leaf message is a prefix extension."""
     if mode not in ("first", "compaction", "tool_result", "submission", "nudge"):
         raise ValueError(f"unknown mode: {mode}")
+    if api != "openai-responses":
+        if api not in ("openai-completions", "anthropic-messages", "google-generative-ai"):
+            raise ValueError(f"unsupported API: {api}")
+        if mode != "first":
+            raise ValueError(f"{mode} comparison is not implemented for {api}")
+        return _native_first(_load(a), _load(b), api)
     left, right = _normalize(_load(a), root=True), _normalize(_load(b), root=True)
     differences = []
     if mode == "first":
@@ -298,11 +351,14 @@ def main():
     parser.add_argument("a", type=Path, help="TTS leaf request")
     parser.add_argument("b", type=Path, help="Episode request")
     parser.add_argument("--mode", required=True, choices=("first", "compaction", "tool_result", "submission", "nudge"))
+    parser.add_argument("--api", default="openai-responses", choices=("openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"))
     parser.add_argument("--session", action="store_true", help="a and b contain JSON arrays of ordered requests")
     parser.add_argument("--responses-a", type=Path, help="JSON array of responses for session a")
     parser.add_argument("--responses-b", type=Path, help="JSON array of responses for session b")
     args = parser.parse_args()
     if args.session:
+        if args.api != "openai-responses":
+            parser.error("session comparisons currently require openai-responses")
         if args.mode not in ("compaction", "nudge"):
             parser.error("--session requires compaction or nudge mode")
         def read_sequence(path):
@@ -315,7 +371,7 @@ def main():
     else:
         if args.responses_a or args.responses_b:
             parser.error("--responses-a and --responses-b require --session")
-        report = diff_requests(args.a, args.b, mode=args.mode)
+        report = diff_requests(args.a, args.b, mode=args.mode, api=args.api)
     print(report)
     return 0 if report.ok else 1
 
