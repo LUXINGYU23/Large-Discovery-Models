@@ -52,7 +52,7 @@ test("Pi print mode continues twice and persists a submission", { skip: !piBin &
       child.on("error", reject);
       child.on("close", resolveExit);
     });
-    assert.equal(code, 0, output);
+    assert.equal(code, 0, `requests=${requests.length}\n${output}`);
     assert.equal(requests.length, 4, output);
     for (const [index, expected] of [[1, 1], [2, 2]] as const) {
       const messages = requests[index].messages as { role: string; content: unknown }[];
