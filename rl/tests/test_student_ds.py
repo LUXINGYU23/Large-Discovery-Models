@@ -64,7 +64,7 @@ def test_student_pipeline(tmp_path):
               "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
               "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url,
                           "state_dir": str(root / "gateway")},
-              "scheduler": {"slots": {"episode": int(os.environ.get("LDM_STUDENT_PARALLEL", "2")),
+              "scheduler": {"slots": {"episode": int(os.environ.get("LDM_STUDENT_PARALLEL", "1")),
                                       "campaign": 1, "scorer": 1},
                             "duty_cycle": 1.0, "lease_sec": 120, "heartbeat_sec": 30,
                             "retry_backoff_sec": 1, "throttle_ratio": 0.2},

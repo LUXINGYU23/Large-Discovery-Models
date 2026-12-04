@@ -44,7 +44,7 @@ def test_onboard_provider(tmp_path):
     deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
               "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
               "gateway": {"listen": "0.0.0.0:8900", "url": f"http://{host}:8900", "state_dir": "{data_root}/gateway"},
-              "scheduler": {"slots": {"episode": 2, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
+              "scheduler": {"slots": {"episode": 1, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
                             "lease_sec": 120, "heartbeat_sec": 30, "retry_backoff_sec": 1, "throttle_ratio": 0.2},
               "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
                       "guest_dir": str(Path("src/ldm_rl/cases/dev_d085/guest").resolve()),

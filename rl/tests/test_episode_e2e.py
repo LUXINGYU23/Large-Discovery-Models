@@ -99,7 +99,7 @@ def test_real_episode_pipeline(tmp_path):
               "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
               "gateway": {"listen": f"0.0.0.0:{port}", "url": f"http://{host}:{port}",
                           "state_dir": str(root / "gateway")},
-              "scheduler": {"slots": {"episode": 2, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
+              "scheduler": {"slots": {"episode": 1, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
                             "lease_sec": 120, "heartbeat_sec": 30, "retry_backoff_sec": 1, "throttle_ratio": 0.2},
               "tts": {}, "verify": {"real_providers": ["teacher/deepseek-v4-flash"]}}
     deploy_path = root / "deploy.yaml"
