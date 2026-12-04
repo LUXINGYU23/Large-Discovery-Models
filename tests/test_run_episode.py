@@ -171,15 +171,10 @@ def test_harbor_episode_smoke(tmp_path):
                 time.sleep(0.1)
         pytest.fail("test server did not start")
 
-    image = f"ldmrl-dev-b27-{uuid.uuid4().hex[:12]}"
-    (tmp_path / "Dockerfile").write_text(
-        "FROM node:22\nRUN npm install -g @earendil-works/pi-coding-agent@0.85.1\nWORKDIR /workspace\n"
-    )
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    assert case.images["task_image"] == "ldmrl-blackbox:d085", "TT0 black-box case image is required"
     processes = []
     try:
-        build = subprocess.run(["docker", "build", "-t", image, str(tmp_path)],
-                               capture_output=True, text=True, timeout=600, check=False)
-        assert build.returncode == 0, build.stderr
         gateway = subprocess.check_output([
             "docker", "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"
         ], text=True).strip()
@@ -220,8 +215,6 @@ def test_harbor_episode_smoke(tmp_path):
         else:
             key_file = Path("/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key")
             endpoints = [start_proxy("https://api.deepseek.com", key_file)]
-        case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
-        case = replace(case, images={**case.images, "agent": image})
         data_root = (tmp_path / "data" if mode == "fake" else
                      Path("/Aidata/shared/xingyulu/ldm-rl/runs") / f"b27-smoke-{uuid.uuid4().hex}")
         snapshot = data_root / "snapshots/dev_d085/smoke/r0"
@@ -265,4 +258,3 @@ def test_harbor_episode_smoke(tmp_path):
         for process in reversed(processes):
             process.terminate()
             process.wait(timeout=10)
-        subprocess.run(["docker", "image", "rm", image], check=False, capture_output=True, timeout=60)
