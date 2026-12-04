@@ -15,7 +15,8 @@ Submit a JSON object of at most 8,192 bytes. Required fields and ranges are:
 Optional `depth_memory` has `depth` in 0.1–60 m and `surface`, `wind`, and `stability` in −8–8.
 There may be up to six distinct `entrainment` terms, each an array of surface depth (0.05–25),
 wind depth coefficient (0–30), density resistance (0–100), and daily exchange fraction (0–1).
-An optional `entrainment_gate` contains mode (`wind`, `heat_loss`, `contrast`, or `cooling`),
-threshold (−50–50), and width (0.005–50); it requires at least one entrainment term. Optional
+An optional `entrainment_gate` is a three-element array `[mode, threshold, width]`, where mode is
+`wind`, `heat_loss`, `contrast`, or `cooling`, threshold is −50–50, and width is 0.005–50; it
+requires at least one entrainment term. Optional
 `storms` are up to six distinct arrays of amplitude (0–2), wind threshold (0–25), and width
 (0.02–15). Additional keys, duplicate JSON keys, and nonfinite numbers are invalid.
