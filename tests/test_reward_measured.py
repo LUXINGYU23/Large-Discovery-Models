@@ -52,7 +52,7 @@ def test_statuses_and_actual_group_size():
     already["admission"][0]["reason"] = "already_measured"
     episodes = [ep("a", "x", "x"), ep("b", "x"), already,
                 ep("failed", status="policy_failure"), ep("infra", "x", status="infra_failure")]
-    rewards = reward_measured(episodes, closed(), utility="raw_utility", incumbent=None)
+    rewards = reward_measured(episodes, closed(), utility="improvement_over_incumbent", incumbent=0.0)
     assert [r.episode_id for r in rewards] == ["a", "b", "old", "failed"]
     assert [r.status for r in rewards] == ["ok", "ok", "no_measurement", "episode_not_ok"]
     assert [r.value for r in rewards] == pytest.approx([10 / 3, 5 / 3, 0, 0])
@@ -60,19 +60,21 @@ def test_statuses_and_actual_group_size():
 
 
 def test_pending_never_becomes_zero_and_policy_failure_is_recorded():
-    close = closed(status="pending", Y_t={}, receipts={"x": {"status": "unknown"}})
+    close = closed(snapshot_id="case/run/r0", status="pending", Y_t={},
+                   receipts={"x": {"status": "unknown"}})
     rewards = reward_measured([ep("a", "x"), ep("b"), ep("bad", status="policy_failure")], close,
-                              utility="raw_utility", incumbent=None)
+                              utility="improvement_over_incumbent", incumbent=None)
     assert [(r.status, r.value) for r in rewards] == [
         ("pending", None), ("pending", None), ("episode_not_ok", 0.0)
     ]
+    assert rewards[0].snapshot_id == "case/run/r0"
     with pytest.raises(ValueError, match="pending"):
         check_conservation(rewards, close)
 
 
 def test_orphan_measurement_fails_conservation():
     with pytest.raises(ValueError, match="without admitted positions"):
-        reward_measured([ep("a", "other")], closed(), utility="raw_utility", incumbent=None)
+        reward_measured([ep("a", "other")], closed(), utility="improvement_over_incumbent", incumbent=None)
     with pytest.raises(ValueError, match="without admitted positions"):
         check_conservation([], closed(C_t=[]))
 
@@ -80,7 +82,7 @@ def test_orphan_measurement_fails_conservation():
 def test_nonzero_failure_reward_does_not_affect_conservation():
     close = closed(failure_reward=-1)
     rewards = reward_measured([ep("bad", status="policy_failure"), ep("a", "x"), ep("empty")],
-                              close, utility="raw_utility", incumbent=None)
+                              close, utility="improvement_over_incumbent", incumbent=0.0)
     assert [(reward.status, reward.value) for reward in rewards] == [
         ("episode_not_ok", -1), ("ok", 5), ("no_measurement", 0)
     ]
@@ -129,15 +131,26 @@ def test_close_group_budget_and_terminal_failure(tmp_path):
     close = close_group(snapshot(tmp_path), [ep("a", "x")], select=never, evaluate=never, k=2, remaining=1)
     assert close.status == "insufficient_budget"
     assert close.C_t == ["x"] and close.X_t == []
-    assert reward_measured([ep("a", "x")], close, utility="raw_utility", incumbent=None)[0].value is None
+    assert reward_measured([ep("a", "x")], close, utility="improvement_over_incumbent", incumbent=None)[0].value is None
 
     completed = close_group(snapshot(tmp_path, group_id="another"), [ep("a", "x")],
                             select=lambda pool: pool, evaluate=lambda _: {"status": "failed"},
                             k=1, remaining=1)
     assert completed.status == "complete" and completed.Y_t == {}
-    assert reward_measured([ep("a", "x")], completed, utility="raw_utility", incumbent=None)[0].status == (
+    assert reward_measured([ep("a", "x")], completed, utility="improvement_over_incumbent", incumbent=None)[0].status == (
         "no_measurement"
     )
+
+
+def test_improvement_is_nonnegative_and_requires_incumbent_only_for_measurement():
+    close = closed(Y_t={"x": -2.0}, receipts={"x": {"status": "succeeded", "utility": -2.0}})
+    rewards = reward_measured([ep("a", "x"), ep("b")], close,
+                              utility="improvement_over_incumbent", incumbent=-1.0)
+    assert [(reward.status, reward.value) for reward in rewards] == [("ok", 0.0), ("no_measurement", 0.0)]
+    with pytest.raises(ValueError, match="requires an incumbent"):
+        reward_measured([ep("a", "x")], close, utility="improvement_over_incumbent", incumbent=None)
+    with pytest.raises(ValueError, match="unknown utility"):
+        reward_measured([ep("a", "x")], close, utility="raw_utility", incumbent=None)
 
 
 def test_interrupted_evaluation_stays_unknown_on_reentry(tmp_path):
