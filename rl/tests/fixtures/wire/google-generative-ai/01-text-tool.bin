@@ -1,0 +1,2 @@
+data: {"responseId":"fake","modelVersion":"fake","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hello"},{"functionCall":{"name":"bash","args":{"command":"echo hi"}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":8,"totalTokenCount":20}}
+
