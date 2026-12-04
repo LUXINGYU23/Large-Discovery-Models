@@ -107,3 +107,109 @@ def test_group_retries_only_retryable_infra_and_keeps_order(monkeypatch, tmp_pat
     assert [record.episode_id for record in records] == ["retry", "1", "2"]
     assert sorted(calls) == [(0, 0), (0, 1), (1, 0), (2, 0)]
     assert peak == 2
+
+
+def test_harbor_episode_smoke(tmp_path):
+    """Opt-in H20 integration; the real mode uses only the recording proxy's key file."""
+    import os
+    import socket
+    import subprocess
+    import sys
+    import uuid
+
+    import pytest
+
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.cases.config import load_case
+    from ldm_rl.profile import PROFILE_DIR
+
+    mode = os.environ.get("LDM_EPISODE_SMOKE")
+    if mode not in ("fake", "real"):
+        pytest.skip("set LDM_EPISODE_SMOKE=fake or real on H20")
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("0.0.0.0", 0))
+            return sock.getsockname()[1]
+
+    def ready(port_number):
+        for _ in range(100):
+            try:
+                with socket.create_connection(("127.0.0.1", port_number), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        pytest.fail("test server did not start")
+
+    image = f"ldmrl-dev-b27-{uuid.uuid4().hex[:12]}"
+    (tmp_path / "Dockerfile").write_text(
+        "FROM node:22\nRUN npm install -g @earendil-works/pi-coding-agent@0.85.1\nWORKDIR /workspace\n"
+    )
+    processes = []
+    try:
+        build = subprocess.run(["docker", "build", "-t", image, str(tmp_path)],
+                               capture_output=True, text=True, timeout=600, check=False)
+        assert build.returncode == 0, build.stderr
+        gateway = subprocess.check_output([
+            "docker", "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"
+        ], text=True).strip()
+        def start_proxy(upstream, key_file):
+            proxy_port = port()
+            processes.append(subprocess.Popen([
+                sys.executable, "-m", "ldm_rl.proxy.record_proxy", "--listen", f"0.0.0.0:{proxy_port}",
+                "--upstream", upstream, "--key-file", str(key_file),
+            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            ready(proxy_port)
+            return ModelEndpoint(f"http://{gateway}:{proxy_port}/v1",
+                                 "fake" if mode == "fake" else "deepseek-v4-flash", "openai-responses",
+                                 request_overrides={"max_output_tokens": 2048})
+
+        if mode == "fake":
+            script = {"turns": [
+                {"function_calls": [{"name": "bash", "arguments": {
+                    "command": "echo '{\"model_weights\":[1,1,1],\"model_share\":1,\"memory\":1,"
+                               "\"penetration\":1,\"surface_share\":0,\"mix\":1,\"wind_power\":1,"
+                               "\"strat\":1,\"mix_depth\":1,\"weather\":0}' > /workspace/candidate.json"
+                }}]},
+                {"function_calls": [{"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}}]},
+                {"text": "Done."},
+            ]}
+            script_path = tmp_path / "fake.json"
+            script_path.write_text(json.dumps(script))
+            key_file = tmp_path / "fake-key"
+            key_file.write_text("unused")
+            endpoints = []
+            for _ in range(3):
+                fake_port = port()
+                processes.append(subprocess.Popen([
+                    sys.executable, "-m", "ldm_rl.testing.fake_model", "--listen", f"127.0.0.1:{fake_port}",
+                    "--script", str(script_path),
+                ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                ready(fake_port)
+                endpoints.append(start_proxy(f"http://127.0.0.1:{fake_port}", key_file))
+        else:
+            key_file = Path("/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key")
+            endpoints = [start_proxy("https://api.deepseek.com", key_file)]
+        case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+        case = replace(case, images={**case.images, "agent": image})
+        snapshot = tmp_path / "data/snapshots/dev_d085/smoke/r0"
+        CaseAdapter(case).r0_snapshot(snapshot)
+        meta = json.loads((snapshot / "meta.json").read_text())
+        meta["source_run"] = "smoke"
+        (snapshot / "meta.json").write_text(json.dumps(meta))
+        spec = EpisodeSpec("smoke", "dev_d085/smoke/r0", endpoints[0], 42, "single", 0)
+        record = run_module.run_episode(spec, case, PROFILE_DIR, tmp_path / "data")
+        print(f"EPISODE_SMOKE mode={mode} status={record.status} failure={record.failure} usage={record.usage}")
+        assert record.status == "ok", f"{record.status}/{record.failure}"
+        assert record.calls.is_file() and record.calls.stat().st_size > 0
+        assert (episode_dir(tmp_path / "data", spec) / "raw/agent/submission/submission.json").is_file()
+        if mode == "fake":
+            specs = [replace(spec, group_id="group", path_idx=i, endpoint=endpoints[i + 1]) for i in range(2)]
+            records = group_module.run_group(specs, case, PROFILE_DIR, tmp_path / "data", max_parallel=2)
+            assert [record.status for record in records] == ["ok", "ok"]
+            assert all(record.calls.is_file() and record.calls.stat().st_size for record in records)
+    finally:
+        for process in reversed(processes):
+            process.terminate()
+            process.wait(timeout=10)
+        subprocess.run(["docker", "image", "rm", image], check=False, capture_output=True, timeout=60)
