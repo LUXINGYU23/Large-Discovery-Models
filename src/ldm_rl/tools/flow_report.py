@@ -73,13 +73,24 @@ def session_timing(nodes, calls):
             continue
         entries = jsonl(files[0])
         if node['kind'] == 'main':
-            starts = [entry['timestamp'] for entry in entries
-                      if entry.get('type') == 'message' and entry['message']['role'] == 'user']
-            if len(starts) != len(mains):
+            starts = {}
+            for entry in entries:
+                if entry.get('type') != 'message' or entry['message']['role'] != 'user':
+                    continue
+                content = entry['message']['content']
+                content = ''.join(part.get('text', '') for part in content) if isinstance(content, list) else content
+                try:
+                    payload = json.loads(content)
+                except json.JSONDecodeError:
+                    continue  # A continuation nudge is not a new main round.
+                if isinstance(payload, dict) and 'round_index' in payload:
+                    starts[payload['round_index']] = entry['timestamp']
+            rounds = [main['round'] for main in mains]
+            if set(starts) != set(rounds):
                 continue
-            index = mains.index(node)
-            start = starts[index]
-            end = starts[index + 1] if index + 1 < len(starts) else None
+            index = rounds.index(node['round'])
+            start = starts[rounds[index]]
+            end = starts[rounds[index + 1]] if index + 1 < len(rounds) else None
         else:
             start, end = entries[0]['timestamp'], None
         segment = [entry for entry in entries if entry.get('timestamp') is not None

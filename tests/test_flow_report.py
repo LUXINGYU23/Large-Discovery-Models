@@ -125,3 +125,23 @@ def test_main_growth_does_not_count_compaction_as_negative_tokens():
         {'kind': 'normal', 'usage': {'input_tokens': 40, 'output_tokens': 5}},
     ]
     assert main_growth(calls, 100) == (50, 45, True)
+
+
+def test_main_round_timing_ignores_continuation_nudges(tmp_path):
+    session = tmp_path / 'pi-session'
+    session.mkdir()
+    entries = [
+        {'type': 'session', 'timestamp': '2025-01-01T00:00:00Z'},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:01Z',
+         'message': {'role': 'user', 'content': [{'text': '{"round_index": 0}'}]}},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:02Z',
+         'message': {'role': 'user', 'content': [{'text': 'Please submit.'}]}},
+        {'type': 'compaction', 'timestamp': '2025-01-01T00:00:03Z'},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:04Z',
+         'message': {'role': 'user', 'content': [{'text': '{"round_index": 1}'}]}},
+    ]
+    (session / 'session.jsonl').write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+    nodes = [{'node_id': f'main{i}', 'kind': 'main', 'round': i, 'session_dir': str(tmp_path)} for i in range(2)]
+    result = session_timing(nodes, [])
+    assert result['main0']['compactions'] == 1
+    assert result['main1']['compactions'] == 0
