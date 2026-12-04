@@ -27,10 +27,11 @@ from ldm_rl.profile import load_profile
 from ldm_rl.tts.campaign import run_tts_campaign
 
 case = load_case('src/ldm_rl/cases/dev_d085/case.yaml')
-case = replace(case, campaign={**case.campaign, 'rounds': 3})
+rounds = int(os.environ.get('FLOW_ROUNDS', '3'))
+case = replace(case, campaign={**case.campaign, 'rounds': rounds})
 run = Path(os.environ['LDM_TTS_RUN_DIR'])
 checkpoint = run / 'checkpoint.json'
-if checkpoint.exists() and json.loads(checkpoint.read_text())['state']['next_round'] >= 3:
+if checkpoint.exists() and json.loads(checkpoint.read_text())['state']['next_round'] >= rounds:
     print('TTS already complete')
 else:
     endpoint = ModelEndpoint('https://api.deepseek.com/v1', 'deepseek-v4-flash', 'openai-responses')
