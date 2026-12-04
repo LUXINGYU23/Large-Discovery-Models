@@ -5,8 +5,8 @@ import multiprocessing
 import os
 import signal
 import socket
-import threading
 import subprocess
+import threading
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -354,7 +354,7 @@ def test_snapshot_externalizes_large_and_bundle_candidates(tmp_path, monkeypatch
     adapter = SimpleNamespace(
         case=case, domain=SimpleNamespace(case={"candidate_filename": "candidate.json"}),
         public_view=lambda: {"instruction": "task", "files": []},
-        fit_gp=lambda history: None, gp_snapshot=lambda: {},
+        fit_gp=lambda history: None, gp_snapshot=dict,
     )
     monkeypatch.setattr(module, "TeacherCoordinator", lambda _: None)
     expander = module.TeacherTreeExpander(runtime, adapter)
