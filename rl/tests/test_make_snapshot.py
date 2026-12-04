@@ -64,3 +64,22 @@ def test_existing_snapshot_must_have_same_parent(tmp_path):
     assert make_snapshot(adapter(), [], 1, 20, out, parent_snapshot_id="case/source/r0") == out
     with pytest.raises(ValueError, match="different parent"):
         make_snapshot(adapter(), [], 1, 20, out, parent_snapshot_id="case/other/r0")
+
+
+def test_snapshot_publishes_to_index_and_storage(tmp_path):
+    from types import SimpleNamespace
+
+    from ldm_rl.index import SqliteIndex
+    from ldm_rl.storage import LocalStorage
+
+    root = tmp_path / "data"
+    index = SqliteIndex(root / "index/db.sqlite")
+    storage = LocalStorage(root)
+    ctx = SimpleNamespace(data_root=root, index=index, storage=storage)
+    out = root / "snapshots/dev_d085/run/r1"
+    make_snapshot(adapter(), observations(), 1, 20, out, parent_snapshot_id="dev_d085/run/r0", ctx=ctx)
+    row = index.query("snapshots")[0]
+    assert row["snapshot_id"] == "dev_d085/run/r1"
+    assert row["parent_snapshot_id"] == "dev_d085/run/r0"
+    assert storage.exists("snapshots/dev_d085/run/r1/meta.json")
+    assert not (root / "snapshots/index.jsonl").exists()

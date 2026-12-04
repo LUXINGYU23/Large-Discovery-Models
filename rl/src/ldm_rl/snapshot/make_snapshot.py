@@ -3,20 +3,43 @@
 import json
 from pathlib import Path
 
+from ldm_rl.index import SqliteIndex
+from ldm_rl.storage import LocalStorage
+
 
 def _json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None,
-                  parent_snapshot_id=None):
+                  parent_snapshot_id=None, ctx=None):
     """Materialize prior history and preserve separately supplied private receipts."""
-    out_dir = Path(out_dir)
+    out_dir = Path(out_dir).resolve()
+
+    def publish():
+        if ctx:
+            root, index, storage = Path(ctx.data_root).resolve(), ctx.index, ctx.storage
+        else:
+            ancestor = next((p for p in out_dir.parents if p.name == "snapshots"), None)
+            if ancestor is None:
+                return out_dir
+            root = ancestor.parent
+            index, storage = SqliteIndex(root / "index/ldmrl.sqlite"), LocalStorage(root)
+        key = out_dir.relative_to(root).as_posix()
+        if not key.startswith("snapshots/"):
+            raise ValueError("snapshot must be inside data_root/snapshots")
+        meta = json.loads((out_dir / "meta.json").read_text())
+        fields = ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
+        storage.put_tree(key, out_dir, plain=tuple(p.relative_to(out_dir).as_posix()
+                                                  for p in out_dir.rglob("*") if p.is_file()))
+        index.upsert("snapshots", [{"snapshot_id": key.removeprefix("snapshots/"),
+                                   **{name: meta[name] for name in fields if name in meta}}])
+        return out_dir
     if (out_dir / "meta.json").is_file():
         existing = json.loads((out_dir / "meta.json").read_text())
         if existing.get("parent_snapshot_id") != parent_snapshot_id:
             raise ValueError(f"snapshot already exists with a different parent: {out_dir}")
-        return out_dir
+        return publish()
     case = case_adapter.case
     history = [item for item in observations if item["round"] < round]
     k = case.bo["selector"]["k"]
@@ -30,7 +53,7 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
         meta = json.loads((out_dir / "meta.json").read_text())
         meta.update(source_run=out_dir.parent.name, remaining_evaluations=remaining)
         _json(out_dir / "meta.json", meta)
-        return out_dir
+        return publish()
 
     visible, private = out_dir / "visible", out_dir / "private"
     (visible / "public").mkdir(parents=True)
@@ -78,4 +101,4 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
     if parent_snapshot_id is not None:
         meta["parent_snapshot_id"] = parent_snapshot_id
     _json(out_dir / "meta.json", meta)
-    return out_dir
+    return publish()
