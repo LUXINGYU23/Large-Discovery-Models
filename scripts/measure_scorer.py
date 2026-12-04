@@ -1,7 +1,7 @@
-#!/usr/bin/env python3
 """Measure CaseAdapter scoring on H20; print raw observations as JSON."""
 
 import concurrent.futures
+import itertools
 import json
 import os
 import statistics
@@ -132,10 +132,38 @@ def main():
                         (sample["memory_peak_bytes"] for sample in own), default=None)
                     evaluation["cpu_peak_cores"] = max((
                         (b["cpu_usec"] - a["cpu_usec"]) / 1e6 / (b["monotonic"] - a["monotonic"])
-                        for a, b in zip(own, own[1:])
+                        for a, b in itertools.pairwise(own)
                     ), default=None)
     result["finished"] = time.strftime("%FT%T%z")
-    print(json.dumps(result, ensure_ascii=False), flush=True)
+    print("RAW=" + json.dumps(result, ensure_ascii=False), flush=True)
+    summary = []
+    for stage in result["stages"]:
+        row = {key: stage[key] for key in ("case", "concurrency")}
+        if "skipped" in stage:
+            row.update(skipped=stage["skipped"], **{
+                key: stage["preflight"][key]
+                for key in ("cpu_idle_fraction", "memory_available_fraction")
+            })
+        else:
+            evaluations = stage["evaluations"]
+            hosts = stage["host_samples"]
+            row.update(
+                wall_median_sec=stage["wall_median_sec"], wall_max_sec=stage["wall_max_sec"],
+                failures=stage["failures"],
+                cpu_peak_cores=max((e["cpu_peak_cores"] for e in evaluations
+                                    if e["cpu_peak_cores"] is not None), default=None),
+                memory_peak_bytes=max((e["memory_peak_bytes"] for e in evaluations
+                                       if e["memory_peak_bytes"] is not None), default=None),
+                sampled=sum(e["cpu_peak_cores"] is not None and e["memory_peak_bytes"] is not None
+                            for e in evaluations),
+                max_load_1m=max(host["load"][0] for host in hosts),
+                min_host_idle=min((idle_fraction(a, b) for a, b in itertools.pairwise(hosts)),
+                                  default=None),
+                min_memory_available=min(host["memory"]["MemAvailable"] /
+                                         host["memory"]["MemTotal"] for host in hosts),
+            )
+        summary.append(row)
+    print("SUMMARY=" + json.dumps(summary), flush=True)
     if any(stage.get("failures", 0) or any(
         item["cpu_peak_cores"] is None or item["memory_peak_bytes"] is None
         for item in stage.get("evaluations", [])
