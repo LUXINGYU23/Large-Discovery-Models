@@ -99,7 +99,7 @@ def _response(turn_root: Path, event: dict, replayed: dict | None = None) -> tup
         error = message.get("errorMessage") or ""
         if replayed.get("overflow"):
             error = "context_length_exceeded " + error
-        return 200 <= status < 300 and message.get("stopReason") not in ("error", "aborted"), error
+        return 200 <= status < 300 and message.get("stopReason") in ("stop", "length", "toolUse"), error
     try:
         parsed = parse_response(path.read_bytes())
     except (ValueError, UnicodeDecodeError):
