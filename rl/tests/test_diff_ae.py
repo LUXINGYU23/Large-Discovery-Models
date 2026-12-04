@@ -8,17 +8,25 @@ import socket
 import subprocess
 import sys
 import time
+import uuid
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.episode.run_episode import run_episode
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
-from ldm_rl.profile import PROFILE_DIR, load_profile
-from ldm_rl.testing.fake_model import _events, _response, is_compaction
+from ldm_rl.index import SqliteIndex
+from ldm_rl.normalize import normalize_responses, request_view
+from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.providers.config import load_providers
+from ldm_rl.storage import LocalStorage
+from ldm_rl.testing.fake_upstream.server import _compaction
+from ldm_rl.testing.fake_upstream.wire import encode
 from ldm_rl.tools.calls import classify_kind, parse_response
 from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
 from ldm_rl.tts.campaign import run_tts_campaign
@@ -65,32 +73,65 @@ def turns(scenario):
     return [{"text": "No submission."}] * 3
 
 
-def serve(port, scenario):
+def has_call(value, name):
+    if isinstance(value, list):
+        return any(has_call(item, name) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") in ("function_call", "tool_use") and value.get("name") == name:
+            return True
+        if isinstance(value.get("function"), dict) and value["function"].get("name") == name:
+            return True
+        if isinstance(value.get("functionCall"), dict) and value["functionCall"].get("name") == name:
+            return True
+        return any(has_call(item, name) for item in value.values())
+    return False
+
+
+def serve(port, scenario, api):
     from aiohttp import web
 
     cursors = {}
+    count = 0
     async def response(request):
+        nonlocal count
+        count += 1
+        if count > 200:
+            return web.json_response({"error": "script exhausted"}, status=500)
         body = await request.json()
-        main = any(tool.get("name") == "submit_research" for tool in body.get("tools", []))
+        main = "submit_research" in json.dumps(body.get("tools", []))
         if main:
-            after = body.get("input", [])
-            submitted = any(item.get("type") == "function_call" and item.get("name") == "submit_research"
-                            for item in after)
+            messages = body.get("input", body.get("messages", body.get("contents", [])))
+            submitted = has_call(messages, "submit_research")
             turn = {"text": "Done."} if submitted else call("submit_research", {"brief": "Start."})
-        elif is_compaction(body):
+        elif _compaction(body):
             turn = {"text": "Summary of the conversation."}
         else:
-            key = body.get("prompt_cache_key", "episode")
-            index = cursors.get(key, 0)
+            if api == "openai-responses":
+                key = body.get("prompt_cache_key", "episode")
+                index = cursors.get(key, 0)
+                cursors[key] = index + 1
+            else:
+                leaf = leaf_body(body, api)
+                outputs = request_view(api, leaf).tool_results
+                if scenario == "E":
+                    key = "contents" if api == "google-generative-ai" else "messages"
+                    index = sum(item.get("role") == "user" and bool(request_view(api, {key: [item]}).last_user)
+                                for item in leaf.get(key, [])) - 1
+                elif scenario.startswith("B-") and "Summary of the conversation." in json.dumps(leaf):
+                    contents = json.dumps(outputs, ensure_ascii=False)
+                    index = 4 + int("candidate.json" in contents) + int("Submission accepted" in contents)
+                else:
+                    index = len(outputs)
             script = turns(scenario)
-            turn = script[min(index, len(script) - 1)]
-            cursors[key] = index + 1
-        result = _response(turn, body.get("model", "fake"))
-        stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+            turn = script[min(max(index, 0), len(script) - 1)]
+        content_type, chunks = encode(api, turn, body.get("model", "fake"), True)
+        stream = web.StreamResponse(headers={"Content-Type": content_type})
         await stream.prepare(request)
-        for event in _events(result):
-            await stream.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
-        await stream.write(b"data: [DONE]\n\n")
+        call_id = uuid.uuid4().hex
+        for chunk in chunks:
+            chunk = chunk.replace(b"call_0", ("call_" + call_id).encode())
+            chunk = chunk.replace(b"toolu_0", ("toolu_" + call_id).encode())
+            await stream.write(chunk)
         return stream
 
     app = web.Application()
@@ -118,9 +159,52 @@ def requests(path, pattern):
     return sorted(path.glob(pattern), key=lambda p: int(p.name.split(".request")[0].split("-")[-1]))
 
 
-def normalize_probe(request):
-    outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
-    probe = outputs[0]["output"]
+def result_slots(request, api):
+    if api == "openai-responses":
+        return [(item, "output") for item in request["input"] if item.get("type") == "function_call_output"]
+    if api == "openai-completions":
+        return [(item, "content") for item in request["messages"] if item.get("role") == "tool"]
+    if api == "anthropic-messages":
+        return [(part, "content") for item in request["messages"] for part in
+                (item.get("content") if isinstance(item.get("content"), list) else [])
+                if part.get("type") == "tool_result"]
+    return [(part["functionResponse"], "response") for item in request["contents"]
+            for part in item.get("parts", []) if "functionResponse" in part]
+
+
+def output_text(slot):
+    def text(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "".join(text(part) for part in value)
+        if isinstance(value, dict):
+            for key in ("output", "result", "content", "text", "error"):
+                if key in value:
+                    return text(value[key])
+        return str(value)
+    return text(slot[0][slot[1]])
+
+
+def set_output(slot, text):
+    def replace(value):
+        if isinstance(value, str):
+            return text
+        if isinstance(value, list):
+            assert len(value) == 1
+            value[0] = replace(value[0])
+        elif isinstance(value, dict):
+            key = next(key for key in ("output", "result", "content", "text", "error") if key in value)
+            value[key] = replace(value[key])
+        else:
+            raise TypeError(f"unsupported tool output: {type(value).__name__}")
+        return value
+    slot[0][slot[1]] = replace(slot[0][slot[1]])
+
+
+def normalize_probe(request, api):
+    outputs = result_slots(request, api)
+    probe = output_text(outputs[0])
     before, listing = probe.split("LISTING_BEGIN\n", 1)
     listing, after = listing.split("LISTING_END\n", 1)
     # D031 / ADDENDUM 1: compare file names and sizes, not VFS metadata.
@@ -134,56 +218,82 @@ def normalize_probe(request):
     assert "Mem:" in memory and "Swap:" in memory
     print("PROBE_MEMORY:\n" + memory.rstrip())
     print("PROBE_INPUT_ENTRIES:", sorted(entries))
-    outputs[0]["output"] = before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest
-    denied = outputs[4]["output"]
+    set_output(outputs[0], before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest)
+    denied = output_text(outputs[4])
     assert "ERRNO_30" in denied or "EROFS" in denied, denied
     print("PROBE_READ_ONLY:", denied)
-    outputs[4]["output"] = "<read-only filesystem>"
+    set_output(outputs[4], "<read-only filesystem>")
     return request
 
 
-def leaf_turn(path):
-    request = json.loads(path.read_bytes())
-    items = request["input"]
+def leaf_body(request, api):
+    request = json.loads(json.dumps(request))
+    key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+    items = request.get(key, [])
     for index, item in enumerate(items):
         if item.get("role") == "user" and "## Current state" in json.dumps(item):
-            request["input"] = items[index:]
+            request[key] = items[index:]
             return request
-    raise AssertionError(f"leaf user message not found in {path}")
+    # Requests after compaction may no longer include the original leaf prompt.
+    return request
+
+
+def leaf_turn(path, api):
+    request = json.loads(path.read_bytes())
+    leaf = leaf_body(request, api)
+    key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+    if not any(item.get("role") == "user" and "## Current state" in json.dumps(item)
+               for item in leaf.get(key, [])):
+        raise AssertionError(f"leaf user message not found in {path}")
+    return leaf
 
 
 @pytest.mark.skipif(os.environ.get("LDM_DIFF_AE") != "1", reason="H20 integration only")
 @pytest.mark.parametrize("scenario", ["A", "B-usage", "B-truncation", "C", "D", "E"])
 def test_diff_ae(tmp_path, monkeypatch, scenario):
+    api = os.environ.get("LDM_DIFF_API", "openai-responses")
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     assert case.images["task_image"] == "ldmrl-blackbox:d085"
     case = replace(case, campaign={**case.campaign, "rounds": 1})
-    profile = load_profile()
     root = tmp_path / scenario
     root.mkdir()
-    key = root / "key"
-    key.write_text("fake-key")
-    monkeypatch.setenv("LDM_TTS_KEY_FILE", str(key))
     fake_port, proxy_port = port(), port()
-    server = multiprocessing.Process(target=serve, args=(fake_port, scenario))
+    server = multiprocessing.Process(target=serve, args=(fake_port, scenario, api))
     server.start()
     proxy = None
     try:
         ready(fake_port)
         gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
                                            "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
-        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.proxy.record_proxy", "--listen",
-                                  f"0.0.0.0:{proxy_port}", "--upstream", f"http://127.0.0.1:{fake_port}",
-                                  "--key-file", str(key)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        gateway_url = f"http://{gateway}:{proxy_port}"
+        provider_path = root / "providers.yaml"
+        provider_path.write_text(yaml.safe_dump({"providers": {"fake": {
+            "api": api, "base_url": f"http://127.0.0.1:{fake_port}",
+            "auth": {"scheme": "none"}, "models": {"fake": {
+                "context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+                "reasoning_visibility": "plaintext", "capabilities": {},
+                "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True}},
+            }}}}}))
+        deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+                  "gateway": {"listen": f"0.0.0.0:{proxy_port}", "url": gateway_url,
+                              "state_dir": str(root / "gateway")},
+                  "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
+                          "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
+                          "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"], "guest_task_id": "dev_d085"}}
+        deploy_path = root / "deploy.yaml"
+        deploy_path.write_text(yaml.safe_dump(deploy))
+        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ready(proxy_port)
+        ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
+                              gateway_url=gateway_url, storage=LocalStorage(root),
+                              index=SqliteIndex(root / "index.sqlite"))
         snapshot = root / "snapshots/dev_d085/diff/r0"
         CaseAdapter(case).r0_snapshot(snapshot)
-        spec = EpisodeSpec("diff", "dev_d085/diff/r0",
-                           ModelEndpoint(f"http://{gateway}:{proxy_port}/v1", "fake", "openai-responses"),
+        spec = EpisodeSpec("diff", "dev_d085/diff/r0", ModelEndpoint("fake", "fake", gateway_url),
                            42, "single", 0)
-        endpoint = ModelEndpoint(f"http://localhost:{fake_port}/v1", "fake", "openai-responses")
         campaign = root / "campaign"
-        run_tts_campaign(case, profile, endpoint, campaign)
+        run_tts_campaign(case, "fake/fake", campaign, ctx)
         visible = campaign / "inputs/r0"
         for name in ("state.json", "history.json"):
             assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text())
@@ -191,7 +301,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         # Both sides must see byte-identical inputs, including JSON key order.
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
-        record = run_episode(spec, case, PROFILE_DIR, root)
+        record = run_episode(spec, case, PROFILE_DIR, ctx)
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
         expected = "policy_failure" if scenario == "E" else "ok"
         assert record.status == expected, (record.status, record.failure)
@@ -202,36 +312,46 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         if scenario == "A":
             for path in (tts[0], episode[0]):
                 assert "Current working directory: /workspace" in path.read_text()
-            report = diff_requests(tts[0], episode[0], mode="first")
+            report = diff_requests(tts[0], episode[0], mode="first", api=api)
         elif scenario.startswith("B-"):
             # The inherited main turn produces a separate history summary. Compare
             # the common turn-prefix summary without dropping any normal calls.
-            history = [path for path in tts if classify_kind(json.loads(path.read_bytes())) == "compaction_history"]
+            history = [path for path in tts if classify_kind(json.loads(path.read_bytes()), api) == "compaction_history"]
             assert len(history) == 1
-            assert all(classify_kind(json.loads(path.read_bytes())) != "compaction_history" for path in episode)
+            assert all(classify_kind(json.loads(path.read_bytes()), api) != "compaction_history" for path in episode)
             tts_without_history = [path for path in tts if path not in history]
             for sequence in (tts_without_history, episode):
                 summary = next(i for i, path in enumerate(sequence)
-                               if classify_kind(json.loads(path.read_bytes())).startswith("compaction_"))
+                               if classify_kind(json.loads(path.read_bytes()), api).startswith("compaction_"))
                 previous = sequence[summary - 1]
                 response_name = previous.name.replace(".request.bin", ".response.bin").replace(
                     ".request.json", ".response.bin")
-                response = parse_response(previous.with_name(response_name).read_bytes())
-                if scenario == "B-usage":
-                    assert response["usage"]["input_tokens"] == 200000
+                response_path = previous.with_name(response_name)
+                if api == "openai-responses":
+                    response = parse_response(response_path.read_bytes())
+                    if scenario == "B-usage":
+                        assert response["usage"]["input_tokens"] == 200000
+                    else:
+                        assert response["status"] == "incomplete"
                 else:
-                    assert response["status"] == "incomplete"
-            report = diff_sessions(tts_without_history, episode, mode="compaction")
+                    item = {"id": 0, "api": api, "model": "fake", "context_window": 262144,
+                            "status": 200, "content_type": "text/event-stream", "response_path": str(response_path)}
+                    response = normalize_responses([item])[0]["message"]
+                    if scenario == "B-usage":
+                        assert response["usage"]["input"] == 200000
+                    else:
+                        assert response["stopReason"] == "length"
+            report = diff_sessions(tts_without_history, episode, mode="compaction", api=api)
         elif scenario == "E":
-            report = diff_sessions(tts, episode, mode="nudge")
+            report = diff_sessions(tts, episode, mode="nudge", api=api)
             assert len(tts) == len(episode) == 3
         else:
-            left, right = leaf_turn(tts[-1]), leaf_turn(episode[-1])
-            left_outputs = [item["output"] for item in left["input"] if item.get("type") == "function_call_output"]
-            right_outputs = [item["output"] for item in right["input"] if item.get("type") == "function_call_output"]
+            left, right = leaf_turn(tts[-1], api), leaf_turn(episode[-1], api)
+            left_outputs = [output_text(slot) for slot in result_slots(left, api)]
+            right_outputs = [output_text(slot) for slot in result_slots(right, api)]
             if scenario == "C":
                 assert len(left_outputs) == len(right_outputs) == 7
-                left, right = normalize_probe(left), normalize_probe(right)
+                left, right = normalize_probe(left, api), normalize_probe(right, api)
             else:
                 for outputs in (left_outputs, right_outputs):
                     assert len(outputs) == 8
@@ -239,7 +359,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
                         ("unsafe_artifact_path", "invalid_artifact_suffix", "artifact_too_large",
                          "fewer than 1", "more than 4"), outputs[1:6], strict=True))
                     assert "Submission accepted" in outputs[-1]
-            report = diff_requests(left, right, mode="tool_result" if scenario == "C" else "submission")
+            report = diff_requests(left, right, mode="tool_result" if scenario == "C" else "submission", api=api)
         print(f"DIFF {scenario}: {report}")
         assert report.ok, str(report)
     finally:

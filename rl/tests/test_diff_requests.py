@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
+from ldm_rl.tools.diff_requests import diff_requests, diff_sessions, probe_usage, reasoning_replay
 
 
 def request():
@@ -82,8 +82,8 @@ def test_tool_results(mode):
 
 
 def test_host_kernel_only_for_tool_result():
-    a = {"input": [{"type": "function_call_output", "output": "Linux host-a 1.0 x86_64"}]}
-    b = {"input": [{"type": "function_call_output", "output": "Linux host-b 2.0 x86_64"}]}
+    a = {"input": [{"type": "function_call_output", "call_id": "one", "output": "Linux host-a 1.0 x86_64"}]}
+    b = {"input": [{"type": "function_call_output", "call_id": "two", "output": "Linux host-b 2.0 x86_64"}]}
     assert diff_requests(a, b, mode="tool_result").ok
     assert not diff_requests(a, b, mode="submission").ok
     b["input"][0]["output"] = "Linux host-b 2.0 arm64"
@@ -209,3 +209,147 @@ def test_real_pi_recordings():
     assert diff_requests(a, b, mode="first").ok
     report = diff_requests(a, changed, mode="first")
     assert not report.ok and "Shared instruction" in str(report) and "Changed instruction" in str(report)
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-completions", {"messages": [{"role": "system", "content": "System"},
+                                         {"role": "user", "content": "Task"}],
+                             "tools": [{"type": "function", "function": {"name": "read"}}],
+                             "max_completion_tokens": 12}),
+    ("anthropic-messages", {"system": [{"type": "text", "text": "System"}],
+                            "messages": [{"role": "user", "content": [{"type": "text", "text": "Task"}]}],
+                            "tools": [{"name": "read"}], "max_tokens": 12}),
+    ("google-generative-ai", {"systemInstruction": {"parts": [{"text": "System"}]},
+                               "contents": [{"role": "user", "parts": [{"text": "Task"}]}],
+                               "tools": [{"functionDeclarations": [{"name": "read"}]}],
+                               "generationConfig": {"maxOutputTokens": 12}}),
+])
+def test_native_first_checks_prefix_and_raw_fields(api, body):
+    episode = copy.deepcopy(body)
+    leaf = copy.deepcopy(body)
+    seq_key = "contents" if api == "google-generative-ai" else "messages"
+    content_key = "parts" if api == "google-generative-ai" else "content"
+    user = leaf[seq_key][-1]
+    if isinstance(user[content_key], str):
+        user[content_key] += " branch"
+    else:
+        user[content_key][0]["text"] += " branch"
+    assert diff_requests(leaf, episode, mode="first", api=api).ok
+    changed = copy.deepcopy(leaf)
+    changed["tools"][0]["unexpected"] = True
+    assert not diff_requests(changed, episode, mode="first", api=api).ok
+    assert not diff_requests(episode, leaf, mode="first", api=api).ok
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-completions", {"messages": [{"role": "tool", "tool_call_id": "a", "content": "ok"}]}),
+    ("anthropic-messages", {"messages": [{"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "a", "content": "ok"}]}]}),
+    ("google-generative-ai", {"contents": [{"role": "user", "parts": [
+        {"functionResponse": {"name": "read", "id": "a", "response": {"output": "ok"}}}]}]}),
+])
+def test_native_tool_results_check_wire_and_semantics(api, body):
+    assert diff_requests(body, body, mode="submission", api=api).ok
+    changed = copy.deepcopy(body)
+    if api == "openai-completions":
+        changed["messages"][0]["content"] = "error"
+    elif api == "anthropic-messages":
+        changed["messages"][0]["content"][0]["content"] = "error"
+    else:
+        changed["contents"][0]["parts"][0]["functionResponse"]["response"]["output"] = "error"
+    report = diff_requests(body, changed, mode="submission", api=api)
+    assert "raw_results" in str(report) and "view.tool_results" in str(report)
+
+
+@pytest.mark.parametrize("api", ["openai-completions", "anthropic-messages", "google-generative-ai"])
+def test_native_session_compaction_and_nudges(api):
+    from ldm_rl.tools.calls import HISTORY_PROMPT, SUMMARY_SYSTEM
+
+    def body(system, user, tools=True):
+        if api == "openai-completions":
+            result = {"messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        elif api == "anthropic-messages":
+            result = {"system": system, "messages": [{"role": "user", "content": [{"type": "text", "text": user}]}]}
+        else:
+            result = {"systemInstruction": {"parts": [{"text": system}]},
+                      "contents": [{"role": "user", "parts": [{"text": user}]}]}
+        if tools:
+            result["tools"] = [{"name": "read"}]
+        return result
+
+    normal = body("System", "Task")
+    summary = body(SUMMARY_SYSTEM, "<conversation>history</conversation>\n" + HISTORY_PROMPT, tools=False)
+    responses = [{"usage": {"input": 200000}}, {}, {}]
+    sequence = [normal, summary, normal]
+    assert diff_sessions(sequence, copy.deepcopy(sequence), mode="compaction", api=api,
+                         responses_a=responses, responses_b=responses).ok
+    changed = copy.deepcopy(sequence)
+    changed[-1]["tools"] = [{"name": "write"}]
+    assert "post_compaction" in str(diff_sessions(sequence, changed, mode="compaction", api=api,
+                                                   responses_a=responses, responses_b=responses))
+    next_request = copy.deepcopy(normal)
+    key = "contents" if api == "google-generative-ai" else "messages"
+    if api == "google-generative-ai":
+        next_request[key].extend([{"role": "model", "parts": [{"text": "Done"}]},
+                                  {"role": "user", "parts": [{"text": "Submit"}]}])
+    else:
+        next_request[key].extend([{"role": "assistant", "content": "Done"},
+                                  {"role": "user", "content": "Submit"}])
+    assert diff_sessions([normal, next_request], [normal, next_request], mode="nudge", api=api).ok
+    assert not diff_sessions([normal, next_request], [normal], mode="nudge", api=api).ok
+
+
+@pytest.mark.parametrize("api,key,system", [
+    ("openai-completions", "messages", {"role": "system", "content": "System"}),
+    ("anthropic-messages", "messages", None),
+    ("google-generative-ai", "contents", None),
+])
+def test_native_nudge_compares_text_and_count(api, key, system):
+    def message(text):
+        if api == "google-generative-ai":
+            return {"role": "user", "parts": [{"text": text}]}
+        return {"role": "user", "content": text}
+
+    body = {key: ([system] if system else []) + [message("Task"), message("Submit")]}
+    assert diff_requests(body, body, mode="nudge", api=api).ok
+    changed = copy.deepcopy(body)
+    changed[key].append(message("Again"))
+    assert not diff_requests(body, changed, mode="nudge", api=api).ok
+
+
+def test_anthropic_nudge_tracks_moving_cache_breakpoint():
+    def user(text, cached=False):
+        part = {"type": "text", "text": text}
+        if cached:
+            part["cache_control"] = {"type": "ephemeral"}
+        return {"role": "user", "content": [part]}
+
+    first = {"system": "System", "tools": [{"name": "read"}], "messages": [user("Task", True)]}
+    second = copy.deepcopy(first)
+    second["messages"][0] = user("Task")
+    second["messages"].extend([{"role": "assistant", "content": [{"type": "text", "text": "Done"}]},
+                               user("Submit", True)])
+    assert diff_sessions([first, second], [first, copy.deepcopy(second)], mode="nudge", api="anthropic-messages").ok
+    changed = copy.deepcopy(second)
+    changed["messages"][-1] = user("Submit")
+    report = diff_sessions([first, second], [first, changed], mode="nudge", api="anthropic-messages")
+    assert not report.ok and "cache_control" in str(report)
+
+
+def test_reasoning_replay_requires_new_occurrence(tmp_path):
+    request1 = tmp_path / "1.request.json"
+    request2 = tmp_path / "2.request.json"
+    thought = {"type": "reasoning", "content": [{"type": "reasoning_text", "text": "same thought"}]}
+    request1.write_text(json.dumps({"input": [thought]}))
+    request2.write_text(json.dumps({"input": [thought]}))
+    rows = [{"request_path": "1.request.json", "output": {"reasoning": ["same thought"]}}]
+    assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 0, 0)
+    request2.write_text(json.dumps({"input": [thought, thought]}))
+    assert reasoning_replay(tmp_path, rows, "openai-responses") == (1, 1, 0)
+
+
+def test_probe_usage_combines_anthropic_start_and_delta():
+    events = [{"type": "message_start", "message": {"usage": {"input_tokens": 10, "output_tokens": 0}}},
+              {"type": "message_delta", "usage": {"output_tokens": 16}}]
+    assert probe_usage(events) == {"input_tokens": 10, "output_tokens": 16}
+    assert probe_usage([{"error": {"message": "overflow"}}, {"type": "error", "message": "failed"}]) is None
