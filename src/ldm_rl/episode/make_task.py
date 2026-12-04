@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from ldm_rl.profile import PROFILE_DIR, load_profile, render_first_message
+
 _TEMPLATES = Path(__file__).parent / "templates"
 
 
@@ -22,7 +24,8 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
         case = vars(case)
     meta = json.loads((snapshot_dir / "meta.json").read_text())
     state = json.loads((snapshot_dir / "visible/state.json").read_text())
-    config = yaml.safe_load((profile / "profile.yaml").read_text())
+    shared_profile = profile.resolve() == PROFILE_DIR.resolve()
+    config = load_profile() if shared_profile else yaml.safe_load((profile / "profile.yaml").read_text())
     snapshot_id = f"{meta['case_id']}/{meta['source_run']}/r{meta['round']}"
     task_dir = out_dir / snapshot_id / config["version"] / str(case["version"])
     if task_dir.exists():
@@ -42,12 +45,15 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
     (agent_dir / "contract.json").write_text(json.dumps({
         "n": candidate["submit_max"], "suffixes": candidate["suffixes"], "max_bytes": candidate["max_bytes"]
     }, indent=2) + "\n")
-    template = (profile / config["first_message"]).read_text()
-    instruction = template.format(
-        instruction=(snapshot_dir / "visible/task.md").read_text(),
-        t=state["round"], R=state["rounds_total"], B=state["remaining_evaluations"],
-        direction=state["direction"], metric=state["metric"], n=candidate["submit_max"],
-    )
+    instruction_text = (snapshot_dir / "visible/task.md").read_text()
+    fields = {
+        "t": state["round"], "R": state["rounds_total"], "B": state["remaining_evaluations"],
+        "direction": state["direction"], "metric": state["metric"], "n": candidate["submit_max"],
+    }
+    if shared_profile:
+        instruction = render_first_message(instruction_text, **fields)
+    else:
+        instruction = (profile / config["first_message"]).read_text().format(instruction=instruction_text, **fields)
     (task_dir / "instruction.md").write_text(instruction)
     (env_dir / "Dockerfile").write_text((_TEMPLATES / "Dockerfile").read_text().format(
         agent_image=case["images"]["agent"], nudge_max=config["nudge"]["max"]
