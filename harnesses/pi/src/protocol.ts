@@ -112,7 +112,7 @@ export interface InitializeFrame extends CommonFrame {
 	type: "initialize";
 	artifactRoot: string;
 	baseUrl: string;
-	api: string;
+	api?: string;
 	wireApi?: "responses";
 	piModel?: Record<string, unknown>;
 	model: string;

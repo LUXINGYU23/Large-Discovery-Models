@@ -266,7 +266,7 @@ export class PersistentProfileSession {
 			providers: {
 				[providerId]: {
 					baseUrl: this.proxy.baseUrl(this.profile.profileId),
-					api: this.config.api,
+					api: this.config.api ?? "openai-responses",
 					apiKey: "sidecar-proxy-token",
 					models: [sessionModelEntry(this.config, contextWindow)],
 				},
@@ -749,7 +749,7 @@ export class PiSessionPool {
 			backend: "pi",
 			baseUrl: this.config.baseUrl,
 			model: this.config.model,
-			api: this.config.api,
+			api: this.config.api ?? "openai-responses",
 			...(this.config.wireApi ? { wireApi: this.config.wireApi } : {}),
 			...(this.config.piModel ? { piModel: this.config.piModel } : {}),
 			thinking: this.config.thinking,
