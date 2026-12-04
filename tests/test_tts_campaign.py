@@ -10,13 +10,14 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
 from ldm_rl.cases.config import load_case
 from ldm_rl.profile import load_profile
 from ldm_rl.tts.campaign import run_tts_campaign
 from ldm_rl.tts.export_tts_tree import export_tts_tree
 
 
-def _fake_server(port, candidate, fault):
+def _fake_server(port, candidate, fault, recovery):
     from aiohttp import web
 
     from ldm_rl.testing.fake_model import _events, _response
@@ -28,9 +29,11 @@ def _fake_server(port, candidate, fault):
         after = messages[latest_user + 1:]
         main = any(tool.get("name") == "submit_research" for tool in body["tools"])
         challenge = not main and "Role: challenge." in json.dumps(messages)
-        if challenge and fault == "provider_error":
+        if main and fault == "main_no_brief" and not recovery.value:
+            turn = {"text": "No brief."}
+        elif challenge and fault == "provider_error":
             return web.json_response({"error": {"message": "injected server error"}}, status=500)
-        if challenge and fault == "no_submission":
+        elif challenge and fault == "no_submission":
             turn = {"text": "No submission."}
         elif challenge and fault == "timeout":
             turn = {"function_calls": [{"name": "bash", "arguments": {"command": "sleep 90"}}]}
@@ -80,8 +83,8 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                    campaign={**case.campaign, "rounds": rounds})
     profile = load_profile()
     fault = os.environ.get("LDM_TTS_FAULT", "")
-    profile["limits"]["wall_time_sec"] = 30 if fault == "timeout" else 120
-    profile["nudge"]["max"] = 2 if fault == "no_submission" else 0
+    profile["limits"]["wall_time_sec"] = 30 if fault == "timeout" else 15 if fault == "provider_error" else 120
+    profile["nudge"]["max"] = 2 if fault in ("no_submission", "main_no_brief") else 0
     candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
                  "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1,
                  "mix_depth": 1, "weather": 0}
@@ -91,7 +94,8 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    process = multiprocessing.Process(target=_fake_server, args=(port, candidate, fault))
+    recovery = multiprocessing.Value("b", False)
+    process = multiprocessing.Process(target=_fake_server, args=(port, candidate, fault, recovery))
     process.start()
     try:
         for _ in range(100):
@@ -102,11 +106,22 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
                 time.sleep(0.1)
         endpoint = SimpleNamespace(base_url=f"http://localhost:{port}/v1", model="fake", api="openai-responses")
         run = Path(os.environ["LDM_TTS_RUN_DIR"]) if "LDM_TTS_RUN_DIR" in os.environ else tmp_path / "run"
-        result = run_tts_campaign(case, profile, endpoint, run)
+        if fault == "main_no_brief":
+            from ldm_rl.tts.coordinator import MainNoBrief
+
+            with pytest.raises(MainNoBrief):
+                run_tts_campaign(case, profile, endpoint, run)
+            metadata = json.loads((run / "run.json").read_text())
+            assert metadata["stop_reason"] == "main_no_brief" and metadata["stop_round"] == 0
+            assert json.loads((run / "status.json").read_text())["status"] == "failed"
+            recovery.value = True
+            result = run_tts_campaign(case, profile, endpoint, run, resume=True)
+        else:
+            result = run_tts_campaign(case, profile, endpoint, run)
         assert result.engine.state.next_round == rounds
         for t in range(rounds):
             leaves = json.loads((run / f"harness/branches/round_{t + 1:04d}/leaves.json").read_text())["leaves"]
-            if fault:
+            if fault and fault != "main_no_brief":
                 assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves[:3]), (leaves, errors)
                 expected = {
                     "provider_error": ("infra_failure", "provider_error"),

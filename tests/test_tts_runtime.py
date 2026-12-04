@@ -13,7 +13,7 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
     guest = tmp_path / "guest"
     guest.mkdir()
     (guest / "env.json").write_text(json.dumps({"PATH": "/usr/bin", "HOME": "/root"}))
-    monkeypatch.setattr(runtime, "load_pi_guest_runtime", lambda *_: SimpleNamespace(to_dict=lambda: {}))
+    monkeypatch.setattr(runtime, "load_pi_guest_runtime", lambda *_: SimpleNamespace(to_dict=dict))
     monkeypatch.setenv("LDM_TTS_GUEST_TASK_ID", "dev_d085")
     key = tmp_path / "key"
     key.write_text("fake-secret")

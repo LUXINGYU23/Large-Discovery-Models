@@ -20,7 +20,6 @@ from ldm_tts.harness.protocol import directory_sha256, file_sha256
 
 from ldm_rl.profile import PROFILE_DIR
 
-
 _ENTRY = """\
 const net = require('node:net');
 const {pathToFileURL} = require('node:url');
@@ -41,18 +40,17 @@ server.listen(Number(process.env.LDM_RELAY_PORT), '127.0.0.1', async () => {
 class _Connection(socketserver.BaseRequestHandler):
     def handle(self):
         try:
-            with socket.create_connection(self.server.target, timeout=30) as upstream:
-                with selectors.DefaultSelector() as streams:
-                    streams.register(self.request, selectors.EVENT_READ, upstream)
-                    streams.register(upstream, selectors.EVENT_READ, self.request)
-                    while streams.get_map():
-                        for key, _ in streams.select(timeout=600):
-                            data = key.fileobj.recv(65536)
-                            if data:
-                                key.data.sendall(data)
-                            else:
-                                streams.unregister(key.fileobj)
-                                key.data.shutdown(socket.SHUT_WR)
+            with socket.create_connection(self.server.target, timeout=30) as upstream, selectors.DefaultSelector() as streams:
+                streams.register(self.request, selectors.EVENT_READ, upstream)
+                streams.register(upstream, selectors.EVENT_READ, self.request)
+                while streams.get_map():
+                    for key, _ in streams.select(timeout=600):
+                        data = key.fileobj.recv(65536)
+                        if data:
+                            key.data.sendall(data)
+                        else:
+                            streams.unregister(key.fileobj)
+                            key.data.shutdown(socket.SHUT_WR)
         except OSError:
             return
 
@@ -124,7 +122,8 @@ class TeacherPi:
         try:
             self.cleanup()
         finally:
-            return self.stack.__exit__(*exc)
+            self.stack.__exit__(*exc)
+        return False
 
     def cleanup(self):
         ids = subprocess.run(

@@ -1,14 +1,17 @@
 """Expand one teacher research round and persist the leaf provenance."""
 
-import json
 import shutil
 
 from ldm_tts.contracts import RawProposal
 from ldm_tts.engine.expansion import ExpansionResult
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import (
-    HarnessArtifactRule, HarnessError, HarnessSubmissionContract, HarnessSubmissionValidation,
-    HarnessTurn, canonical_sha256,
+    HarnessArtifactRule,
+    HarnessError,
+    HarnessSubmissionContract,
+    HarnessSubmissionValidation,
+    HarnessTurn,
+    canonical_sha256,
 )
 from ldm_tts.harness.research_store import ResearchMeasurement
 
