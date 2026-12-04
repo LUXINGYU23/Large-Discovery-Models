@@ -205,6 +205,10 @@ for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
         raise RuntimeError(f'systemic group closure problem: {snapshot_id}: {closed.status}')
 out = root / 'rewards/flow.jsonl'
 out.parent.mkdir(parents=True, exist_ok=True)
+selected_snapshot = os.environ.get('FLOW_SNAPSHOT')
+if selected_snapshot and out.exists():
+    existing = [json.loads(line) for line in out.read_text().splitlines()]
+    rows = [row for row in existing if row['snapshot_id'] != selected_snapshot] + rows
 out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
 PYREWARD
     ;;
