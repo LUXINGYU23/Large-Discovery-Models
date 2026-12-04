@@ -50,7 +50,8 @@ class RecordProxy:
         out_dir.mkdir(parents=True, exist_ok=True)
         existing = [int(p.name.split(".", 1)[0]) for p in out_dir.glob("*.request.json")
                     if p.name.split(".", 1)[0].isdigit()]
-        self.routes[route] = {"out_dir": out_dir, "overrides": overrides, "next_seq": max(existing, default=0) + 1,
+        self.routes[route] = {"out_dir": out_dir, "overrides": overrides,
+                              "next_seq": max(max(existing, default=0) + 1, data.get("start_seq", 1)),
                               "forward_key": data.get("forward_key", False)}
         return web.json_response({"route": route}, status=201)
 

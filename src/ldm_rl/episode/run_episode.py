@@ -32,9 +32,12 @@ def _register(endpoint, out_dir, request_overrides):
     url = urlsplit(endpoint.base_url)
     route = "episode-" + uuid.uuid4().hex
     root = urlunsplit((url.scheme, url.netloc, "", "", ""))
+    capture = Path(endpoint.capture_store_path) / endpoint.api_key if endpoint.capture_store_path else None
+    existing = [int(path.name.split(".")[0]) for path in capture.glob("*.request.json")] if capture else []
     body = json.dumps({"route": route, "out_dir": str(out_dir.resolve()),
                        "request_overrides": request_overrides,
-                       "forward_key": endpoint.capture_base_url is not None}).encode()
+                       "forward_key": endpoint.capture_base_url is not None,
+                       "start_seq": max(existing, default=0) + 1}).encode()
     request = Request(root + "/_routes", data=body, headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({})).open(request) as response:
         response.read()
@@ -199,8 +202,10 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
                 "code_commit": _code_commit(),
                 "model": spec.endpoint.model, "served_model": served_model,
                 "thinking_effective": thinking[-1] if thinking else None}
+    store = (str(Path(spec.endpoint.capture_store_path) / spec.endpoint.api_key)
+             if spec.endpoint.capture_store_path else None)
     capture = ({"session_id": spec.endpoint.api_key, "base_url": spec.endpoint.capture_base_url,
-                "store_path": spec.endpoint.capture_store_path} if spec.endpoint.capture_base_url else None)
+                "store_path": store} if spec.endpoint.capture_base_url else None)
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions, capture)
     data = asdict(record)
     data["calls"] = str(calls_path)

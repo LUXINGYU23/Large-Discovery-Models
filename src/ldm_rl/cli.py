@@ -78,32 +78,36 @@ def pipeline(args):
             raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
         student_snapshots = []
         for round_index in range(args.student_rounds if args.sampling == "sequential" else 1):
-          for snapshot in snapshots:
-            base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
-                        "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
-                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
-                        "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
-                        "scorer_parallel": args.scorer_parallel,
-                        "capture_base_url": args.student_endpoint if args.student_recording_endpoint else None,
-                        "recording_endpoint": args.student_recording_endpoint,
-                        "capture_store_path": args.capture_store_path}
-            options = SimpleNamespace(**base)
-            student_snapshots.append(snapshot)
-            if start <= stages.index("sample") <= end:
-                records = sample(options, case, adapter)
-                if all(record["status"] == "infra_failure" for record in records):
-                    raise RuntimeError(f"sampling failed: {snapshot}")
-            if start <= stages.index("reward") <= end:
-                if (args.reward in ("measured", "all") or round_index + 1 < args.student_rounds) and close(options, case, adapter)["status"] != "complete":
-                    reward(options, case, adapter)
-                    raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
-                for reward_type in ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,):
-                    result = reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
-                    if result is not None and any(row["status"] == "pending" for row in result):
-                        raise RuntimeError(f"group is pending: {snapshot}")
-            if args.sampling == "sequential" and round_index + 1 < args.student_rounds:
-                advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": snapshot}), case, adapter)
-                snapshots = [advanced["snapshot_id"]]
+            for snapshot in snapshots:
+                base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
+                            "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
+                            "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
+                            "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
+                            "scorer_parallel": args.scorer_parallel,
+                            "capture_base_url": args.student_endpoint if args.student_recording_endpoint or args.student_capture_direct else None,
+                            "recording_endpoint": args.student_recording_endpoint,
+                            "capture_direct": args.student_capture_direct,
+                            "capture_store_path": args.capture_store_path}
+                options = SimpleNamespace(**base)
+                student_snapshots.append(snapshot)
+                if start <= stages.index("sample") <= end:
+                    records = sample(options, case, adapter)
+                    if all(record["status"] == "infra_failure" for record in records):
+                        raise RuntimeError(f"sampling failed: {snapshot}")
+                if start <= stages.index("reward") <= end:
+                    if (args.reward in ("measured", "all") or round_index + 1 < args.student_rounds) and close(options, case, adapter)["status"] != "complete":
+                        reward(options, case, adapter)
+                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
+                    for reward_type in ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,):
+                        result = reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
+                        if result is not None and any(row["status"] == "pending" for row in result):
+                            raise RuntimeError(f"group is pending: {snapshot}")
+                if args.sampling == "sequential" and round_index + 1 < args.student_rounds:
+                    if (start <= stages.index("sample") <= end < stages.index("reward")
+                            and close(options, case, adapter)["status"] != "complete"):
+                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
+                    advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": snapshot}), case, adapter)
+                    snapshots = [advanced["snapshot_id"]]
         results[case.case_id] = student_snapshots
     if start <= stages.index("train") <= end:
         if not args.train_cmd:
@@ -211,7 +215,8 @@ def sample(args, case, adapter):
         _index_snapshot(args.data_root, args.snapshot, case.bo["selector"]["k"])
     capture = getattr(args, "capture_base_url", None)
     endpoint = ModelEndpoint(getattr(args, "recording_endpoint", None) or args.endpoint, args.model, args.api,
-                             capture_base_url=capture, capture_store_path=getattr(args, "capture_store_path", None))
+                             capture_base_url=capture, capture_store_path=getattr(args, "capture_store_path", None),
+                             record=not getattr(args, "capture_direct", False))
     specs = []
     for index in range(args.m):
         rollout = f"{args.run_id}-{args.group_id}-{Path(args.snapshot).name}-p{index}" if capture else None
@@ -351,6 +356,7 @@ def main(argv=None):
     command.add_argument("--student-api", choices=("openai-responses", "openai-completions"),
                          default="openai-responses")
     command.add_argument("--student-recording-endpoint")
+    command.add_argument("--student-capture-direct", action="store_true")
     command.add_argument("--capture-store-path")
     command.add_argument("--student-rounds", type=int, default=1)
     command.add_argument("--data-root", type=Path, required=True)
@@ -396,6 +402,10 @@ def main(argv=None):
             command.add_argument("--n-mc", type=int, default=2048)
             command.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.command == "pipeline" and args.student_rounds < 1:
+        parser.error("--student-rounds must be positive")
+    if args.command == "pipeline" and args.student_capture_direct and args.student_recording_endpoint:
+        parser.error("choose direct capture or a recording endpoint")
     if getattr(args, "m", None) is not None and args.m < 1:
         parser.error("--m must be positive")
     if getattr(args, "scorer_parallel", 1) < 1:
