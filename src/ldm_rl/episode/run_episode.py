@@ -58,6 +58,37 @@ def _served_model(raw):
     return model
 
 
+def _tool_time(agent_dir):
+    sessions = list((agent_dir / "pi/sessions").glob("*.jsonl"))
+    if not sessions:
+        return None
+    total = 0.0
+    for session in sessions:
+        start, end = None, None
+        for line in session.read_text().splitlines():
+            entry = json.loads(line)
+            if entry.get("type") != "message":
+                continue
+            message = entry["message"]
+            if message["role"] == "assistant":
+                if end is not None:
+                    total += _seconds(start, end)
+                start = entry["timestamp"] if any(
+                    part.get("type") == "toolCall" for part in message.get("content", [])
+                ) else None
+                end = None
+            elif message["role"] == "toolResult" and start is not None:
+                end = entry["timestamp"]
+        if end is not None:
+            total += _seconds(start, end)
+    return total
+
+
+def _code_commit():
+    result = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    return result.stdout.strip() or os.environ.get("LDMRL_CODE_COMMIT")
+
+
 def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     from ldm_rl.cases.adapter import CaseAdapter
     from ldm_rl.episode.make_task import make_task
@@ -135,11 +166,11 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     calls_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
     usage = {"calls": len(entries), "truncated": truncated, **token_usage,
              "model_wait_sec": sum(_seconds(row["t_start"], row["t_end"]) for row in entries),
-             "tool_sec": None, "wall_sec": wall_time}
-    commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+             "tool_sec": _tool_time(out / "raw/agent"), "wall_sec": wall_time}
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),
-                "code_commit": commit or None, "model": spec.endpoint.model, "served_model": served_model,
+                "code_commit": _code_commit(),
+                "model": spec.endpoint.model, "served_model": served_model,
                 "thinking_effective": config["model"]["thinking"]}
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
     data = asdict(record)
