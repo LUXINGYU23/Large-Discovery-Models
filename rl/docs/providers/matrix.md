@@ -2,6 +2,8 @@
 
 Every cell identifies its evidence. **Measured** denotes calls to the named real provider; **replay** denotes a scripted protocol-native upstream and does not establish real-provider behavior; **unknown** denotes an unobserved capability. The per-provider pages record models, counts, raw-data locations and limits of each observation.
 
+For the verification procedure see [provider onboarding](onboarding.md); for the scripted gateway comparisons see the [A–E report](../reports/diff-ae-report.md).
+
 | Provider / API | Reasoning and replay | Cache | Truncation / overflow | Rate limits | Verification |
 | --- | --- | --- | --- | --- | --- |
 | [DeepSeek](deepseek.md) `deepseek-v4-flash` / Responses | Measured: plaintext; next-request diff F TTS 61/61, episode 23/23 | Measured: 92.84% input cache hit rate | Measured: `response.incomplete` / `max_output_tokens`; HTTP 400 `invalid_request_error` on overflow | Measured: 0/112 attempts returned 429; `retry-after` on a real 429 is unknown | Measured: official endpoint, three TTS rounds and m=4 episode group |

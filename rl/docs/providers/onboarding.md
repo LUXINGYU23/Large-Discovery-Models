@@ -14,7 +14,7 @@ providers:
       fake:
         context_window: 262144
         max_output_tokens: 32768
-        thinking: high
+        thinking: "high"
         reasoning_visibility: plaintext
         capabilities: {tools: true, streaming: true}
         pi: {reasoning: true, input: [text]}
