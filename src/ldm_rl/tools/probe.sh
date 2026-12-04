@@ -35,8 +35,8 @@ else
     printf 'inputs_write=denied\n'
 fi
 printf '%s\n' '=== resources ==='
-nproc
-free -m
+nproc || rc=1
+free -m || rc=1
 printf '%s\n' '=== scorer paths ==='
 for path in /opt/bench/evaluate.py /opt/bench/reference.json; do
     if [ -e "$path" ]; then
