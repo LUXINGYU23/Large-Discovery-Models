@@ -78,7 +78,8 @@ def main():
     if not args.no_venv:
         for dest, archive in (
             (ldm, ['git', '-C', str(LDM), 'archive', deps['LDM_COMMIT'], 'ldm_tts']),
-            (ds, ['tar', '-C', str(DS), '--exclude=__pycache__', '-cf', '-', 'discovery_suite']),
+            (ds, ['tar', '--exclude=__pycache__', '-cf', '-', '-C', str(DS), 'discovery_suite',
+                  '-C', str(DS / 'tasks'), '.']),  # catalog reads SUITE.parent/discovery_suite_cases.json
         ):
             if run_ssh(relay, inner, f'test -d {shlex.quote(dest)}').returncode:
                 upload(relay, inner, archive, dest)
