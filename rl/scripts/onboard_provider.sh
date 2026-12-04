@@ -218,12 +218,13 @@ def probe(gateway_url, provider, model, run_id, api, real):
                         shapes.append({"finishReason": candidate["finishReason"]})
                 if "error" in event:
                     shapes.append({"error": event["error"]})
-            usage = next((event.get("usage") or (event.get("response") or {}).get("usage") or
-                          event.get("usageMetadata") for event in reversed(events)
-                          if event.get("usage") or (event.get("response") or {}).get("usage") or
-                          event.get("usageMetadata")), None)
+            usage = {}
+            for event in events:
+                values = (event.get("usage") or (event.get("response") or {}).get("usage") or
+                          (event.get("message") or {}).get("usage") or event.get("usageMetadata") or {})
+                usage.update(values)
             observed.append({"kind": kind, "status": status, "content_type": content_type,
-                             "shapes": shapes, "usage": usage})
+                             "shapes": shapes, "usage": usage or None})
     finally:
         send(gateway_url + "/_routes/" + route, method="DELETE")
     return observed
