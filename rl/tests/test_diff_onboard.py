@@ -38,7 +38,10 @@ def test_onboard_provider(tmp_path):
                                       "auth": auth, "retry": {"max": 0}, "models": {model: model_spec}}}}
     if provider == "example":
         document = Path("docs/providers/onboarding.md").read_text()
-        config = yaml.safe_load(document.split("```yaml\n", 1)[1].split("\n```", 1)[0])
+        example = yaml.safe_load(document.split("```yaml\n", 1)[1].split("\n```", 1)[0])
+        config = {"providers": {"existing": {"api": "openai-responses", "base_url": urls["openai-responses"],
+                     "auth": {"scheme": "none"}, "models": {"fake": model_spec}}}}
+        config["providers"].update(example["providers"])
     config_path = tmp_path / "providers.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
