@@ -1,15 +1,13 @@
 """Record and forward model requests, with one URL prefix per episode."""
 
 import argparse
-import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from multidict import CIMultiDict
 from yarl import URL
-
 
 HOP_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
@@ -24,7 +22,7 @@ def _headers(headers, excluded=()):
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class RecordProxy:
@@ -91,7 +89,7 @@ class RecordProxy:
                         bytes_out += len(chunk)
                         await response.write(chunk)
                     await response.write_eof()
-        except (ClientError, asyncio.TimeoutError, ConnectionError) as exc:
+        except (TimeoutError, ClientError, ConnectionError) as exc:
             error = type(exc).__name__
             status = None
             if response is None:
