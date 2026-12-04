@@ -13,7 +13,7 @@ TABLES = {
 }
 INTEGER = set("round gp_available remaining_evaluations path_idx attempt calls truncated input_tokens output_tokens "
               "cached_tokens m pool_size receipts_ok rounds next_round n_mc seed".split())
-REAL = set("queue_wait_sec wall_sec failure_reward value utility not_before lease_until".split())
+REAL = set("queue_wait_sec wall_sec failure_reward value not_before lease_until".split())
 JSON = {"payload", "result", "selected"}
 
 
