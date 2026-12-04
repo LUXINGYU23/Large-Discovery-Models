@@ -1,5 +1,6 @@
 """Expand one teacher research round and persist the leaf provenance."""
 
+import json
 import shutil
 
 from ldm_tts.contracts import RawProposal
@@ -109,34 +110,43 @@ class TeacherTreeExpander:
                     new_observations=history[cursor:], requirements=BRANCH_REQUIREMENTS,
                 ),
             ))
+        leaves_path = root / "leaves.json"
+        saved = json.loads(leaves_path.read_text())["leaves"] if leaves_path.exists() else None
         error = None
-        try:
-            with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract,
-                                     fork_sources=prepared["sources"]) as client:
-                client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"),
-                                recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
-        except HarnessError as exc:
-            error = str(exc)
+        if saved is None:
+            try:
+                with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract,
+                                         fork_sources=prepared["sources"]) as client:
+                    client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"),
+                                    recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
+            except HarnessError as exc:
+                error = str(exc)
         leaves, panel_leaves, proposals, proposal_keys = [], [], [], {}
         for i, (turn, assignment) in enumerate(zip(turns, assignments, strict=True)):
             profile = turn.profile_id
-            result = classify_leaf(root, profile, turn.turn_id, error)
             turn_root = root / "sessions" / profile / "turns" / turn.turn_id
-            files = [turn_root / item["file"] for item in result.submission]
-            admission = [
-                {"ordinal": item["ordinal"], **decision}
-                for item, decision in zip(result.submission, self.adapter.admit(files, history), strict=True)
-            ]
-            leaf_id = f"leaf_{t + 1:04d}_{profile}"
-            leaves.append({
-                "leaf_id": leaf_id, "profile_id": profile, "turn_id": turn.turn_id,
-                "leaf_index": i, "role": BRANCH_ROLES[i][0], "parent_node_id": assignment["parent_id"],
-                "node_selection_rule": rules[i], "status": result.status, "failure": result.failure,
-                "resumed": result.resumed, "submission": result.submission, "admission": admission,
-            })
+            if saved is None:
+                result = classify_leaf(root, profile, turn.turn_id, error)
+                files = [turn_root / item["file"] for item in result.submission]
+                admission = [
+                    {"ordinal": item["ordinal"], **decision}
+                    for item, decision in zip(result.submission, self.adapter.admit(files, history), strict=True)
+                ]
+                leaf = {
+                    "leaf_id": f"leaf_{t + 1:04d}_{profile}", "profile_id": profile, "turn_id": turn.turn_id,
+                    "leaf_index": i, "role": BRANCH_ROLES[i][0], "parent_node_id": assignment["parent_id"],
+                    "node_selection_rule": rules[i], "status": result.status, "failure": result.failure,
+                    "resumed": result.resumed, "submission": result.submission, "admission": admission,
+                }
+            else:
+                leaf = saved[i]
+                admission = leaf["admission"]
+                files = [turn_root / item["file"] for item in leaf["submission"]]
+            leaves.append(leaf)
+            leaf_id = leaf["leaf_id"]
             proposal_keys[profile] = tuple(item["canonical_id"] for item in admission if item["reason"] is None)
             candidates = []
-            for item, decision, path in zip(result.submission, admission, files, strict=True):
+            for item, decision, path in zip(leaf["submission"], admission, files, strict=True):
                 payload = path.read_text(encoding="utf-8")
                 candidates.append({"ordinal": item["ordinal"], "relative_path": item["relative_path"],
                                    "canonical_id": decision["canonical_id"], "reason": decision["reason"],
@@ -146,10 +156,11 @@ class TeacherTreeExpander:
                         "leaf_id": leaf_id, "ordinal": item["ordinal"], "profile_id": profile,
                     }))
             panel_leaves.append({"profile_id": profile, "role": BRANCH_ROLES[i][0],
-                                 "parent_node": assignment["parent_id"], "status": result.status,
-                                 "failure": result.failure, "candidates": candidates})
-        atomic_json_write(root / "leaves.json", {
-            "round": t, "main_node_id": f"main_{t + 1:04d}", "history_cursor": len(history), "leaves": leaves,
-        })
+                                 "parent_node": assignment["parent_id"], "status": leaf["status"],
+                                 "failure": leaf["failure"], "candidates": candidates})
+        if saved is None:
+            atomic_json_write(leaves_path, {
+                "round": t, "main_node_id": f"main_{t + 1:04d}", "history_cursor": len(history), "leaves": leaves,
+            })
         self.coordinator.commit(prepared, panel_leaves, proposal_keys)
         return ExpansionResult(proposals=tuple(proposals), schema_update={} if not proposals else None)

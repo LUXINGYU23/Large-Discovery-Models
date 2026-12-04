@@ -237,6 +237,15 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
     assert len(set(ids)) == 1 and ids[0]
     assert all(leaf["submission"][0]["ordinal"] == 0 for leaf in record["leaves"])
     assert json.loads((tmp_path / "gp/r0.json").read_text())["available"] is False
+    persisted = (root / "leaves.json").read_bytes()
+
+    def unexpected_client(*args, **kwargs):
+        pytest.fail("a durable leaf batch must not run again")
+
+    fake_runtime.client = unexpected_client
+    repeated = expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
+    assert len(repeated.proposals) == 4
+    assert (root / "leaves.json").read_bytes() == persisted
 
 
 @pytest.mark.skipif(os.environ.get("LDM_TTS_REAL") != "1", reason="authorized H20 teacher smoke only")
