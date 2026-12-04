@@ -26,7 +26,7 @@ recipe and configure the resulting image and cache in the deployment.
 
 ## Initialize and provider routing
 
-The initialize frame's `api` names a Pi API. `wireApi: "responses"` is the
+Protocol `0.4.0` requires matching sidecar and Python client versions. The initialize frame's `api` names a Pi API. `wireApi: "responses"` is the
 legacy alias for `openai-responses`; if both are sent they must agree. An
 optional `piModel` supplies `reasoning`, `compat`, `thinkingLevelMap`, `input`,
 `contextWindow`, and `maxTokens`. The sidecar supplies the model identity and

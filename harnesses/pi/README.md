@@ -103,7 +103,7 @@ manually for normal experiments.
 
 The sidecar declares its package SemVer at startup; the client binds every
 subsequent JSONL request and response to that release and one campaign. The
-Python client requires protocol 0.3.0 at startup, before sending credentials
+Python client requires protocol 0.4.0 at startup, before sending credentials
 or initialization. Rebuild stale sidecar images; other versions are rejected.
 The `initialize` frame selects the Pi provider with `api` (for example,
 `anthropic-messages`, `google-generative-ai`, `openai-completions`, or
