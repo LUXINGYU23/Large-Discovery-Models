@@ -338,6 +338,7 @@ def main():
             probe_tokens["output_tokens"] += counts.get("output_tokens", counts.get("completion_tokens", counts.get("candidatesTokenCount", 0)))
         cache_rate = (f"{usage['cached_tokens'] / usage['input_tokens']:.2%}"
                       if usage.get("input_tokens") else "unknown")
+        probe_unreported = [observation["kind"] for observation in probes if not observation.get("usage")]
         stops = Counter(row.get("stop_reason") for row in rows)
         failures = sum(bool(row.get("tool_results_missing")) for row in rows)
         tool_rows = [row for row in rows if row.get("output", {}).get("tool_calls")]
@@ -373,7 +374,7 @@ def main():
 - TTS: {completed_rounds} rounds, leaf statuses: {dict(leaf_statuses)}. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
 - Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}. Registered context window: {model.context_window}; output limit: {model.max_output_tokens}; thinking: `{model.thinking}`.
 - Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}; calls with opaque reasoning: {opaque}; observed wire markers: {sorted(reasoning_forms)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session. TTS checked/matched/no-next: {tts_f}; episode checked/matched/no-next: {episode_f}.
-- Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens ({cache_rate}).
+- Campaign and episode token usage: {dict(usage)}; reported probe usage: {dict(probe_tokens)}; usage not reported for: {probe_unreported}. Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens ({cache_rate}).
 - Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
 - Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. Observed shape: `{tool_shape}`. The native request and response bytes are retained in the run records.
 - Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses ({rates / len(attempts) if attempts else 0:.2%} of attempts); {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
