@@ -5,6 +5,7 @@ import json
 import math
 import os
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -13,6 +14,61 @@ import uuid
 from pathlib import Path
 
 import pytest
+
+
+def test_replay_completed_pipeline(tmp_path):
+    source = os.environ.get("LDM_EPINT_REPLAY")
+    if not source:
+        pytest.skip("set LDM_EPINT_REPLAY to a completed real run directory")
+    source = Path(source)
+    summary = json.loads((source / "epint-summary.json").read_text())
+    run_id = summary["run_id"]
+    data = tmp_path / "replay"
+    snapshots = [f"dev_d085/{run_id}/r{i}" for i in range(2)]
+    shutil.copytree(source / "snapshots" / snapshots[0], data / "snapshots" / snapshots[0])
+    for snapshot in snapshots:
+        group = Path("groups") / run_id / snapshot / "g0"
+        shutil.copytree(source / group, data / group)
+        episodes = Path("episodes") / run_id / snapshot / "g0"
+        for original in (source / episodes).glob("p*-a*"):
+            target = data / episodes / original.name
+            target.mkdir(parents=True)
+            for name in ("spec.json", "record.json"):
+                shutil.copyfile(original / name, target / name)
+            submission = original / "raw/agent/submission"
+            if submission.exists():
+                shutil.copytree(submission, target / "raw/agent/submission")
+
+    common = ("--case", "src/ldm_rl/cases/dev_d085/case.yaml", "--data-root", str(data), "--run-id", run_id)
+
+    def invoke(*arguments):
+        command = [sys.executable, "-m", "ldm_rl.cli", *arguments]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    for snapshot in snapshots:
+        if snapshot == snapshots[1]:
+            assert invoke("next-snapshot", *common, "--from-snapshot", snapshots[0])["meta"]["gp_available"]
+        # The deliberately unreachable proxy proves completed episodes are reused.
+        records = invoke("sample", *common, "--snapshot", snapshot, "--m", "2",
+                         "--endpoint", "http://127.0.0.1:1/v1")
+        assert len(records) == 2 and all(record["status"] == "ok" for record in records)
+        for kind in ("qei_single", "qei_marginal"):
+            rewards = invoke("reward", *common, "--snapshot", snapshot, "--type", kind)
+            previous = summary[f"r{snapshots.index(snapshot)}_{kind}"]
+            assert [reward["status"] for reward in rewards] == [reward["status"] for reward in previous]
+            for reward, old in zip(rewards, previous, strict=True):
+                if old["value"] is None:
+                    assert reward["value"] is None
+                else:
+                    assert reward["value"] == pytest.approx(old["value"], rel=1e-8, abs=1e-12)
+        result = invoke("close", *common, "--snapshot", snapshot)
+        assert result["status"] == "complete" and len(result["X_t"]) == 2
+    measured = invoke("reward", *common, "--snapshot", snapshots[1], "--type", "measured")
+    assert [item["value"] for item in measured] == pytest.approx(
+        [item["value"] for item in summary["r1_measured"]], rel=1e-8, abs=1e-12
+    )
 
 
 def test_real_episode_pipeline():
