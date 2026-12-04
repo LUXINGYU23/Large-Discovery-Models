@@ -39,3 +39,17 @@ def test_queue_rebuild_reuses_episode_completion(tmp_path):
     assert len(rebuilt) == 1
     assert queue.list("run")[0].state == "done"
     assert queue.list("run")[0].result == {"status": "ok", "failure": None}
+
+
+def test_group_sync_indexes_string_utility(tmp_path):
+    index = SqliteIndex(tmp_path / "index/db.sqlite")
+    folder = tmp_path / "groups/run/case/r1/g"
+    folder.mkdir(parents=True)
+    (folder / "group.json").write_text('{"m":1,"failure_reward":0}')
+    row = {"episode_id": "ep", "type": "qei_single", "snapshot_id": "case/r1", "group_id": "g",
+           "utility": "improvement_over_incumbent", "value": 1.0, "status": "ok", "n_mc": 1, "seed": 1}
+    (folder / "rewards.jsonl").write_text(json.dumps(row) + "\n")
+    ctx = SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path), index=index)
+    args = SimpleNamespace(ctx=ctx, data_root=tmp_path, run_id="run", snapshot="case/r1", group_id="g")
+    cli._sync_group(args)
+    assert index.query("rewards", {"episode_id": "ep"})[0]["utility"] == "improvement_over_incumbent"

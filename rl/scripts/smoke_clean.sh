@@ -64,7 +64,16 @@ PY
 python "$root/fake.py" "$root/port" > "$root/fake.log" 2>&1 &
 fake_pid=$!
 gateway_pid=''
-trap 'kill "$fake_pid" ${gateway_pid:+"$gateway_pid"} 2>/dev/null || true; wait 2>/dev/null || true' EXIT
+cleanup() {
+  rc=$?
+  if (( rc != 0 )); then
+    [[ ! -f "$root/fake.log" ]] || cat "$root/fake.log" >&2
+    [[ ! -f "$root/gateway.log" ]] || cat "$root/gateway.log" >&2
+  fi
+  kill "$fake_pid" ${gateway_pid:+"$gateway_pid"} 2>/dev/null || true
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT
 for _ in {1..100}; do [[ -s "$root/port" ]] && break; sleep .1; done
 port=$(cat "$root/port")
 host=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
