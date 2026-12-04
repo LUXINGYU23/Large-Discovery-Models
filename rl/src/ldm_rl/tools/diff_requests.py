@@ -356,6 +356,15 @@ def _preceding_usage(requests, bodies, summary_index, responses, side, differenc
     return usage
 
 
+def _without_cache_control(value):
+    """Pi moves Anthropic cache breakpoints as messages are appended."""
+    if isinstance(value, dict):
+        return {key: _without_cache_control(item) for key, item in value.items() if key != "cache_control"}
+    if isinstance(value, list):
+        return [_without_cache_control(item) for item in value]
+    return value
+
+
 def _nudges(requests, side, differences, api="openai-responses"):
     normal = [request for request in requests if classify_kind(request, api) == "normal"]
     if not normal:
@@ -365,7 +374,10 @@ def _nudges(requests, side, differences, api="openai-responses"):
     for previous, current in itertools.pairwise(normal):
         key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
         before, after = previous.get(key, []), current.get(key, [])
-        if after[:len(before)] != before:
+        old_prefix, new_prefix = before, after[:len(before)]
+        if api == "anthropic-messages":
+            old_prefix, new_prefix = _without_cache_control(old_prefix), _without_cache_control(new_prefix)
+        if new_prefix != old_prefix:
             differences.append(f"{side}: cannot identify new messages after context changed")
             continue
         added = after[len(before):]
@@ -382,7 +394,8 @@ def _nudges(requests, side, differences, api="openai-responses"):
                            any(token in json.dumps(entry) for token in ("tool_use", "tool_result", "functionCall", "functionResponse"))
                            for entry in turn)
             if has_assistant and not has_tool:
-                nudges.append(request_view(api, {key: [item]}).last_user)
+                nudges.append({"text": request_view(api, {key: [item]}).last_user,
+                               "raw": _normalize(item)})
             elif not has_assistant and not has_tool:
                 differences.append(f"{side}: cannot identify the preceding assistant turn")
     return nudges

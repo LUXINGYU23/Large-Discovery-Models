@@ -315,3 +315,22 @@ def test_native_nudge_compares_text_and_count(api, key, system):
     changed = copy.deepcopy(body)
     changed[key].append(message("Again"))
     assert not diff_requests(body, changed, mode="nudge", api=api).ok
+
+
+def test_anthropic_nudge_tracks_moving_cache_breakpoint():
+    def user(text, cached=False):
+        part = {"type": "text", "text": text}
+        if cached:
+            part["cache_control"] = {"type": "ephemeral"}
+        return {"role": "user", "content": [part]}
+
+    first = {"system": "System", "tools": [{"name": "read"}], "messages": [user("Task", True)]}
+    second = copy.deepcopy(first)
+    second["messages"][0] = user("Task")
+    second["messages"].extend([{"role": "assistant", "content": [{"type": "text", "text": "Done"}]},
+                               user("Submit", True)])
+    assert diff_sessions([first, second], [first, copy.deepcopy(second)], mode="nudge", api="anthropic-messages").ok
+    changed = copy.deepcopy(second)
+    changed["messages"][-1] = user("Submit")
+    report = diff_sessions([first, second], [first, changed], mode="nudge", api="anthropic-messages")
+    assert not report.ok and "cache_control" in str(report)
