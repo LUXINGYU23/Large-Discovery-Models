@@ -31,7 +31,7 @@ def test_retry_is_deterministic_and_only_for_infrastructure(tmp_path):
                     result={"status": "infra_failure", "failure": failure})
         queue.put([task])
     backend = SimpleNamespace(slots=lambda: {"episode": 2, "campaign": 0, "close": 0})
-    context = SimpleNamespace(deploy={"scheduler": {"retry_backoff_sec": 30}}, providers={})
+    context = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": {"retry_backoff_sec": 30}}, providers={})
     scheduler = Scheduler(queue, backend, context, lambda: {"providers": {"p": {"cooldown_until": 10**12}}})
     scheduler.retry_completed("run")
     scheduler.retry_completed("run")
@@ -39,3 +39,40 @@ def test_retry_is_deterministic_and_only_for_infrastructure(tmp_path):
     assert {task.task_id for task in retries} == {"episode:run/s/g/p0-a1", "episode:run/s/g/p1-a1"}
     assert all(task.payload["spec"]["attempt"] == 1 for task in retries)
     assert next(task for task in retries if "/p1-" in task.task_id).not_before >= 10**12
+
+
+def test_scheduler_executes_retry_and_skips_prompt_overflow(tmp_path, monkeypatch):
+    from ldm_rl.scheduler.backend import TaskResult
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    for index in range(2):
+        queue.put([Task(f"episode:run/s/g/p{index}-a0", "episode", "run", "p",
+                        {"spec": {"attempt": 0}})])
+
+    class Backend:
+        def __init__(self):
+            self.seen = []
+
+        def slots(self):
+            return {"episode": 2, "campaign": 0, "close": 0}
+
+        def run(self, task, ctx):
+            self.seen.append(task.task_id)
+            failure = "provider_error" if "/p0-" in task.task_id else "prompt_too_long"
+            return TaskResult(task.task_id, "done", {
+                "status": "ok" if task.attempt else "infra_failure",
+                "failure": None if task.attempt else failure,
+            })
+
+    backend = Backend()
+    context = SimpleNamespace(
+        data_root=tmp_path, deploy={"scheduler": {"retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30,
+                              "heartbeat_sec": 5}},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 2})},
+    )
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+    scheduler = Scheduler(queue, backend, context, lambda: {"providers": {"p": {}}})
+    scheduler.run("run")
+    assert sorted(backend.seen) == ["episode:run/s/g/p0-a0", "episode:run/s/g/p0-a1",
+                                    "episode:run/s/g/p1-a0"]
+    assert all(task.state == "done" for task in queue.list("run"))

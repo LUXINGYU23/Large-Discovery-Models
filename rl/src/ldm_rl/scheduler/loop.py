@@ -1,5 +1,6 @@
 """Lease individual tasks, maintain heartbeats and schedule one infrastructure retry."""
 
+import fcntl
 import math
 import time
 import uuid
@@ -18,6 +19,8 @@ class Scheduler:
         self.worker_id = worker_id or uuid.uuid4().hex
         self.config = ctx.deploy["scheduler"]
         self.capacity = backend.slots()
+        self.lock_path = ctx.data_root / "index" / "scheduler.lock"
+        self.lock_path.parent.mkdir(parents=True, exist_ok=True)
 
     def provider_free(self):
         inflight = self.queue.inflight()
@@ -79,7 +82,11 @@ class Scheduler:
                 free = dict(self.capacity)
                 for task in running.values():
                     free[task.kind] -= 1
-                for task in self.queue.lease(self.worker_id, free, self.provider_free(), self.config["lease_sec"]):
+                # Serialize admission across local schedulers so the inflight snapshot is fresh.
+                with self.lock_path.open("a") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    leased = self.queue.lease(self.worker_id, free, self.provider_free(), self.config["lease_sec"])
+                for task in leased:
                     running[pool.submit(self.backend.run, task, self.ctx)] = task
                 tasks = self.queue.list(run_id)
                 if not running and all(task.state in {"done", "failed"} for task in tasks):
