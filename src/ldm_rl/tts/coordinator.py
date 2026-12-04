@@ -49,7 +49,8 @@ class TeacherCoordinator:
             "rounds_total": self.runtime.case.campaign["rounds"],
             "remaining_evaluations": state["remaining_evaluations"],
             "inputs": "/workspace/inputs/",
-            "new_measurements": history_public[-16:],
+            "new_measurements": history_public[cursor:] if t else [],
+            "recent_measurements": history_public[-16:],
             "branch_roles": [role for role, _ in BRANCH_ROLES],
             "previous_branch_panel": (
                 f"/workspace/branch_feedback/round_{round_number - 1:04d}.json" if t else None

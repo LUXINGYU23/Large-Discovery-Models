@@ -3,7 +3,7 @@ from ldm_rl.profile import PROFILE_DIR, load_profile, render_first_message
 
 def test_profile_load_and_message():
     profile = load_profile()
-    assert profile["version"] == "v1"
+    assert profile["version"] == "v1.1"
     assert profile["nudge"]["max"] == 2
     assert render_first_message(
         "Find {a} candidate.", t=0, R=20, B=40, direction="maximize", metric="score", n=2

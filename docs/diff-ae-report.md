@@ -25,3 +25,7 @@ Allowances used:
 Changes outside the primary test files: `tts/runtime.py` removes the extra trailing system-prompt newline and uses the agent-image environment rather than overriding its thread settings; `profile/v1/ext/submit_candidates.ts` aligns the string schema with the sidecar; `episode/make_task.py` and `tests/test_make_task.py` implement and check the authorized read-only compose mount. No LDM sidecar changes or new dependencies were made.
 
 Earlier H20 runs exposed a prompt newline and schema mismatch, an insufficiently long compaction fixture, an inherited-main comparison offset, and an Episode root write to inputs. Those runs returned 1; the fixes and rerun above address them. This is a fake-model integration gate, not the real-teacher reasoning comparison F.
+
+## Profile v1.1 rerun (PROMPTFIX)
+
+On H20, `scripts/remote_run.sh --slot promptfix -- scripts/run_diff_ae.sh` at commit `3f25a4b4d6192f140dba5f0fbd7c28afcf9616eb` returned **6 passed, REMOTE_RC=0**. A, B (usage and truncation), C, D and E each reported `No differences`, with the same allowances described above. This rerun uses the updated shared profile and the fake model.

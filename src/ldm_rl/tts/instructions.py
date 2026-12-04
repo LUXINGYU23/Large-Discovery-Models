@@ -24,8 +24,12 @@ comparison that could change your view in existing research notes.
 Branches inherit selected main-session history and workspace snapshots, and all
 receive the same latest authorized history under /workspace/inputs/. Old notes remain
 hypotheses; current task AGENTS.md and role instructions replace your coordinator
-role. Preserve reusable scripts and citations in the workspace; installed packages
-and running processes are not inherited. Read detailed panels only when needed.
+role. Only branches forked from your latest turn can see this turn's brief; others
+fork from earlier turns. Put conclusions needed by all branches in research.md,
+which only branches forked from subsequent nodes can read. Do not assume branches
+will execute a prescribed candidate list. Preserve reusable scripts and citations
+in the workspace; installed packages and running processes are not inherited.
+Read detailed panels only when needed.
 
 Bound scripts and every inner sampling loop. Check feasibility before sampling,
 use finite construction and explicit timeouts, and never rerun a timed-out command

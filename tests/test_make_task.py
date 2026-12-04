@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import yaml
 
 from ldm_rl.episode.make_task import make_task
+from ldm_rl.profile import PROFILE_DIR
 
 
 def test_snapshots_are_separate_and_public_only(tmp_path):
@@ -67,3 +68,23 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
     other_proxy = make_task(snapshot, case, profile, tmp_path / "tasks", allowed_hosts=["other-proxy"])
     assert other_proxy != tasks[1]
     assert tomllib.loads((other_proxy / "task.toml").read_text())["environment"]["allowed_hosts"] == ["other-proxy"]
+
+
+def test_shared_profile_version_and_instructions_in_task(tmp_path):
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "visible").mkdir(parents=True)
+    (snapshot / "meta.json").write_text(json.dumps({"case_id": "case", "source_run": "run", "round": 0}))
+    (snapshot / "visible/task.md").write_text("Task")
+    (snapshot / "visible/state.json").write_text(json.dumps({
+        "round": 0, "rounds_total": 2, "remaining_evaluations": 4,
+        "metric": "score", "direction": "minimize",
+    }))
+    case = {"version": "1", "images": {"agent": "example:1"}, "candidate": {
+        "submit_max": 4, "suffixes": [".json"], "max_bytes": 42,
+    }}
+    task = make_task(snapshot, case, PROFILE_DIR, tmp_path / "tasks")
+    assert "v1.1" in task.parts
+    assert tomllib.loads((task / "task.toml").read_text())["metadata"]["profile_version"] == "v1.1"
+    assert (task / "environment/AGENTS.md").read_text() == (PROFILE_DIR / "AGENTS.md").read_text()
+    assert "private evaluator inputs, hidden labels, benchmark answers or credentials" in (
+        task / "environment/AGENTS.md").read_text()
