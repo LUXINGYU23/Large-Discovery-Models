@@ -85,7 +85,9 @@ def fake_server(api, port):
         key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
         messages = body.get(key, [])
         if "submit_research" in tools:
-            turn = ({"text": "Done."} if has_call(messages, "submit_research") else
+            latest_user = max((i for i, item in enumerate(messages) if item.get("role") == "user" and
+                               request_view(api, {key: [item]}).last_user), default=-1)
+            turn = ({"text": "Done."} if has_call(messages[latest_user + 1:], "submit_research") else
                     {"function_calls": [{"name": "submit_research", "arguments": {"brief": "Start."}}]})
         else:
             start = next((i for i, item in enumerate(messages) if item.get("role") == "user" and

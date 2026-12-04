@@ -160,7 +160,8 @@ def test_gateway_real_and_capture(tmp_path):
     root.mkdir(parents=True)
     print(f"EPINT_DATA={root}", flush=True)
     snapshot = "dev_d085/smoke/r0"
-    shutil.copytree(baseline / "snapshots" / snapshot, root / "snapshots" / snapshot)
+    source_snapshot = next((baseline / "snapshots" / "dev_d085").glob("*/r0"))
+    shutil.copytree(source_snapshot, root / "snapshots" / snapshot)
     old_request = next((baseline / "episodes").rglob("1.request.json"))
 
     def port():
