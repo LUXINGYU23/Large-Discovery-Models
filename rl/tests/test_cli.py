@@ -198,3 +198,18 @@ def test_queue_rebuild_recognizes_measured_reward_alias(tmp_path):
     cli.rebuild_tasks(ctx, queue, "run")
     close = queue.list("run", kind="close")
     assert len(close) == 1 and close[0].state == "done"
+
+
+def test_collect_filters_similar_storage_prefixes(tmp_path):
+    class Storage:
+        def list(self, prefix):
+            return ["groups/run/case/g/rewards.jsonl", "groups/run2/case/g/rewards.jsonl"]
+
+        def read_bytes(self, key):
+            return (json.dumps({"episode_id": key.split("/")[1]}) + "\n").encode()
+
+        def write_bytes(self, key, data):
+            pass
+
+    assert cli.collect_rewards(tmp_path, "run", Storage())["rows"] == 1
+    assert cli._lines(tmp_path / "rewards/run.jsonl") == [{"episode_id": "run"}]

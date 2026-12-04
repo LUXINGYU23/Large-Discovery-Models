@@ -45,7 +45,7 @@ def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
         args.ctx.storage.get_tree(f"snapshots/{snapshot}", folder)
     prefix = f"episodes/{args.run_id}/{snapshot}/{group_id}/"
     for key in args.ctx.storage.list(prefix):
-        if key.endswith("/record.json") and not (args.data_root / key).exists():
+        if key.startswith(prefix) and key.endswith("/record.json") and not (args.data_root / key).exists():
             args.ctx.storage.get_tree(key.removesuffix("/record.json"), (args.data_root / key).parent)
     if not (folder / "meta.json").exists():
         if folder.name != "r0":
@@ -415,8 +415,9 @@ def collect_rewards(data_root, run_id, storage=None):
         for path in sorted((root / "groups" / run_id).rglob("rewards.jsonl")):
             rows.extend(_lines(path))
     else:
-        for key in storage.list(f"groups/{run_id}/"):
-            if key.endswith("/rewards.jsonl"):
+        prefix = f"groups/{run_id}/"
+        for key in storage.list(prefix):
+            if key.startswith(prefix) and key.endswith("/rewards.jsonl"):
                 rows.extend(json.loads(line) for line in storage.read_bytes(key).decode().splitlines() if line.strip())
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False) as stream:
         temporary = Path(stream.name)
@@ -458,7 +459,7 @@ def rebuild_tasks(ctx, queue, run_id):
             tasks.append(Task(**json.loads(ctx.storage.read_bytes(key))))
     prefix = f"groups/{run_id}/"
     for key in ctx.storage.list(prefix):
-        if not key.endswith("/group.json"):
+        if not key.startswith(prefix) or not key.endswith("/group.json"):
             continue
         plan = json.loads(ctx.storage.read_bytes(key))
         if "tasks" not in plan:
