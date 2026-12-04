@@ -45,3 +45,52 @@ def test_all_infrastructure_never_enqueues_close(tmp_path):
     reconcile_groups(ctx, queue, "run")
     assert not queue.list("run", kind="close")
     assert index.query("groups")[0]["state"] == "all_infra"
+
+
+def test_two_processes_share_seventy_six_paths(tmp_path):
+    import multiprocessing
+    from pathlib import Path
+
+    from ldm_rl.scheduler.backend import TaskResult
+    from ldm_rl.scheduler.loop import Scheduler
+
+    db = tmp_path / "queue.sqlite"
+    queue = SqliteQueue(db)
+    queue.put([Task(f"episode:run/case/r{group}/g/p{path}-a0", "episode", "run", "p",
+                    {"spec": {"attempt": 0}, "output": str(tmp_path / f"{group}-{path}.json")})
+               for group in range(19) for path in range(4)])
+    config = {"retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 2}
+    context = multiprocessing.get_context("fork")
+    start = context.Event()
+
+    def worker(worker_id):
+        class Backend:
+            def slots(self):
+                return {"episode": 4, "campaign": 0, "close": 0}
+
+            def run(self, task, ctx):
+                with Path(task.payload["output"]).open("x") as stream:
+                    stream.write(json.dumps({"task_id": task.task_id}))
+                return TaskResult(task.task_id, "done", {"status": "ok", "failure": None})
+
+        ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": config},
+                              providers={"p": SimpleNamespace(limits={"max_inflight": 4})})
+        scheduler = Scheduler(SqliteQueue(db), Backend(), ctx, lambda: {"providers": {}}, worker_id=worker_id)
+        start.wait()
+        scheduler.run("run", allow_close=False)
+
+    workers = [context.Process(target=worker, args=(str(i),)) for i in range(2)]
+    for process in workers:
+        process.start()
+    start.set()
+    for process in workers:
+        process.join(90)
+        if process.is_alive():
+            process.terminate()
+            process.join()
+            raise AssertionError("scheduler process did not finish")
+        assert process.exitcode == 0
+    records = list(tmp_path.glob("[0-9]*-*.json"))
+    assert len(records) == 76
+    assert len({json.loads(path.read_text())["task_id"] for path in records}) == 76
+    assert len(queue.list("run", state="done")) == 76
