@@ -288,6 +288,8 @@ def sample(args, case, adapter):
         raise RuntimeError("episode group is incomplete")
     if all(record["status"] == "infra_failure" for record in episodes):
         raise RuntimeError("all group paths are infrastructure failures")
+    for record in episodes:
+        record.pop("features_by_canonical_id", None)
     return episodes
 
 

@@ -317,7 +317,9 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
             created.append(episode_id)
 
     monkeypatch.setattr(cli, "_run_queue", run_queue)
-    assert cli.sample(args, case, None) == cli.sample(args, case, None)
+    first = cli.sample(args, case, None)
+    assert first == cli.sample(args, case, None)
+    assert all("features_by_canonical_id" not in record for record in first)
     assert len(created) == 2
     assert cli.close(args, case, None)["status"] == cli.close(args, case, None)["status"] == "complete"
     for kind in ("qei_single", "qei_marginal", "measured"):
