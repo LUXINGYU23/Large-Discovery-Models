@@ -51,7 +51,7 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
             "queue_wait_sec": 0.5, "t_start": "2026-01-01T00:00:00+00:00", "t_end": "2026-01-01T00:00:01+00:00"}) + '\n')
     monkeypatch.setattr(run_module.subprocess, "run", execute)
     monkeypatch.setattr(run_module, "normalize_responses", lambda items: {1: {"message": {"stopReason": "stop", "model": "served", "content": [], "usage": {"input": 2, "output": 1, "totalTokens": 3}}, "overflow": False}})
-    record = run_module.run_episode(spec, SimpleNamespace(version="1"), profile, ctx)
+    record = run_module.run_episode(spec, SimpleNamespace(version="1", case_id="dev_d085"), profile, ctx)
     assert record.status == "ok" and record.interrupted == ["p0-a0.interrupted-1"]
     assert (out.parent / "p0-a0.interrupted-1/raw/proxy/old").exists()
     assert not record.calls.is_absolute() and (tmp_path / record.calls).is_file()
@@ -59,7 +59,7 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
     assert row["attempts"] == 2 and row["provider"] == "test" and not Path(row["request_path"]).is_absolute()
     assert record.usage["queue_wait_sec"] == 0.5 and record.versions["max_output_tokens_effective"] == 128
     assert stored and indexed[0][1][0]["episode_id"] == record.episode_id and calls == ["closed"]
-    assert run_module.run_episode(spec, SimpleNamespace(version="1"), profile, ctx) == record
+    assert run_module.run_episode(spec, SimpleNamespace(version="1", case_id="dev_d085"), profile, ctx) == record
     assert calls == ["closed"]
 
 

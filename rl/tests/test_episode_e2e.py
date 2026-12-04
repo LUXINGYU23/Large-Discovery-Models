@@ -208,3 +208,82 @@ def test_real_episode_pipeline():
     finally:
         proxy.terminate()
         proxy.wait(timeout=10)
+
+
+@pytest.mark.parametrize("api", ["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"])
+def test_gateway_fake_episode(api, tmp_path):
+    """Run a full episode with a protocol-native scripted upstream on H20."""
+    if os.environ.get("LDM_EPINT_GATEWAY") != "1":
+        pytest.skip("set LDM_EPINT_GATEWAY=1 on H20")
+    from types import SimpleNamespace
+
+    import yaml
+
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.cases.config import load_case
+    from ldm_rl.episode.run_episode import run_episode
+    from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
+    from ldm_rl.index import SqliteIndex
+    from ldm_rl.profile import PROFILE_DIR
+    from ldm_rl.providers.config import load_providers
+    from ldm_rl.storage import LocalStorage
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def ready(number):
+        for _ in range(100):
+            try:
+                with socket.create_connection(("127.0.0.1", number), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise AssertionError("server did not start")
+
+    root = tmp_path / "data"
+    root.mkdir()
+    host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+    up_port, gateway_port = port(), port()
+    gateway_url = f"http://{host}:{gateway_port}"
+    script = {"turns": [
+        {"function_calls": [{"name": "bash", "arguments": {"command": "echo '{\"model_weights\":[1,1,1],\"model_share\":1,\"memory\":1,\"penetration\":1,\"surface_share\":0,\"mix\":1,\"wind_power\":1,\"strat\":1,\"mix_depth\":1,\"weather\":0}' > /workspace/candidate.json"}}]},
+        {"function_calls": [{"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}}]},
+        {"text": "Done."}], "compaction": {"text": "Summary."}}
+    script_path = tmp_path / "script.yaml"
+    script_path.write_text(yaml.safe_dump(script))
+    provider_path = tmp_path / "providers.yaml"
+    provider_path.write_text(yaml.safe_dump({"providers": {"fake": {"api": api, "base_url": f"http://127.0.0.1:{up_port}",
+        "auth": {"scheme": "none"}, "models": {"fake": {"context_window": 262144, "max_output_tokens": 32768,
+        "thinking": "high", "reasoning_visibility": "plaintext", "capabilities": {}, "pi": {"reasoning": True, "input": ["text"]}}}}}}))
+    deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+              "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url, "state_dir": str(root / "gateway")}}
+    deploy_path = tmp_path / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
+    processes = []
+    try:
+        processes.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.fake_upstream", "--api", api,
+            "--listen", f"127.0.0.1:{up_port}", "--script", str(script_path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(up_port)
+        processes.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(gateway_port)
+        case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+        snapshot = root / "snapshots/dev_d085/smoke/r0"
+        CaseAdapter(case).r0_snapshot(snapshot)
+        meta = json.loads((snapshot / "meta.json").read_text())
+        meta["source_run"] = "smoke"
+        (snapshot / "meta.json").write_text(json.dumps(meta))
+        ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
+                              storage=LocalStorage(root), index=SqliteIndex(root / "index.sqlite"))
+        spec = EpisodeSpec("smoke", "dev_d085/smoke/r0", ModelEndpoint("fake", "fake", gateway_url), 42, "g", 0)
+        record = run_episode(spec, case, PROFILE_DIR, ctx)
+        assert record.status == "ok", (record.status, record.failure)
+        assert (root / record.calls).stat().st_size > 0
+        assert ctx.index.query("episodes", {"episode_id": record.episode_id})
+    finally:
+        for process in reversed(processes):
+            process.terminate()
+            process.wait(timeout=10)

@@ -85,8 +85,8 @@ def test_shared_profile_version_and_instructions_in_task(tmp_path):
         "submit_max": 4, "suffixes": [".json"], "max_bytes": 42,
     }}
     task = make_task(snapshot, case, PROFILE_DIR, tmp_path / "tasks")
-    assert "v1.1" in task.parts
-    assert tomllib.loads((task / "task.toml").read_text())["metadata"]["profile_version"] == "v1.1"
+    assert "v1.2" in task.parts
+    assert tomllib.loads((task / "task.toml").read_text())["metadata"]["profile_version"] == "v1.2"
     assert (task / "environment/AGENTS.md").read_text() == (PROFILE_DIR / "AGENTS.md").read_text()
     assert "private evaluator inputs, hidden labels, benchmark answers or credentials" in (
         task / "environment/AGENTS.md").read_text()

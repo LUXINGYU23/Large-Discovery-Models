@@ -128,6 +128,14 @@ def _call_rows(proxy, episode_id, rollout_id, provider, model, data_root):
     return entries, rows, outcomes
 
 
+def _publish(ctx, out, spec, record):
+    ctx.storage.put_tree(record.episode_id, out, plain=("spec.json", "record.json", "calls.jsonl"))
+    values = {**asdict(spec), **record.versions, **record.usage, "episode_id": record.episode_id,
+              "snapshot_id": spec.snapshot, "case_id": spec.snapshot.split("/")[0],
+              "status": record.status, "failure": record.failure}
+    ctx.index.upsert("episodes", [{key: values[key] for key in columns("episodes") if key in values}])
+
+
 def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
     from ldm_rl.cases.adapter import CaseAdapter
     from ldm_rl.episode.make_task import make_task
@@ -142,7 +150,9 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         record.pop("seed", None)
         record.pop("thread_env", None)
         record["calls"] = Path(record["calls"])
-        return EpisodeRecord(**record)
+        result = EpisodeRecord(**record)
+        _publish(ctx, out, spec, result)
+        return result
     interrupted = sorted(path.name for path in out.parent.glob(out.name + ".interrupted-*") if path.is_dir())
     if out.exists():
         number = 1
@@ -236,8 +246,5 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
                           ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS",
                            "NUMEXPR_NUM_THREADS")}
     _write_json(record_path, data)
-    ctx.storage.put_tree(episode_id, out, plain=("spec.json", "record.json", "calls.jsonl"))
-    values = {**asdict(spec), **versions, **usage, "episode_id": episode_id, "snapshot_id": spec.snapshot,
-              "case_id": spec.snapshot.split("/")[0], "status": status, "failure": failure}
-    ctx.index.upsert("episodes", [{key: values[key] for key in columns("episodes") if key in values}])
+    _publish(ctx, out, spec, record)
     return record
