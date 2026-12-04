@@ -189,10 +189,14 @@ def markdown(data):
 
     lines = ['# Flow validation (pre-diff, dev black-box)', '',
         'Development integration data only; not formal SFT data.', '',
+        'Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as',
+        'root and permissions alone do not make `/workspace/inputs` read-only. The diff C fix belongs',
+        'to X1RUN; these results do not establish parity with the TTS read-only mount.', '',
         f"Data root: `{data['data_root']}`", '', '## Artifacts', '']
     lines.extend(f'- {name}: `{path}`' for name, path in data['paths'].items())
     lines.extend(['', '## Campaign', '',
-        f"- Configuration and execution metadata: {value(data['campaign'])}",
+        f"- Configuration and execution metadata: {value({key: val for key, val in data['campaign'].items() if key != 'alignment'})}",
+        '- Full alignment and guest configuration are recorded in the campaign `run.json`.',
         f"- Successful exported calls and token usage: {value(data['tts_usage'])}",
         (f"- Provider attempts: {value(data['tts_provider_attempts'])}; call kinds: {value(data['call_kinds'])}; "
         f"incomplete responses among exported calls: {data['truncated_tts_calls']}"),
