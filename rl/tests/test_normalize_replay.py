@@ -47,9 +47,14 @@ def test_error_replay_overflow_and_throttling(tmp_path, api):
             return {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": message}}
         return {"error": {"type": "invalid_request_error", "message": message}}
 
+    messages = {
+        "openai-responses": "Your input exceeds the context window of this model",
+        "openai-completions": "Your input exceeds the context window of this model",
+        "anthropic-messages": "prompt is too long: 40000 tokens > 32000 maximum",
+        "google-generative-ai": "The input token count (40000) exceeds the maximum number of tokens allowed (32000)",
+    }
     items = []
-    for name, status, message in [("overflow", 400, "This model's maximum context length has been exceeded."),
-                                  ("rate", 429, "Rate limit exceeded")]:
+    for name, status, message in [("overflow", 400, messages[api]), ("rate", 429, "Rate limit exceeded")]:
         path = tmp_path / name
         path.write_text(json.dumps(error(message)))
         items.append({"id": name, "api": api, "model": "fake", "context_window": 32000,
