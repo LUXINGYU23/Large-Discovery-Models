@@ -1,5 +1,6 @@
 """Run one Harbor trial and preserve its raw model and agent records."""
 
+import gzip
 import json
 import os
 import shutil
@@ -41,6 +42,20 @@ def _register(endpoint, out_dir):
 
 def _seconds(start, end):
     return (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds()
+
+
+def _served_model(raw):
+    if raw.startswith(b"\x1f\x8b"):
+        raw = gzip.decompress(raw)
+    payload = raw.decode("utf-8")
+    if payload.lstrip().startswith("{"):
+        return json.loads(payload).get("model")
+    model = None
+    for line in payload.splitlines():
+        if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+            event = json.loads(line[5:].strip())
+            model = (event.get("response") or {}).get("model") or model
+    return model
 
 
 def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
@@ -100,7 +115,7 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     index = proxy / "index.jsonl"
     entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda row: row["seq"]) \
         if index.is_file() else []
-    rows, token_usage, truncated = [], {}, 0
+    rows, token_usage, truncated, served_model = [], {}, 0, None
     for entry in entries:
         seq = entry["seq"]
         request = proxy / f"{seq}.request.json"
@@ -112,6 +127,7 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
                              extra={"rollout_id": spec.rollout_id})
         rows.append(row)
         parsed = parse_response(response.read_bytes())
+        served_model = _served_model(response.read_bytes()) or served_model
         truncated += parsed["status"] == "incomplete"
         for key in ("input_tokens", "output_tokens", "total_tokens"):
             token_usage[key] = token_usage.get(key, 0) + parsed["usage"].get(key, 0)
@@ -123,7 +139,7 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
     versions = {"case_version": case.version, "profile_version": config["version"],
                 "pi_version": (result.get("agent_info") or {}).get("version"),
-                "code_commit": commit or None, "model": spec.endpoint.model,
+                "code_commit": commit or None, "model": spec.endpoint.model, "served_model": served_model,
                 "thinking_effective": config["model"]["thinking"]}
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
     data = asdict(record)

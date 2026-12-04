@@ -1,3 +1,4 @@
+import gzip
 import importlib
 import json
 import shutil
@@ -12,6 +13,12 @@ from ldm_rl.episode.spec import EpisodeRecord, EpisodeSpec, ModelEndpoint, episo
 
 run_module = importlib.import_module("ldm_rl.episode.run_episode")
 group_module = importlib.import_module("ldm_rl.episode.run_group")
+
+
+def test_served_model_from_stream_and_compressed_json():
+    stream = b'data: {"type":"response.completed","response":{"model":"served"}}\n\ndata: [DONE]\n\n'
+    assert run_module._served_model(stream) == "served"
+    assert run_module._served_model(gzip.compress(b'{"model":"served"}')) == "served"
 
 
 def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatch):
@@ -206,11 +213,29 @@ def test_harbor_episode_smoke(tmp_path):
         assert record.status == "ok", f"{record.status}/{record.failure}"
         assert record.calls.is_file() and record.calls.stat().st_size > 0
         assert (episode_dir(data_root, spec) / "raw/agent/submission/submission.json").is_file()
+        proxy = episode_dir(data_root, spec) / "raw/proxy"
+        requests = sorted(proxy.glob("*.request.json"), key=lambda path: int(path.name.split(".")[0]))
+        assert requests and all(json.loads(path.read_text())["model"] == spec.endpoint.model for path in requests)
+        responses = [path.read_bytes() for path in proxy.glob("*.response.bin")]
+        has_reasoning_text = any(b"reasoning_text" in (gzip.decompress(raw) if raw.startswith(b"\x1f\x8b")
+                                                        else raw) for raw in responses)
+        second_reasoning = None
+        if len(requests) >= 2:
+            second_input = json.loads(requests[1].read_text())["input"]
+            second_reasoning = any(item.get("type") == "reasoning" and
+                                   any(part.get("type") == "reasoning_text" and part.get("text")
+                                       for part in item.get("content", [])) for item in second_input)
+        print(f"EPISODE_REASONING response_reasoning_text={has_reasoning_text} "
+              f"second_request_reasoning_text={second_reasoning} served_model={record.versions['served_model']}")
         if mode == "fake":
             specs = [replace(spec, group_id="group", path_idx=i, endpoint=endpoints[i + 1]) for i in range(2)]
             records = group_module.run_group(specs, case, PROFILE_DIR, data_root, max_parallel=2)
             assert [record.status for record in records] == ["ok", "ok"]
             assert all(record.calls.is_file() and record.calls.stat().st_size for record in records)
+            for group_spec in specs:
+                group_proxy = episode_dir(data_root, group_spec) / "raw/proxy"
+                assert all(json.loads(path.read_text())["model"] == group_spec.endpoint.model
+                           for path in group_proxy.glob("*.request.json"))
     finally:
         for process in reversed(processes):
             process.terminate()

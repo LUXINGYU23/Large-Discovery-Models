@@ -51,7 +51,7 @@ class LdmPi(Pi):
     async def run(self, instruction, environment, context):
         if not self.model_name:
             raise ValueError("LdmPi requires a model name")
-        _, model_id = self._parse_model_name(self.model_name)
+        model_id = self.model_name.removeprefix("harbor-endpoint/")
         access = self.model_connection
         await self._write_custom_models_json(environment, self._build_custom_models_json(access, model_id))
         await self.exec_as_agent(

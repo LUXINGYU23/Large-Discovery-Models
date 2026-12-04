@@ -40,6 +40,9 @@ def test_run_command(monkeypatch):
     obj.exec_as_agent = AsyncMock()
     asyncio.run(obj.run("hello 'world'", object(), object()))
     command = obj.exec_as_agent.await_args_list[-1].args[1]
+    models = obj._write_custom_models_json.await_args.args[1]
+    assert models["providers"]["harbor-endpoint"]["models"][0]["id"] == "model"
+    assert "--provider harbor-endpoint --model model " in command
     assert "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent" in command
     assert "--tools read,bash,edit,write,submit_candidates" in command
     assert "--no-extensions -e /opt/ldm-agent/submit_candidates.ts" in command
