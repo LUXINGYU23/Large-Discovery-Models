@@ -27,16 +27,65 @@ from ldm_rl.profile import load_profile
 from ldm_rl.tts.campaign import run_tts_campaign
 
 case = load_case('src/ldm_rl/cases/dev_d085/case.yaml')
-case = replace(case, campaign={**case.campaign, 'rounds': 3})
+rounds = int(os.environ.get('FLOW_ROUNDS', '3'))
+case = replace(case, campaign={**case.campaign, 'rounds': rounds})
 run = Path(os.environ['LDM_TTS_RUN_DIR'])
 checkpoint = run / 'checkpoint.json'
-if checkpoint.exists() and json.loads(checkpoint.read_text())['state']['next_round'] >= 3:
+if checkpoint.exists() and json.loads(checkpoint.read_text())['state']['next_round'] >= rounds:
     print('TTS already complete')
 else:
     endpoint = ModelEndpoint('https://api.deepseek.com/v1', 'deepseek-v4-flash', 'openai-responses')
     result = run_tts_campaign(case, load_profile(), endpoint, run, resume=checkpoint.exists())
     print(f'TTS next_round={result.engine.state.next_round}')
 PY
+    ;;
+  watch)
+    python - <<'PYWATCH'
+import json
+import os
+import signal
+import time
+from pathlib import Path
+
+run = Path(os.environ['LDM_TTS_RUN_DIR'])
+expected_commit = os.environ['FLOW_WATCH_COMMIT']
+seen = set()
+while True:
+    for path in sorted((run / 'harness/branches').glob('round_*/leaves.json')):
+        if path in seen:
+            continue
+        leaves = json.loads(path.read_text())['leaves']
+        infra = sum(leaf['status'] == 'infra_failure' for leaf in leaves)
+        pool = {a['canonical_id'] for leaf in leaves for a in leaf['admission'] if a['reason'] is None}
+        print(f'{path.parent.name}: infra={infra}, admitted_pool={len(pool)}', flush=True)
+        seen.add(path)
+        if infra >= 2 or not pool:
+            # Match the one campaign Python process by both its run directory and commit.
+            targets = []
+            for proc in Path('/proc').glob('[0-9]*'):
+                try:
+                    env = (proc / 'environ').read_bytes().split(b'\0')
+                    argv = (proc / 'cmdline').read_bytes().split(b'\0')
+                except (FileNotFoundError, PermissionError, ProcessLookupError):
+                    continue
+                if (f'DATA_ROOT={os.environ["DATA_ROOT"]}'.encode() in env
+                        and f'LDM_RL_COMMIT={expected_commit}'.encode() in env
+                        and len(argv) > 1 and Path(os.fsdecode(argv[0])).name.startswith('python')
+                        and argv[1] == b'-'):
+                    targets.append(int(proc.name))
+            print(f'SYSTEMIC_PROBLEM {path.parent.name} infra={infra} pool={len(pool)} '
+                  f'matched_campaign_processes={len(targets)}', flush=True)
+            if len(targets) == 1:
+                os.kill(targets[0], signal.SIGTERM)
+            raise SystemExit(1)
+    status_path = run / 'status.json'
+    if status_path.exists():
+        status = json.loads(status_path.read_text())['status']
+        if status in ('completed', 'failed', 'stopped'):
+            print(f'CAMPAIGN_STATUS={status}', flush=True)
+            raise SystemExit(0 if status == 'completed' else 1)
+    time.sleep(15)
+PYWATCH
     ;;
   export)
     python - <<'PY'
@@ -88,12 +137,22 @@ try:
     else:
         raise RuntimeError('recording proxy did not start')
     endpoint = ModelEndpoint(f'http://{gateway}:{port}/v1', 'deepseek-v4-flash', 'openai-responses')
+    total_infra, total_paths = 0, 0
     for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
         snapshot = json.loads(line)['snapshot_id']
         specs = [EpisodeSpec('flow', snapshot, endpoint, 42 + i, 'group', i,
                              rollout_id=f'{snapshot}-p{i}') for i in range(4)]
-        records = run_group(specs, case, PROFILE_DIR, root, max_parallel=1)
+        records = run_group(specs, case, PROFILE_DIR, root,
+                            max_parallel=int(os.environ.get('FLOW_MAX_PARALLEL', '2')))
         print(snapshot, [(record.status, record.failure) for record in records], flush=True)
+        infra = sum(record.status == 'infra_failure' for record in records)
+        total_infra += infra
+        total_paths += len(records)
+        pool = {a['canonical_id'] for record in records if record.status == 'ok'
+                for a in record.admission if a['reason'] is None}
+        if infra >= 2 or (total_infra >= 4 and total_infra / total_paths >= 0.25) or not pool:
+            raise RuntimeError(f'systemic group problem: {snapshot}: infra={infra}, '
+                               f'cumulative_infra={total_infra}/{total_paths}, pool={len(pool)}')
 finally:
     proxy.terminate()
     proxy.wait(timeout=10)
@@ -120,6 +179,8 @@ rows = []
 for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
     meta = json.loads(line)
     snapshot_id = meta['snapshot_id']
+    if os.environ.get('FLOW_SNAPSHOT') and snapshot_id != os.environ['FLOW_SNAPSHOT']:
+        continue
     snapshot = _snapshot_info(root, snapshot_id, 'group', case)
     eps, _ = _episodes(root, 'flow', snapshot_id, 'group', adapter)
     if len(eps) != 4:
@@ -140,13 +201,23 @@ for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
     rows.extend(asdict(r) for r in measured)
     print(snapshot_id, 'close:', closed.status, 'pool:', len(closed.C_t),
           'selected:', len(closed.X_t), flush=True)
+    if not closed.C_t or closed.status != 'complete':
+        raise RuntimeError(f'systemic group closure problem: {snapshot_id}: {closed.status}')
 out = root / 'rewards/flow.jsonl'
 out.parent.mkdir(parents=True, exist_ok=True)
+selected_snapshot = os.environ.get('FLOW_SNAPSHOT')
+if selected_snapshot and out.exists():
+    existing = [json.loads(line) for line in out.read_text().splitlines()]
+    rows = [row for row in existing if row['snapshot_id'] != selected_snapshot] + rows
 out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
 PYREWARD
     ;;
   report)
-    python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    if [[ -n "${FLOW_COMPARE_ROOT:-}" ]]; then
+      python -m ldm_rl.tools.flow_report "$DATA_ROOT" --comparison-root "$FLOW_COMPARE_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    else
+      python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    fi
     ;;
-  *) echo "usage: $0 {tts|export|groups|rewards|report}" >&2; exit 2 ;;
+  *) echo "usage: $0 {tts|watch|export|groups|rewards|report}" >&2; exit 2 ;;
 esac
