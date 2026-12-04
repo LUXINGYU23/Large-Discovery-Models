@@ -9,6 +9,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 from ldm_rl.episode.spec import EpisodeRecord, EpisodeSpec, ModelEndpoint, episode_dir
 
 run_module = importlib.import_module("ldm_rl.episode.run_episode")
@@ -118,7 +120,11 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
         jobs = Path(command[command.index("--jobs-dir") + 1])
         root = jobs.parent
         proxy = root / "raw/proxy"
-        shutil.copyfile(fixture / "tool.request.bin", proxy / "1.request.json")
+        request = json.loads((fixture / "tool.request.bin").read_text())
+        if "harbor-endpoint/chat" in command:
+            request.update(reasoning_effort="high", max_completion_tokens=1234)
+            request.pop("reasoning", None)
+        (proxy / "1.request.json").write_text(json.dumps(request))
         response = (fixture / "tool.response.bin").read_bytes().replace(b'"cached_tokens": 0',
                                                                         b'"cached_tokens": 7')
         (proxy / "1.response.bin").write_bytes(response)
@@ -141,14 +147,20 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     monkeypatch.setattr(run_module.subprocess, "run", run)
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "profile.yaml").write_text('version: v1\nmodel: {thinking: high, max_output_tokens: 32768}\n')
+    (profile / "profile.yaml").write_text('version: v1\nmodel: {thinking: high, max_output_tokens: 32768, context_window: 123456}\n')
     snapshot = tmp_path / "snapshots/case/source/r0/visible"
     snapshot.mkdir(parents=True)
     (snapshot / "history.json").write_text('{"observations": []}')
     case = SimpleNamespace(version="1")
     spec = EpisodeSpec("one", "case/source/r0", ModelEndpoint("http://proxy/v1", "fake", "openai-responses"),
                        42, "g", 0)
+    old_proxy = episode_dir(tmp_path, spec) / "raw/proxy"
+    old_proxy.mkdir(parents=True)
+    (old_proxy / "index.jsonl").write_text('{"seq": 99}\n')
     record = run_module.run_episode(spec, case, profile, tmp_path)
+    assert record.interrupted == ["p0-a0.interrupted-1"]
+    assert (old_proxy.parent.parent.parent / "p0-a0.interrupted-1/raw/proxy/index.jsonl").exists()
+    assert len(record.calls.read_text().splitlines()) == 1
     assert record.status == "ok" and record.submission == ["candidate.json", "candidate.json"]
     assert len(record.admission) == 2 and record.usage["calls"] == 1 and record.usage["cached_tokens"] == 7
     assert json.loads(record.calls.read_text())["kind"] == "normal"
@@ -172,13 +184,32 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     }
     assert len(calls) == 2
 
+    chat_endpoint = ModelEndpoint("http://recorder/v1", "chat", "openai-completions",
+                                  capture_base_url="http://capture/v1")
+    chat = replace(spec, run_id="captured", endpoint=chat_endpoint, rollout_id="rollout")
+    first = run_module.run_episode(chat, case, profile, tmp_path)
+    assert first.versions["thinking_effective"] == "high"
+    assert first.versions["max_output_tokens_effective"] == 1234
+    retry = run_module.run_episode(replace(chat, attempt=1), case, profile, tmp_path)
+    other_visible = tmp_path / "snapshots/other/source/r0/visible"
+    other_visible.mkdir(parents=True)
+    (other_visible / "history.json").write_text('{"observations": []}')
+    other = run_module.run_episode(replace(chat, snapshot="other/source/r0"), case, profile, tmp_path)
+    assert len({first.capture["session_id"], retry.capture["session_id"], other.capture["session_id"]}) == 3
+    assert "case-source-r0-g-p0-a0" in first.capture["session_id"]
+    assert "-a1-" in retry.capture["session_id"]
+    assert "other-source-r0" in other.capture["session_id"]
+
     direct_endpoint = ModelEndpoint("http://capture/v1", "fake", "openai-responses", api_key="session-1",
                                     capture_base_url="http://capture/v1", record=False)
     direct = replace(spec, run_id="direct", endpoint=direct_endpoint, rollout_id="session-1")
+    with pytest.raises(ValueError, match="recording proxy"):
+        run_module.run_episode(direct, case, profile, tmp_path)
+    monkeypatch.setenv("LDM_ALLOW_DIRECT_CAPTURE", "1")
     direct_record = run_module.run_episode(direct, case, profile, tmp_path)
     assert direct_record.capture == {"session_id": "session-1", "base_url": "http://capture/v1",
                                      "store_path": None}
-    assert len(registrations) == 2
+    assert len(registrations) == 5
     assert calls[-1][calls[-1].index("--base-url") + 1] == "http://capture/v1"
 
 
@@ -350,3 +381,22 @@ def test_harbor_episode_smoke(tmp_path):
         for process in reversed(processes):
             process.terminate()
             process.wait(timeout=10)
+
+
+def test_group_records_exceptions_and_retries(tmp_path, monkeypatch):
+    def run(spec, *args):
+        if spec.attempt == 0:
+            raise ConnectionRefusedError("proxy unavailable")
+        return EpisodeRecord("recovered", "ok", None, [], [], tmp_path / "calls", {}, {})
+
+    monkeypatch.setattr(group_module, "run_episode", run)
+    spec = EpisodeSpec("run", "case/source/r1", ModelEndpoint("url", "model", "openai-responses"), 0, "g", 0)
+    assert group_module.run_group([spec], None, None, tmp_path, max_parallel=1)[0].episode_id == "recovered"
+    saved = json.loads((episode_dir(tmp_path, spec) / "record.json").read_text())
+    assert saved["status"] == "infra_failure" and saved["failure"] == "env_error"
+
+
+def test_identity_is_required():
+    endpoint = ModelEndpoint("url", "model", "openai-responses")
+    with pytest.raises(ValueError, match="group_id and path_idx"):
+        EpisodeSpec("run", "case/source/r1", endpoint, 0)

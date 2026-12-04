@@ -28,6 +28,10 @@ class EpisodeSpec:
     attempt: int = 0
     rollout_id: str | None = None
 
+    def __post_init__(self):
+        if self.group_id is None or self.path_idx is None:
+            raise ValueError("group_id and path_idx are required")
+
 
 @dataclass
 class EpisodeRecord:
@@ -40,6 +44,7 @@ class EpisodeRecord:
     usage: dict
     versions: dict
     capture: dict | None = None
+    interrupted: list[str] = field(default_factory=list)
 
 
 def episode_dir(data_root: Path, spec: EpisodeSpec) -> Path:

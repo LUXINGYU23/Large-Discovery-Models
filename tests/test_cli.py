@@ -201,6 +201,8 @@ def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
     calls = []
     monkeypatch.setattr(cli.subprocess, 'run', lambda cmd, **kwargs: calls.append((cmd, kwargs))
                         or SimpleNamespace(returncode=0))
+    monkeypatch.setattr(cli, '_episodes', lambda *a: ([{'episode_id': '0', 'status': 'ok'},
+                                                       {'episode_id': '1', 'status': 'ok'}], {}, True))
     assert cli.main([*args, '--from-stage', 'train', '--train-cmd', 'train --configured']) == 0
     assert calls[0][0] == 'train --configured'
     assert calls[0][1]['env']['CUDA_VISIBLE_DEVICES'] == '2,3'
@@ -341,3 +343,85 @@ def test_pipeline_stops_when_all_paths_have_infrastructure_failures(tmp_path, mo
             '--through-stage', 'reward', '--m', '4', '--reward', 'qei_marginal']
     with pytest.raises(RuntimeError, match='sampling failed'):
         cli.main(args)
+
+
+def test_training_rejects_incomplete_group(tmp_path, monkeypatch):
+    index = tmp_path / "snapshots/index.jsonl"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"case_id": "dev_d085", "snapshot_id": "dev_d085/pipeline/r1"}) + "\n")
+    monkeypatch.setattr(cli, "_episodes", lambda *a: ([{"episode_id": "only", "status": "ok"}], {}, False))
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: pytest.fail("training started"))
+    args = ["pipeline", "--cases", str(CASE), "--sampling", "tts", "--teacher-endpoint", "teacher",
+            "--student-endpoint", "student", "--data-root", str(tmp_path), "--reward", "qei_single",
+            "--from-stage", "train", "--train-cmd", "train"]
+    assert cli.main(args) == 1
+
+
+def test_sequential_stops_at_exhausted_snapshot(tmp_path, monkeypatch):
+    index = tmp_path / "snapshots/index.jsonl"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"case_id": "dev_d085", "snapshot_id": "dev_d085/pipeline--warmup/r19"}) + "\n")
+    sampled = []
+    monkeypatch.setattr(cli, "sample", lambda args, *a: sampled.append(args.snapshot) or [{"status": "ok"}])
+    monkeypatch.setattr(cli, "close", lambda *a: {"status": "complete"})
+    monkeypatch.setattr(cli, "reward", lambda *a: [])
+    monkeypatch.setattr(cli, "next_snapshot", lambda *a: {"snapshot_id": "dev_d085/pipeline--g0/r20",
+                                                            "meta": {"gp_available": True, "remaining_evaluations": 0}})
+    args = ["pipeline", "--cases", str(CASE), "--sampling", "sequential", "--teacher-endpoint", "teacher",
+            "--student-endpoint", "student", "--data-root", str(tmp_path), "--reward", "all",
+            "--student-rounds", "2", "--through-stage", "reward"]
+    assert cli.main(args) == 0
+    assert sampled == ["dev_d085/pipeline--warmup/r19"]
+
+
+def test_rebuild_calls_uses_raw_without_changing_it(tmp_path, capsys):
+    import shutil
+
+    folder = tmp_path / "episodes/run/case/source/r1/g/p0-a0"
+    proxy = folder / "raw/proxy"
+    proxy.mkdir(parents=True)
+    fixture = Path("tests/fixtures/calls")
+    shutil.copyfile(fixture / "tool.request.bin", proxy / "1.request.json")
+    shutil.copyfile(fixture / "tool.response.bin", proxy / "1.response.bin")
+    (proxy / "index.jsonl").write_text('{"seq": 1, "status": 200}\n')
+    (folder / "record.json").write_text('{"episode_id": "episode"}')
+    (folder / "spec.json").write_text('{"rollout_id": "rollout"}')
+    (folder / "calls.jsonl").write_text('old\nold\n')
+    raw_before = (proxy / "1.request.json").read_bytes()
+    assert cli.main(["rebuild-calls", str(tmp_path / "episodes")]) == 0
+    assert json.loads(capsys.readouterr().out) == {"episodes": 1, "before": 2, "after": 1}
+    assert json.loads((folder / "calls.jsonl").read_text())["rollout_id"] == "rollout"
+    assert (proxy / "1.request.json").read_bytes() == raw_before
+
+
+def test_concurrent_reward_writers_preserve_groups(tmp_path, monkeypatch):
+    import multiprocessing
+    from types import SimpleNamespace
+
+    from ldm_rl.reward.types import Reward
+
+    monkeypatch.setattr(cli, "_snapshot_info", lambda *a: {"utility": "u", "incumbent": {"I_t": 1}, "gp": {}})
+    monkeypatch.setattr(cli, "_group_config", lambda *a: {"m": 1, "failure_reward": 0})
+    monkeypatch.setattr(cli, "_episodes", lambda root, run, snap, group, *a:
+                        ([{"episode_id": group, "status": "policy_failure"}], {}, True))
+    monkeypatch.setattr(cli, "reward_single", lambda snapshot, ep, **kwargs:
+                        Reward(ep["episode_id"], None, "snapshot", ep["episode_id"], "qei_single",
+                               0, "episode_not_ok", 0, 0, "u"))
+    context = multiprocessing.get_context("fork")
+    start = context.Event()
+
+    def write(group):
+        start.wait()
+        args = SimpleNamespace(data_root=tmp_path, run_id="run", snapshot="snapshot", group_id=group,
+                               type="qei_single", n_mc=1, seed=0)
+        cli.reward(args, None, None)
+
+    workers = [context.Process(target=write, args=(str(i),)) for i in range(8)]
+    for worker in workers:
+        worker.start()
+    start.set()
+    for worker in workers:
+        worker.join(20)
+        assert worker.exitcode == 0
+    rows = cli._lines(tmp_path / "rewards/run.jsonl")
+    assert {row["group_id"] for row in rows} == {str(i) for i in range(8)}

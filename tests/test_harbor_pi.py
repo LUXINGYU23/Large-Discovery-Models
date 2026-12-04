@@ -28,6 +28,14 @@ def test_models_match_sidecar():
     }}}
 
 
+def test_model_limits_follow_profile(monkeypatch):
+    monkeypatch.setenv("LDM_PROFILE_CONTEXT_WINDOW", "120000")
+    monkeypatch.setenv("LDM_PROFILE_MAX_TOKENS", "8192")
+    model = agent()._build_custom_models_json(SimpleNamespace(execution_base_url="http://proxy/v1"), "m")
+    settings = model["providers"]["harbor-endpoint"]["models"][0]
+    assert settings["contextWindow"] == 120000 and settings["maxTokens"] == 8192
+
+
 def test_run_command(monkeypatch):
     obj = agent()
     obj.model_name = "harbor-endpoint/model"

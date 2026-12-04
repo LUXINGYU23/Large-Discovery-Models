@@ -45,7 +45,9 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
     agent_dir = env_dir / "ldm-agent"
     shutil.copytree(profile / "ext", agent_dir, ignore=shutil.ignore_patterns("*.test.ts"))
     shutil.copyfile(profile / config["runtime_md"], agent_dir / "runtime.md")
-    shutil.copyfile(profile / "settings.json", agent_dir / "settings.json")
+    settings = json.loads((profile / "settings.json").read_text())
+    settings["compaction"] = config["compaction"]
+    (agent_dir / "settings.json").write_text(json.dumps(settings) + "\n")
     candidate = case["candidate"]
     (agent_dir / "contract.json").write_text(json.dumps({
         "n": candidate["submit_max"], "suffixes": candidate["suffixes"], "max_bytes": candidate["max_bytes"]

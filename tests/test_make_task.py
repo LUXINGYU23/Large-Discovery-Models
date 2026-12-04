@@ -15,6 +15,7 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
         "version": "v1", "agents_md": "AGENTS.md", "runtime_md": "runtime.md",
         "first_message": "first_message.md", "skills": ["experimental-design"],
         "limits": {"wall_time_sec": 1800}, "nudge": {"max": 2},
+        "compaction": {"enabled": True, "reserveTokens": 1234, "keepRecentTokens": 456},
     }
     (profile / "profile.yaml").write_text(yaml.safe_dump(config))
     (profile / "AGENTS.md").write_text("agent")
@@ -56,6 +57,7 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
         assert json.loads((task / "environment/ldm-agent/contract.json").read_text()) == {
             "n": 4, "suffixes": [".json"], "max_bytes": 42,
         }
+        assert json.loads((task / "environment/ldm-agent/settings.json").read_text())["compaction"] == config["compaction"]
         task_config = tomllib.loads((task / "task.toml").read_text())
         assert task_config["environment"]["allowed_hosts"] == ["proxy"]
         assert "docker_image" not in task_config["environment"]

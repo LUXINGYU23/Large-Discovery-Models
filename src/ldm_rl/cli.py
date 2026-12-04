@@ -1,10 +1,12 @@
 """Episode sampling, group closure, rewards and snapshot continuation."""
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -12,6 +14,7 @@ from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
+from ldm_rl.episode.run_episode import _call_rows
 from ldm_rl.episode.run_group import run_group
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
 from ldm_rl.profile import PROFILE_DIR, load_profile
@@ -73,7 +76,7 @@ def pipeline(args):
             if close(SimpleNamespace(**base), case, adapter)["status"] != "complete":
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
             advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": initial}), case, adapter)
-            snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] else []
+            snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] and advanced["meta"].get("remaining_evaluations", case.bo["selector"]["k"]) >= case.bo["selector"]["k"] else []
         if start <= stages.index("reward") and end >= stages.index("sample") and not snapshots:
             raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
         student_snapshots = []
@@ -96,7 +99,9 @@ def pipeline(args):
                         raise RuntimeError(f"sampling failed: {snapshot}")
                 if start <= stages.index("reward") <= end:
                     if (args.reward in ("measured", "all") or round_index + 1 < args.student_rounds) and close(options, case, adapter)["status"] != "complete":
-                        reward(options, case, adapter)
+                        for reward_type in (("qei_single", "qei_marginal", "measured")
+                                            if args.reward == "all" else (args.reward,)):
+                            reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
                         raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
                     for reward_type in ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,):
                         result = reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
@@ -107,12 +112,37 @@ def pipeline(args):
                             and close(options, case, adapter)["status"] != "complete"):
                         raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
                     advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": snapshot}), case, adapter)
-                    snapshots = [advanced["snapshot_id"]]
+                    meta = advanced.get("meta", {})
+                    snapshots = ([advanced["snapshot_id"]] if meta.get("gp_available", True)
+                                 and meta.get("remaining_evaluations", case.bo["selector"]["k"]) >= case.bo["selector"]["k"]
+                                 else [])
         results[case.case_id] = student_snapshots
     if start <= stages.index("train") <= end:
         if not args.train_cmd:
             print("train stage requires --train-cmd (training integration is not yet available)", file=sys.stderr)
             return 1
+        if any(not snapshots for snapshots in results.values()):
+            print("no eligible training snapshots", file=sys.stderr)
+            return 1
+        rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
+        kinds = ("qei_single", "qei_marginal", "measured_attribution") if args.reward == "all" else (
+            "measured_attribution" if args.reward == "measured" else args.reward,)
+        for case_path in args.cases:
+            case = load_case(case_path, m=args.m)
+            adapter = CaseAdapter(case)
+            for snapshot in results[case.case_id]:
+                try:
+                    episodes, _, ready = _episodes(args.data_root, args.run_id, snapshot, args.group_id, adapter, args.m)
+                except ValueError as exc:
+                    print(f"training group incomplete: {snapshot}: {exc}", file=sys.stderr)
+                    return 1
+                expected = {ep["episode_id"] for ep in episodes if ep["status"] != "infra_failure"}
+                terminal = {(row["episode_id"], row["type"]) for row in rows
+                            if row["snapshot_id"] == snapshot and row["group_id"] == args.group_id
+                            and row["status"] != "pending"}
+                if not ready or not expected or any((ep, kind) not in terminal for ep in expected for kind in kinds):
+                    print(f"training group incomplete: {snapshot}", file=sys.stderr)
+                    return 1
         env = {**os.environ, "LDM_RL_DATA_ROOT": str(args.data_root), "LDM_RL_RUN_ID": args.run_id,
                "LDM_RL_REWARDS": str(args.data_root / "rewards" / f"{args.run_id}.jsonl"),
                "LDM_RL_EPISODES": str(args.data_root / "episodes" / args.run_id),
@@ -219,7 +249,8 @@ def sample(args, case, adapter):
                              record=not getattr(args, "capture_direct", False))
     specs = []
     for index in range(args.m):
-        rollout = f"{args.run_id}-{args.group_id}-{Path(args.snapshot).name}-p{index}" if capture else None
+        rollout = (f"{args.run_id}-{args.snapshot.replace('/', '-')}-{args.group_id}-p{index}-{uuid.uuid4().hex}"
+                   if capture else None)
         specs.append(EpisodeSpec(args.run_id, args.snapshot, replace(endpoint, api_key=rollout or "unused"),
                                  args.seed + index, args.group_id, index, rollout_id=rollout))
     records = run_group(specs, case, args.profile, args.data_root, max_parallel=args.max_parallel)
@@ -303,14 +334,16 @@ def reward(args, case, adapter):
             check_conservation(rewards, result)
     path = args.data_root / "rewards" / f"{args.run_id}.jsonl"
     key = lambda row: (row["episode_id"], row["snapshot_id"], row["group_id"], row["type"])
-    rows = {key(row): row for row in _lines(path)}
-    for item in rewards:
-        row = {**asdict(item), "failure_reward": config["failure_reward"]}
-        rows[key(row)] = row
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows.values()), encoding="utf-8")
-    temporary.replace(path)
+    with path.with_suffix(path.suffix + ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        rows = {key(row): row for row in _lines(path)}
+        for item in rewards:
+            row = {**asdict(item), "failure_reward": config["failure_reward"]}
+            rows[key(row)] = row
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows.values()), encoding="utf-8")
+        temporary.replace(path)
     return [asdict(item) for item in rewards]
 
 
@@ -346,6 +379,8 @@ def main(argv=None):
         command = sub.add_parser(name)
         command.add_argument("--run-dir", type=Path, required=True)
         command.add_argument("--output", type=Path, required=True)
+    command = sub.add_parser("rebuild-calls")
+    command.add_argument("episodes_root", type=Path)
     command = sub.add_parser("pipeline")
     command.add_argument("--cases", type=Path, nargs="+", required=True)
     command.add_argument("--sampling", choices=("tts", "sequential"), required=True)
@@ -404,12 +439,30 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "pipeline" and args.student_rounds < 1:
         parser.error("--student-rounds must be positive")
+    if args.command == "pipeline" and args.student_capture_direct and os.environ.get("LDM_ALLOW_DIRECT_CAPTURE") != "1":
+        parser.error("direct capture is for tests only; use --student-recording-endpoint for capture in series")
     if args.command == "pipeline" and args.student_capture_direct and args.student_recording_endpoint:
         parser.error("choose direct capture or a recording endpoint")
     if getattr(args, "m", None) is not None and args.m < 1:
         parser.error("--m must be positive")
     if getattr(args, "scorer_parallel", 1) < 1:
         parser.error("--scorer-parallel must be positive")
+    if args.command == "rebuild-calls":
+        before = after = count = 0
+        for record_path in args.episodes_root.rglob("record.json"):
+            if any(".interrupted-" in part for part in record_path.parts):
+                continue
+            folder = record_path.parent
+            record = _read(record_path)
+            spec = _read(folder / "spec.json")
+            calls = folder / "calls.jsonl"
+            before += len(calls.read_text().splitlines()) if calls.exists() else 0
+            _, rows = _call_rows(folder / "raw/proxy", record["episode_id"], spec.get("rollout_id"))
+            calls.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+            after += len(rows)
+            count += 1
+        print(json.dumps({"episodes": count, "before": before, "after": after}))
+        return 0
     if args.command == "pipeline":
         return pipeline(args)
     if args.command == "campaign":

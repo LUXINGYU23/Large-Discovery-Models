@@ -162,54 +162,31 @@ PYGROUP
     python - <<'PYREWARD'
 import json
 import os
-from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
-from ldm_rl.cli import _episodes, _snapshot_info, close as close_cli
-from ldm_rl.reward.measured import GroupClose, check_conservation, reward_measured
-from ldm_rl.reward.rewards import reward_marginal, reward_single
+from ldm_rl.cli import reward
 
 root = Path(os.environ['DATA_ROOT'])
 case = load_case('src/ldm_rl/cases/dev_d085/case.yaml')
 adapter = CaseAdapter(case)
-rows = []
 for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
-    meta = json.loads(line)
-    snapshot_id = meta['snapshot_id']
+    snapshot_id = json.loads(line)['snapshot_id']
     if os.environ.get('FLOW_SNAPSHOT') and snapshot_id != os.environ['FLOW_SNAPSHOT']:
         continue
-    snapshot = _snapshot_info(root, snapshot_id, 'group', case)
-    eps, _ = _episodes(root, 'flow', snapshot_id, 'group', adapter)
-    if len(eps) != 4:
-        raise ValueError(f'{snapshot_id}: expected four completed episode records, got {len(eps)}')
-    for ep in eps:
-        reward = reward_single(snapshot, ep, n_mc=4096, seed=0)
-        if reward is not None:
-            rows.append(asdict(reward))
-    rows.extend(asdict(r) for r in reward_marginal(snapshot, eps, n_mc=4096, seed=0))
-    args = SimpleNamespace(data_root=root, run_id='flow', snapshot=snapshot_id, group_id='group')
-    close_cli(args, case, adapter)
     close_file = root / 'groups/flow' / snapshot_id / 'group/close.json'
-    closed = GroupClose(**json.loads(close_file.read_text()))
-    measured = reward_measured(eps, closed, utility=case.reward['utility'],
-                               incumbent=snapshot['incumbent']['I_t'])
-    if closed.status == 'complete':
-        check_conservation(measured, closed)
-    rows.extend(asdict(r) for r in measured)
-    print(snapshot_id, 'close:', closed.status, 'pool:', len(closed.C_t),
-          'selected:', len(closed.X_t), flush=True)
-    if not closed.C_t or closed.status != 'complete':
-        raise RuntimeError(f'systemic group closure problem: {snapshot_id}: {closed.status}')
-out = root / 'rewards/flow.jsonl'
-out.parent.mkdir(parents=True, exist_ok=True)
-selected_snapshot = os.environ.get('FLOW_SNAPSHOT')
-if selected_snapshot and out.exists():
-    existing = [json.loads(line) for line in out.read_text().splitlines()]
-    rows = [row for row in existing if row['snapshot_id'] != selected_snapshot] + rows
-out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
+    if not close_file.exists() or json.loads(close_file.read_text())['status'] != 'complete':
+        raise RuntimeError(f'group closure missing or incomplete: {snapshot_id}')
+    for kind in ('qei_single', 'qei_marginal', 'measured'):
+        args = SimpleNamespace(data_root=root, run_id='flow', snapshot=snapshot_id,
+                               group_id='group', m=4, failure_reward=None,
+                               type=kind, n_mc=4096, seed=0)
+        rows = reward(args, case, adapter)
+        if any(row['status'] == 'pending' for row in rows):
+            raise RuntimeError(f'group incomplete: {snapshot_id}')
+    print(snapshot_id, 'rewards rebuilt', flush=True)
 PYREWARD
     ;;
   report)

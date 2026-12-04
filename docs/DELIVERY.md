@@ -34,3 +34,20 @@ python -m ldm_rl.cli pipeline --cases src/ldm_rl/cases/dev_d085/case.yaml --samp
 数据根包含 `campaigns/<case>/<run>/` 原始教师运行、`tts_export/<case>/<run>/` 四表、`snapshots/<case>/<run>/r*/` 与 `snapshots/index.jsonl`、`tasks/`、`episodes/<run>/<snapshot>/<group>/`、`groups/<run>/<snapshot>/<group>/`、`rewards/<run>.jsonl`。只导出 GP 可用且剩余额度足够的快照；r0 没有 incumbent，不能计算 measured。未知评估结果不会自动重试，需人工处理。不要复用 run ID 改变配置。导出的 TTS 表引用原始运行的绝对路径，迁移时需保留或重导出。
 
 `smoke_clean.sh` 在新建空目录执行上述 pipeline，使用两轮 d085 TTS（每轮 k=2，保证第二轮 GP 有两次观测）、导出、m=2 组采以及三种奖励；脚本只验证假模型与现有评分镜像。两 case 的 SFT/RL 权重回采、真实训练命令、第二 case 的完整运行环境属于后续交付，尚未完成。
+
+
+学生捕获代理须与本地记录代理串联：`--student-endpoint` 指向捕获代理，
+`--student-recording-endpoint` 指向其前面的本地记录代理。记录中的 `capture.session_id`
+区分 case、快照、组、路径和补采次数；`rollout_id` 保留训练框架标识。直接捕获仅供测试，
+必须显式设置 `LDM_ALLOW_DIRECT_CAPTURE=1`。中断的未完成目录会保留为
+`p<i>-a<k>.interrupted-<n>`，重试从干净目录开始。
+
+从原始代理记录重建 episode 调用表（会覆盖派生的 `calls.jsonl`，不改原始记录）：
+
+```sh
+python -m ldm_rl.cli rebuild-calls "$DATA_ROOT/episodes"
+```
+
+训练前 pipeline 核对每组全部路径的补采终态及所选奖励，未完成的组不会进入训练；
+确认的基础设施失败路径排除，策略失败路径保留。`--reward all` 计算三种正式奖励。
+串行采样在下一快照剩余额度不足以送评 k 个候选时停止。
