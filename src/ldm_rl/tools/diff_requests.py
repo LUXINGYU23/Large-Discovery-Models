@@ -56,13 +56,15 @@ def _system_text(text):
     )
 
 
-def _normalize(value, *, system=False, tool=False):
+def _normalize(value, *, system=False, tool=False, root=False):
     if isinstance(value, dict):
         system = system or value.get("role") in ("system", "developer")
+        is_call = value.get("type") in ("function_call", "function_call_output")
         return {
-            key: _normalize(item, system=system, tool=tool)
+            key: _normalize(item, system=system or (root and key == "instructions"), tool=tool)
             for key, item in value.items()
-            if key not in ("prompt_cache_key", "session_id", "call_id")
+            if not (root and key in ("prompt_cache_key", "session_id"))
+            and not (is_call and key == "call_id")
         }
     if isinstance(value, list):
         return [_normalize(item, system=system, tool=tool) for item in value]
@@ -130,7 +132,7 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode) -> DiffReport:
     """Compare a TTS leaf request to an Episode request; A's leaf message is a prefix extension."""
     if mode not in ("first", "compaction", "tool_result", "submission", "nudge"):
         raise ValueError(f"unknown mode: {mode}")
-    left, right = _normalize(_load(a)), _normalize(_load(b))
+    left, right = _normalize(_load(a), root=True), _normalize(_load(b), root=True)
     differences = []
     if mode == "first":
         for side, request in (("a", left), ("b", right)):

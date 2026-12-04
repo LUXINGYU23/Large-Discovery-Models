@@ -47,6 +47,14 @@ def test_first_does_not_hide_other_differences():
     assert not diff_requests({"input": []}, {"input": []}, mode="first").ok
 
 
+def test_whitelist_does_not_remove_tool_schema_properties():
+    a = request()
+    a["tools"][0]["parameters"] = {"properties": {"call_id": {"type": "string"}}}
+    b = copy.deepcopy(a)
+    b["tools"][0]["parameters"]["properties"]["call_id"]["type"] = "integer"
+    assert "call_id" in str(diff_requests(a, b, mode="first"))
+
+
 def test_compaction_preserves_structure_and_summary_instructions():
     a = request()
     a["input"][-1]["content"][0]["text"] = "<conversation>old</conversation>\nSummarize accurately"
