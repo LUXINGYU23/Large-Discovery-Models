@@ -343,9 +343,11 @@ def main():
             position, attempt = spec["path_idx"], spec.get("attempt", 0)
             if position not in latest or attempt > latest[position][0]:
                 latest[position] = (attempt, record)
-        rows = lines(export / "calls.jsonl")
+        tts_rows = lines(export / "calls.jsonl")
+        episode_rows = []
         for record in records:
-            rows.extend(lines(root / record["calls"]))
+            episode_rows.extend(lines(root / record["calls"]))
+        rows = tts_rows + episode_rows
         probes = probe(ctx.gateway_url, provider.id, model.id, run_id, provider.api, not args.replay)
         if probes[0]["status"] != 200 or probes[1]["status"] != 400:
             raise RuntimeError(f"unexpected probe results: {probes}")
@@ -356,6 +358,8 @@ def main():
         for path in episode_root.rglob("raw/proxy/attempts.jsonl"):
             attempts.extend(lines(path))
         checked, matched, no_next = reasoning_replay(root, rows, provider.api)
+        tts_f = reasoning_replay(root, tts_rows, provider.api)
+        episode_f = reasoning_replay(root, episode_rows, provider.api)
         usage = Counter()
         for row in rows:
             usage.update(row.get("usage", {}))
@@ -400,7 +404,7 @@ def main():
 
 - TTS: {completed_rounds} rounds. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
 - Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}. Registered context window: {model.context_window}; output limit: {model.max_output_tokens}; thinking: `{model.thinking}`.
-- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}; calls with opaque reasoning: {opaque}; observed wire markers: {sorted(reasoning_forms)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session.
+- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}; calls with opaque reasoning: {opaque}; observed wire markers: {sorted(reasoning_forms)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session. TTS checked/matched/no-next: {tts_f}; episode checked/matched/no-next: {episode_f}.
 - Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens ({cache_rate}).
 - Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
 - Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. Observed shape: `{tool_shape}`. The native request and response bytes are retained in the run records.
