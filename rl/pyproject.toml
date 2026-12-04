@@ -29,3 +29,7 @@ target-version = "py312"
 [project.optional-dependencies]
 s3 = ["boto3>=1.34", "zstandard>=0.22"]
 postgres = ["psycopg[binary]>=3.1"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E731", "E741"]

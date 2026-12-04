@@ -39,7 +39,6 @@ class SqlQueue:
         self.p = index.placeholder
 
     def put(self, tasks):
-        names = columns("tasks")
         with self.index.connect() as conn:
             if not self.index.postgres:
                 conn.execute("BEGIN IMMEDIATE")
