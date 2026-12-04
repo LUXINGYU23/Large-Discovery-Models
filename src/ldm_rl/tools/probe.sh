@@ -19,7 +19,8 @@ python -V || rc=1
 python -m pip list --format=freeze || rc=1
 python -c 'import numpy, scipy; print("imports=numpy,scipy:ok")' || rc=1
 printf '%s\n' '=== inputs ==='
-ls -la "$inputs" || rc=1
+printf '%s\n' 'input_listing=names (directory metadata differs between filesystems)'
+ls -1A "$inputs" | LC_ALL=C sort || rc=1
 if [ -r "$inputs/state.json" ] && head -c 128 "$inputs/state.json"; then
     printf '\npublic_read=ok\n'
 else

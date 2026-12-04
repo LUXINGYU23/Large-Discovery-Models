@@ -18,6 +18,7 @@ def test_probe_reports_writable_inputs(tmp_path):
     )
     assert result.returncode == 1
     assert "bash_array=two" in result.stdout
+    assert "input_listing=names (directory metadata differs between filesystems)\nstate.json\n" in result.stdout
     assert "public_read=ok" in result.stdout
     assert "inputs_write=succeeded" in result.stdout
     assert "/opt/bench/evaluate.py=" in result.stdout
