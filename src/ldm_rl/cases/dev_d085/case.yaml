@@ -2,7 +2,7 @@ case_id: dev_d085
 version: "1"
 metric: objective
 direction: minimize
-candidate: {format: json, suffixes: [".json"], max_bytes: 262144, submit_max: 4}
+candidate: {format: json, suffixes: [".json"], max_bytes: 8192, submit_max: 4}
 images:
   scorer: ldm-discovery-bench100:d085
   task_image: ldm-discovery-bench100:d085

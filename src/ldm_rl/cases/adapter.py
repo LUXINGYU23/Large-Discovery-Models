@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 from discovery_suite.campaign import CandidateFileDomain, case_metadata
 from discovery_suite.features import ScienceEncoder
+from discovery_suite.numerics import environment as numerical_environment
 from discovery_suite.scoring import score
 from discovery_suite.selection import ScienceGPSelector
 from ldm_tts.contracts import Candidate, CandidateRejection, RawProposal
@@ -102,8 +103,7 @@ class CaseAdapter:
         )
         _write_json(visible / "history.json", {"observations": []})
         (visible / "history").mkdir()
-        self.fit_gp([])
-        _write_json(private / "gp.json", self.gp_snapshot())
+        _write_json(private / "gp.json", CaseAdapter(case).gp_snapshot())
         _write_json(private / "incumbent.json", {"I_t": None, "candidate_id": None})
         _write_json(private / "scorer.json", {"image": case.images["scorer"], **case.scorer})
         (private / "receipts.jsonl").touch()
@@ -200,12 +200,15 @@ class CaseAdapter:
 
     def select(self, pool, observations, *, round_idx=0):
         self.fit_gp(observations)
-        candidates = [self._candidate(item) for item in pool]
+        by_id = {}
+        for item in pool:
+            candidate = self._candidate(item)
+            by_id.setdefault(candidate.candidate_id, candidate)
+        candidates = list(by_id.values())
         representations = {c.candidate_id: self.encoder.encode(c) for c in candidates}
         result = self.selector.select(
             candidates, representations, count=self.case.bo["selector"]["k"], round_idx=round_idx
         )
-        by_id = {c.candidate_id: c for c in candidates}
         return [by_id[key] for key in result.selected_candidate_ids]
 
     def _docker(self, mounts, command, seconds):
@@ -231,6 +234,16 @@ class CaseAdapter:
             "--user",
             f"{os.getuid()}:{os.getgid()}",
         ]
+        env = {
+            "OMP_NUM_THREADS": "4",
+            "MKL_NUM_THREADS": "4",
+            "OPENBLAS_NUM_THREADS": "4",
+            "NUMEXPR_NUM_THREADS": "4",
+            "TORCH_NUM_THREADS": "4",
+            **numerical_environment(self.ds_id),
+        }
+        for key, value in env.items():
+            args.extend(["--env", f"{key}={value}"])
         for source, target, readonly in mounts:
             args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
         proc = subprocess.Popen(

@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -118,6 +119,29 @@ def test_fitted_gp_matches_ds_snapshot_and_selects(adapter):
     selected = adapter.select(pool, records)
     assert len(selected) == 2
     assert len({c.candidate_id for c in selected}) == 2
+
+
+def test_configured_minimum_and_feature_floor(adapter):
+    bo = {**adapter.case.bo, "gp": {**adapter.case.bo["gp"], "min_fit": 3, "feature_scale_floor": 0.4}}
+    configured = CaseAdapter(replace(adapter.case, bo=bo))
+    records = [
+        {"candidate": candidate(value), "status": "succeeded", "metrics": {"objective": float(i)}}
+        for i, value in enumerate((0.5, 1.0, 1.5))
+    ]
+    configured.fit_gp(records[:2])
+    assert not configured.gp_snapshot()["available"]
+    configured.fit_gp(records)
+    assert min(configured.gp_snapshot()["x_scale"]) >= 0.4
+
+
+def test_second_case_encodes_and_selects():
+    adapter = CaseAdapter(load_case(CASES / "dev_d313/case.yaml"))
+    baseline = json.loads((CASES / "dev_d313/public/baseline.json").read_text())
+    pool = [json.loads(json.dumps(baseline)) for _ in range(3)]
+    for i, item in enumerate(pool):
+        item["turbines"][0][0] += i
+    assert adapter.encode(pool).shape == (3, adapter.encoder.dimension)
+    assert len(adapter.select(pool, [])) == 2
 
 
 def test_private_scorer_details_are_not_returned_publicly(adapter, monkeypatch):
