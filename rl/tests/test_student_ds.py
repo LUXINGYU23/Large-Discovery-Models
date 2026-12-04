@@ -102,3 +102,103 @@ print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots
         for child in reversed(children):
             child.terminate()
             child.wait(timeout=10)
+
+
+@pytest.mark.skipif(os.environ.get("LDM_EPINT_REAL_GATEWAY") != "1", reason="opt-in H20 DeepSeek gateway integration")
+def test_gateway_real_and_capture(tmp_path):
+    import concurrent.futures
+    import shutil
+    from types import SimpleNamespace
+
+    import yaml
+
+    from ldm_rl.cases.config import load_case
+    from ldm_rl.episode.run_episode import run_episode
+    from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+    from ldm_rl.index import SqliteIndex
+    from ldm_rl.profile import PROFILE_DIR
+    from ldm_rl.providers.config import load_providers
+    from ldm_rl.storage import LocalStorage
+    from ldm_rl.tools.diff_requests import diff_requests
+
+    key_file = "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key"
+    baseline = Path(os.environ["LDM_EPINT_BASELINE"])
+    root = Path("/Aidata/shared/xingyulu/ldm-rl/runs") / f"epint-gateway-{uuid.uuid4().hex[:12]}"
+    root.mkdir(parents=True)
+    print(f"EPINT_DATA={root}", flush=True)
+    snapshot = "dev_d085/smoke/r0"
+    shutil.copytree(baseline / "snapshots" / snapshot, root / "snapshots" / snapshot)
+    old_request = next((baseline / "episodes").rglob("1.request.json"))
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def ready(number):
+        for _ in range(100):
+            try:
+                with socket.create_connection(("127.0.0.1", number), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise AssertionError("server did not start")
+
+    host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+    capture_port, gateway_port = port(), port()
+    gateway_url = f"http://{host}:{gateway_port}"
+    model = {"context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+             "reasoning_visibility": "plaintext", "capabilities": {},
+             "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True},
+                    "thinking_level_map": {"off": "none", "minimal": "minimal", "low": "low", "medium": "medium",
+                                           "high": "high", "xhigh": "xhigh", "max": "max"}}}
+    provider_path = tmp_path / "providers.yaml"
+    provider_path.write_text(yaml.safe_dump({"providers": {
+        "teacher": {"api": "openai-responses", "base_url": "https://api.deepseek.com/v1",
+                    "auth": {"scheme": "bearer", "key_file": key_file}, "models": {"deepseek-v4-flash": model}},
+        "student": {"api": "openai-responses", "base_url": f"http://127.0.0.1:{capture_port}/v1",
+                    "auth": {"scheme": "session"}, "retry": {"max": 0}, "models": {"deepseek-v4-flash": model}},
+    }}))
+    deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+              "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url, "state_dir": str(root / "gateway")}}
+    deploy_path = tmp_path / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
+    children = []
+    try:
+        children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.capture_standin", "--listen",
+            f"127.0.0.1:{capture_port}", "--upstream", "https://api.deepseek.com", "--key-file", key_file,
+            "--store", str(root / "capture")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(capture_port)
+        children.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(gateway_port)
+        ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
+                              storage=LocalStorage(root), index=SqliteIndex(root / "index.sqlite"))
+        case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+        for provider in ("teacher", "student"):
+            endpoint = ModelEndpoint(provider, "deepseek-v4-flash", gateway_url,
+                                     capture_store_path=str(root / "capture") if provider == "student" else None)
+            specs = [EpisodeSpec("real", snapshot, endpoint, 42 + i, provider, i,
+                                 rollout_id=f"{provider}-{i}" if provider == "student" else None) for i in range(2)]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                records = list(pool.map(lambda spec: run_episode(spec, case, PROFILE_DIR, ctx), specs))
+            for spec, record in zip(specs, records, strict=True):
+                print(f"EPINT_REAL {provider} {record.status}/{record.failure} usage={record.usage}", flush=True)
+                assert record.status in ("ok", "policy_failure", "infra_failure")
+                proxy = episode_dir(root, spec) / "raw/proxy"
+                if provider == "teacher":
+                    report = diff_requests(old_request, proxy / "1.request.json", mode="first")
+                    assert report.ok, str(report)
+                else:
+                    store = Path(record.capture["store_path"])
+                    requests = list(proxy.glob("*.request.json"))
+                    assert requests
+                    for request in requests:
+                        assert request.read_bytes() == (store / request.name).read_bytes()
+                        response = request.with_name(request.name.replace(".request.json", ".response.bin"))
+                        assert response.read_bytes() == (store / response.name).read_bytes()
+    finally:
+        for child in reversed(children):
+            child.terminate()
+            child.wait(timeout=10)

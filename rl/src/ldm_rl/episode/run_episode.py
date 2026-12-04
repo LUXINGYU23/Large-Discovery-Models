@@ -21,7 +21,7 @@ from ldm_rl.normalize import classify_call, normalize_responses, request_view
 from ldm_rl.providers.config import pi_models_entry, resolve
 from ldm_rl.tools.calls import build_call_row, next_dialogue_request
 
-from .spec import EpisodeRecord, episode_dir
+from .spec import EpisodeRecord, EpisodeSpec, ModelEndpoint, episode_dir
 from .status import classify
 
 _TASK_LOCK = threading.Lock()
@@ -151,7 +151,9 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         record.pop("thread_env", None)
         record["calls"] = Path(record["calls"])
         result = EpisodeRecord(**record)
-        _publish(ctx, out, spec, result)
+        saved_spec = json.loads((out / "spec.json").read_text())
+        saved_spec["endpoint"] = ModelEndpoint(**saved_spec["endpoint"])
+        _publish(ctx, out, EpisodeSpec(**saved_spec), result)
         return result
     interrupted = sorted(path.name for path in out.parent.glob(out.name + ".interrupted-*") if path.is_dir())
     if out.exists():
@@ -162,10 +164,14 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         out.rename(archived)
         interrupted.append(archived.name)
     out.mkdir(parents=True, exist_ok=True)
-    if provider.auth_scheme == "session" and spec.endpoint.api_key == "unused":
-        identity = spec.rollout_id or "-".join([spec.run_id, *spec.snapshot.split("/"), spec.group_id,
-                                                 f"p{spec.path_idx}", f"a{spec.attempt}", uuid.uuid4().hex])
-        spec = replace(spec, endpoint=replace(spec.endpoint, api_key=identity))
+    if provider.auth_scheme == "session":
+        identity = spec.endpoint.api_key
+        if identity == "unused":
+            identity = spec.rollout_id or "-".join([spec.run_id, *spec.snapshot.split("/"), spec.group_id,
+                                                     f"p{spec.path_idx}", f"a{spec.attempt}", uuid.uuid4().hex])
+        if spec.rollout_id is not None and spec.rollout_id != identity:
+            raise ValueError("session ID must match rollout_id")
+        spec = replace(spec, rollout_id=identity, endpoint=replace(spec.endpoint, api_key=identity))
     _write_json(out / "spec.json", asdict(spec))
     config = yaml.safe_load((profile / "profile.yaml").read_text())
     proxy = out / "raw/proxy"

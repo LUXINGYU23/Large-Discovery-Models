@@ -34,6 +34,7 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(run_module, "_register", lambda *args: ("route", "http://gateway/r/route", "gateway"))
     monkeypatch.setattr(run_module, "_close", lambda *args: calls.append("closed"))
     monkeypatch.setattr(make_task, "make_task", lambda *a, **kw: tmp_path / "task")
+    monkeypatch.setattr(CaseAdapter, "__init__", lambda self, case: None)
     monkeypatch.setattr(CaseAdapter, "admit", lambda *args: [{"canonical_id": "candidate"}])
     monkeypatch.setattr(run_module, "_code_commit", lambda: "commit")
     def execute(command, **kwargs):
