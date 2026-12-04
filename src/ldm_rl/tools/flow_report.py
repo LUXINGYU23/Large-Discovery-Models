@@ -340,7 +340,9 @@ def markdown(data, comparison=None):
                     'episode_calls_per_record':
                     run['episode_usage'].get('calls', 0) / episodes if episodes else None,
                     'tts_admissions': run['tts_admissions'], 'episode_admissions': run['episode_admissions'],
-                    'reward_distribution': run['reward_distribution']}
+                    'reward_distribution': {kind: {key: val for key, val in stats.items()
+                                                   if key != 'variance_population'}
+                                            for kind, stats in run['reward_distribution'].items()}}
         lines.extend(['', '## Batch 2 checks and FLOW comparison', '',
             f"- Completed exported rounds: {len(data['rounds'])} / {data['campaign'].get('rounds')}.",
             f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",

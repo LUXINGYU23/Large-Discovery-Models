@@ -1,4 +1,9 @@
 import json
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -82,3 +87,30 @@ def test_post_diff_comparison_marks_incomplete_runs(tmp_path):
     assert 'Completed exported rounds: 0 / None' in rendered
     assert 'campaign_calls_per_round": null' in rendered
     assert 'pre-diff limitation' not in rendered
+
+
+def test_watch_stops_only_the_matching_campaign_on_empty_pool(tmp_path):
+    branch = tmp_path / 'campaigns/dev_d085/flow/harness/branches/round_0001'
+    branch.mkdir(parents=True)
+    (branch / 'leaves.json').write_text(json.dumps({'leaves': [
+        {'status': 'ok', 'admission': []} for _ in range(4)
+    ]}))
+    target_env = {**os.environ, 'DATA_ROOT': str(tmp_path), 'LDM_RL_COMMIT': 'target-test-commit'}
+    process = subprocess.Popen([sys.executable, '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               text=True, env=target_env)
+    try:
+        process.stdin.write('import time\nprint("ready", flush=True)\ntime.sleep(60)\n')
+        process.stdin.close()
+        assert process.stdout.readline().strip() == 'ready'
+        watcher_env = {**target_env, 'LDM_RL_COMMIT': 'watcher-test-commit',
+                       'FLOW_WATCH_COMMIT': 'target-test-commit'}
+        script = Path(__file__).resolve().parents[1] / 'scripts/run_flow.sh'
+        result = subprocess.run(['bash', str(script), 'watch'], env=watcher_env,
+                                capture_output=True, text=True, timeout=10, check=False)
+        assert result.returncode == 1
+        assert 'SYSTEMIC_PROBLEM round_0001 infra=0 pool=0 matched_campaign_processes=1' in result.stdout
+        assert process.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
