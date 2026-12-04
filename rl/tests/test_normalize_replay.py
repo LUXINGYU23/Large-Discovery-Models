@@ -36,3 +36,26 @@ def test_four_api_replay(tmp_path, api, body):
                                    "status": 200, "content_type": "text/event-stream", "response_path": str(path)}])["one"]
     assert classify_call({"outcome": "ok"}, result["message"], result["overflow"]) == "completed", result
     assert result["message"]["content"], result
+
+
+@pytest.mark.parametrize("api", ["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"])
+def test_error_replay_overflow_and_throttling(tmp_path, api):
+    def error(message):
+        if api == "anthropic-messages":
+            return {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+        if api == "google-generative-ai":
+            return {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": message}}
+        return {"error": {"type": "invalid_request_error", "message": message}}
+
+    items = []
+    for name, status, message in [("overflow", 400, "This model's maximum context length has been exceeded."),
+                                  ("rate", 429, "Rate limit exceeded")]:
+        path = tmp_path / name
+        path.write_text(json.dumps(error(message)))
+        items.append({"id": name, "api": api, "model": "fake", "context_window": 32000,
+                      "status": status, "content_type": "application/json", "response_path": str(path)})
+    result = normalize_responses(items)
+    assert classify_call({"outcome": "upstream_4xx"}, result["overflow"]["message"],
+                         result["overflow"]["overflow"]) == "context_overflow"
+    assert classify_call({"outcome": "throttled"}, result["rate"]["message"],
+                         result["rate"]["overflow"]) == "throttled"

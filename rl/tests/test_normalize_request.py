@@ -97,3 +97,23 @@ def test_google_tool_results_without_stable_ids(tmp_path):
         {"call_id": "replayed-2", "output": {"output": "two"}},
     ]
     assert row["tool_results_missing"] is False
+
+
+def test_responses_replay_strips_pi_item_id_for_tool_pairing(tmp_path):
+    import json
+
+    from ldm_rl.tools.calls import build_call_row
+
+    request, response, following = [tmp_path / name for name in ("req", "res", "next")]
+    request.write_text('{}')
+    response.write_bytes(b'raw')
+    following.write_text(json.dumps({"input": [{"type": "function_call_output", "call_id": "call_1", "output": "ok"}]}))
+    message = {"model": "m", "stopReason": "toolUse", "usage": {}, "content": [
+        {"type": "toolCall", "id": "call_1|fc_1", "name": "f", "arguments": {"x": 1}},
+    ]}
+    row = build_call_row(call_id="c", node_id="n", seq=1, request_path=request,
+                         response_path=response, next_request_path=following, api="openai-responses",
+                         normalized={"message": message})
+    assert row["output"]["tool_calls"][0]["call_id"] == "call_1"
+    assert row["tool_results"] == [{"type": "function_call_output", "call_id": "call_1", "output": "ok"}]
+    assert not row["tool_results_missing"]

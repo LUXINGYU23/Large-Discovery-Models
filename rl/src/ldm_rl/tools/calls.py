@@ -278,7 +278,8 @@ def build_call_row(
                                     (part.get("type") == "thinking" and part.get("thinkingSignature")
                                      and not part.get("thinking")) for part in content),
             "text": "".join(part.get("text", "") for part in content if part.get("type") == "text"),
-            "tool_calls": [{"call_id": part["id"], "name": part["name"],
+            "tool_calls": [{"call_id": part["id"].split("|", 1)[0] if api == "openai-responses" else part["id"],
+                            "name": part["name"],
                             "arguments": json.dumps(part.get("arguments", {}), ensure_ascii=False,
                                                     separators=(",", ":"))}
                            for part in content if part.get("type") == "toolCall"],
