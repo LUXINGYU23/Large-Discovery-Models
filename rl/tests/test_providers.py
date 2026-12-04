@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -9,7 +10,7 @@ from ldm_rl.providers import API_DEFAULTS, load_deploy, load_providers, pi_model
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_examples_and_pi_entry():
+def test_examples_and_pi_entry(monkeypatch):
     providers = load_providers(ROOT / "config/providers.example.yaml")
     provider, model = resolve(providers, "deepseek/replace-with-model-id")
     assert provider.base_url == "https://api.deepseek.com/v1"
@@ -21,6 +22,14 @@ def test_examples_and_pi_entry():
         "input": ["text"], "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
         "contextWindow": 262144, "maxTokens": 32768,
     }
+    from ldm_rl.episode.harbor_pi import LdmPi
+
+    monkeypatch.setenv("LDM_PROFILE_CONTEXT_WINDOW", str(model.context_window))
+    monkeypatch.setenv("LDM_PROFILE_MAX_TOKENS", str(model.max_output_tokens))
+    agent = SimpleNamespace(options=SimpleNamespace(model_api=provider.api))
+    access = SimpleNamespace(execution_base_url="http://gateway")
+    existing = LdmPi._build_custom_models_json(agent, access, model.id)
+    assert pi_models_entry(model) == existing["providers"]["harbor-endpoint"]["models"][0]
     deploy = load_deploy(ROOT / "config/deploy.example.yaml")
     assert deploy["gateway"]["state_dir"] == deploy["data_root"] + "/gateway"
     assert deploy["database"]["url"] == "sqlite:///" + deploy["data_root"] + "/index/ldmrl.sqlite"
