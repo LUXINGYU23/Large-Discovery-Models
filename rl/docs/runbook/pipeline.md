@@ -11,8 +11,26 @@ python -m ldm_rl.cli pipeline --deploy deploy.yaml --cases path/to/case.yaml \
 python -m ldm_rl.cli rewards collect --deploy deploy.yaml --run-id example
 ```
 
+For a separate group, first add the provider and model to the configuration referenced by the deployment, restart the gateway to load it, and choose an existing snapshot ID from the index. For example, with an eligible `dev_d085/example/r1` snapshot and the deployment and case paths used above:
+
+```sh
+python -m ldm_rl.cli sample --deploy deploy.yaml --case path/to/case.yaml \
+  --run-id example --snapshot dev_d085/example/r1 --group-id g1 --m 4 \
+  --model-ref provider/model
+```
+
+The provider configuration describes required fields and authentication; use the [onboarding guide](../providers/onboarding.md) to verify a new model. Use a run and group ID appropriate for the deployment and keep the gateway available throughout sampling. The sample command plans and executes the paths; group closure and rewards are separate operations unless run through the pipeline.
+
 The pipeline runs the campaign, exports its four tables and eligible snapshots, samples paths across snapshot groups, and closes and rewards each ready group. To run training, provide `--train-cmd` and include the `train` stage. The command receives `LDM_RL_DATA_ROOT`, `LDM_RL_RUN_ID`, `LDM_RL_REWARDS`, `LDM_RL_EPISODES` and `LDM_RL_SNAPSHOTS` after the group completeness check.
 
 To resume, repeat the command or select the required inclusive stage range with `--from-stage` and `--through-stage`. Completed episode records are reused. Infrastructure failures `env_error`, `provider_error` and `throttled` receive one delayed retry; `prompt_too_long` does not. An all-infrastructure group has no rewards. An unresolved evaluator receipt needs investigation before closure can complete.
 
 Stop schedulers before rebuilding shared state. For a lost index, run `index rebuild --run-id example`; export snapshots with `index export --table snapshots --output snapshots.jsonl`. For a lost queue, use `queue rebuild --run-id example`. Preserve campaign records, episode records, group plans and receipts when cleaning temporary data. Multiple local schedulers can share the queue and data root; leases and heartbeats recover abandoned work. Cross-machine workers are not implemented; they require shared storage, a shared database and a reachable gateway.
+
+## Preparation and artifacts
+
+The framework uses Python 3.12, the dependencies in `rl/pyproject.toml`, the parent repository's `ldm_tts`, Discovery Suite, Docker/Compose, and the case's scorer and agent images. TTS additionally requires the pinned Pi sidecar and a Gondolin guest cache. For dev_d085 the scorer image comes from the Discovery Bench environment; the agent image build uses it as its base. The [sidecar runbook](sidecar.md) covers its image and guest. The checked-in dev_d313 case does not yet supply a complete image and guest build workflow. Keep provider keys in files read by the gateway, not in container environments or records.
+
+The [clean smoke](../../README.md#start-with-a-fake-model) uses a disposable data root, a scripted fake provider and no real model calls. In a deployment, keep the campaign, snapshots, episode records, group plans, evaluator receipts and per-group rewards. Derived calls and collected rewards can be rebuilt from those sources. Do not change a run's model or configuration under the same run ID. r0 without an incumbent cannot provide measured attribution. The training stage invokes a command supplied by the training side; training implementation and its own resume behavior are outside this framework.
+
+For data consumption, including visibility and student capture identifiers, see the [training contract](../data/contracts.md). High-concurrency load testing remains to be done.

@@ -1,39 +1,19 @@
-# LDM reinforcement learning
+# LDM reinforcement learning infrastructure
 
-This directory contains the LDM post-training framework: teacher tree search,
-episode sampling, trajectory export, and rewards. It uses `ldm_tts` and the Pi
-harness in the parent LDM repository; both are taken from the same commit.
+This framework collects teacher search trajectories, samples episodes, and computes group rewards for training. It uses the LDM task implementations and Pi harness in this repository. It is designed for industrial production, independently of any particular model provider: deployments start on one machine, with storage, index, queue and execution interfaces intended to support future multi-machine workers and higher concurrency. Cross-machine workers are not implemented and the system has not yet been load tested.
 
-- `src/ldm_rl/`: cases, profiles, episodes, proxy, snapshots, TTS and rewards.
-- `tests/`: framework tests; `scripts/`: remote execution and image builds.
-- `docs/DELIVERY.md`: dependencies, operational commands and current limitations.
+## Start with a fake model
 
-## Quick start
-
-Use Python 3.12 and install the dependencies in `pyproject.toml` plus the
-Discovery Suite. From this directory, make both the parent repository and
-`src/` available on `PYTHONPATH`, then run `python -m ldm_rl.cli --help`.
-For the provided d085 environment, build the sidecar with
-`scripts/build_sidecar_image.sh`; its image tag is `ldm-pi-harness:ldmrl-`
-followed by the first eight characters of the repository commit. See
-[delivery](docs/DELIVERY.md) for the guest, agent images and pipeline commands.
-
-## Tests on H20
-
-Commit changes first: the runner archives the entire repository at `HEAD`,
-ignores uncommitted changes, and runs commands from `rl/` in a separate H20
-snapshot. It prints the commit and actual remote exit code.
+The clean smoke run starts a scripted model and gateway, executes a two-round TTS campaign, exports snapshots, samples groups and calculates all three rewards. It also checks stage resumption and training input completeness. It makes no real provider calls. Run it from the repository root on H20:
 
 ```sh
-scripts/remote_run.sh --threads 4 -- python -m pytest -q
-scripts/remote_run.sh --threads 4 --timeout 5400 -- bash scripts/smoke_clean.sh
-scripts/remote_run.sh --no-venv -- bash -c 'cd ../harnesses/pi && npm ci && npm test'
+rl/scripts/remote_run.sh --slot docs --threads 4 --timeout 5400 -- bash -c 'cd tools/pi_normalize && npm ci --no-audit --no-fund && cd ../.. && bash scripts/smoke_clean.sh'
 ```
 
-`--worktree /path/to/worktree` selects another worktree of this repository.
-The runner uses the shared H20 Python 3.12 environment and Discovery Suite
-cache identified by `scripts/remote_deps.env`. If that cache is absent, provide
-a local Discovery Suite checkout with `--ds-path /path/to/discovery-suite` or
-`LDMRL_DS_PATH`; it is uploaded to the H20 cache. `--no-venv` skips Python
-setup. H20 connection settings are read from `~/.config/swarm-ldm/h20_conn.json`.
-The runner retains recent snapshots and limits CPU threads; GPU is disabled.
+The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and `REMOTE_RC`. The smoke requires the case's d085 scorer and agent images, a pinned sidecar image tagged for the tested commit, Docker, and the Gondolin guest cache. See the [pipeline runbook](docs/runbook/pipeline.md) and [sidecar runbook](docs/runbook/sidecar.md) for preparation and operational details. A successful smoke prints `SMOKE_OK`; duration depends on image and cache availability.
+
+## Where to go next
+
+- [Documentation by task](docs/index.md), including configuration, operations and data contracts.
+- [Architecture](docs/architecture.md) and [training data contract](docs/data/contracts.md).
+- `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` contain verification and operational tools.

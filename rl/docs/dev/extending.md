@@ -1,0 +1,9 @@
+# Extending the framework
+
+- **Provider:** configure an existing Pi API and model first; use [onboarding](../providers/onboarding.md) and record verification provenance. A new API also needs defaults in `providers/apis.py`, a request view in `normalize/request.py`, and a scripted or replay upstream; Pi must support parsing it.
+- **Execution backend:** implement the `ExecutionBackend` protocol in `scheduler/backend.py`: report available slots and run a leased `Task` with a `RunContext`, returning a `TaskResult`. Handle the same artifact publication and completion semantics as `LocalDockerBackend`. Wiring a backend and distributed workers requires additional scheduler and deployment integration.
+- **Storage backend:** implement `Storage` in `storage/base.py`, including tree transfer, reads, writes and existence checks, and preserve data-root-relative keys. Add configuration/factory wiring and run the shared storage contract tests. Index and queue have separate interfaces; see [backends](../config/backends.md).
+- **Reward:** add a calculation under `reward/`, wire the CLI and group closure as appropriate, define row type and status semantics, and cover failure, null and conservation behavior. Update [group rewards](../data/rewards-groups.md) and the [training contract](../data/contracts.md).
+- **Case:** follow the existing `cases/dev_d085` and `cases/dev_d313` layouts, case configuration and adapter. Supply public task files, candidate validation, objective and evaluator, images and a compatible guest. Keep private evaluator inputs out of agent-visible snapshots. The second case does not yet have a complete image and guest build workflow. See [case and profile](../config/case-profile.md).
+
+Use [testing](testing.md) for unit, replay and integration checks, and document which were actually run.

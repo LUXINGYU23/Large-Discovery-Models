@@ -149,6 +149,7 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         record.pop("request_overrides", None)
         record.pop("seed", None)
         record.pop("thread_env", None)
+        record.pop("failure_detail", None)
         record["calls"] = Path(record["calls"])
         result = EpisodeRecord(**record)
         saved_spec = json.loads((out / "spec.json").read_text())
@@ -187,18 +188,25 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         started = time.monotonic()
         env = {**os.environ, "LDM_MODEL_KEY": spec.endpoint.api_key,
                "LDM_PI_MODEL_ENTRY": json.dumps(pi_models_entry(model), ensure_ascii=False)}
-        subprocess.run([
+        harbor = subprocess.run([
             "harbor", "run", "-p", str(task), "-a", "ldm_rl.episode.harbor_pi:LdmPi",
             "-m", f"harbor-endpoint/{model.id}", "--base-url", base_url,
             "--api-key-name", "LDM_MODEL_KEY", "--ak", f"model_api={provider.api}",
             "--ak", f"thinking={model.thinking}", "--jobs-dir", str(jobs),
             "--n-attempts", "1", "--max-retries", "0", "--n-concurrent", "1",
-        ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", check=False)
     finally:
         _close(spec.endpoint, route)
     wall_time = time.monotonic() - started
     new_jobs = [path for path in set(jobs.iterdir()) - before if path.is_dir()]
     trials = list(new_jobs[0].glob("*/result.json")) if len(new_jobs) == 1 else []
+    failure_detail = None
+    if harbor.returncode != 0 or len(trials) != 1:
+        harbor_log = jobs / "harbor.log"
+        stderr_tail = "\n".join(harbor.stderr.splitlines()[-50:])
+        harbor_log.write_text(f"exit_code: {harbor.returncode}\nstderr (last 50 lines):\n{stderr_tail}\n")
+        failure_detail = {"harbor_exit_code": harbor.returncode,
+                          "harbor_log": harbor_log.relative_to(data_root).as_posix()}
     result = json.loads(trials[0].read_text()) if len(trials) == 1 else {}
     if len(trials) == 1 and (trials[0].parent / "agent").is_dir():
         shutil.copytree(trials[0].parent / "agent", out / "raw/agent", dirs_exist_ok=True)
@@ -246,6 +254,8 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
                 "store_path": store} if provider.auth_scheme == "session" else None)
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path.relative_to(data_root), usage, versions, capture, interrupted)
     data = asdict(record)
+    if failure_detail is not None:
+        data["failure_detail"] = failure_detail
     data["calls"] = str(record.calls)
     data["seed"] = spec.seed
     data["thread_env"] = {key: os.environ.get(key) for key in

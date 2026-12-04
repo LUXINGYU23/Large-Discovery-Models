@@ -6,4 +6,6 @@ Each episode lives at `episodes/<run>/<snapshot>/<group>/p<path>-a<attempt>/`. `
 
 An `ok` episode has a complete submission. `infra_failure` reasons include `env_error`, `prompt_too_long`, `provider_error`, `throttled` and `unknown`. `policy_failure` reasons include `timeout`, `context_overflow`, `rejected` and `no_submission`. The scheduler retries `env_error`, `provider_error` and `throttled` once; throttled work also waits for provider cooldown. An incomplete episode directory is renamed with an `.interrupted-N` suffix before a fresh run. A completed `record.json` is reused.
 
+If Harbor exits nonzero or produces no unique trial result, `harbor/harbor.log` contains its exit code and the last 50 lines of stderr. The optional `failure_detail` in `record.json` contains `harbor_exit_code` and `harbor_log`, a path relative to the data root. Older records and successful runs may not have this field.
+
 A session provider forwards the session ID as authorization, disables output-cap rewriting and retries, and can record a capture store path for matching exchanges by session and sequence. Derived tables use data-root-relative paths. `snapshots/index.jsonl` is no longer maintained as a source of truth: export the `snapshots` index table when the JSONL representation is needed. See [call records](calls.md) and [gateway records](gateway-records.md).

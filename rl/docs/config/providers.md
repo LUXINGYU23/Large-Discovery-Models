@@ -35,8 +35,10 @@ Every model needs `context_window` and `max_output_tokens` (token counts), `thin
 (Pi thinking level), `reasoning_visibility` (`plaintext`, `summary`, `encrypted`, or
 `none`), `capabilities` (metadata such as `tools`, `streaming`, `prompt_cache`), and
 `pi` (Pi model properties such as `reasoning`, `input`, `compat`, and
-`thinking_level_map`). The latter map is emitted as Pi's `thinkingLevelMap`; `off` is
-a string. The model ID becomes both `id` and `name`; cost is zero in the Pi entry.
+`thinking_level_map`). The latter map is emitted as Pi's `thinkingLevelMap`. Quote the
+thinking level (for example, `thinking: "off"`) so YAML tools do not rewrite it as a
+boolean; a non-string value is rejected with the provider and model in the error.
+The model ID becomes both `id` and `name`; cost is zero in the Pi entry.
 Reasoning visibility describes the returned form, not whether a model reasons. Non-plaintext
 teacher data is separated by run for downstream selection.
 
@@ -55,7 +57,7 @@ providers:
       replace-with-model-id:
         context_window: 262144
         max_output_tokens: 32768
-        thinking: high
+        thinking: "high"
         reasoning_visibility: plaintext
         capabilities: {}
         pi: {reasoning: true, input: [text]}
