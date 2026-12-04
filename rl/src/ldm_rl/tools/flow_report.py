@@ -243,7 +243,7 @@ def summarize(root):
         'calls_with_reasoning_in_request': sum(
             any(item.get('type') == 'reasoning' and any(part.get('type') == 'reasoning_text' and part.get('text')
                 for part in item.get('content', []))
-                for item in read(Path(c['request_path'])).get('input', [])) for c in calls),
+                for item in read(root / c['request_path']).get('input', [])) for c in calls),
     }
     from ldm_rl.index import SqliteIndex
 

@@ -51,7 +51,8 @@ def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
         if folder.name != "r0":
             raise ValueError(f"snapshot does not exist: {snapshot}")
         make_snapshot(adapter, [], 0, case.campaign["rounds"], folder, ctx=args.ctx)
-    types = ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,)
+    types = () if group_id == "warmup" else (("qei_single", "qei_marginal", "measured")
+                                               if args.reward == "all" else (args.reward,))
     return save_group(args.ctx, args.queue, case_path=case_path, case=case, run_id=args.run_id,
                       snapshot=snapshot, group_id=group_id, model_ref=model_ref, m=args.m, seed=args.seed,
                       profile=args.profile, failure_reward=args.failure_reward, reward_types=list(types),
@@ -562,6 +563,10 @@ def main(argv=None):
         return pipeline(args)
     if args.command == "index":
         if args.action == "rebuild":
+            for table in ("episodes", "groups", "rewards", "campaigns"):
+                args.ctx.index.delete(table, {"run_id": args.run_id})
+            for row in args.ctx.index.query("snapshots"):
+                args.ctx.index.delete("snapshots", {"snapshot_id": row["snapshot_id"]})
             result = rebuild_index(args.ctx.storage, args.ctx.index, args.run_id)
         else:
             rows = args.ctx.index.query(args.table)

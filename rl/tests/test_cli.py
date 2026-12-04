@@ -79,3 +79,38 @@ def test_group_reward_rows_match_run_collection(tmp_path, monkeypatch):
     assert sorted(actual, key=lambda row: (row["episode_id"], row["type"])) == sorted(
         expected, key=lambda row: (row["episode_id"], row["type"]))
     assert len(actual) == 8 and all(row["value"] == -2.0 for row in actual)
+
+
+def test_index_rebuild_removes_stale_rows(tmp_path, monkeypatch):
+    from ldm_rl.scheduler import runtime
+
+    index = SqliteIndex(tmp_path / "index/db.sqlite")
+    storage = LocalStorage(tmp_path)
+    index.upsert("episodes", [{"episode_id": "stale", "run_id": "run", "status": "ok"},
+                              {"episode_id": "other", "run_id": "other", "status": "ok"}])
+    index.upsert("snapshots", [{"snapshot_id": "stale-snapshot"}])
+    storage.write_bytes("snapshots/case/source/r1/meta.json", b'{"case_id":"case","round":1}')
+    ctx = SimpleNamespace(data_root=tmp_path, index=index, storage=storage)
+    monkeypatch.setattr(runtime, "open_deployment", lambda path: (ctx, SqliteQueue(index)))
+    assert cli.main(["index", "rebuild", "--deploy", "deploy.yaml", "--run-id", "run"]) == 0
+    assert not index.query("episodes", {"episode_id": "stale"})
+    assert index.query("episodes", {"episode_id": "other"})
+    assert [row["snapshot_id"] for row in index.query("snapshots")] == ["case/source/r1"]
+
+
+def test_warmup_group_has_no_reward_barrier(tmp_path, monkeypatch):
+    from ldm_rl.scheduler import planning
+
+    snapshot = "case/run/r0"
+    folder = tmp_path / "snapshots" / snapshot
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text("{}")
+    captured = {}
+    monkeypatch.setattr(planning, "save_group", lambda *args, **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(cli, "CaseAdapter", lambda case: None)
+    ctx = SimpleNamespace(storage=LocalStorage(tmp_path))
+    args = SimpleNamespace(ctx=ctx, queue=None, data_root=tmp_path, group_id="g", reward="all",
+                           run_id="run", m=2, seed=0, profile=tmp_path, failure_reward=0,
+                           n_mc=16, scorer_parallel=1)
+    cli._plan_group(args, tmp_path / "case.yaml", object(), snapshot, "p/model", "warmup")
+    assert captured["reward_types"] == []

@@ -35,7 +35,7 @@ while True:
                 if (f'DATA_ROOT={os.environ["DATA_ROOT"]}'.encode() in env
                         and f'LDM_RL_COMMIT={expected_commit}'.encode() in env
                         and len(argv) > 1 and Path(os.fsdecode(argv[0])).name.startswith('python')
-                        and argv[1] == b'-'):
+                        and (argv[1] == b'-' or (b'ldm_rl.cli' in argv and b'pipeline' in argv))):
                     targets.append(int(proc.name))
             print(f'SYSTEMIC_PROBLEM {path.parent.name} infra={infra} pool={len(pool)} '
                   f'matched_campaign_processes={len(targets)}', flush=True)
