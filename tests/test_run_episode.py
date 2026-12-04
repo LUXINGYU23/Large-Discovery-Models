@@ -46,6 +46,7 @@ def test_code_commit_from_archive_environment(monkeypatch):
 
 def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatch):
     calls = []
+    registrations = []
     case_module = ModuleType("ldm_rl.cases.adapter")
 
     class Adapter:
@@ -62,7 +63,22 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     task_module.make_task = lambda *args, **kwargs: tmp_path / "task"
     monkeypatch.setitem(sys.modules, case_module.__name__, case_module)
     monkeypatch.setitem(sys.modules, task_module.__name__, task_module)
-    monkeypatch.setattr(run_module, "_register", lambda endpoint, path: ("http://proxy/route/v1", "proxy"))
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self):
+            return b"{}"
+
+    class Opener:
+        def open(self, request):
+            registrations.append(json.loads(request.data))
+            return Response()
+
+    monkeypatch.setattr(run_module, "build_opener", lambda *_: Opener())
     fixture = Path("tests/fixtures/calls")
 
     def run(command, **kwargs):
@@ -73,7 +89,9 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
         root = jobs.parent
         proxy = root / "raw/proxy"
         shutil.copyfile(fixture / "tool.request.bin", proxy / "1.request.json")
-        shutil.copyfile(fixture / "tool.response.bin", proxy / "1.response.bin")
+        response = (fixture / "tool.response.bin").read_bytes().replace(b'"cached_tokens": 0',
+                                                                        b'"cached_tokens": 7')
+        (proxy / "1.response.bin").write_bytes(response)
         (proxy / "index.jsonl").write_text(json.dumps({
             "seq": 1, "status": 200, "error": None,
             "t_start": "2026-01-01T00:00:00+00:00", "t_end": "2026-01-01T00:00:01+00:00",
@@ -93,7 +111,7 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     monkeypatch.setattr(run_module.subprocess, "run", run)
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "profile.yaml").write_text('version: v1\nmodel: {thinking: high}\n')
+    (profile / "profile.yaml").write_text('version: v1\nmodel: {thinking: high, max_output_tokens: 32768}\n')
     snapshot = tmp_path / "snapshots/case/source/r0/visible"
     snapshot.mkdir(parents=True)
     (snapshot / "history.json").write_text('{"observations": []}')
@@ -102,11 +120,22 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
                        42, "g", 0)
     record = run_module.run_episode(spec, case, profile, tmp_path)
     assert record.status == "ok" and record.submission == ["candidate.json", "candidate.json"]
-    assert len(record.admission) == 2 and record.usage["calls"] == 1
+    assert len(record.admission) == 2 and record.usage["calls"] == 1 and record.usage["cached_tokens"] == 7
     assert json.loads(record.calls.read_text())["kind"] == "normal"
     assert (episode_dir(tmp_path, spec) / "record.json").exists()
+    assert registrations[0]["request_overrides"] == {"max_output_tokens": 32768}
+    assert json.loads((episode_dir(tmp_path, spec) / "record.json").read_text())["request_overrides"] == {
+        "max_output_tokens": 32768
+    }
+    assert spec.endpoint.request_overrides == {}
     assert run_module.run_episode(spec, case, profile, tmp_path) == record
-    run_module.run_episode(replace(spec, run_id="two"), case, profile, tmp_path)
+    endpoint = replace(spec.endpoint, request_overrides={"max_output_tokens": 1024})
+    second = replace(spec, run_id="two", endpoint=endpoint)
+    run_module.run_episode(second, case, profile, tmp_path)
+    assert registrations[1]["request_overrides"] == {"max_output_tokens": 1024}
+    assert json.loads((episode_dir(tmp_path, second) / "record.json").read_text())["request_overrides"] == {
+        "max_output_tokens": 1024
+    }
     assert len(calls) == 2
 
 
@@ -186,8 +215,7 @@ def test_harbor_episode_smoke(tmp_path):
             ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             ready(proxy_port)
             return ModelEndpoint(f"http://{gateway}:{proxy_port}/v1",
-                                 "fake" if mode == "fake" else "deepseek-v4-flash", "openai-responses",
-                                 request_overrides={"max_output_tokens": 2048})
+                                 "fake" if mode == "fake" else "deepseek-v4-flash", "openai-responses")
 
         if mode == "fake":
             script = {"turns": [
@@ -234,6 +262,10 @@ def test_harbor_episode_smoke(tmp_path):
         proxy = episode_dir(data_root, spec) / "raw/proxy"
         requests = sorted(proxy.glob("*.request.json"), key=lambda path: int(path.name.split(".")[0]))
         assert requests and all(json.loads(path.read_text())["model"] == spec.endpoint.model for path in requests)
+        expected_max = 32768
+        assert all(json.loads(path.read_text())["max_output_tokens"] == expected_max for path in requests)
+        stored = json.loads((episode_dir(data_root, spec) / "record.json").read_text())
+        assert stored["request_overrides"] == {"max_output_tokens": expected_max}
         responses = [path.read_bytes() for path in proxy.glob("*.response.bin")]
         has_reasoning_text = any(b"reasoning_text" in (gzip.decompress(raw) if raw.startswith(b"\x1f\x8b")
                                                         else raw) for raw in responses)

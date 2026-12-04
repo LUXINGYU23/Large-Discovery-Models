@@ -28,12 +28,12 @@ def _write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _register(endpoint, out_dir):
+def _register(endpoint, out_dir, request_overrides):
     url = urlsplit(endpoint.base_url)
     route = "episode-" + uuid.uuid4().hex
     root = urlunsplit((url.scheme, url.netloc, "", "", ""))
     body = json.dumps({"route": route, "out_dir": str(out_dir.resolve()),
-                       "request_overrides": endpoint.request_overrides}).encode()
+                       "request_overrides": request_overrides}).encode()
     request = Request(root + "/_routes", data=body, headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({})).open(request) as response:
         response.read()
@@ -98,17 +98,21 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     record_path = out / "record.json"
     if record_path.is_file():
         record = json.loads(record_path.read_text())
+        record.pop("request_overrides", None)
         record["calls"] = Path(record["calls"])
         return EpisodeRecord(**record)
     out.mkdir(parents=True, exist_ok=True)
     _write_json(out / "spec.json", asdict(spec))
+    config = yaml.safe_load((profile / "profile.yaml").read_text())
+    request_overrides = spec.endpoint.request_overrides or {
+        "max_output_tokens": config["model"]["max_output_tokens"]
+    }
     proxy = out / "raw/proxy"
     proxy.mkdir(parents=True, exist_ok=True)
-    base_url, host = _register(spec.endpoint, proxy)
+    base_url, host = _register(spec.endpoint, proxy, request_overrides)
     snapshot = data_root / "snapshots" / spec.snapshot
     with _TASK_LOCK:
         task = make_task(snapshot, case, profile, data_root / "tasks", allowed_hosts=[host])
-    config = yaml.safe_load((profile / "profile.yaml").read_text())
     jobs = out / "harbor"
     jobs.mkdir(exist_ok=True)
     before = set(jobs.iterdir())
@@ -162,6 +166,9 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
         truncated += parsed["status"] == "incomplete"
         for key in ("input_tokens", "output_tokens", "total_tokens"):
             token_usage[key] = token_usage.get(key, 0) + parsed["usage"].get(key, 0)
+        token_usage["cached_tokens"] = token_usage.get("cached_tokens", 0) + (
+            parsed["usage"].get("input_tokens_details") or {}
+        ).get("cached_tokens", 0)
     calls_path = out / "calls.jsonl"
     calls_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
     usage = {"calls": len(entries), "truncated": truncated, **token_usage,
@@ -175,5 +182,6 @@ def run_episode(spec, case, profile, data_root) -> EpisodeRecord:
     record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path, usage, versions)
     data = asdict(record)
     data["calls"] = str(calls_path)
+    data["request_overrides"] = request_overrides
     _write_json(record_path, data)
     return record
