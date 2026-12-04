@@ -67,3 +67,45 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from ldm_tts.engine.expansion import ExpansionRequest
+
+    import ldm_rl.tts.expander as module
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.tts.leaf import LeafResult
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    profiles = [SimpleNamespace(profile_id=f"research_{i:02d}") for i in range(1, 5)]
+    root = tmp_path / "harness/branches/round_0001"
+    assignments = [{"profile_id": p.profile_id, "parent_id": "main_0001"} for p in profiles]
+    prepared = {"root": root, "sources": {p.profile_id: SimpleNamespace(history_cursor=0) for p in profiles},
+                "plan": {"assignments": assignments}}
+    submitted = json.dumps({"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
+                            "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
+                            "strat": 1, "mix_depth": 1, "weather": 0})
+    for profile in profiles:
+        path = root / "sessions" / profile.profile_id / "turns" / f"round_0001_{profile.profile_id}" / "x.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(submitted)
+    client = SimpleNamespace(config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=1)),
+                             run_turn=lambda *args, **kwargs: None)
+    fake_runtime = SimpleNamespace(run_dir=tmp_path, case=case, client=lambda *args, **kwargs: nullcontext(client))
+    coordinator = SimpleNamespace(profiles=profiles, prepare=lambda *args: prepared,
+                                  commit=lambda *args: None)
+    monkeypatch.setattr(module, "TeacherCoordinator", lambda _: coordinator)
+    monkeypatch.setattr(module, "classify_leaf", lambda _, profile, turn, error: LeafResult(
+        profile, turn, "ok", None, False,
+        [{"ordinal": 0, "relative_path": "candidate.json", "file": "x.json", "size_bytes": len(submitted)}],
+    ))
+    expander = module.TeacherTreeExpander(fake_runtime, CaseAdapter(case))
+    result = expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
+    record = json.loads((root / "leaves.json").read_text())
+    assert len(result.proposals) == len(record["leaves"]) == 4
+    ids = [leaf["admission"][0]["canonical_id"] for leaf in record["leaves"]]
+    assert len(set(ids)) == 1 and ids[0]
+    assert all(leaf["submission"][0]["ordinal"] == 0 for leaf in record["leaves"])
+    assert json.loads((tmp_path / "gp/r0.json").read_text())["available"] is False
