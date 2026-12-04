@@ -1,0 +1,61 @@
+"""Opt-in H20 onboarding exercises for official DeepSeek or a scripted upstream."""
+
+import os
+import subprocess
+import uuid
+from pathlib import Path
+
+import pytest
+import yaml
+
+
+@pytest.mark.skipif(os.environ.get("LDM_ONBOARD_RUN") != "1", reason="opt-in H20 onboarding")
+def test_onboard_provider(tmp_path):
+    api = os.environ.get("LDM_ONBOARD_API", "openai-responses")
+    real = os.environ.get("LDM_ONBOARD_REAL") == "1"
+    names = {"openai-responses": "openai", "openai-completions": "deepseek",
+             "anthropic-messages": "anthropic", "google-generative-ai": "google"}
+    provider = "deepseek" if real else names[api]
+    model = "deepseek-v4-flash" if real else "fake"
+    ref = f"{provider}/{model}"
+    root = Path("/Aidata/shared/xingyulu/ldm-rl/runs") / f"onboard-check-{uuid.uuid4().hex[:12]}"
+    root.mkdir(parents=True)
+    host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+    urls = {"openai-responses": "https://api.openai.com/v1",
+            "openai-completions": "https://api.deepseek.com/v1",
+            "anthropic-messages": "https://api.anthropic.com",
+            "google-generative-ai": "https://generativelanguage.googleapis.com/v1beta"}
+    if real:
+        api = "openai-responses"
+    model_spec = {"context_window": 262144, "max_output_tokens": 32768,
+                  "thinking": "high" if real else "off", "reasoning_visibility": "plaintext" if real else "none",
+                  "capabilities": {"tools": True, "streaming": True},
+                  "pi": {"reasoning": real, "input": ["text"], "compat": {"supportsStrictMode": True},
+                         "thinking_level_map": {"off": "none", "high": "high"}}}
+    auth = {"scheme": "bearer", "key_file": "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key"} if real else {"scheme": "none"}
+    config = {"providers": {provider: {"api": api, "base_url": "https://api.deepseek.com/v1" if real else urls[api],
+                                      "auth": auth, "retry": {"max": 0}, "models": {model: model_spec}}}}
+    config_path = tmp_path / "providers.yaml"
+    config_path.write_text(yaml.safe_dump(config, sort_keys=False))
+    deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
+              "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
+              "gateway": {"listen": "0.0.0.0:8900", "url": f"http://{host}:8900", "state_dir": "{data_root}/gateway"},
+              "scheduler": {"slots": {"episode": 2, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
+                            "lease_sec": 120, "heartbeat_sec": 30, "retry_backoff_sec": 1, "throttle_ratio": 0.2},
+              "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
+                      "guest_dir": str(Path("src/ldm_rl/cases/dev_d085/guest").resolve()),
+                      "guest_cache": "/Aidata/shared/xingyulu/ldm-rl/cache/gondolin", "guest_task_id": "dev_d085"},
+              "verify": {"real_providers": [ref] if real else []}}
+    deploy_path = tmp_path / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy, sort_keys=False))
+    report = root / "report.md"
+    command = ["bash", "scripts/onboard_provider.sh", ref, "--deploy", str(deploy_path), "--report", str(report)]
+    if not real:
+        command.append("--replay")
+    print(f"ONBOARD_DATA={root}", flush=True)
+    result = subprocess.run(command, check=False)
+    assert result.returncode == 0
+    text = report.read_text()
+    assert "TTS: 3 rounds" in text and "Episode records: 4" in text
+    assert ("Measured against the official DeepSeek" if real else "Replay, not verified") in text

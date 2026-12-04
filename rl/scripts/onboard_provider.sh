@@ -14,7 +14,9 @@ import time
 import uuid
 from collections import Counter
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.error import HTTPError
+from urllib.parse import quote, urlsplit, urlunsplit
+from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
 
@@ -67,6 +69,15 @@ def fake_server(api, port):
         nonlocal serial
         body = await request.json()
         tools = json.dumps(body.get("tools", []))
+        content = json.dumps(body, ensure_ascii=False)
+        if "onboard-probe:overflow" in content:
+            return web.json_response({"error": {"message": "context_overflow", "code": "context_length_exceeded"}},
+                                     status=400)
+        if "onboard-probe:truncate" in content:
+            content_type, chunks = encode(api, {"text": "truncated", "status": "incomplete",
+                                                "usage": {"input": 10, "output": 16}},
+                                          body.get("model", "fake"), True)
+            return web.Response(body=b"".join(chunks), headers={"Content-Type": content_type})
         key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
         messages = body.get(key, [])
         if "submit_research" in tools:
@@ -142,6 +153,78 @@ def reasoning_replay(root, rows, api):
     return checked, matched, no_next
 
 
+def probe(gateway_url, provider, model, run_id, api, real):
+    opener = build_opener(ProxyHandler({}))
+    route = "probe-" + uuid.uuid4().hex
+    spec = {"route": route, "provider": provider, "model": model,
+            "record_prefix": f"onboarding/{run_id}/probes", "record": "full", "output_cap": None,
+            "tags": {"run_id": run_id, "kind": "episode", "task_id": "provider-probe"}}
+    def send(url, body=None, method="POST"):
+        payload = json.dumps(body).encode() if body is not None else None
+        request = Request(url, data=payload, method=method, headers={"Content-Type": "application/json"})
+        try:
+            with opener.open(request, timeout=600) as response:
+                return response.status, dict(response.headers), response.read()
+        except HTTPError as error:
+            return error.code, dict(error.headers), error.read()
+    status, _, _ = send(gateway_url + "/_routes", spec)
+    if status != 201:
+        raise RuntimeError(f"probe route registration failed: {status}")
+    observed = []
+    try:
+        for kind in ("truncate", "overflow"):
+            prompt = "x " * 1300000 if real and kind == "overflow" else f"onboard-probe:{kind}"
+            if real and kind == "truncate":
+                prompt = "Write a long numbered list of one hundred distinct animals."
+            if api == "openai-responses":
+                path = "responses"
+                body = {"model": model, "input": [{"role": "user", "content": prompt}],
+                        "max_output_tokens": 16, "stream": True}
+            elif api == "openai-completions":
+                path = "chat/completions"
+                body = {"model": model, "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 16, "stream": True, "stream_options": {"include_usage": True}}
+            elif api == "anthropic-messages":
+                path = "v1/messages"
+                body = {"model": model, "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 16, "stream": True}
+            else:
+                path = "models/" + quote(model, safe="") + ":streamGenerateContent?alt=sse"
+                body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "generationConfig": {"maxOutputTokens": 16}}
+            status, headers, raw = send(gateway_url + "/r/" + route + "/" + path, body)
+            content_type = headers.get("Content-Type", "")
+            events = []
+            if "json" in content_type and "event-stream" not in content_type:
+                events = [json.loads(raw)]
+            else:
+                for line in raw.decode("utf-8", errors="replace").splitlines():
+                    if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
+                        events.append(json.loads(line[5:]))
+            shapes = []
+            for event in events:
+                if event.get("type") in ("response.incomplete", "message_delta"):
+                    shapes.append({"type": event.get("type"), "details":
+                                   (event.get("response") or {}).get("incomplete_details", event.get("delta"))})
+                for choice in event.get("choices", []):
+                    if choice.get("finish_reason"):
+                        shapes.append({"finish_reason": choice["finish_reason"]})
+                for candidate in event.get("candidates", []):
+                    if candidate.get("finishReason"):
+                        shapes.append({"finishReason": candidate["finishReason"]})
+                if "error" in event:
+                    shapes.append({"error": event["error"]})
+            usage = next((event.get("usage") or (event.get("response") or {}).get("usage") or
+                          event.get("usageMetadata") for event in reversed(events)
+                          if event.get("usage") or (event.get("response") or {}).get("usage") or
+                          event.get("usageMetadata")), None)
+            observed.append({"kind": kind, "status": status, "content_type": content_type,
+                             "shapes": shapes, "usage": usage})
+    finally:
+        send(gateway_url + "/_routes/" + route, method="DELETE")
+    return observed
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run a three-round provider onboarding through the gateway")
     parser.add_argument("model_ref")
@@ -213,10 +296,13 @@ def main():
         rows = lines(export / "calls.jsonl")
         for record in records:
             rows.extend(lines(root / record["calls"]))
-        gateway_rows = lines(run_dir / "gateway/index.jsonl")
+        probes = probe(ctx.gateway_url, provider.id, model.id, run_id, provider.api, not args.replay)
+        if probes[0]["status"] != 200 or probes[1]["status"] != 400:
+            raise RuntimeError(f"unexpected probe results: {probes}")
+        gateway_rows = lines(work / "probes/index.jsonl") + lines(run_dir / "gateway/index.jsonl")
         for path in episode_root.rglob("raw/proxy/index.jsonl"):
             gateway_rows.extend(lines(path))
-        attempts = lines(run_dir / "gateway/attempts.jsonl")
+        attempts = lines(work / "probes/attempts.jsonl") + lines(run_dir / "gateway/attempts.jsonl")
         for path in episode_root.rglob("raw/proxy/attempts.jsonl"):
             attempts.extend(lines(path))
         checked, matched, no_next = reasoning_replay(root, rows, provider.api)
@@ -239,7 +325,7 @@ def main():
 - TTS: {completed_rounds} rounds. Episode records: {len(records)}, statuses: {dict(Counter(r["status"] for r in records))}.
 - Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {sum(bool(r.get("output", {}).get("reasoning")) for r in rows)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no next request in the same recorded turn.
 - Token usage: {dict(usage)}. Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
-- Stop reasons: {dict(stops)}; truncation wire shape and context-overflow wire shape: unknown unless separately probed.
+- Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
 - Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. The native request and response shapes are retained in the run records.
 - Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses; {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
 
