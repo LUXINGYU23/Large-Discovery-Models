@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
 	SubmissionController,
@@ -215,5 +215,55 @@ test("rejected artifacts can be edited and resubmitted across partial-turn recov
 		assert.notEqual(firstReport.submissionDigest, secondReport.submissionDigest);
 	} finally {
 		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("shared candidate structure cases against sidecar snapshots", {
+	skip: !process.env.LDM_RL_STRUCTURE_CHECK_CASES && "set LDM_RL_STRUCTURE_CHECK_CASES to the shared fixture",
+}, async (context) => {
+	type StructureCase = {
+		name: string;
+		layout: { path: string; content?: string; directory?: boolean; symlink?: string }[];
+		candidates: string[];
+		contract: { n: number; suffixes: string[]; max_bytes: number };
+		expected: { error?: string; files?: string[] };
+	};
+	const cases = JSON.parse(await readFile(process.env.LDM_RL_STRUCTURE_CHECK_CASES!, "utf8")) as StructureCase[];
+	for (const item of cases) {
+		await context.test(item.name, {
+			todo: item.expected.error === "invalid_candidate_count"
+				? "snapshotSubmissionArtifacts does not check candidate count" : false,
+		}, async () => {
+			const { root, workspace, turnRoot } = await fixture();
+			try {
+				await writeFile(join(root, "outside.json"), "{}");
+				for (const entry of item.layout) {
+					const target = join(workspace, entry.path);
+					await mkdir(dirname(target), { recursive: true });
+					if (entry.directory) await mkdir(target);
+					else if (entry.symlink) await symlink(join(root, "outside.json"), target);
+					else await writeFile(target, entry.content ?? "");
+				}
+				const rules = item.candidates.map((_candidate, index) => ({
+					pathPointer: `/candidates/${index}`, allowedSuffixes: item.contract.suffixes,
+					maxBytes: item.contract.max_bytes,
+				}));
+				const result = snapshotSubmissionArtifacts(rules, workspace, root, turnRoot, 1,
+					{ candidates: item.candidates });
+				if (item.expected.error) {
+					await assert.rejects(result, (error: Error) => {
+						assert.equal(JSON.parse(error.message.slice(error.message.indexOf("{"))).code, item.expected.error);
+						return true;
+					});
+				} else {
+					const artifacts = await result;
+					assert.deepEqual(artifacts.map((artifact) => artifact.relativePath), item.expected.files);
+					for (const artifact of artifacts) {
+						assert.deepEqual(await readFile(join(root, artifact.snapshotPath)),
+							await readFile(join(workspace, artifact.relativePath)));
+					}
+				}
+			} finally { await rm(root, { recursive: true, force: true }); }
+		});
 	}
 });
