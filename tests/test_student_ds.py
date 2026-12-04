@@ -65,12 +65,15 @@ print(json.dumps({"rewards": str(rewards), "episodes": str(episodes), "snapshots
         recorder = server("ldm_rl.proxy.record_proxy", ["--upstream", capture, "--key-file", str(placeholder_key)])
         for api, rounds in (("openai-responses", 3), ("openai-completions", 1)):
             run = "responses" if rounds == 3 else "chat"
+            if os.environ.get("LDM_STUDENT_LINE", "all") not in ("all", run):
+                continue
             args = [sys.executable, "-m", "ldm_rl.cli", "pipeline", "--cases",
                     "src/ldm_rl/cases/dev_d085/case.yaml", "--sampling", "sequential",
                     "--teacher-endpoint", teacher + "/v1", "--student-endpoint", capture + "/v1",
                     "--student-recording-endpoint", recorder + "/v1", "--capture-store-path", str(store),
                     "--student-api", api, "--student-rounds", str(rounds), "--data-root", str(root),
-                    "--run-id", run, "--reward", "all", "--m", "4", "--max-parallel", "2",
+                    "--run-id", run, "--reward", "all", "--m", "4", "--max-parallel",
+                    os.environ.get("LDM_STUDENT_PARALLEL", "2"),
                     "--train-cmd", f"{sys.executable} {trainer}"]
             for stage in (None, "campaign", "export", "sample", "reward", "train"):
                 before = (len(list((root / "episodes" / run).rglob("*.request.json"))),
