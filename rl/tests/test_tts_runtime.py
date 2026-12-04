@@ -3,6 +3,7 @@
 import json
 from types import SimpleNamespace
 
+import pytest
 from ldm_tts.harness.research_runtime import research_contract
 
 from ldm_rl.profile import load_profile
@@ -10,7 +11,8 @@ from ldm_rl.providers.config import ModelSpec
 from ldm_rl.tts import runtime
 
 
-def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
+@pytest.mark.parametrize("gateway_host", ["172.17.0.1", "gateway.example"])
+def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch, gateway_host):
     guest = tmp_path / "guest"
     guest.mkdir()
     (guest / "env.json").write_text(json.dumps({"PATH": "/usr/bin", "HOME": "/root"}))
@@ -21,7 +23,7 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
     cache = tmp_path / "guest-cache"
     (cache / "images").mkdir(parents=True)
     (cache / "task-builds").mkdir()
-    endpoint = SimpleNamespace(base_url="http://127.0.0.1:12345/v1", model="fake")
+    endpoint = SimpleNamespace(base_url=f"http://{gateway_host}:12345/r/campaign-route", model="fake")
     profile = load_profile()
     profile.pop("model", None)
     teacher = runtime.TeacherPi(
@@ -54,7 +56,9 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
         assert teacher.sidecar_resources == {"cpus": 18, "memory_mb": 34816,
                                              "cpu_overhead": 2, "memory_overhead_mb": 2048}
         assert "--network=none" in client.command
-        assert "--add-host=127.0.0.1:127.0.0.1" in client.command
+        assert config.base_url == "http://127.0.0.1:12345/r/campaign-route"
+        assert teacher.url.hostname == gateway_host
+        assert all(not arg.startswith("--add-host=") for arg in client.command)
         client.close()
 
 

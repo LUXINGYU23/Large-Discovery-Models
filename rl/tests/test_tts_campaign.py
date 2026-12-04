@@ -466,14 +466,14 @@ def test_campaign_registers_route_and_persists_checkpoints(tmp_path, monkeypatch
     assert ctx.index.query("campaigns")[0]["state"] == "completed"
 
 
-def _gateway_server(providers, root, port, probe=None):
+def _gateway_server(providers, root, port, probe=None, advertised_host="localhost"):
     import asyncio
 
     from aiohttp import web
 
     from ldm_rl.gateway.server import create_app
 
-    app = create_app(providers, root, root / "gateway", f"http://localhost:{port}")
+    app = create_app(providers, root, root / "gateway", f"http://{advertised_host}:{port}")
     if probe is not None:
         secret = providers["deepseek"].key_file.read_bytes().strip()
         run = root / "campaigns/dev_d085/real"
@@ -502,11 +502,13 @@ def _gateway_server(providers, root, port, probe=None):
                 probe[2] = matches
         app.on_startup.append(start_probe)
         app.on_cleanup.append(finish_probe)
-    web.run_app(app, host="127.0.0.1", port=port, print=None, access_log=None)
+    listen_host = "127.0.0.1" if advertised_host == "localhost" else "0.0.0.0"
+    web.run_app(app, host=listen_host, port=port, print=None, access_log=None)
 
 
 @pytest.mark.skipif(os.environ.get("LDM_TTS_GATEWAY_INTEGRATION") != "1", reason="H20 gateway integration only")
-def test_fake_campaign_through_gateway(tmp_path):
+@pytest.mark.parametrize(("gateway_host", "rounds"), [("localhost", 2), ("bridge_ip", 1)])
+def test_fake_campaign_through_gateway(tmp_path, gateway_host, rounds):
     from ldm_rl.index import SqliteIndex
     from ldm_rl.providers.config import ModelSpec, ProviderConfig
     from ldm_rl.storage import LocalStorage
@@ -527,6 +529,11 @@ def test_fake_campaign_through_gateway(tmp_path):
 
     root = tmp_path / "data"
     root.mkdir()
+    if gateway_host == "bridge_ip":
+        gateway_host = subprocess.check_output(
+            ["docker", "network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"], text=True
+        ).strip()
+        assert gateway_host and not gateway_host.startswith("127.")
     upstream_port, gateway_port = free_port(), free_port()
     candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
                  "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1,
@@ -539,7 +546,8 @@ def test_fake_campaign_through_gateway(tmp_path):
     providers = {"fake": provider}
     recovery = multiprocessing.Value("b", False)
     upstream = multiprocessing.Process(target=_fake_server, args=(upstream_port, candidate, "rate_limit", recovery))
-    gateway = multiprocessing.Process(target=_gateway_server, args=(providers, root, gateway_port))
+    gateway = multiprocessing.Process(target=_gateway_server,
+                                      args=(providers, root, gateway_port, None, gateway_host))
     upstream.start()
     gateway.start()
     try:
@@ -548,16 +556,17 @@ def test_fake_campaign_through_gateway(tmp_path):
         case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
         case = replace(case, candidate={**case.candidate, "submit_max": 2},
                        bo={**case.bo, "selector": {**case.bo["selector"], "k": 2}},
-                       campaign={**case.campaign, "rounds": 2})
+                       campaign={**case.campaign, "rounds": rounds})
         run = root / "campaigns" / case.case_id / "fake"
-        ctx = SimpleNamespace(data_root=root, providers=providers, gateway_url=f"http://localhost:{gateway_port}",
+        ctx = SimpleNamespace(data_root=root, providers=providers,
+                              gateway_url=f"http://{gateway_host}:{gateway_port}",
                               deploy={"tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
                                               "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
                                               "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"],
                                               "guest_task_id": "dev_d085"}},
                               storage=LocalStorage(root), index=SqliteIndex(root / "index/db.sqlite"))
         result = run_tts_campaign(case, "fake/fake", run, ctx)
-        assert result.engine.state.next_round == 2
+        assert result.engine.state.next_round == rounds
         index = [json.loads(line) for line in (run / "gateway/index.jsonl").read_text().splitlines()]
         exchanges = [json.loads(line) for path in (run / "harness").rglob("provider_index.jsonl")
                      for line in path.read_text().splitlines() if json.loads(line).get("type") == "provider_exchange"]
@@ -568,9 +577,10 @@ def test_fake_campaign_through_gateway(tmp_path):
         calls = [json.loads(line) for line in (out / "calls.jsonl").read_text().splitlines()]
         assert any(row["attempts"] > 1 for row in calls)
         assert all((root / row["request_path"]).is_file() for row in calls)
-        from ldm_rl.snapshot.export_snapshots import export_snapshots
-        assert export_snapshots(run, root, ctx=ctx) == [f"{case.case_id}/fake/r1"]
-        assert ctx.index.query("snapshots")[0]["snapshot_id"] == f"{case.case_id}/fake/r1"
+        if rounds == 2:
+            from ldm_rl.snapshot.export_snapshots import export_snapshots
+            assert export_snapshots(run, root, ctx=ctx) == [f"{case.case_id}/fake/r1"]
+            assert ctx.index.query("snapshots")[0]["snapshot_id"] == f"{case.case_id}/fake/r1"
         run_tts_campaign(case, "fake/fake", run, ctx, resume=True)
         assert len((run / "gateway/index.jsonl").read_text().splitlines()) == len(index)
     finally:

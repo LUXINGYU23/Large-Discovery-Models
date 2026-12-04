@@ -85,6 +85,7 @@ class TeacherPi:
         self.stack = ExitStack()
         self.url = urlsplit(endpoint.base_url)
         self.port = self.url.port or (443 if self.url.scheme == "https" else 80)
+        self.relay_url = self.url._replace(netloc=f"127.0.0.1:{self.port}").geturl()
         self.task_id = task_id
         self.guest = load_pi_guest_runtime(self.task_id, self.guest_dir)
         self.alignment = {
@@ -167,7 +168,7 @@ class TeacherPi:
         command = pi_sidecar_command(root, self.sidecar_image, cache_root=cache, mounts=mounts,
                                      environment={"LDM_RELAY_PORT": str(self.port)})
         command[2:2] = [
-            "--pull=never", "--network=none", f"--add-host={self.url.hostname}:127.0.0.1",
+            "--pull=never", "--network=none",
             "--sysctl", "net.ipv4.ip_unprivileged_port_start=0", "--entrypoint=node",
             "--label", f"ldm.science.run={self.run_dir}", f"--cpus={self.sidecar_resources['cpus']}",
             f"--memory={self.sidecar_resources['memory_mb']}m",
@@ -178,7 +179,7 @@ class TeacherPi:
             "submit_candidates", contract.tool_name
         )}
         config = PiHarnessConfig(
-            artifact_root=Path("/artifacts"), base_url=self.endpoint.base_url,
+            artifact_root=Path("/artifacts"), base_url=self.relay_url,
             model=self.endpoint.model, campaign_id=self.run_dir.name, task_id=self.task_id,
             case_id=self.case.case_id, seed=self.seed, profiles=tuple(profiles),
             submission_contract=contract, guest_runtime=self.guest, tool_extensions=(),
