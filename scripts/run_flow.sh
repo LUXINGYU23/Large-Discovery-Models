@@ -5,6 +5,7 @@ set -euo pipefail
 : "${DATA_ROOT:?set DATA_ROOT to the flow run directory}"
 : "${LDM_RL_COMMIT:?set LDM_RL_COMMIT to the archived commit}"
 export PYTHONPATH="/Aidata/shared/xingyulu/ldm-rl/cache/ldm/c077f5a672dad2975f93dca86e62d34315383a9f:$PYTHONPATH"
+export LDMRL_CODE_COMMIT="$LDM_RL_COMMIT"
 export LDM_TTS_SIDECAR_IMAGE=ldm-pi-harness:ldmrl-c077f5a6
 export LDM_TTS_GUEST_TASK_ID=dev_d085
 export LDM_TTS_GUEST_DIR=src/ldm_rl/cases/dev_d085/guest
@@ -173,5 +174,8 @@ out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
 PYREWARD
     ;;
-  *) echo "usage: $0 {tts|export|groups|rewards}" >&2; exit 2 ;;
+  report)
+    python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    ;;
+  *) echo "usage: $0 {tts|export|groups|rewards|report}" >&2; exit 2 ;;
 esac
