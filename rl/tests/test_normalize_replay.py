@@ -59,3 +59,31 @@ def test_error_replay_overflow_and_throttling(tmp_path, api):
                          result["overflow"]["overflow"]) == "context_overflow"
     assert classify_call({"outcome": "throttled"}, result["rate"]["message"],
                          result["rate"]["overflow"]) == "throttled"
+
+
+@pytest.mark.parametrize("api,body", [
+    ("openai-responses", sse({"type": "response.incomplete", "response": {
+        "id": "x", "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"},
+        "output": [], "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}})),
+    ("openai-completions", sse({"id": "x", "model": "fake", "choices": [{"index": 0,
+        "delta": {"content": "part"}, "finish_reason": "length"}]}) + b"data: [DONE]\n\n"),
+    ("anthropic-messages", sse(
+        {"type": "message_start", "message": {"id": "x", "type": "message", "role": "assistant", "model": "fake",
+            "content": [], "stop_reason": None, "usage": {"input_tokens": 2, "output_tokens": 0}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "part"}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "max_tokens", "stop_sequence": None},
+         "usage": {"output_tokens": 1}},
+        {"type": "message_stop"},
+    )),
+    ("google-generative-ai", sse({"candidates": [{"index": 0, "content": {"role": "model", "parts": [
+        {"text": "part"}]}, "finishReason": "MAX_TOKENS"}],
+        "usageMetadata": {"promptTokenCount": 2, "candidatesTokenCount": 1, "totalTokenCount": 3}})),
+])
+def test_four_api_truncation(tmp_path, api, body):
+    path = tmp_path / "response.bin"
+    path.write_bytes(body)
+    result = normalize_responses([{"id": "one", "api": api, "model": "fake", "context_window": 32000,
+                                   "status": 200, "content_type": "text/event-stream", "response_path": str(path)}])["one"]
+    assert classify_call({"outcome": "ok"}, result["message"], result["overflow"]) == "truncated", result
