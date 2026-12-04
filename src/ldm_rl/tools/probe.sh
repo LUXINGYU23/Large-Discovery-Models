@@ -16,7 +16,7 @@ whoami
 id -u
 printf '%s\n' '=== python ==='
 python -V || rc=1
-python -m pip list --format=freeze || rc=1
+PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip list --format=freeze || rc=1
 python -c 'import numpy, scipy; print("imports=numpy,scipy:ok")' || rc=1
 printf '%s\n' '=== inputs ==='
 printf '%s\n' 'input_listing=names (directory metadata differs between filesystems)'
