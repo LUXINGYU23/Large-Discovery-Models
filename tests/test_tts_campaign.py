@@ -32,6 +32,8 @@ def _fake_server(port, candidate):
         elif main:
             turn = {"function_calls": [{"name": "submit_research", "arguments": {"brief": "Start."}}]}
         else:
+            second = "Round 1 of 2" in json.dumps(messages[latest_user])
+            candidate = {**candidate_template, "model_share": 1.5 if second else 1}
             turn = {"function_calls": [
                 {"name": "write", "arguments": {"path": "candidate.json", "content": json.dumps(candidate)}},
                 {"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}},
@@ -45,6 +47,7 @@ def _fake_server(port, candidate):
         await stream.write_eof()
         return stream
 
+    candidate_template = candidate
     app = web.Application()
     app.router.add_post("/v1/responses", response)
     web.run_app(app, host="127.0.0.1", port=port, print=None, access_log=None)
@@ -64,9 +67,10 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
 
     monkeypatch.setattr(expander_module, "classify_leaf", capture_error)
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    rounds = int(os.environ.get("LDM_TTS_SMOKE_ROUNDS", "1"))
     case = replace(case, candidate={**case.candidate, "submit_max": 2},
                    bo={**case.bo, "selector": {**case.bo["selector"], "k": 1}},
-                   campaign={**case.campaign, "rounds": 1})
+                   campaign={**case.campaign, "rounds": rounds})
     profile = load_profile()
     profile["limits"]["wall_time_sec"] = 120
     profile["nudge"]["max"] = 0
@@ -91,12 +95,20 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
         endpoint = SimpleNamespace(base_url=f"http://localhost:{port}/v1", model="fake", api="openai-responses")
         run = Path(os.environ["LDM_TTS_RUN_DIR"]) if "LDM_TTS_RUN_DIR" in os.environ else tmp_path / "run"
         result = run_tts_campaign(case, profile, endpoint, run)
-        assert result.engine.state.next_round == 1
-        leaves = json.loads((run / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
-        assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves), (leaves, errors)
-        assert len(result.engine.state.observations) == 1
+        assert result.engine.state.next_round == rounds
+        for t in range(rounds):
+            leaves = json.loads((run / f"harness/branches/round_{t + 1:04d}/leaves.json").read_text())["leaves"]
+            assert len(leaves) == 4 and all(item["status"] == "ok" for item in leaves), (leaves, errors)
+        assert len(result.engine.state.observations) == rounds
         export_tts_tree(run, tmp_path / "tables")
-        assert len((tmp_path / "tables/leaves.jsonl").read_text().splitlines()) == 4
+        assert len((tmp_path / "tables/leaves.jsonl").read_text().splitlines()) == 4 * rounds
+        nodes = [json.loads(line) for line in (tmp_path / "tables/nodes.jsonl").read_text().splitlines()]
+        parents = {node["node_id"]: node["parent_node_id"] for node in nodes}
+        for node in nodes:
+            parent = node["parent_node_id"]
+            while parent is not None:
+                assert parent in parents
+                parent = parents[parent]
     finally:
         process.terminate()
         process.join(timeout=10)
