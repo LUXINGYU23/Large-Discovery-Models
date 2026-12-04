@@ -1,8 +1,10 @@
 """Construct the scheduler's deployment resources."""
 
 import json
+import os
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, build_opener
 
 from ldm_rl.index import PostgresIndex, PostgresQueue, SqliteIndex, SqliteQueue
 from ldm_rl.providers import load_deploy, load_providers
@@ -28,14 +30,18 @@ def open_deployment(path):
         queue = PostgresQueue(index)
     else:
         raise ValueError(f"unsupported database URL: {url}")
-    context = RunContext(root, storage, index, load_providers(Path(deploy["providers"])),
-                         deploy["gateway"]["url"], deploy)
+    gateway_url = deploy["gateway"]["url"]
+    host = urlsplit(gateway_url).hostname
+    for name in ("NO_PROXY", "no_proxy"):
+        existing = os.environ.get(name, "")
+        os.environ[name] = ",".join(part for part in (existing, host) if part)
+    context = RunContext(root, storage, index, load_providers(Path(deploy["providers"])), gateway_url, deploy)
     return context, queue
 
 
 def scheduler(ctx, queue):
     def status():
-        with urlopen(ctx.gateway_url.rstrip("/") + "/_status", timeout=10) as response:
+        with build_opener(ProxyHandler({})).open(ctx.gateway_url.rstrip("/") + "/_status", timeout=10) as response:
             return json.load(response)
 
     return Scheduler(queue, LocalDockerBackend(ctx.deploy["scheduler"]["slots"]), ctx, status)

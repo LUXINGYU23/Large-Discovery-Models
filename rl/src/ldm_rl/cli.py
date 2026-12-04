@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import subprocess
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
@@ -87,7 +88,9 @@ def _plan_campaign(args, path, case):
                 raise ValueError(f"campaign configuration differs from existing plan: {task.task_id}")
         else:
             plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
-            plan_file.write_bytes(plan)
+            temporary = plan_file.with_suffix(".tmp")
+            temporary.write_bytes(plan)
+            temporary.replace(plan_file)
             args.ctx.storage.write_bytes(key, plan)
     args.queue.put([task])
 
@@ -401,8 +404,13 @@ def collect_rewards(data_root, run_id, storage=None):
         for key in storage.list(f"groups/{run_id}/"):
             if key.endswith("/rewards.jsonl"):
                 rows.extend(json.loads(line) for line in storage.read_bytes(key).decode().splitlines() if line.strip())
-    temporary = output.with_suffix(".tmp")
-    temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows))
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
     temporary.replace(output)
     if storage is not None:
         storage.write_bytes(f"rewards/{run_id}.jsonl", output.read_bytes())

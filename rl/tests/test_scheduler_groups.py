@@ -28,7 +28,7 @@ def test_group_barrier_waits_for_retry_and_enqueues_close_once(tmp_path):
     reconcile_groups(ctx, queue, "run")
     closes = queue.list("run", kind="close")
     assert len(closes) == 1 and closes[0].task_id == "close:run/case/r1/g"
-    assert index.query("groups")[0]["state"] == "ready"
+    assert index.query("groups")[0]["state"] == "closing"
 
 
 def test_all_infrastructure_never_enqueues_close(tmp_path):

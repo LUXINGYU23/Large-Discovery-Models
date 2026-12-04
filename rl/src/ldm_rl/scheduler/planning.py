@@ -94,9 +94,10 @@ def reconcile_groups(ctx, queue, run_id, *, close_groups=True):
         present = {json.loads(line)["type"] for line in rewards_path.read_text().splitlines() if line.strip()} if rewards_path.exists() else set()
         if close_path.exists() and json.loads(close_path.read_text()).get("status") == "complete" and required <= present:
             state = "closed"
-        ctx.index.upsert("groups", [{"run_id": run_id, "snapshot_id": payload["snapshot"],
-                                     "group_id": payload["group_id"], "case_id": payload["snapshot"].split("/")[0],
-                                     "m": plan["m"], "failure_reward": plan["failure_reward"], "state": state}])
         if state == "ready" and close_groups:
             queue.put([Task(f"close:{run_id}/{payload['snapshot']}/{payload['group_id']}",
                             "close", run_id, None, payload)])
+            state = "closing"
+        ctx.index.upsert("groups", [{"run_id": run_id, "snapshot_id": payload["snapshot"],
+                                     "group_id": payload["group_id"], "case_id": payload["snapshot"].split("/")[0],
+                                     "m": plan["m"], "failure_reward": plan["failure_reward"], "state": state}])
