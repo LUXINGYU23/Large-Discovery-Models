@@ -19,7 +19,7 @@ from ldm_rl.episode.run_episode import run_episode
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
 from ldm_rl.profile import PROFILE_DIR, load_profile
 from ldm_rl.testing.fake_model import _events, _response, is_compaction
-from ldm_rl.tools.calls import classify_kind
+from ldm_rl.tools.calls import classify_kind, parse_response
 from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
 from ldm_rl.tts.campaign import run_tts_campaign
 
@@ -198,6 +198,8 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
         if scenario == "A":
+            for path in (tts[0], episode[0]):
+                assert "Current working directory: /workspace" in path.read_text()
             report = diff_requests(tts[0], episode[0], mode="first")
         elif scenario.startswith("B-"):
             # The inherited main turn produces a separate history summary. Compare
@@ -205,7 +207,19 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             history = [path for path in tts if classify_kind(json.loads(path.read_bytes())) == "compaction_history"]
             assert len(history) == 1
             assert all(classify_kind(json.loads(path.read_bytes())) != "compaction_history" for path in episode)
-            report = diff_sessions([path for path in tts if path not in history], episode, mode="compaction")
+            tts_without_history = [path for path in tts if path not in history]
+            for sequence in (tts_without_history, episode):
+                summary = next(i for i, path in enumerate(sequence)
+                               if classify_kind(json.loads(path.read_bytes())).startswith("compaction_"))
+                previous = sequence[summary - 1]
+                response_name = previous.name.replace(".request.bin", ".response.bin").replace(
+                    ".request.json", ".response.bin")
+                response = parse_response(previous.with_name(response_name).read_bytes())
+                if scenario == "B-usage":
+                    assert response["usage"]["input_tokens"] == 200000
+                else:
+                    assert response["status"] == "incomplete"
+            report = diff_sessions(tts_without_history, episode, mode="compaction")
         elif scenario == "E":
             report = diff_sessions(tts, episode, mode="nudge")
             assert len(tts) == len(episode) == 3
