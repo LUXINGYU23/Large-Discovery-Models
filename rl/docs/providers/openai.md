@@ -10,3 +10,5 @@
 - Gateway: 56 logical calls, 56 attempts, 0 HTTP 429 responses (0.00% of attempts); therefore no retry delay was observed.
 
 H20 `REMOTE_RC=0`. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-a965e4f52142`; campaign: `campaigns/dev_d085/onboard-4bcf11cde6e2`; episodes: `episodes/onboard-4bcf11cde6e2`. Unobserved errors and behavior of the real provider are unknown.
+
+The Responses A–E comparison through the gateway used Pi 0.85.1 and scripted upstream responses. At commit `ca29e8bb52ef00ca79f477afd27fe34a9dccd42f`, all six scenarios passed with zero differences (`REMOTE_RC=0`), using sidecar image `ldm-pi-harness:ldmrl-ca29e8bb` (`sha256:54bc5dca4fc291063638697f8f85692103b4bd3d20dd32051fe8deb2eec10635`).
