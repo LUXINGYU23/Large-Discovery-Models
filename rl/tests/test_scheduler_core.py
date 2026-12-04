@@ -127,3 +127,17 @@ def test_deployment_bypasses_proxy_for_gateway(tmp_path, monkeypatch):
     assert ctx.gateway_url == "http://172.30.0.1:8900"
     assert os.environ["NO_PROXY"] == "example.org,172.30.0.1"
     assert os.environ["no_proxy"] == "localhost,172.30.0.1"
+
+
+def test_provider_budget_accounts_for_leaves_and_gateway_backpressure(tmp_path):
+    import time
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    queue.put([Task("campaign:c/r", "campaign", "run", "p", {"leaves": 3})])
+    assert len(queue.lease("other", {"campaign": 1}, {"p": 10}, 30)) == 1
+    backend = SimpleNamespace(slots=lambda: {"episode": 4, "campaign": 1, "close": 1})
+    providers = {name: SimpleNamespace(limits={"max_inflight": 8}) for name in ("p", "queued", "cooling")}
+    ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": {"duty_cycle": 0.5}}, providers=providers)
+    status = {"providers": {"queued": {"queued": 1}, "cooling": {"cooldown_until": time.time() + 60}}}
+    scheduler = Scheduler(queue, backend, ctx, lambda: status)
+    assert scheduler.provider_free() == {"p": 13, "queued": 0, "cooling": 0}
