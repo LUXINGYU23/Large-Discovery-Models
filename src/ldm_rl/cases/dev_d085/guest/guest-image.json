@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "imageId": "ldmrl-dev-d085",
+  "rootfsSize": "2G",
+  "installPolicy": "session_overlay",
+  "recipeFiles": ["Dockerfile", "smoke.sh"],
+  "smokeScript": "smoke.sh",
+  "requireDigestPinnedBase": false
+}
