@@ -54,3 +54,25 @@ def test_teacher_client_alignment_and_secret(tmp_path, monkeypatch):
         assert "--network=none" in client.command
         assert "--add-host=127.0.0.1:127.0.0.1" in client.command
         client.close()
+
+
+def test_teacher_reads_compaction_from_shared_settings(tmp_path, monkeypatch):
+    profile_dir = tmp_path / "profile"
+    profile_dir.mkdir()
+    (profile_dir / "runtime.md").write_text("runtime")
+    compaction = {"enabled": True, "reserveTokens": 24000, "keepRecentTokens": 8000}
+    (profile_dir / "settings.json").write_text(json.dumps({"compaction": compaction}))
+    guest = tmp_path / "guest"
+    guest.mkdir()
+    (guest / "env.json").write_text("{}")
+    monkeypatch.setattr(runtime, "PROFILE_DIR", profile_dir)
+    monkeypatch.setattr(runtime, "load_pi_guest_runtime", lambda *_: None)
+    profile = load_profile()
+    profile["model"]["context_window"] = 131072
+    teacher = runtime.TeacherPi(
+        SimpleNamespace(campaign={"leaves": 4}), profile,
+        SimpleNamespace(base_url="http://localhost:1234/v1"), tmp_path / "run",
+        key_file=tmp_path / "key", sidecar_image="image", guest_dir=guest, guest_cache=tmp_path,
+    )
+    assert teacher.alignment["contextWindow"] == 131072
+    assert teacher.alignment["compaction"] == compaction
