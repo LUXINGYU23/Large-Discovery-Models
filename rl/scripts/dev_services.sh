@@ -14,7 +14,7 @@ case ${1:-start} in
       --user "$(id -u):$(id -g)" -v "$base/pg:/var/lib/postgresql/data" "$pg_image"
     docker run -d --name ldmrl-store-s3 -p "127.0.0.1:$s3_port:9000" \
       -e MINIO_ROOT_USER=ldmrl-dev -e MINIO_ROOT_PASSWORD=ldmrl-dev-secret \
-      -v "$base/s3:/data" "$s3_image" server /data
+      --user "$(id -u):$(id -g)" -v "$base/s3:/data" "$s3_image" server /data
     ;;
   stop) docker rm -f ldmrl-store-postgres ldmrl-store-s3 ;;
   *) echo "usage: $0 [start|stop]" >&2; exit 2 ;;
