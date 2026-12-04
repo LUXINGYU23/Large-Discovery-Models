@@ -173,25 +173,33 @@ def result_slots(request, api):
 
 
 def output_text(slot):
-    value = slot[0][slot[1]]
-    if isinstance(value, str):
-        return value
-    if isinstance(value, list):
-        return "".join(part.get("text", "") for part in value)
-    if isinstance(value, dict):
-        return str(value.get("output", value.get("result", value)))
-    return str(value)
+    def text(value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, list):
+            return "".join(text(part) for part in value)
+        if isinstance(value, dict):
+            for key in ("output", "result", "content", "text"):
+                if key in value:
+                    return text(value[key])
+        return str(value)
+    return text(slot[0][slot[1]])
 
 
 def set_output(slot, text):
-    value = slot[0][slot[1]]
-    if isinstance(value, str):
-        slot[0][slot[1]] = text
-    elif isinstance(value, list):
-        value[0]["text"] = text
-    else:
-        key = "output" if "output" in value else "result"
-        value[key] = text
+    def replace(value):
+        if isinstance(value, str):
+            return text
+        if isinstance(value, list):
+            assert len(value) == 1
+            value[0] = replace(value[0])
+        elif isinstance(value, dict):
+            key = next(key for key in ("output", "result", "content", "text") if key in value)
+            value[key] = replace(value[key])
+        else:
+            raise TypeError(f"unsupported tool output: {type(value).__name__}")
+        return value
+    slot[0][slot[1]] = replace(slot[0][slot[1]])
 
 
 def normalize_probe(request, api):
