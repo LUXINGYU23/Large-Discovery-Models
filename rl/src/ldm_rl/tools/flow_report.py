@@ -253,7 +253,11 @@ def summarize(root, index=None, *, case_id="dev_d085", run_id="flow", group_id="
     }
     from ldm_rl.index import SqliteIndex
 
-    result['snapshots'] = [row for row in (index or SqliteIndex(root / 'index/ldmrl.sqlite')).query('snapshots')
+    local_index = root / 'index/ldmrl.sqlite'
+    snapshots = (index.query('snapshots') if index is not None else
+                 SqliteIndex(local_index).query('snapshots') if local_index.exists() else
+                 jsonl(root / 'snapshots/index.jsonl'))
+    result['snapshots'] = [row for row in snapshots
                            if row['snapshot_id'].startswith(f'{case_id}/{run_id}/') and row.get('gp_available', True)]
     records = [read(p) for p in sorted((root / 'episodes' / run_id).rglob('record.json'))]
     for record in records:

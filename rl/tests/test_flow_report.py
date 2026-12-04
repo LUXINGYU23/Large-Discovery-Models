@@ -209,3 +209,12 @@ def test_report_counts_retried_gateway_attempts(tmp_path):
     assert report['episode_provider_attempts']['logical_calls'] == 1
     assert report['episode_provider_attempts']['http_statuses'] == {'429': 1, '200': 1}
     assert report['queue_wait_sec'] == 3.0
+
+
+def test_report_reads_legacy_snapshot_export_without_creating_database(tmp_path):
+    snapshot_index = tmp_path / 'snapshots/index.jsonl'
+    snapshot_index.parent.mkdir(parents=True)
+    snapshot_index.write_text('{"snapshot_id":"dev_d085/flow/r1","gp_available":true}\n')
+    report = summarize(tmp_path)
+    assert len(report['snapshots']) == 1
+    assert not (tmp_path / 'index/ldmrl.sqlite').exists()
