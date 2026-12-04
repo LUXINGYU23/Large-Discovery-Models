@@ -209,26 +209,35 @@ PYPLAN
     cat "$root/pooled1.log" "$root/pooled2.log" >&2
     exit 1
   fi
-  serial=(python -m ldm_rl.cli pipeline --deploy "$root/serial.yaml" --cases "$root/case/case.yaml"
-    --sampling tts --teacher fake/fake --student fake/fake --run-id serial --m 4
-    --reward all --n-mc 64 --scorer-parallel 1 --from-stage sample --through-stage reward)
-  "${serial[@]}" > "$root/serial-before-kill.log" 2>&1 &
-  serial_pid=$!
-  found=''
-  for _ in {1..12000}; do
-    found=$(find "$root/data/episodes/serial" -name record.json -print -quit 2>/dev/null || true)
-    [[ -z "$found" ]] || break
-    if ! kill -0 "$serial_pid" 2>/dev/null; then
-      cat "$root/serial-before-kill.log" >&2
-      echo 'serial scheduler exited before the first record' >&2
-      exit 1
-    fi
-    sleep .1
-  done
-  [[ -n "$found" ]] || { echo 'timed out waiting for the first record' >&2; exit 1; }
-  kill -9 "$serial_pid"
-  wait "$serial_pid" 2>/dev/null || true
-  python - "$root/data" "$root/resume-before.json" <<'PYBEFORE'
+  mapfile -t serial_snapshots < <(python - "$root/data/snapshots/dev_d085/serial" <<'PYIDS'
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for path in sorted(root.iterdir(), key=lambda value: int(value.name[1:])):
+    print('dev_d085/serial/' + path.name)
+PYIDS
+  )
+  for snapshot in "${serial_snapshots[@]}"; do
+    sample=(python -m ldm_rl.cli sample --deploy "$root/serial.yaml" --case "$root/case/case.yaml"
+      --run-id serial --snapshot "$snapshot" --group-id g0 --m 4 --model-ref fake/fake)
+    if [[ $snapshot == "${serial_snapshots[0]}" ]]; then
+      "${sample[@]}" > "$root/serial-before-kill.log" 2>&1 &
+      serial_pid=$!
+      found=''
+      for _ in {1..12000}; do
+        found=$(find "$root/data/episodes/serial" -name record.json -print -quit 2>/dev/null || true)
+        [[ -z "$found" ]] || break
+        if ! kill -0 "$serial_pid" 2>/dev/null; then
+          cat "$root/serial-before-kill.log" >&2
+          echo 'serial scheduler exited before the first record' >&2
+          exit 1
+        fi
+        sleep .1
+      done
+      [[ -n "$found" ]] || { echo 'timed out waiting for the first record' >&2; exit 1; }
+      kill -9 "$serial_pid"
+      wait "$serial_pid" 2>/dev/null || true
+      python - "$root/data" "$root/resume-before.json" <<'PYBEFORE'
 import json, sys
 from pathlib import Path
 root, output = map(Path, sys.argv[1:])
@@ -239,9 +248,11 @@ for record in (root / 'episodes/serial').rglob('record.json'):
 assert completed
 output.write_text(json.dumps(completed))
 PYBEFORE
-  sleep 11
-  "${serial[@]}"
-  python - "$root/data" "$root/resume-before.json" <<'PYAFTER'
+      sleep 11
+    fi
+    "${sample[@]}" > "$root/serial-sample.log" 2>&1 || { cat "$root/serial-sample.log" >&2; exit 1; }
+    if [[ $snapshot == "${serial_snapshots[0]}" ]]; then
+      python - "$root/data" "$root/resume-before.json" <<'PYAFTER'
 import json, sys
 from pathlib import Path
 root, before = map(Path, sys.argv[1:])
@@ -251,6 +262,14 @@ for key, count in completed.items():
     assert (len(index.read_text().splitlines()) if index.exists() else 0) == count, key
 print('RESUME_OK completed_records_without_new_requests=', len(completed), flush=True)
 PYAFTER
+    fi
+    python -m ldm_rl.cli close --deploy "$root/serial.yaml" --case "$root/case/case.yaml" \
+      --run-id serial --snapshot "$snapshot" --group-id g0 --m 4 --scorer-parallel 1
+    for kind in qei_single qei_marginal measured; do
+      python -m ldm_rl.cli reward --deploy "$root/serial.yaml" --case "$root/case/case.yaml" \
+        --run-id serial --snapshot "$snapshot" --group-id g0 --m 4 --type "$kind" --n-mc 64
+    done
+  done
   for label in pooled serial; do
     python -m ldm_rl.cli rewards collect --deploy "$root/$label.yaml" --run-id "$label"
   done
@@ -271,7 +290,13 @@ for snap in snapshots:
             candidates = sorted(episode_root.glob(f'p{path_index}-a*/record.json'))
             assert candidates, (snapshot_id, path_index)
             record = json.loads(candidates[-1].read_text())
-            records.append((record['status'], record['failure'], record['submission'], record['admission']))
+            submission_dir = candidates[-1].parent / 'raw/agent/submission'
+            manifest = submission_dir / 'submission.json'
+            submitted = []
+            if manifest.exists():
+                for item in json.loads(manifest.read_text()):
+                    submitted.append((item['relative_path'], (submission_dir / item['file']).read_bytes().hex()))
+            records.append((record['status'], record['failure'], record['submission'], record['admission'], submitted))
         group = root / 'groups' / run / snapshot_id / 'g0'
         closed = json.loads((group / 'close.json').read_text())
         assert closed['status'] == 'complete'
