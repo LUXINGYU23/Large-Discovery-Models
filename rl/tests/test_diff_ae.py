@@ -10,14 +10,19 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.episode.run_episode import run_episode
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
-from ldm_rl.profile import PROFILE_DIR, load_profile
+from ldm_rl.index import SqliteIndex
+from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.providers.config import load_providers
+from ldm_rl.storage import LocalStorage
 from ldm_rl.testing.fake_model import _events, _response, is_compaction
 from ldm_rl.tools.calls import classify_kind, parse_response
 from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
@@ -158,12 +163,8 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     assert case.images["task_image"] == "ldmrl-blackbox:d085"
     case = replace(case, campaign={**case.campaign, "rounds": 1})
-    profile = load_profile()
     root = tmp_path / scenario
     root.mkdir()
-    key = root / "key"
-    key.write_text("fake-key")
-    monkeypatch.setenv("LDM_TTS_KEY_FILE", str(key))
     fake_port, proxy_port = port(), port()
     server = multiprocessing.Process(target=serve, args=(fake_port, scenario))
     server.start()
@@ -172,18 +173,35 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         ready(fake_port)
         gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
                                            "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
-        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.proxy.record_proxy", "--listen",
-                                  f"0.0.0.0:{proxy_port}", "--upstream", f"http://127.0.0.1:{fake_port}",
-                                  "--key-file", str(key)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        gateway_url = f"http://{gateway}:{proxy_port}"
+        provider_path = root / "providers.yaml"
+        provider_path.write_text(yaml.safe_dump({"providers": {"fake": {
+            "api": "openai-responses", "base_url": f"http://127.0.0.1:{fake_port}",
+            "auth": {"scheme": "none"}, "models": {"fake": {
+                "context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+                "reasoning_visibility": "plaintext", "capabilities": {},
+                "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True}},
+            }}}}}))
+        deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+                  "gateway": {"listen": f"0.0.0.0:{proxy_port}", "url": gateway_url,
+                              "state_dir": str(root / "gateway")},
+                  "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
+                          "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
+                          "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"], "guest_task_id": "dev_d085"}}
+        deploy_path = root / "deploy.yaml"
+        deploy_path.write_text(yaml.safe_dump(deploy))
+        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ready(proxy_port)
+        ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
+                              gateway_url=gateway_url, storage=LocalStorage(root),
+                              index=SqliteIndex(root / "index.sqlite"))
         snapshot = root / "snapshots/dev_d085/diff/r0"
         CaseAdapter(case).r0_snapshot(snapshot)
-        spec = EpisodeSpec("diff", "dev_d085/diff/r0",
-                           ModelEndpoint(f"http://{gateway}:{proxy_port}/v1", "fake", "openai-responses"),
+        spec = EpisodeSpec("diff", "dev_d085/diff/r0", ModelEndpoint("fake", "fake", gateway_url),
                            42, "single", 0)
-        endpoint = ModelEndpoint(f"http://localhost:{fake_port}/v1", "fake", "openai-responses")
         campaign = root / "campaign"
-        run_tts_campaign(case, profile, endpoint, campaign)
+        run_tts_campaign(case, "fake/fake", campaign, ctx)
         visible = campaign / "inputs/r0"
         for name in ("state.json", "history.json"):
             assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text())
@@ -191,7 +209,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         # Both sides must see byte-identical inputs, including JSON key order.
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
-        record = run_episode(spec, case, PROFILE_DIR, root)
+        record = run_episode(spec, case, PROFILE_DIR, ctx)
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
         expected = "policy_failure" if scenario == "E" else "ok"
         assert record.status == expected, (record.status, record.failure)
