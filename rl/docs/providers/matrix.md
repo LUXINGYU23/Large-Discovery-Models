@@ -9,4 +9,4 @@ Each cell identifies the evidence available for that capability. “Unknown” m
 | Anthropic / Messages | Unknown | Unknown | Unknown | Unknown | Unknown |
 | Google / Generative AI | Unknown | Unknown | Unknown | Unknown | Unknown |
 
-The Responses A–E comparison through the gateway passed with a scripted upstream at commit `ca29e8bb52ef00ca79f477afd27fe34a9dccd42f`; this is replay evidence for that API path, not a real OpenAI verification. The remaining API paths have not yet completed the A–E comparison.
+The Responses A–E comparison through the gateway passed with a scripted upstream at commit `ca29e8bb52ef00ca79f477afd27fe34a9dccd42f`; this is scripted-upstream evidence for that API path, not a real OpenAI verification. The remaining API paths have not yet completed the A–E comparison.
