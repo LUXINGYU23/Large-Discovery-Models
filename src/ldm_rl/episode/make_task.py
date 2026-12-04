@@ -2,6 +2,7 @@
 
 import json
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -10,13 +11,15 @@ _TEMPLATES = Path(__file__).parent / "templates"
 
 
 def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
-    """Create or reuse a task; ``case`` is the CaseConfig-shaped mapping.
+    """Create or reuse a task; ``case`` is a CaseConfig or equivalent mapping.
 
     ``profile`` is a profile directory. ``allowed_hosts`` contains hostnames or
     IPs, without scheme or port, for the proxy reachable by the task container.
     The snapshot metadata supplies the case, source run, and round identity.
     """
     snapshot_dir, profile, out_dir = map(Path, (snapshot_dir, profile, out_dir))
+    if not isinstance(case, Mapping):
+        case = vars(case)
     meta = json.loads((snapshot_dir / "meta.json").read_text())
     state = json.loads((snapshot_dir / "visible/state.json").read_text())
     config = yaml.safe_load((profile / "profile.yaml").read_text())

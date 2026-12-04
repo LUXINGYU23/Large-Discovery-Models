@@ -1,5 +1,6 @@
 import json
 import tomllib
+from types import SimpleNamespace
 
 import yaml
 
@@ -57,3 +58,7 @@ def test_snapshots_are_separate_and_public_only(tmp_path):
         assert "docker_image" not in task_config["environment"]
         assert task_config["agent"]["timeout_sec"] == 1800
         assert (task / "environment/ldm-agent/structure_check.ts").exists()
+    new_case = SimpleNamespace(**{**case, "version": "2"})
+    changed = make_task(snapshot, new_case, profile, tmp_path / "tasks", allowed_hosts=["proxy"])
+    assert changed != tasks[1]
+    assert tomllib.loads((changed / "task.toml").read_text())["metadata"]["case_version"] == "2"
