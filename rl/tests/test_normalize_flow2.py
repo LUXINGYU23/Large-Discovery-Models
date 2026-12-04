@@ -79,3 +79,8 @@ def test_flow2_replay_matches_existing_rows():
 @pytest.mark.skipif(not os.environ.get("LDMRL_D044_ROOT"), reason="recorded D044 data not configured")
 def test_d044_chat_replay_matches_existing_rows():
     compare_replay(Path(os.environ["LDMRL_D044_ROOT"]), "openai-completions", 29)
+
+
+@pytest.mark.skipif(not os.environ.get("LDMRL_D044_SECOND_ROOT"), reason="second recorded D044 data set not configured")
+def test_d044_second_chat_replay_matches_existing_rows():
+    compare_replay(Path(os.environ["LDMRL_D044_SECOND_ROOT"]), "openai-completions", 32)
