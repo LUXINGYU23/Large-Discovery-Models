@@ -192,20 +192,23 @@ def test_harbor_episode_smoke(tmp_path):
             endpoints = [start_proxy("https://api.deepseek.com", key_file)]
         case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
         case = replace(case, images={**case.images, "agent": image})
-        snapshot = tmp_path / "data/snapshots/dev_d085/smoke/r0"
+        data_root = (tmp_path / "data" if mode == "fake" else
+                     Path("/Aidata/shared/xingyulu/ldm-rl/runs") / f"b27-smoke-{uuid.uuid4().hex}")
+        snapshot = data_root / "snapshots/dev_d085/smoke/r0"
         CaseAdapter(case).r0_snapshot(snapshot)
         meta = json.loads((snapshot / "meta.json").read_text())
         meta["source_run"] = "smoke"
         (snapshot / "meta.json").write_text(json.dumps(meta))
         spec = EpisodeSpec("smoke", "dev_d085/smoke/r0", endpoints[0], 42, "single", 0)
-        record = run_module.run_episode(spec, case, PROFILE_DIR, tmp_path / "data")
+        record = run_module.run_episode(spec, case, PROFILE_DIR, data_root)
+        print(f"EPISODE_DATA={data_root}")
         print(f"EPISODE_SMOKE mode={mode} status={record.status} failure={record.failure} usage={record.usage}")
         assert record.status == "ok", f"{record.status}/{record.failure}"
         assert record.calls.is_file() and record.calls.stat().st_size > 0
-        assert (episode_dir(tmp_path / "data", spec) / "raw/agent/submission/submission.json").is_file()
+        assert (episode_dir(data_root, spec) / "raw/agent/submission/submission.json").is_file()
         if mode == "fake":
             specs = [replace(spec, group_id="group", path_idx=i, endpoint=endpoints[i + 1]) for i in range(2)]
-            records = group_module.run_group(specs, case, PROFILE_DIR, tmp_path / "data", max_parallel=2)
+            records = group_module.run_group(specs, case, PROFILE_DIR, data_root, max_parallel=2)
             assert [record.status for record in records] == ["ok", "ok"]
             assert all(record.calls.is_file() and record.calls.stat().st_size for record in records)
     finally:
