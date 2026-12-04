@@ -25,3 +25,7 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.34", "zstandard>=0.22"]
+postgres = ["psycopg[binary]>=3.1"]
