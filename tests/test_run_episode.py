@@ -127,6 +127,10 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
     assert json.loads((episode_dir(tmp_path, spec) / "record.json").read_text())["request_overrides"] == {
         "max_output_tokens": 32768
     }
+    saved = json.loads((episode_dir(tmp_path, spec) / "record.json").read_text())
+    request = json.loads((fixture / "tool.request.bin").read_text())
+    assert saved["seed"] == 42 and "OMP_NUM_THREADS" in saved["thread_env"]
+    assert saved["versions"]["thinking_effective"] == (request.get("reasoning") or {}).get("effort")
     assert spec.endpoint.request_overrides == {}
     assert run_module.run_episode(spec, case, profile, tmp_path) == record
     endpoint = replace(spec.endpoint, request_overrides={"max_output_tokens": 1024})
@@ -137,6 +141,21 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
         "max_output_tokens": 1024
     }
     assert len(calls) == 2
+
+
+def test_rebuild_skips_reset_and_matches_next_attempt(tmp_path):
+    proxy = tmp_path / "proxy"
+    proxy.mkdir()
+    fixture = Path("tests/fixtures/calls")
+    for seq, name in [(1, "tool"), (2, "tool-result"), (3, "tool-result")]:
+        shutil.copyfile(fixture / f"{name}.request.bin", proxy / f"{seq}.request.json")
+        shutil.copyfile(fixture / f"{name}.response.bin", proxy / f"{seq}.response.bin")
+    entries = [{"seq": 1, "status": 200}, {"seq": 2, "status": None, "error": "reset"},
+               {"seq": 3, "status": 200}]
+    (proxy / "index.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+    _, rows = run_module._call_rows(proxy, "episode", None)
+    assert [row["seq"] for row in rows] == [1, 3]
+    assert len(rows[0]["tool_results"]) == 1 and not rows[0]["tool_results_missing"]
 
 
 def test_group_retries_only_retryable_infra_and_keeps_order(monkeypatch, tmp_path):

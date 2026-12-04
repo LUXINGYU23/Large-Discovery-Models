@@ -104,8 +104,10 @@ def test_export_per_leaf_and_partial_campaign(tmp_path):
     assert len(calls) == 27
     assert all(not call["is_action"] for call in calls if call["kind"].startswith("compaction_"))
     assert all(call["is_action"] for call in calls if call["kind"] == "normal")
-    result_call = next(call for call in calls if call["node_id"] == "leaf_0001_p0" and call["seq"] == 2)
+    result_call = next(call for call in calls if call["node_id"] == "leaf_0001_p0" and call["seq"] == 1)
     assert result_call["tool_results"] and result_call["output"]["tool_calls"]
+    last_call = next(call for call in calls if call["node_id"] == "leaf_0001_p0" and call["seq"] == 2)
+    assert not last_call["tool_results"] and last_call["tool_results_missing"]
     assert rounds[0]["selected"] == ["y"] and rounds[1]["selected"] == [] and rounds[2]["selected"] is None
     assert rounds[0]["pool"] == [
         {"canonical_id": "x", "sources": [
@@ -145,3 +147,26 @@ def test_default_compaction_action_and_actual_fork_parent(tmp_path):
     nodes, calls = read_jsonl(out / "nodes.jsonl"), read_jsonl(out / "calls.jsonl")
     assert next(node for node in nodes if node["node_id"] == "leaf_0003_p2")["parent_node_id"] == "main_0001"
     assert all(call["is_action"] for call in calls if call["kind"].startswith("compaction_"))
+
+
+def test_main_continuation_matches_next_turn(tmp_path):
+    from ldm_rl.tts.export_tts_tree import _calls
+
+    first, second = tmp_path / "first", tmp_path / "second"
+    write_jsonl(first / "provider_index.jsonl", [add_call(first, "first", 1, "tool")])
+    write_jsonl(second / "provider_index.jsonl", [add_call(second, "second", 1, "tool-result")])
+    row = _calls(first, "main", True, second)[0]
+    assert len(row["tool_results"]) == 1 and not row["tool_results_missing"]
+
+
+def test_compaction_does_not_hide_next_tool_result(tmp_path):
+    from ldm_rl.tts.export_tts_tree import _calls
+
+    turn = tmp_path / "turn"
+    write_jsonl(turn / "provider_index.jsonl", [
+        add_call(turn, "turn", 1, "tool"),
+        add_call(turn, "turn", 2, "history"),
+        add_call(turn, "turn", 3, "tool-result"),
+    ])
+    row = _calls(turn, "node", True)[0]
+    assert len(row["tool_results"]) == 1 and not row["tool_results_missing"]

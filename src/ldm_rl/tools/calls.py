@@ -204,11 +204,15 @@ def parse_response(raw: bytes) -> dict:
 
 def build_call_row(
     *, call_id: str, node_id: str, seq: int, request_path: Path, response_path: Path,
-    compaction_as_action: bool = True, extra: dict | None = None,
+    compaction_as_action: bool = True, extra: dict | None = None, next_request_path: Path | None = None,
 ) -> dict:
     request = json.loads(request_path.read_bytes())
     parsed = parse_response(response_path.read_bytes())
     kind = classify_kind(request)
+    ids = {call["call_id"] for call in parsed["tool_calls"]}
+    next_request = json.loads(next_request_path.read_bytes()) if next_request_path else {}
+    results = [item for item in next_request.get("input", [])
+               if item.get("type") == "function_call_output" and item.get("call_id") in ids]
     return {
         "call_id": call_id,
         "node_id": node_id,
@@ -218,7 +222,27 @@ def build_call_row(
         "request_path": str(request_path),
         "response_path": str(response_path),
         "output": {key: parsed[key] for key in ("reasoning", "text", "tool_calls")},
-        "tool_results": [item for item in request.get("input", []) if item.get("type") == "function_call_output"],
+        "tool_results": results,
+        "tool_results_missing": bool(ids - {item["call_id"] for item in results}),
         "usage": parsed["usage"],
         **(extra or {}),
     }
+
+
+def successful_response(status, error, response_path):
+    """Only complete or truncated provider responses are successful model calls."""
+    if status is None or not 200 <= status < 300 or error or not response_path.is_file():
+        return False
+    try:
+        parsed = parse_response(response_path.read_bytes())
+    except (ValueError, UnicodeDecodeError, EOFError, OSError):
+        return False
+    return not parsed["error"] and parsed["status"] in ("completed", "incomplete")
+
+
+def next_dialogue_request(paths):
+    """Skip Pi's internal compaction calls to find the next conversation request."""
+    for path in paths:
+        if path.is_file() and not classify_kind(json.loads(path.read_bytes())).startswith("compaction_"):
+            return path
+    return None

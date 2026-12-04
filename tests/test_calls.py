@@ -68,15 +68,20 @@ def test_real_sse_tool_call_and_row():
     assert json.loads(call["arguments"])["command"].startswith("printf")
     row = build_call_row(
         call_id="call-1", node_id="leaf-1", seq=2,
-        request_path=FIXTURES / "tool-result.request.bin",
-        response_path=FIXTURES / "tool-result.response.bin",
+        request_path=FIXTURES / "tool.request.bin",
+        response_path=FIXTURES / "tool.response.bin",
+        next_request_path=FIXTURES / "tool-result.request.bin",
         extra={"rollout_id": "r1"},
     )
     assert row["kind"] == "normal" and row["is_action"]
     assert row["rollout_id"] == "r1"
     assert row["tool_results"][0]["call_id"] == call["call_id"]
     assert row["tool_results"][0]["output"]
-    assert row["request_path"].endswith("tool-result.request.bin")
+    assert row["request_path"].endswith("tool.request.bin")
+    assert not row["tool_results_missing"]
+    missing = build_call_row(call_id="c", node_id="n", seq=1,
+                             request_path=FIXTURES / "tool.request.bin", response_path=FIXTURES / "tool.response.bin")
+    assert missing["tool_results"] == [] and missing["tool_results_missing"]
 
 
 @pytest.mark.parametrize("name", ["history", "split-history", "split-prefix"])

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ldm_rl.tools.calls import build_call_row, parse_response
+from ldm_rl.tools.calls import build_call_row, next_dialogue_request, successful_response
 
 
 def _read_json(path):
@@ -22,21 +22,31 @@ def _jsonl(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _calls(turn_dir, node_id, compaction_as_action):
+def _exchanges(turn_dir):
+    entries = [entry for entry in _jsonl(turn_dir / "provider_index.jsonl")
+               if entry["type"] == "provider_exchange"]
+    return sorted(entries, key=lambda entry: int(entry["requestId"].rsplit("-provider-", 1)[1]))
+
+
+def _calls(turn_dir, node_id, compaction_as_action, next_turn=None):
     rows = []
-    for entry in _jsonl(turn_dir / "provider_index.jsonl"):
-        if entry["type"] != "provider_exchange" or not 200 <= entry["response"]["status"] < 300:
-            continue
+    entries = _exchanges(turn_dir)
+    continuation = _exchanges(next_turn) if next_turn else []
+    for i, entry in enumerate(entries):
         request = turn_dir / entry["request"]["artifact"]
         response = turn_dir / entry["response"]["artifact"]
-        parsed = parse_response(response.read_bytes())
-        if parsed["error"] or parsed["status"] in ("failed", "cancelled"):
+        if not successful_response(entry["response"].get("status"), entry.get("error"), response):
             continue
+        next_request = next_dialogue_request(
+            [turn_dir / later["request"]["artifact"] for later in entries[i + 1:]]
+            + [next_turn / later["request"]["artifact"] for later in continuation]
+        )
         request_id = entry["requestId"]
         seq = int(request_id.rsplit("-provider-", 1)[1])
         rows.append(build_call_row(
             call_id=f"{node_id}/{request_id}", node_id=node_id, seq=seq,
             request_path=request, response_path=response, compaction_as_action=compaction_as_action,
+            next_request_path=next_request,
         ))
     return sorted(rows, key=lambda row: row["seq"])
 
@@ -103,7 +113,8 @@ def export_tts_tree(run_dir, out_dir, *, compaction_as_action=True):
             "session_dir": str(main_session), "turn_id": main_turn_id,
             "status": "ok", "failure": None, "resumed": main_commit.get("replayed", False),
         })
-        calls.extend(_calls(main_turn, main_id, compaction_as_action))
+        next_main = main_session / "turns" / f"main_round_{round_index + 2:04d}"
+        calls.extend(_calls(main_turn, main_id, compaction_as_action, next_main))
         assignments = {item["profile_id"]: item for item in plan["assignments"]}
         for leaf in batch["leaves"]:
             leaf_id, profile, turn_id = leaf["leaf_id"], leaf["profile_id"], leaf["turn_id"]

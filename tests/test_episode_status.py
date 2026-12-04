@@ -30,6 +30,8 @@ def calls(root, *statuses):
                 "error": {"code": "context_length_exceeded", "type": "invalid_request_error",
                           "message": "This model's maximum context length has been exceeded.", "param": None},
             })
+        elif status == 200:
+            write_json(proxy / f"{seq}.response.bin", {"status": "completed", "output": []})
     (proxy / "index.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
 
 
@@ -87,6 +89,21 @@ def test_compressed_context_overflow(tmp_path):
     response = tmp_path / "raw/proxy/2.response.bin"
     response.write_bytes(gzip.compress(response.read_bytes()))
     assert classify(tmp_path) == ("policy_failure", "context_overflow")
+
+
+@pytest.mark.parametrize("stream", [
+    b'data: {"type":"response.failed","response":{"status":"failed"}}\n\n',
+    b'data: {"type":"error","message":"bad"}\n\n',
+    b'data: [DONE]\n\n',
+])
+def test_stream_failure_is_provider_error(tmp_path, stream):
+    result(tmp_path)
+    calls(tmp_path, 200, 200)
+    (tmp_path / "raw/proxy/2.response.bin").write_bytes(stream)
+    assert classify(tmp_path) == ("infra_failure", "provider_error")
+    calls(tmp_path, 200)
+    (tmp_path / "raw/proxy/1.response.bin").write_bytes(stream)
+    assert classify(tmp_path) == ("infra_failure", "provider_error")
 
 
 def test_run_id_isolates_episode_paths(tmp_path):
