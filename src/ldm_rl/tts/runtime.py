@@ -83,7 +83,7 @@ class TeacherPi:
         self.guest = load_pi_guest_runtime(self.task_id, self.guest_dir)
         self.alignment = {
             "builtinTools": ["read", "bash", "edit", "write"],
-            "appendSystemPrompt": (PROFILE_DIR / profile["runtime_md"]).read_text(),
+            "appendSystemPrompt": (PROFILE_DIR / profile["runtime_md"]).read_text().rstrip("\n"),
             "agentsGuestPath": "/workspace/AGENTS.md",
             "promptCwd": "/workspace",
             "shell": ["/bin/bash", "-c"],
