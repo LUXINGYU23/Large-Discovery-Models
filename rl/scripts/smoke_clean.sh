@@ -149,3 +149,72 @@ for row in snapshots:
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
 print('SMOKE_OK')
 PYVERIFY
+
+if [[ ${SMOKE_EQUIVALENCE:-0} == 1 ]]; then
+  source_root=${SMOKE_SNAPSHOT_SOURCE:-/Aidata/shared/xingyulu/ldm-rl/runs/flow2-cee4a3d/snapshots/dev_d085/flow}
+  python - "$root" "$source_root" <<'PYPLAN'
+import json, shutil, sys
+from pathlib import Path
+import yaml
+root, source = map(Path, sys.argv[1:])
+snapshots = sorted((p for p in source.glob('r*/meta.json') if json.loads(p.read_text()).get('gp_available')),
+                   key=lambda p: int(p.parent.name[1:]))
+assert len(snapshots) >= 19, f'expected 19 eligible snapshots in {source}'
+for label in ('pooled', 'serial'):
+    for item in snapshots[:19]:
+        dest = root / 'data/snapshots/dev_d085' / label / item.parent.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(item.parent, dest)
+        meta = json.loads((dest / 'meta.json').read_text())
+        meta['source_run'] = label
+        (dest / 'meta.json').write_text(json.dumps(meta) + '\n')
+config = yaml.safe_load((root / 'deploy.yaml').read_text())
+config['scheduler']['slots']['episode'] = 4
+config['scheduler']['slots']['scorer'] = 1
+(root / 'pooled.yaml').write_text(yaml.safe_dump(config))
+config['scheduler']['slots']['episode'] = 1
+(root / 'serial.yaml').write_text(yaml.safe_dump(config))
+print('EQUIVALENCE_SNAPSHOTS', len(snapshots[:19]), flush=True)
+PYPLAN
+  python -m ldm_rl.cli index rebuild --deploy "$root/pooled.yaml" --run-id pooled
+  for label in pooled serial; do
+    python -m ldm_rl.cli pipeline --deploy "$root/$label.yaml" --cases "$root/case/case.yaml" \
+      --sampling tts --teacher fake/fake --student fake/fake --run-id "$label" --m 4 \
+      --reward all --n-mc 64 --scorer-parallel 1 --from-stage sample --through-stage reward
+    python -m ldm_rl.cli rewards collect --deploy "$root/$label.yaml" --run-id "$label"
+  done
+  python - "$root/data" <<'PYCOMPARE'
+import json, math, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+snapshots = sorted((root / 'snapshots/dev_d085/pooled').iterdir(), key=lambda p: int(p.name[1:]))
+assert len(snapshots) == 19
+for snap in snapshots:
+    runs = []
+    for run in ('pooled', 'serial'):
+        snapshot_id = f'dev_d085/{run}/{snap.name}'
+        episode_root = root / 'episodes' / run / snapshot_id / 'g0'
+        records = []
+        for path_index in range(4):
+            candidates = sorted(episode_root.glob(f'p{path_index}-a*/record.json'))
+            assert candidates, (snapshot_id, path_index)
+            record = json.loads(candidates[-1].read_text())
+            records.append((record['status'], record['failure'], record['submission'], record['admission']))
+        group = root / 'groups' / run / snapshot_id / 'g0'
+        closed = json.loads((group / 'close.json').read_text())
+        assert closed['status'] == 'complete'
+        rows = [json.loads(line) for line in (group / 'rewards.jsonl').read_text().splitlines()]
+        assert len(rows) == 12
+        rewards = sorted((Path(row['episode_id']).name.split('-')[0], row['type'], row['status'], row['value'])
+                         for row in rows)
+        measured = [row for row in rows if row['type'] == 'measured_attribution'
+                    and row['status'] in ('ok', 'no_measurement')]
+        incumbent = measured[0]['incumbent'] if measured else None
+        expected = sum(max(value - incumbent, 0) for value in closed['Y_t'].values()) if incumbent is not None else 0
+        difference = math.fsum(row['value'] for row in measured) - expected
+        assert math.isclose(difference, 0.0, rel_tol=1e-9, abs_tol=1e-12)
+        runs.append((records, rewards, closed['C_t'], closed['X_t'], closed['Y_t'], difference))
+    assert runs[0] == runs[1], (snap.name, runs)
+print('EQUIVALENCE_OK snapshots=19 paths=76 reward_types=3')
+PYCOMPARE
+fi
