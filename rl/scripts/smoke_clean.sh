@@ -285,6 +285,9 @@ for snap in snapshots:
         snapshot_id = f'dev_d085/{run}/{snap.name}'
         episode_root = root / 'episodes' / run / snapshot_id / 'g0'
         assert len(list(episode_root.glob('p*-a0/record.json'))) == 4
+        assert len(list(episode_root.glob('p*-a*/record.json'))) == 4
+        if run == 'pooled':
+            assert not any('.interrupted-' in path.name for path in episode_root.iterdir())
         records = []
         for path_index in range(4):
             candidates = sorted(episode_root.glob(f'p{path_index}-a*/record.json'))
