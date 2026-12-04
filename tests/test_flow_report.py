@@ -68,7 +68,9 @@ def test_session_timing_excludes_inherited_messages(tmp_path):
         {'type': 'session', 'timestamp': '2025-01-01T00:00:01Z'},
         {'type': 'message', 'timestamp': '2025-01-01T00:00:00Z',
          'message': {'role': 'assistant', 'timestamp': 1735689600000}},
+        {'type': 'compaction', 'timestamp': '2025-01-01T00:00:00Z'},
         {'type': 'message', 'timestamp': '2025-01-01T00:00:02Z', 'message': {'role': 'user'}},
+        {'type': 'compaction', 'timestamp': '2025-01-01T00:00:02Z'},
         {'type': 'message', 'timestamp': '2025-01-01T00:00:05Z',
          'message': {'role': 'assistant', 'timestamp': 1735689603000, 'content': [{'type': 'toolCall'}]}},
         {'type': 'message', 'timestamp': '2025-01-01T00:00:07Z', 'message': {'role': 'toolResult'}},
@@ -76,7 +78,7 @@ def test_session_timing_excludes_inherited_messages(tmp_path):
     (session / 'session.jsonl').write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
     nodes = [{'node_id': 'leaf', 'kind': 'leaf', 'session_dir': str(tmp_path)}]
     assert session_timing(nodes, [{'node_id': 'leaf'}])['leaf'] == {
-        'generation_including_wait_sec': 2.0, 'tool_elapsed_sec': 2.0, 'calls': 1,
+        'generation_including_wait_sec': 2.0, 'tool_elapsed_sec': 2.0, 'calls': 1, 'compactions': 1,
     }
 
 

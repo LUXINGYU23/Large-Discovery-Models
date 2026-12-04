@@ -82,10 +82,14 @@ def session_timing(nodes, calls):
             end = starts[index + 1] if index + 1 < len(starts) else None
         else:
             start, end = entries[0]['timestamp'], None
-        messages = [entry for entry in entries if entry.get('type') == 'message'
-                    and entry['timestamp'] >= start and (end is None or entry['timestamp'] < end)]
+        segment = [entry for entry in entries if entry.get('timestamp') is not None
+                   and entry['timestamp'] >= start and (end is None or entry['timestamp'] < end)]
+        compactions = sum(entry['type'] == 'compaction' for entry in segment)
+        messages = [entry for entry in segment if entry.get('type') == 'message']
         assistants = [entry for entry in messages if entry['message']['role'] == 'assistant']
         if len(assistants) != by_node[node['node_id']]:
+            result[node['node_id']] = {'compactions': compactions, 'generation_including_wait_sec': None,
+                                       'tool_elapsed_sec': None, 'calls': len(assistants)}
             continue
         generation = sum(datetime.fromisoformat(entry['timestamp']).timestamp()
                          - entry['message']['timestamp'] / 1000 for entry in assistants)
@@ -103,7 +107,7 @@ def session_timing(nodes, calls):
                 end_tool = timestamp
         if start_tool is not None and end_tool is not None:
             tool_seconds += end_tool - start_tool
-        result[node['node_id']] = {'generation_including_wait_sec': generation,
+        result[node['node_id']] = {'compactions': compactions, 'generation_including_wait_sec': generation,
                                    'tool_elapsed_sec': tool_seconds, 'calls': len(assistants)}
     return result
 
@@ -179,7 +183,8 @@ def summarize(root):
         main_calls = sorted(by_node[main['node_id']], key=lambda c: c['seq']) if main else []
         prefixes = [c['usage'].get('input_tokens', 0) for c in main_calls]
         growth, end, reset = main_growth(main_calls, previous_end) if main_calls else (None, None, False)
-        timed = [timings[n['node_id']] for n in current_nodes if n['node_id'] in timings]
+        inspected = [timings[n['node_id']] for n in current_nodes if n['node_id'] in timings]
+        timed = [entry for entry in inspected if entry['generation_including_wait_sec'] is not None]
         round_leaves = [leaf for leaf in leaves if leaf['round'] == t]
         round_admissions = [a for leaf in round_leaves for a in leaf['admission']]
         # Branch snapshots and per-turn provider data; shared campaign files are not apportioned.
@@ -208,6 +213,8 @@ def summarize(root):
             'main_prefix_max_tokens': max(prefixes, default=None),
             'main_prefix_median_tokens': statistics.median(prefixes) if prefixes else None,
             'compaction_calls': sum(c['kind'].startswith('compaction_') for c in rcalls),
+            'compaction_events': sum(entry['compactions'] for entry in inspected),
+            'compaction_nodes_inspected': len(inspected),
             'leaf_status': dict(Counter(l['status'] for l in round_leaves)),
             'admissions': dict(Counter(a['reason'] or 'accepted' for a in round_admissions)),
             'pool_size': len(row['pool']), 'selected': row['selected'], 'gp_available': row['gp_available'],
@@ -308,9 +315,10 @@ def markdown(data, comparison=None):
         'reasoning-token replay and compression make G an estimate. Disk bytes cover that round’s branch,',
         'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
         'timestamps. Round and expansion start at campaign start or the preceding evaluation event;',
+        'Compaction counts are Pi session events; compaction calls are model requests, which can be two per event.',
         'Pi timestamps also give summed generation elapsed (including provider wait) and tool elapsed',
         'across nodes. Parallel leaf times overlap; provider wait cannot be separated from generation.', '',
-        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds | Generation including wait / tools (summed node seconds; nodes timed) |',
+        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compactions / calls / nodes inspected | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds | Generation including wait / tools (summed node seconds; nodes timed) |',
         '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'])
     for row in data['rounds']:
         u = row['usage']
@@ -318,7 +326,8 @@ def markdown(data, comparison=None):
                      f"{u.get('output_tokens', 0)} / {u.get('reasoning_tokens', 0)} / {u.get('cached_tokens', 0)} | "
                      f"{row['main_new_tokens_estimate']}{' (reset)' if row['main_context_reset'] else ''}; "
                      f"{row['main_prefix_max_tokens']} / "
-                     f"{row['main_prefix_median_tokens']} | {row['compaction_calls']} | "
+                     f"{row['main_prefix_median_tokens']} | {row['compaction_events']} / {row['compaction_calls']} / "
+                     f"{row['compaction_nodes_inspected']}/{row['nodes']} | "
                      f"{value(row['leaf_status'])}; {value(row['admissions'])} | {row['pool_size']}; "
                      f"{len(row['selected']) if row['selected'] is not None else None} | "
                      f"{row['attributed_disk_bytes']} | {row['round_wall_sec']} / {row['expansion_wall_sec']} / "
@@ -369,7 +378,8 @@ def markdown(data, comparison=None):
             f"- Completed exported rounds: {len(data['rounds'])} / {data['campaign'].get('rounds')}.",
             f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",
             f"- Snapshot groups closed: {len(data['group_closes'])}; expected: {len(data['snapshots'])}.",
-            f"- Compaction calls by round: {value({str(r['round']): r['compaction_calls'] for r in data['rounds'] if r['compaction_calls']})}.",
+            f"- Compaction events by round: {value({str(r['round']): r['compaction_events'] for r in data['rounds'] if r['compaction_events']})}.",
+            f"- Compaction requests by round: {value({str(r['round']): r['compaction_calls'] for r in data['rounds'] if r['compaction_calls']})}.",
             f"- FLOW baseline (`{comparison['data_root']}`): {value(comparable(comparison))}",
             f"- FLOW2: {value(comparable(data))}",
             '- Rates use submitted positions; token and call rates use the same denominators in both runs.',
