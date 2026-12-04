@@ -6,7 +6,7 @@ import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -76,30 +76,47 @@ def pipeline(args):
             snapshots = [advanced["snapshot_id"]] if advanced["meta"]["gp_available"] else []
         if start <= stages.index("reward") and end >= stages.index("sample") and not snapshots:
             raise ValueError(f"no eligible snapshots for {case.case_id}; check campaign and GP availability")
-        for snapshot in snapshots:
-            base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
-                        "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
-                        "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
-                        "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
-                        "scorer_parallel": args.scorer_parallel}
-            options = SimpleNamespace(**base)
-            if start <= stages.index("sample") <= end:
-                records = sample(options, case, adapter)
-                if all(record["status"] == "infra_failure" for record in records):
-                    raise RuntimeError(f"sampling failed: {snapshot}")
-            if start <= stages.index("reward") <= end:
-                if args.reward == "measured" and close(options, case, adapter)["status"] != "complete":
-                    reward(options, case, adapter)
-                    raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
-                result = reward(options, case, adapter)
-                if result is not None and any(row["status"] == "pending" for row in result):
-                    raise RuntimeError(f"group is pending: {snapshot}")
-        results[case.case_id] = snapshots
+        student_snapshots = []
+        for round_index in range(args.student_rounds if args.sampling == "sequential" else 1):
+            for snapshot in snapshots:
+                base = {"data_root": args.data_root, "run_id": args.run_id, "group_id": args.group_id, "snapshot": snapshot,
+                            "endpoint": args.student_endpoint, "model": args.student_model, "api": args.student_api,
+                            "seed": args.seed, "m": args.m, "max_parallel": args.max_parallel, "profile": PROFILE_DIR,
+                            "type": args.reward, "n_mc": args.n_mc, "failure_reward": args.failure_reward,
+                            "scorer_parallel": args.scorer_parallel,
+                            "capture_base_url": args.student_endpoint if args.student_recording_endpoint or args.student_capture_direct else None,
+                            "recording_endpoint": args.student_recording_endpoint,
+                            "capture_direct": args.student_capture_direct,
+                            "capture_store_path": args.capture_store_path}
+                options = SimpleNamespace(**base)
+                student_snapshots.append(snapshot)
+                if start <= stages.index("sample") <= end:
+                    records = sample(options, case, adapter)
+                    if all(record["status"] == "infra_failure" for record in records):
+                        raise RuntimeError(f"sampling failed: {snapshot}")
+                if start <= stages.index("reward") <= end:
+                    if (args.reward in ("measured", "all") or round_index + 1 < args.student_rounds) and close(options, case, adapter)["status"] != "complete":
+                        reward(options, case, adapter)
+                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
+                    for reward_type in ("qei_single", "qei_marginal", "measured") if args.reward == "all" else (args.reward,):
+                        result = reward(SimpleNamespace(**{**base, "type": reward_type}), case, adapter)
+                        if result is not None and any(row["status"] == "pending" for row in result):
+                            raise RuntimeError(f"group is pending: {snapshot}")
+                if args.sampling == "sequential" and round_index + 1 < args.student_rounds:
+                    if (start <= stages.index("sample") <= end < stages.index("reward")
+                            and close(options, case, adapter)["status"] != "complete"):
+                        raise RuntimeError(f"group has unresolved receipts or records: {snapshot}")
+                    advanced = next_snapshot(SimpleNamespace(**{**base, "from_snapshot": snapshot}), case, adapter)
+                    snapshots = [advanced["snapshot_id"]]
+        results[case.case_id] = student_snapshots
     if start <= stages.index("train") <= end:
         if not args.train_cmd:
             print("train stage requires --train-cmd (training integration is not yet available)", file=sys.stderr)
             return 1
-        env = {**os.environ, "LDM_RL_DATA_ROOT": str(args.data_root), "LDM_RL_RUN_ID": args.run_id}
+        env = {**os.environ, "LDM_RL_DATA_ROOT": str(args.data_root), "LDM_RL_RUN_ID": args.run_id,
+               "LDM_RL_REWARDS": str(args.data_root / "rewards" / f"{args.run_id}.jsonl"),
+               "LDM_RL_EPISODES": str(args.data_root / "episodes" / args.run_id),
+               "LDM_RL_SNAPSHOTS": json.dumps(results, ensure_ascii=False)}
         completed = subprocess.run(args.train_cmd, shell=True, env=env, check=False)
         if completed.returncode:
             return completed.returncode
@@ -196,9 +213,15 @@ def sample(args, case, adapter):
             raise ValueError(f"snapshot does not exist: {args.snapshot}")
         make_snapshot(adapter, [], 0, case.campaign["rounds"], folder)
         _index_snapshot(args.data_root, args.snapshot, case.bo["selector"]["k"])
-    endpoint = ModelEndpoint(args.endpoint, args.model, args.api)
-    specs = [EpisodeSpec(args.run_id, args.snapshot, endpoint, args.seed + index,
-                         args.group_id, index) for index in range(args.m)]
+    capture = getattr(args, "capture_base_url", None)
+    endpoint = ModelEndpoint(getattr(args, "recording_endpoint", None) or args.endpoint, args.model, args.api,
+                             capture_base_url=capture, capture_store_path=getattr(args, "capture_store_path", None),
+                             record=not getattr(args, "capture_direct", False))
+    specs = []
+    for index in range(args.m):
+        rollout = f"{args.run_id}-{args.group_id}-{Path(args.snapshot).name}-p{index}" if capture else None
+        specs.append(EpisodeSpec(args.run_id, args.snapshot, replace(endpoint, api_key=rollout or "unused"),
+                                 args.seed + index, args.group_id, index, rollout_id=rollout))
     records = run_group(specs, case, args.profile, args.data_root, max_parallel=args.max_parallel)
     return [asdict(record) for record in records]
 
@@ -332,8 +355,12 @@ def main(argv=None):
     command.add_argument("--student-model", default="deepseek-v4-flash")
     command.add_argument("--student-api", choices=("openai-responses", "openai-completions"),
                          default="openai-responses")
+    command.add_argument("--student-recording-endpoint")
+    command.add_argument("--student-capture-direct", action="store_true")
+    command.add_argument("--capture-store-path")
+    command.add_argument("--student-rounds", type=int, default=1)
     command.add_argument("--data-root", type=Path, required=True)
-    command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured"), required=True)
+    command.add_argument("--reward", choices=("qei_single", "qei_marginal", "measured", "all"), required=True)
     command.add_argument("--gpus", default="")
     command.add_argument("--from-stage", choices=("campaign", "export", "sample", "reward", "train"),
                          default="campaign")
@@ -375,6 +402,10 @@ def main(argv=None):
             command.add_argument("--n-mc", type=int, default=2048)
             command.add_argument("--seed", type=int, default=0)
     args = parser.parse_args(argv)
+    if args.command == "pipeline" and args.student_rounds < 1:
+        parser.error("--student-rounds must be positive")
+    if args.command == "pipeline" and args.student_capture_direct and args.student_recording_endpoint:
+        parser.error("choose direct capture or a recording endpoint")
     if getattr(args, "m", None) is not None and args.m < 1:
         parser.error("--m must be positive")
     if getattr(args, "scorer_parallel", 1) < 1:

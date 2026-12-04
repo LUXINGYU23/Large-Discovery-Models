@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from aiohttp import ClientSession, web
 
 from ldm_rl.proxy.record_proxy import create_app
+from ldm_rl.testing.capture_standin import create_app as capture_app
 
 
 @asynccontextmanager
@@ -172,5 +173,36 @@ def test_upstream_requests_identity_encoding(tmp_path):
                 assert await response.read() == b"uncompressed response"
         assert received == ["identity"]
         assert (tmp_path / "1.response.bin").read_bytes() == b"uncompressed response"
+
+    asyncio.run(exercise())
+
+
+def test_capture_chain_preserves_session_and_bodies(tmp_path):
+    async def exercise():
+        received = []
+
+        async def upstream(request):
+            received.append((request.path, request.headers["Authorization"], await request.read()))
+            return web.Response(body=b'{"choices":[]}', content_type="application/json")
+
+        app = web.Application()
+        app.router.add_post("/v1/{tail:.*}", upstream)
+        store = tmp_path / "capture"
+        async with (serve(app) as upstream_url, serve(capture_app(upstream_url, "real-key", store)) as capture_url,
+                    serve(create_app(capture_url, "teacher-key")) as proxy_url, ClientSession() as client):
+            for session, path in (("rollout-a", "responses"), ("rollout-b", "chat/completions")):
+                recording = tmp_path / session
+                async with client.post(f"{proxy_url}/_routes", json={
+                    "route": session, "out_dir": str(recording), "forward_key": True,
+                }) as response:
+                    assert response.status == 201
+                async with client.post(f"{proxy_url}/{session}/v1/{path}", json={"model": "x"},
+                                       headers={"Authorization": f"Bearer {session}"}) as response:
+                    assert response.status == 200
+                    await response.read()
+                assert (recording / "1.request.json").read_bytes() == (store / session / "1.request.json").read_bytes()
+                assert (recording / "1.response.bin").read_bytes() == (store / session / "1.response.bin").read_bytes()
+        assert [item[:2] for item in received] == [("/v1/responses", "Bearer real-key"),
+                                                  ("/v1/chat/completions", "Bearer real-key")]
 
     asyncio.run(exercise())

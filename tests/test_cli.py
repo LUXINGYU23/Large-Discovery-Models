@@ -253,6 +253,31 @@ def test_pipeline_sequential_reuses_warmup_snapshot(tmp_path, monkeypatch):
     assert calls == [('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]
 
 
+def test_sequential_three_student_rounds_and_all_rewards(tmp_path, monkeypatch):
+    index = tmp_path / 'snapshots/index.jsonl'
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({'case_id': 'dev_d085', 'snapshot_id': 'dev_d085/pipeline--warmup/r1'}) + '\n')
+    calls = []
+    monkeypatch.setattr(cli, 'sample', lambda args, *rest: calls.append(('sample', args.snapshot))
+                        or [{'status': 'ok'}])
+    monkeypatch.setattr(cli, 'close', lambda args, *rest: calls.append(('close', args.snapshot))
+                        or {'status': 'complete'})
+    monkeypatch.setattr(cli, 'reward', lambda args, *rest: calls.append(('reward', args.snapshot, args.type)) or [])
+    monkeypatch.setattr(cli, 'next_snapshot', lambda args, *rest: {
+        'snapshot_id': f'dev_d085/pipeline--g0/r{int(args.from_snapshot[-1]) + 1}'})
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'sequential', '--teacher-endpoint', 'teacher',
+            '--student-endpoint', 'student', '--data-root', str(tmp_path), '--reward', 'all', '--student-rounds', '3',
+            '--through-stage', 'reward']
+    assert cli.main(args) == 0
+    assert [entry[1].split('/')[-1] for entry in calls if entry[0] == 'sample'] == ['r1', 'r2', 'r3']
+    assert len([entry for entry in calls if entry[0] == 'close']) == 3
+    assert [entry[2] for entry in calls if entry[0] == 'reward'] == [
+        'qei_single', 'qei_marginal', 'measured'] * 3
+    calls.clear()
+    assert cli.main([*args, '--from-stage', 'reward']) == 0
+    assert not any(entry[0] == 'sample' for entry in calls)
+
+
 @pytest.mark.parametrize('retry_status', ['ok', 'infra_failure'])
 def test_pipeline_failure_paths_and_retry(tmp_path, monkeypatch, retry_status):
     group_module = importlib.import_module('ldm_rl.episode.run_group')
