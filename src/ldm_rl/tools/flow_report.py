@@ -78,8 +78,11 @@ def summarize(root):
     result['tts_provider_attempts'] = {'count': len(exchanges), 'http_statuses': dict(
         Counter(str(row['response']['status']) for row in exchanges))}
     admissions = [a for leaf in leaves for a in leaf['admission']]
+    result['main_status'] = dict(Counter(n['status'] for n in nodes if n['kind'] == 'main'))
     result['tts_admissions'] = {'reasons': dict(Counter(a['reason'] or 'accepted' for a in admissions)),
-                                'total': len(admissions)}
+                                'total': len(admissions),
+                                'accepted_fraction': (sum(a['reason'] is None for a in admissions) / len(admissions)
+                                                      if admissions else None)}
     retained = [leaf['leaf_id'] for leaf in leaves if leaf['status'] == 'ok']
     shares = share_counts(nodes, calls, retained)
     paths = [leaf_path(nodes, calls, leaf['leaf_id']) for leaf in leaves]
@@ -155,6 +158,13 @@ def summarize(root):
     rewards = jsonl(root / 'rewards/flow.jsonl')
     result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
         for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
+    grouped_rewards = defaultdict(list)
+    for row in rewards:
+        grouped_rewards[(row['snapshot_id'], row['group_id'], row['type'])].append(row)
+    result['reward_groups'] = [
+        {'snapshot_id': snapshot_id, 'group_id': group_id, 'type': kind, **distribution(group)}
+        for (snapshot_id, group_id, kind), group in sorted(grouped_rewards.items())
+    ]
     closes = [read(p) for p in sorted((root / 'groups/flow').rglob('close.json'))]
     for close in closes:
         measured = [r for r in rewards if r['type'] == 'measured_attribution'
@@ -186,7 +196,8 @@ def markdown(data):
         f"- Successful exported calls and token usage: {value(data['tts_usage'])}",
         (f"- Provider attempts: {value(data['tts_provider_attempts'])}; call kinds: {value(data['call_kinds'])}; "
         f"incomplete responses among exported calls: {data['truncated_tts_calls']}"),
-        f"- Leaf statuses: {value(data['leaf_status'])}; admissions: {value(data['tts_admissions'])}",
+        (f"- Main statuses: {value(data['main_status'])}; leaf statuses: {value(data['leaf_status'])}; "
+        f"admissions: {value(data['tts_admissions'])}"),
         f"- Tree paths and 1/k check: {value(data['tree_check'])}",
         f"- Reasoning text: {value(data['thinking'])}",
         f"- Campaign directory bytes: {data['campaign_disk_bytes']}", '',
@@ -218,9 +229,12 @@ def markdown(data):
         lines.append(f"| `{ep['episode_id']}` | {ep['status']} / {ep['failure']} | "
                      f"{value(ep['usage'])}; token detail={value(ep['call_usage'])} | {ep['disk_bytes']} |")
     lines.extend(['', '## Rewards and group closure', '',
-                  'Variance is population variance across non-null rewards; fractions exclude null values.', ''])
+                  'Variance is population variance within each snapshot group; fractions exclude null values.', ''])
     for kind, stats in data['reward_distribution'].items():
-        lines.append(f'- {kind}: {value(stats)}')
+        overview = {key: item for key, item in stats.items() if key != 'variance_population'}
+        lines.append(f'- {kind} (all groups; fractions and statuses): {value(overview)}')
+    for group in data['reward_groups']:
+        lines.append(f"- `{group['snapshot_id']}` / {group['type']}: {value(group)}")
     for close in data['group_closes']:
         lines.append(f"- `{close['snapshot_id']}`: status={close['status']}, pool={len(close['C_t'])}, "
                      f"k={close['selector_config']['k']}, pool/k={close['pool_to_k']}, "
