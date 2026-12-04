@@ -157,18 +157,20 @@ def reward_measured(
 
 
 def check_conservation(rewards: list[Reward], close: GroupClose) -> None:
-    """Raise if equation 10 fails; unresolved groups cannot be checked."""
-    if close.status != "complete" or any(reward.value is None for reward in rewards):
+    """Check equation 10 on equation 9 rewards, excluding policy failure penalties."""
+    measured = [reward for reward in rewards if reward.type == "measured_attribution"]
+    if close.status != "complete" or any(reward.status == "pending" for reward in measured):
         raise ValueError("cannot check conservation while receipts are pending")
     missing = close.Y_t.keys() - set(close.C_t)
     if missing:
         raise ValueError(f"measured candidates without admitted positions: {sorted(missing)}")
-    if not rewards:
+    attributed = [reward for reward in measured if reward.status in ("ok", "no_measurement")]
+    if not attributed:
         if close.Y_t:
             raise ValueError("measured candidates without rewarded episodes")
         return
-    expected = math.fsum(_phi(value, rewards[0].utility, rewards[0].incumbent)
+    expected = math.fsum(_phi(value, attributed[0].utility, attributed[0].incumbent)
                          for value in close.Y_t.values())
-    actual = math.fsum(reward.value for reward in rewards)
+    actual = math.fsum(reward.value for reward in attributed)
     if not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12):
         raise ValueError(f"measured reward conservation failed: difference {actual - expected}")

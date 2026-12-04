@@ -70,14 +70,24 @@ def test_pending_never_becomes_zero_and_policy_failure_is_recorded():
         check_conservation(rewards, close)
 
 
-def test_orphan_measurement_and_failure_reward_fail_conservation():
+def test_orphan_measurement_fails_conservation():
     with pytest.raises(ValueError, match="without admitted positions"):
         reward_measured([ep("a", "other")], closed(), utility="raw_utility", incumbent=None)
     with pytest.raises(ValueError, match="without admitted positions"):
         check_conservation([], closed(C_t=[]))
-    with pytest.raises(ValueError, match="difference"):
-        reward_measured([ep("a", "x"), ep("bad", status="policy_failure")],
-                        closed(failure_reward=-1), utility="raw_utility", incumbent=None)
+
+
+def test_nonzero_failure_reward_does_not_affect_conservation():
+    close = closed(failure_reward=-1)
+    rewards = reward_measured([ep("bad", status="policy_failure"), ep("a", "x"), ep("empty")],
+                              close, utility="raw_utility", incumbent=None)
+    assert [(reward.status, reward.value) for reward in rewards] == [
+        ("episode_not_ok", -1), ("ok", 5), ("no_measurement", 0)
+    ]
+    # Other reward formulas (including null values) do not participate either.
+    other = replace(rewards[1], type="qei_single", status="gp_unavailable", value=None,
+                    utility="unrelated")
+    check_conservation([other, *rewards], close)
 
 
 def test_close_group_records_pool_receipts_and_does_not_retry_unknown(tmp_path):
