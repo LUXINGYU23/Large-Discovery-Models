@@ -7,7 +7,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 from discovery_suite.campaign import candidate_task_spec
 from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
@@ -82,7 +82,7 @@ def _gateway(url, method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
     request = Request(url.rstrip("/") + path, data=data, method=method,
                       headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=60) as response:
+    with build_opener(ProxyHandler({})).open(request, timeout=60) as response:
         return json.load(response)
 
 

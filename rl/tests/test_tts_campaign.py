@@ -509,8 +509,10 @@ def _gateway_server(providers, root, port, probe=None, advertised_host="localhos
 @pytest.mark.skipif(os.environ.get("LDM_TTS_GATEWAY_INTEGRATION") != "1", reason="H20 gateway integration only")
 @pytest.mark.parametrize(("gateway_host", "rounds"), [("localhost", 2), ("bridge_ip", 1)])
 def test_fake_campaign_through_gateway(tmp_path, gateway_host, rounds):
+    import yaml
+
     from ldm_rl.index import SqliteIndex
-    from ldm_rl.providers.config import ModelSpec, ProviderConfig
+    from ldm_rl.providers.config import ModelSpec, ProviderConfig, load_deploy
     from ldm_rl.storage import LocalStorage
 
     def free_port():
@@ -558,13 +560,16 @@ def test_fake_campaign_through_gateway(tmp_path, gateway_host, rounds):
                        bo={**case.bo, "selector": {**case.bo["selector"], "k": 2}},
                        campaign={**case.campaign, "rounds": rounds})
         run = root / "campaigns" / case.case_id / "fake"
-        ctx = SimpleNamespace(data_root=root, providers=providers,
-                              gateway_url=f"http://{gateway_host}:{gateway_port}",
-                              deploy={"tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
-                                              "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
-                                              "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"],
-                                              "guest_task_id": "dev_d085"}},
-                              storage=LocalStorage(root), index=SqliteIndex(root / "index/db.sqlite"))
+        deployment = {"data_root": str(root), "gateway": {"url": f"http://{gateway_host}:{gateway_port}"},
+                      "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
+                              "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
+                              "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"],
+                              "guest_task_id": "dev_d085"}}
+        deploy_path = tmp_path / "deploy.yaml"
+        deploy_path.write_text(yaml.safe_dump(deployment))
+        deployment = load_deploy(deploy_path)
+        ctx = SimpleNamespace(data_root=root, providers=providers, gateway_url=deployment["gateway"]["url"],
+                              deploy=deployment, storage=LocalStorage(root), index=SqliteIndex(root / "index/db.sqlite"))
         result = run_tts_campaign(case, "fake/fake", run, ctx)
         assert result.engine.state.next_round == rounds
         index = [json.loads(line) for line in (run / "gateway/index.jsonl").read_text().splitlines()]
