@@ -18,6 +18,7 @@ group_module = importlib.import_module("ldm_rl.episode.run_group")
 def test_served_model_from_stream_and_compressed_json():
     stream = b'data: {"type":"response.completed","response":{"model":"served"}}\n\ndata: [DONE]\n\n'
     assert run_module._served_model(stream) == "served"
+    assert run_module._served_model(b'data: {"model":"chat-served","choices":[]}\n\n') == "chat-served"
     assert run_module._served_model(gzip.compress(b'{"model":"served"}')) == "served"
 
 

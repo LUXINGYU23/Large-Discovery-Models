@@ -233,6 +233,10 @@ def _parse_chat(events):
     for source, target in (("prompt_tokens", "input_tokens"), ("completion_tokens", "output_tokens")):
         if source in usage:
             normalized[target] = usage[source]
+    for source, target in (("prompt_tokens_details", "input_tokens_details"),
+                           ("completion_tokens_details", "output_tokens_details")):
+        if source in usage:
+            normalized[target] = usage[source]
     return {"reasoning": [reasoning] if reasoning else [], "text": text,
             "tool_calls": [tools[index] for index in sorted(tools)], "usage": normalized,
             "status": "failed" if error or finish is None else "incomplete" if finish == "length" else "completed",

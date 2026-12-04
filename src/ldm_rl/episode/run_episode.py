@@ -58,7 +58,7 @@ def _served_model(raw):
     for line in payload.splitlines():
         if line.startswith("data:") and line[5:].strip() not in ("", "[DONE]"):
             event = json.loads(line[5:].strip())
-            model = (event.get("response") or {}).get("model") or model
+            model = (event.get("response") or {}).get("model") or event.get("model") or model
     return model
 
 
