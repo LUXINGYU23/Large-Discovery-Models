@@ -82,8 +82,8 @@ def test_tool_results(mode):
 
 
 def test_host_kernel_only_for_tool_result():
-    a = {"input": [{"type": "function_call_output", "output": "Linux host-a 1.0 x86_64"}]}
-    b = {"input": [{"type": "function_call_output", "output": "Linux host-b 2.0 x86_64"}]}
+    a = {"input": [{"type": "function_call_output", "call_id": "one", "output": "Linux host-a 1.0 x86_64"}]}
+    b = {"input": [{"type": "function_call_output", "call_id": "two", "output": "Linux host-b 2.0 x86_64"}]}
     assert diff_requests(a, b, mode="tool_result").ok
     assert not diff_requests(a, b, mode="submission").ok
     b["input"][0]["output"] = "Linux host-b 2.0 arm64"

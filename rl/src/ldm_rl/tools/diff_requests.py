@@ -224,6 +224,8 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
                 body[key] = _compaction(body.get(key, []))
             differences = []
             _compare(_normalize(left, root=True), _normalize(right, root=True), "$", differences)
+            views = [request_view(api, body) for body in (left, right)]
+            _compare(vars(views[0]), vars(views[1]), "$.view", differences)
             return DiffReport(differences)
         if mode == "nudge":
             differences = []
@@ -235,9 +237,19 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
                 selected.append(_required([text for text in texts if text][1:], f"{side}.{key} nudge", differences))
             _compare(*selected, "$.nudges", differences)
             return DiffReport(differences)
-    left, right = _normalize(_load(a), root=True), _normalize(_load(b), root=True)
+    original_left, original_right = _load(a), _load(b)
+    left, right = _normalize(original_left, root=True), _normalize(original_right, root=True)
     differences = []
     if mode == "first":
+        views = [request_view(api, body) for body in (original_left, original_right)]
+        for attr in ("system", "has_tools", "thinking_effective", "max_output_tokens_effective"):
+            values = [getattr(view, attr) for view in views]
+            if attr == "system":
+                values = [_system_text(value) for value in values]
+            _compare(*values, f"$.view.{attr}", differences)
+        if not views[0].last_user.startswith(views[1].last_user):
+            _compare(views[0].last_user, views[1].last_user, "$.view.last_user (prefix)", differences)
+
         for side, request in (("a", left), ("b", right)):
             inputs = request.pop("input", [])
             users = [item for item in inputs if item.get("role") == "user"]
@@ -256,11 +268,21 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
                 _compare(leaf_text, episode_text, "$.last_user.content (prefix)", differences)
     elif mode == "compaction":
         # Preserve request parameters and the instruction portions of summary prompts.
+        semantic = []
+        for original in (original_left, original_right):
+            original["input"] = _compaction(original.get("input", []))
+            semantic.append(vars(request_view(api, original)))
         for request in (left, right):
             if "input" in request:
                 request["input"] = _compaction(request["input"])
         _compare(left, right, "$", differences)
+        _compare(*semantic, "$.view", differences)
     else:
+        if mode in ("tool_result", "submission"):
+            semantic = [[item["output"] for item in request_view(api, body).tool_results]
+                        for body in (original_left, original_right)]
+            semantic = [_normalize(items, tool=mode == "tool_result") for items in semantic]
+            _compare(*semantic, "$.view.tool_results", differences)
         def select(request, side):
             items = request.get("input", [])
             if mode == "nudge":
