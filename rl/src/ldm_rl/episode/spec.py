@@ -7,14 +7,11 @@ from typing import Literal
 
 @dataclass
 class ModelEndpoint:
-    base_url: str
+    provider: str
     model: str
-    api: Literal["openai-responses", "openai-completions"]
+    gateway_url: str
     api_key: str = "unused"
-    request_overrides: dict = field(default_factory=dict)
-    capture_base_url: str | None = None
     capture_store_path: str | None = None
-    record: bool = True
 
 
 @dataclass

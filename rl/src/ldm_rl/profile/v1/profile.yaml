@@ -1,11 +1,10 @@
-version: "v1.1"
+version: "v1.2"
 pi_version: "0.85.1"
 tools: [read, bash, edit, write, submit_candidates]
 agents_md: AGENTS.md
 runtime_md: runtime.md
 skills: [experimental-design, scientific-critical-thinking, research-history]
 first_message: first_message.md
-model: {thinking: high, max_output_tokens: 32768, context_window: 262144}
 limits: {wall_time_sec: 1800}
 nudge: {max: 2}
 compaction: {enabled: true, reserveTokens: 65536, keepRecentTokens: 20000}

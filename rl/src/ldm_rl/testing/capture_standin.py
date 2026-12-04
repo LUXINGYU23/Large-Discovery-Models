@@ -11,7 +11,7 @@ from pathlib import Path
 from aiohttp import ClientSession, ClientTimeout, web
 from yarl import URL
 
-from ldm_rl.proxy.record_proxy import _headers
+from ldm_rl.gateway.server import headers_without as _headers
 
 
 class CaptureStandin:
