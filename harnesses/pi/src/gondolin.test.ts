@@ -1,9 +1,41 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { guestPath } from "./gondolin.js";
+import { GondolinController, guestPath } from "./gondolin.js";
 
 test("guest paths cannot escape the mounted workspace", () => {
 	assert.equal(guestPath("/host/profile", "notes/result.json"), "/workspace/notes/result.json");
 	assert.throws(() => guestPath("/host/profile", "../../etc/passwd"));
 	assert.throws(() => guestPath("/host/profile", "/workspace/../etc/passwd"));
+});
+
+test("aligned edit and bash tools execute inside the guest with the selected shell and environment", async () => {
+	let file = "before\n";
+	const invocations: Array<{ args: string[]; options: any }> = [];
+	const vm = {
+		fs: {
+			readFile: async () => Buffer.from(file),
+			writeFile: async (_path: string, contents: string) => { file = contents; },
+			access: async () => {},
+		},
+		exec: (args: string[], options: any) => {
+			invocations.push({ args, options });
+			const process = Promise.resolve({ exitCode: 0 });
+			return Object.assign(process, { output: async function* () { yield { data: Buffer.from("ok") }; } });
+		},
+	};
+	const alignment = { builtinTools: ["read", "bash", "edit", "write"] as const,
+		shell: ["/bin/bash", "-c"], guestEnv: { HOME: "/root", OMP_NUM_THREADS: "4" } };
+	const controller = new GondolinController("/host", "/host/resources", {} as never, {} as never, {},
+		{ ...alignment, builtinTools: [...alignment.builtinTools] });
+	(controller as unknown as { ensureVm: () => Promise<unknown> }).ensureVm = async () => vm;
+	const registered = new Map<string, any>();
+	controller.createExtension()({ on: () => {}, registerTool: (tool: any) => registered.set(tool.name, tool) } as never);
+	assert(registered.has("edit"));
+	for (const name of alignment.builtinTools) assert.equal(typeof registered.get(name).promptSnippet, "string");
+	await registered.get("edit").execute("edit-1", { path: "a.txt", edits: [{ oldText: "before", newText: "after" }] });
+	assert.equal(file, "after\n");
+	await registered.get("bash").execute("bash-1", { command: "echo ok" });
+	assert.deepEqual(invocations[0]?.args, ["/bin/bash", "-c", "echo ok"]);
+	assert.deepEqual(invocations[0]?.options.env, alignment.guestEnv);
+	assert.equal(invocations[0]?.options.cwd, "/workspace");
 });

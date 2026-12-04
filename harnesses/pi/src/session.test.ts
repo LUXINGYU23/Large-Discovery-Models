@@ -5,9 +5,69 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSessionPool, PersistentProfileSession } from "./session.js";
+import { PiSessionPool, PersistentProfileSession, sessionTools } from "./session.js";
+import { promptCwdExtension } from "./prompt-cwd.js";
 import { TurnExecutionError } from "./protocol.js";
 import { HistoryController, HistoryRecoveryError } from "./history.js";
+
+test("aligned tool order and working-directory prompt match Pi", async () => {
+	assert.deepEqual(sessionTools(false, [], "submit_candidates", [], undefined, ["read", "bash", "edit", "write"]),
+		["read", "bash", "edit", "write", "submit_candidates"]);
+	let handler!: (event: { systemPrompt: string }) => Promise<{ systemPrompt: string }>;
+	promptCwdExtension("/workspace")({ on: (_name: string, fn: typeof handler) => { handler = fn; } } as never);
+	assert.deepEqual(await handler({ systemPrompt: "Instructions\nCurrent working directory: /host/session" }),
+		{ systemPrompt: "Instructions\nCurrent working directory: /workspace" });
+});
+
+test("aligned continuation text is used for truncated and ordinary responses", async () => {
+	for (const reason of ["length", "stop"]) {
+		const prompts: string[] = [];
+		const context = {
+			config: { alignment: { nativeHistory: true, continuationText: "Continue with files" }, submissionContract: { toolName: "submit" } },
+			history: { assertReady: () => {}, continueTurn: async (_reason: string, recover: unknown) => assert.equal(recover, undefined) },
+			session: { messages: [{ role: "assistant", stopReason: reason }], prompt: async (message: string) => {
+				prompts.push(message);
+				if (prompts.length === 2) context.submissions.submission = true;
+			} },
+			submissions: { submission: false },
+		};
+		const prototype = PersistentProfileSession.prototype as unknown as { promptWithTimeout(message: string, limits: { wallTimeSeconds: number }): Promise<void> };
+		await prototype.promptWithTimeout.call(context, "start", { wallTimeSeconds: 5 });
+		assert.deepEqual(prompts, ["start", "Continue with files"]);
+	}
+});
+
+test("aligned agents file is written into the fork workspace", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-aligned-agents-"));
+	try {
+		const context = { workspace: root, resourceRoot: join(root, ".ldm-resources"),
+			profile: { skillDirs: [] }, skillDirSha256: [], config: { alignment: { agentsGuestPath: "/workspace/AGENTS.md" } } };
+		const prototype = PersistentProfileSession.prototype as unknown as { snapshotResources(agents: string): Promise<string[]> };
+		await prototype.snapshotResources.call(context, "leaf instructions");
+		assert.equal(await readFile(join(root, "AGENTS.md"), "utf8"), "leaf instructions");
+		assert.equal(await readFile(join(root, ".ldm-resources/AGENTS.md"), "utf8"), "leaf instructions");
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("aligned turn omits the tool budget message", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-aligned-budget-"));
+	try {
+		let message = "";
+		const profile = Object.assign(Object.create(PersistentProfileSession.prototype), {
+			profileRoot: join(root, "sessions/research"), profile: { profileId: "research" }, historyCursor: 0,
+			config: { artifactRoot: root, limits: {}, alignment: { budgetMessage: false }, submissionContract: { toolName: "submit" } },
+			session: { sessionManager: { getSessionId: () => "session" } },
+			history: { begin: async () => {}, assertReady: () => {} },
+			policy: { begin: async () => {}, budgetMessage: () => "budget", end: () => ({ toolCalls: {} }) },
+			submissions: { begin: async () => {} },
+			proxy: { beginTurn: async () => {}, endTurn: async () => ({ providerCalls: 0, artifactBytes: 0 }) },
+			promptWithTimeout: async (value: string) => { message = value; throw new Error("stop"); },
+		});
+		await assert.rejects(profile.runTurn({ profileId: "research", turnId: "turn", inputDigest: "digest",
+			historyFromSeq: 0, historyToSeq: 1, message: "Original message" }, async () => ({}), async () => true));
+		assert.equal(message, "Original message");
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test("a failed parallel turn drains other sessions before recovery", async () => {
 	const pool = new PiSessionPool({ baseUrl: "https://example.test", campaignId: "test" } as never, "test");

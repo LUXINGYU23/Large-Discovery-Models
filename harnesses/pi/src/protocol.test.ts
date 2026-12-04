@@ -84,6 +84,16 @@ test("parseFrame accepts the explicit responses configuration", () => {
 		assert.equal(frame.guestRuntime.imageRef, "ldm/synthonbench-research:aaaaaaaaaaaa");
 		assert.equal(frame.mcpServers[0]?.serverId, "literature");
 	}
+	const alignment = {
+		builtinTools: ["read", "bash", "edit", "write"], appendSystemPrompt: "runtime",
+		agentsGuestPath: "/workspace/AGENTS.md", promptCwd: "/workspace",
+		shell: ["/bin/bash", "-c"], guestEnv: { HOME: "/root" },
+		readOnlyMounts: { "/workspace/inputs": "/inputs" }, budgetMessage: false,
+		nativeHistory: true, maxContinuations: 0, continuationText: "Continue",
+	};
+	const aligned = parseFrame(JSON.stringify({ ...input, alignment, limits: { wallTimeSeconds: 60, toolCallBudgets: { edit: 2 } } }));
+	if (aligned.type !== "initialize") assert.fail("expected initialize frame");
+	assert.deepEqual(aligned.alignment, alignment);
 	const { providerRequestBody: _options, ...withoutOptions } = input;
 	assert.equal(parseFrame(JSON.stringify(withoutOptions)).type, "initialize");
 	const plugin = parseFrame(JSON.stringify({
