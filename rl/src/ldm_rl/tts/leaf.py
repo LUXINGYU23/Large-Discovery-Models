@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from ldm_rl.normalize import normalize_responses
 from ldm_rl.tools.calls import parse_response
 
 
@@ -84,7 +85,7 @@ def read_submission(round_root: Path, profile_id: str, turn_id: str) -> list[dic
     ]
 
 
-def _response(turn_root: Path, event: dict) -> tuple[bool, str]:
+def _response(turn_root: Path, event: dict, replayed: dict | None = None) -> tuple[bool, str]:
     """Return whether an exchange succeeded and any provider error text."""
     if event.get("type") != "provider_exchange":
         return False, event.get("message", "")
@@ -93,6 +94,12 @@ def _response(turn_root: Path, event: dict) -> tuple[bool, str]:
     path = turn_root / response["artifact"]
     if not path.exists():
         return False, "missing provider response"
+    if replayed is not None:
+        message = replayed.get("message") or {}
+        error = message.get("errorMessage") or ""
+        if replayed.get("overflow"):
+            error = "context_length_exceeded " + error
+        return 200 <= status < 300 and message.get("stopReason") not in ("error", "aborted"), error
     try:
         parsed = parse_response(path.read_bytes())
     except (ValueError, UnicodeDecodeError):
@@ -112,7 +119,23 @@ def classify_leaf(round_root: Path, profile_id: str, turn_id: str, harness_error
         )
 
     events = _jsonl(turn_root / "provider_index.jsonl")
-    responses = [_response(turn_root, event) for event in events]
+    # The campaign run metadata identifies the native Pi adapter for each exchange.
+    run = _json(round_root.parents[2] / "run.json", {})
+    replayed = {}
+    if run.get("api") in ("anthropic-messages", "google-generative-ai"):
+        items = []
+        for index, event in enumerate(events):
+            response = event.get("response", {})
+            path = turn_root / response.get("artifact", "")
+            if event.get("type") != "provider_exchange" or not path.is_file() or response.get("status") is None:
+                continue
+            headers = response.get("headers") or {}
+            items.append({"id": index, "api": run["api"], "model": run["model"],
+                          "context_window": run["context_window"], "status": response["status"],
+                          "content_type": headers.get("content-type", "text/event-stream"),
+                          "response_path": str(path.resolve())})
+        replayed = normalize_responses(items)
+    responses = [_response(turn_root, event, replayed.get(index)) for index, event in enumerate(events)]
     last = events[-1] if events else {}
     last_status = last.get("response", {}).get("status", 0)
     last_error = responses[-1][1] if responses else ""

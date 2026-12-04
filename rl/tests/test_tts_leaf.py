@@ -1,5 +1,6 @@
 import json
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -241,3 +242,21 @@ def test_instructions_use_public_inputs_and_four_roles():
     ]
     assert "under /workspace/inputs/" in MAIN_INSTRUCTIONS
     assert "task history tool" not in " ".join(BRANCH_REQUIREMENTS)
+
+
+@pytest.mark.parametrize("api", ["anthropic-messages", "google-generative-ai"])
+def test_native_stream_without_submission_is_policy_failure(tmp_path, api):
+    campaign = tmp_path / "campaign"
+    root = campaign / "harness/branches/round_0001"
+    write_json(campaign / "run.json", {"api": api, "model": "fake", "context_window": 262144})
+    turn_dir = turn_root(root)
+    response = turn_dir / "provider/response.bin"
+    response.parent.mkdir(parents=True)
+    response.write_bytes((Path(__file__).parent / "fixtures/wire" / api / "01-text-tool.bin").read_bytes())
+    event = {"type": "provider_exchange", "requestId": "turn_a-provider-1",
+             "response": {"status": 200, "artifact": "provider/response.bin",
+                          "headers": {"content-type": "text/event-stream"}}}
+    (turn_dir / "provider_index.jsonl").write_text(json.dumps(event) + "\n")
+    recovery(root, continuations=2, failure="Submission recovery exhausted")
+    result = classify_leaf(root, "leaf_a", "turn_a", None)
+    assert (result.status, result.failure) == ("policy_failure", "no_submission")
