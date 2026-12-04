@@ -11,6 +11,16 @@ python -m ldm_rl.cli pipeline --deploy deploy.yaml --cases path/to/case.yaml \
 python -m ldm_rl.cli rewards collect --deploy deploy.yaml --run-id example
 ```
 
+For a separate group, first add the provider and model to the configuration referenced by the deployment, restart the gateway to load it, and choose an existing snapshot ID from the index. For example, with an eligible `dev_d085/example/r1` snapshot and the deployment and case paths used above:
+
+```sh
+python -m ldm_rl.cli sample --deploy deploy.yaml --case path/to/case.yaml \
+  --run-id example --snapshot dev_d085/example/r1 --group-id g1 --m 4 \
+  --model-ref provider/model
+```
+
+The provider configuration describes required fields and authentication; use the [onboarding guide](../providers/onboarding.md) to verify a new model. Use a run and group ID appropriate for the deployment and keep the gateway available throughout sampling. The sample command plans and executes the paths; group closure and rewards are separate operations unless run through the pipeline.
+
 The pipeline runs the campaign, exports its four tables and eligible snapshots, samples paths across snapshot groups, and closes and rewards each ready group. To run training, provide `--train-cmd` and include the `train` stage. The command receives `LDM_RL_DATA_ROOT`, `LDM_RL_RUN_ID`, `LDM_RL_REWARDS`, `LDM_RL_EPISODES` and `LDM_RL_SNAPSHOTS` after the group completeness check.
 
 To resume, repeat the command or select the required inclusive stage range with `--from-stage` and `--through-stage`. Completed episode records are reused. Infrastructure failures `env_error`, `provider_error` and `throttled` receive one delayed retry; `prompt_too_long` does not. An all-infrastructure group has no rewards. An unresolved evaluator receipt needs investigation before closure can complete.

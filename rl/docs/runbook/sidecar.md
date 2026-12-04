@@ -17,7 +17,7 @@ checks that the installed Pi coding agent is version 0.85.1. Build the
 `dev_d085` guest on H20 using the repository's remote runner:
 
 ```sh
-rl/scripts/remote_run.sh --slot sidecar --threads 4 --timeout 3600 -- bash scripts/build_guest.sh
+rl/scripts/remote_run.sh --slot sidecar --threads 4 --timeout 3600 -- bash -c 'cd ../harnesses/pi && npm ci --no-audit --no-fund && cd ../../rl && bash scripts/build_guest.sh'
 ```
 
 `GONDOLIN_CACHE_DIR` selects the guest cache; the default is the shared H20
