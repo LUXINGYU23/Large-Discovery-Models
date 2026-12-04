@@ -4,9 +4,9 @@ set -euo pipefail
 # Run inside a committed remote_run.sh snapshot; all artifacts stay under DATA_ROOT.
 : "${DATA_ROOT:?set DATA_ROOT to the flow run directory}"
 : "${LDM_RL_COMMIT:?set LDM_RL_COMMIT to the archived commit}"
-export PYTHONPATH="/Aidata/shared/xingyulu/ldm-rl/cache/ldm/c077f5a672dad2975f93dca86e62d34315383a9f:$PYTHONPATH"
+export PYTHONPATH="/Aidata/shared/xingyulu/ldm-rl/cache/ldm/8a65a450fa2a1c03ebab2f24eb8fec3249891465:$PYTHONPATH"
 export LDMRL_CODE_COMMIT="$LDM_RL_COMMIT"
-export LDM_TTS_SIDECAR_IMAGE=ldm-pi-harness:ldmrl-c077f5a6
+export LDM_TTS_SIDECAR_IMAGE=ldm-pi-harness:ldmrl-8a65a450
 export LDM_TTS_GUEST_TASK_ID=dev_d085
 export LDM_TTS_GUEST_DIR=src/ldm_rl/cases/dev_d085/guest
 export LDM_TTS_GUEST_CACHE=/Aidata/shared/xingyulu/ldm-rl/cache/gondolin
