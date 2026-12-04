@@ -92,3 +92,63 @@ def test_four_api_truncation(tmp_path, api, body):
     result = normalize_responses([{"id": "one", "api": api, "model": "fake", "context_window": 32000,
                                    "status": 200, "content_type": "text/event-stream", "response_path": str(path)}])["one"]
     assert classify_call({"outcome": "ok"}, result["message"], result["overflow"]) == "truncated", result
+
+
+def rich_stream(api):
+    if api == "openai-completions":
+        return sse({"id": "x", "model": "fake", "choices": [{"index": 0, "delta": {
+            "reasoning_content": "think", "content": "hello", "tool_calls": [{"index": 0, "id": "c",
+                "type": "function", "function": {"name": "f", "arguments": '{"x":1}'}}]},
+            "finish_reason": "tool_calls"}]}) + b"data: [DONE]\n\n"
+    if api == "anthropic-messages":
+        return sse(
+            {"type": "message_start", "message": {"id": "x", "type": "message", "role": "assistant", "model": "fake",
+                "content": [], "stop_reason": None, "usage": {"input_tokens": 2, "output_tokens": 0}}},
+            {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}},
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "think"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "hello"}},
+            {"type": "content_block_stop", "index": 1},
+            {"type": "content_block_start", "index": 2, "content_block": {"type": "tool_use", "id": "c", "name": "f", "input": {}}},
+            {"type": "content_block_delta", "index": 2, "delta": {"type": "input_json_delta", "partial_json": '{"x":1}'}},
+            {"type": "content_block_stop", "index": 2},
+            {"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 1}},
+            {"type": "message_stop"},
+        )
+    if api == "google-generative-ai":
+        return sse({"candidates": [{"index": 0, "content": {"role": "model", "parts": [
+            {"text": "think", "thought": True}, {"text": "hello"},
+            {"functionCall": {"id": "c", "name": "f", "args": {"x": 1}}}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 2, "candidatesTokenCount": 1, "totalTokenCount": 3}})
+    thought = {"id": "rs_1", "type": "reasoning", "summary": [{"type": "summary_text", "text": "think"}]}
+    message = {"id": "msg_1", "type": "message", "role": "assistant", "status": "completed",
+               "content": [{"type": "output_text", "text": "hello", "annotations": []}]}
+    call = {"id": "fc_1", "type": "function_call", "call_id": "c", "name": "f", "arguments": '{"x":1}'}
+    return sse(
+        {"type": "response.output_item.added", "output_index": 0, "item": {**thought, "summary": []}},
+        {"type": "response.reasoning_summary_text.delta", "output_index": 0, "delta": "think"},
+        {"type": "response.output_item.done", "output_index": 0, "item": thought},
+        {"type": "response.output_item.added", "output_index": 1, "item": {**message, "content": []}},
+        {"type": "response.output_text.delta", "output_index": 1, "delta": "hello"},
+        {"type": "response.output_item.done", "output_index": 1, "item": message},
+        {"type": "response.output_item.added", "output_index": 2, "item": {**call, "arguments": ""}},
+        {"type": "response.function_call_arguments.delta", "output_index": 2, "delta": '{"x":1}'},
+        {"type": "response.output_item.done", "output_index": 2, "item": call},
+        {"type": "response.completed", "response": {"id": "x", "status": "completed", "output": [thought, message, call],
+            "usage": {"input_tokens": 2, "output_tokens": 1, "total_tokens": 3}}},
+    )
+
+
+@pytest.mark.parametrize("api", ["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"])
+def test_four_api_thinking_text_and_tool_call(tmp_path, api):
+    path = tmp_path / "response.bin"
+    path.write_bytes(rich_stream(api))
+    result = normalize_responses([{"id": "one", "api": api, "model": "fake", "context_window": 32000,
+                                   "status": 200, "content_type": "text/event-stream", "response_path": str(path)}])["one"]
+    message = result["message"]
+    assert classify_call({"outcome": "ok"}, message, result["overflow"]) == "completed", result
+    assert [part["thinking"] for part in message["content"] if part["type"] == "thinking"] == ["think"]
+    assert "".join(part["text"] for part in message["content"] if part["type"] == "text") == "hello"
+    calls = [part for part in message["content"] if part["type"] == "toolCall"]
+    assert len(calls) == 1 and calls[0]["name"] == "f" and calls[0]["arguments"] == {"x": 1}
