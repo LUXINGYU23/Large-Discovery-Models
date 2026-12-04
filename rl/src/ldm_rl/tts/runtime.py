@@ -1,7 +1,6 @@
 """Teacher Pi sidecar runtime and isolated model relay."""
 
 import json
-import os
 import selectors
 import socket
 import socketserver
@@ -19,6 +18,7 @@ from ldm_tts.harness.pi_guest import load_pi_guest_runtime
 from ldm_tts.harness.protocol import directory_sha256, file_sha256
 
 from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.providers.config import pi_models_entry
 
 _ENTRY = """\
 const net = require('node:net');
@@ -64,15 +64,15 @@ class TeacherPi:
     """Construct sidecar clients using one read-only profile and guest image."""
 
     def __init__(
-        self, case, profile, endpoint, run_dir, *, key_file, sidecar_image,
-        guest_dir, guest_cache, seed=0, cpus=4, guest_memory_mb=8192,
+        self, case, profile, endpoint, run_dir, *, provider, model, sidecar_image,
+        guest_dir, guest_cache, task_id="discovery_suite", seed=0, cpus=4, guest_memory_mb=8192,
         sidecar_cpu_overhead=1, sidecar_memory_overhead_mb=1024,
     ):
         self.case = case
         self.profile = profile
         self.endpoint = endpoint
         self.run_dir = Path(run_dir).resolve()
-        self.key_file = Path(key_file)
+        self.provider, self.model = provider, model
         self.sidecar_image = sidecar_image
         self.guest_dir = Path(guest_dir).resolve()
         self.guest_cache = Path(guest_cache).resolve()
@@ -85,7 +85,7 @@ class TeacherPi:
         self.stack = ExitStack()
         self.url = urlsplit(endpoint.base_url)
         self.port = self.url.port or (443 if self.url.scheme == "https" else 80)
-        self.task_id = os.environ.get("LDM_TTS_GUEST_TASK_ID", "discovery_suite")
+        self.task_id = task_id
         self.guest = load_pi_guest_runtime(self.task_id, self.guest_dir)
         self.alignment = {
             "builtinTools": ["read", "bash", "edit", "write"],
@@ -98,7 +98,8 @@ class TeacherPi:
             "readOnlyMounts": {"/workspace/inputs": "/inputs"},
             "budgetMessage": False,
             "nativeHistory": True,
-            "contextWindow": profile["model"]["context_window"],
+            "contextWindow": model.context_window,
+            "gateway": True,
             "compaction": json.loads((PROFILE_DIR / "settings.json").read_text())["compaction"],
             "maxContinuations": profile["nudge"]["max"],
             "continuationText": "No submission has been accepted. Address any validation errors, "
@@ -181,10 +182,10 @@ class TeacherPi:
             model=self.endpoint.model, campaign_id=self.run_dir.name, task_id=self.task_id,
             case_id=self.case.case_id, seed=self.seed, profiles=tuple(profiles),
             submission_contract=contract, guest_runtime=self.guest, tool_extensions=(),
-            mcp_servers=(), context7_enabled=False, thinking=self.profile["model"]["thinking"],
+            mcp_servers=(), context7_enabled=False, thinking=self.model.thinking,
+            api=self.provider.api, pi_model=pi_models_entry(self.model),
             fork_sources=fork_sources or {}, force_first_tool_call=False,
-            provider_request_body={"max_output_tokens": self.profile["model"]["max_output_tokens"]},
             limits=HarnessLimits(wall_time_seconds=wall, tool_call_budgets={}), alignment=alignment,
         )
-        return HarnessClient(command, api_key=self.key_file.read_text().strip(), config=config,
+        return HarnessClient(command, api_key="unused", config=config,
                              response_timeout_seconds=wall + 300)

@@ -6,6 +6,8 @@ from pathlib import Path
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
+from ldm_rl.index import SqliteIndex
+from ldm_rl.storage import LocalStorage
 
 _CASES = Path(__file__).resolve().parents[1] / "cases"
 
@@ -70,7 +72,7 @@ def _write_rebuilt(snapshot, adapter, history, t, rounds, gp, receipts):
     )
 
 
-def export_snapshots(run_dir, out_dir):
+def export_snapshots(run_dir, out_dir, *, ctx=None):
     """Export eligible rounds; out_dir is the data root, containing snapshots/.
 
     A checkpoint-only run uses its discovery task to select the bundled case and
@@ -93,12 +95,9 @@ def export_snapshots(run_dir, out_dir):
         adapter = CaseAdapter(case)
         observations = _observations(checkpoint, case)
     snapshot_root = out_dir / "snapshots"
-    index_path = snapshot_root / "index.jsonl"
     snapshot_root.mkdir(parents=True, exist_ok=True)
-    existing = set()
-    if index_path.exists():
-        existing = {json.loads(line)["snapshot_id"] for line in index_path.read_text(encoding="utf-8").splitlines()
-                    if line.strip()}
+    index = ctx.index if ctx else SqliteIndex(out_dir / "index/ldmrl.sqlite")
+    storage = ctx.storage if ctx else LocalStorage(out_dir)
     source_run = run_dir.resolve().name
     written = []
     if tts:
@@ -111,7 +110,15 @@ def export_snapshots(run_dir, out_dir):
         if remaining < k:
             continue
         snapshot_id = f"{case_id}/{source_run}/r{t}"
-        if snapshot_id in existing:
+        snapshot = snapshot_root / snapshot_id
+        if (snapshot / "meta.json").exists():
+            meta = _read(snapshot / "meta.json")
+            storage.put_tree(f"snapshots/{snapshot_id}", snapshot,
+                             plain=tuple(p.relative_to(snapshot).as_posix()
+                                         for p in snapshot.rglob("*") if p.is_file()))
+            index.upsert("snapshots", [{"snapshot_id": snapshot_id, **{k: meta[k] for k in
+                         ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
+                         if k in meta}}])
             continue
         if tts:
             gp_path = run_dir / "gp" / f"r{t}.json"
@@ -144,9 +151,9 @@ def export_snapshots(run_dir, out_dir):
         meta = {"case_id": case_id, "case_version": version, "source_run": source_run,
                 "round": t, "gp_available": True, "remaining_evaluations": remaining}
         _write(snapshot / "meta.json", meta)
-        with index_path.open("a", encoding="utf-8") as output:
-            output.write(json.dumps({"snapshot_id": snapshot_id, **{key: meta[key] for key in
-                         ("case_id", "round", "gp_available", "remaining_evaluations")}}) + "\n")
+        storage.put_tree(f"snapshots/{snapshot_id}", snapshot,
+                         plain=tuple(p.relative_to(snapshot).as_posix() for p in snapshot.rglob("*") if p.is_file()))
+        index.upsert("snapshots", [{"snapshot_id": snapshot_id, **{key: meta[key] for key in
+                     ("case_id", "source_run", "round", "gp_available", "remaining_evaluations")}}])
         written.append(snapshot_id)
-    index_path.touch(exist_ok=True)
     return written
