@@ -1,0 +1,263 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# The deployment file supplies the data root, scheduler, sidecar and guest settings.
+exec python - "$@" <<'PY'
+import argparse
+import json
+import multiprocessing
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import uuid
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import yaml
+
+from ldm_rl.cases.config import load_case
+from ldm_rl.normalize import request_view
+from ldm_rl.providers import load_deploy, load_providers, resolve
+from ldm_rl.providers.config import _read_yaml
+from ldm_rl.scheduler.runtime import open_deployment
+from ldm_rl.testing.fake_upstream.wire import encode
+from ldm_rl.tts.campaign import run_tts_campaign
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def ready(port):
+    for _ in range(200):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"server on port {port} did not start")
+
+
+def has_call(value, name):
+    if isinstance(value, list):
+        return any(has_call(item, name) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") in ("function_call", "tool_use") and value.get("name") == name:
+            return True
+        if isinstance(value.get("function"), dict) and value["function"].get("name") == name:
+            return True
+        if isinstance(value.get("functionCall"), dict) and value["functionCall"].get("name") == name:
+            return True
+        return any(has_call(item, name) for item in value.values())
+    return False
+
+
+def fake_server(api, port):
+    """Scripted native responses; every new leaf receives a different candidate."""
+    from aiohttp import web
+
+    serial = 0
+
+    async def handle(request):
+        nonlocal serial
+        body = await request.json()
+        tools = json.dumps(body.get("tools", []))
+        key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+        messages = body.get(key, [])
+        if "submit_research" in tools:
+            turn = ({"text": "Done."} if has_call(messages, "submit_research") else
+                    {"function_calls": [{"name": "submit_research", "arguments": {"brief": "Start."}}]})
+        else:
+            start = next((i for i, item in enumerate(messages) if item.get("role") == "user" and
+                          "## Current state" in json.dumps(item)), 0)
+            leaf = {**body, key: messages[start:]}
+            results = request_view(api, leaf).tool_results
+            if not results:
+                serial += 1
+                candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
+                             "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1,
+                             "mix_depth": 1, "weather": 0}
+                candidate["memory"] = 1 + serial / 100
+                turn = {"function_calls": [{"name": "write", "arguments": {
+                    "path": "candidate.json", "content": json.dumps(candidate)}}]}
+            elif len(results) == 1:
+                turn = {"function_calls": [{"name": "submit_candidates", "arguments": {
+                    "candidates": ["candidate.json"]}}]}
+            else:
+                turn = {"text": "Done."}
+        turn["reasoning"] = {"text": "Consider the task and the next action."}
+        turn["usage"] = {"input": 80, "output": 20, "cached": 10}
+        content_type, chunks = encode(api, turn, body.get("model", "fake"), True)
+        response = web.StreamResponse(headers={"Content-Type": content_type})
+        await response.prepare(request)
+        for chunk in chunks:
+            await response.write(chunk)
+        return response
+
+    app = web.Application()
+    app.router.add_route("*", "/{tail:.*}", handle)
+    web.run_app(app, host="127.0.0.1", port=port, print=None, access_log=None)
+
+
+def lines(path):
+    return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+
+
+def reasoning_replay(root, rows, api):
+    checked = matched = no_next = 0
+    for row in rows:
+        thoughts = row.get("output", {}).get("reasoning", [])
+        if not thoughts:
+            continue
+        current = root / row["request_path"]
+        suffix = ".request.bin" if current.name.endswith(".request.bin") else ".request.json"
+        siblings = sorted(current.parent.glob("*" + suffix),
+                          key=lambda p: int(p.name.removesuffix(suffix).split("-")[-1]))
+        try:
+            following = siblings[siblings.index(current) + 1]
+        except (ValueError, IndexError):
+            no_next += 1
+            continue
+        body = json.loads(following.read_bytes())
+        if api == "openai-responses":
+            source = [item for item in body.get("input", []) if item.get("type") == "reasoning"]
+        elif api == "openai-completions":
+            source = [item.get("reasoning_content", "") for item in body.get("messages", [])
+                      if item.get("role") == "assistant"]
+        elif api == "anthropic-messages":
+            source = [part for item in body.get("messages", []) for part in
+                      (item.get("content") if isinstance(item.get("content"), list) else [])
+                      if part.get("type") in ("thinking", "redacted_thinking")]
+        else:
+            source = [part for item in body.get("contents", []) for part in item.get("parts", [])
+                      if part.get("thought")]
+        encoded = json.dumps(source, ensure_ascii=False)
+        checked += 1
+        matched += int(all(json.dumps(text, ensure_ascii=False)[1:-1] in encoded for text in thoughts))
+    return checked, matched, no_next
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run a three-round provider onboarding through the gateway")
+    parser.add_argument("model_ref")
+    parser.add_argument("--deploy", default=os.environ.get("LDM_ONBOARD_DEPLOY"), required=not os.environ.get("LDM_ONBOARD_DEPLOY"))
+    parser.add_argument("--replay", action="store_true", help="use a scripted protocol-native upstream")
+    parser.add_argument("--case", type=Path, default=Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    parser.add_argument("--report", type=Path)
+    args = parser.parse_args()
+    deploy = load_deploy(Path(args.deploy).resolve())
+    providers_path = Path(deploy["providers"]).resolve()
+    providers = load_providers(providers_path)
+    provider, model = resolve(providers, args.model_ref)
+    if not args.replay:
+        allowed = deploy.get("verify", {}).get("real_providers", [])
+        if args.model_ref not in allowed or provider.base_url.rstrip("/") != "https://api.deepseek.com/v1":
+            raise ValueError("real verification is limited to the configured official DeepSeek model")
+    root = Path(deploy["data_root"]).resolve()
+    run_id = "onboard-" + uuid.uuid4().hex[:12]
+    work = root / "onboarding" / run_id
+    work.mkdir(parents=True)
+    case_dir = work / "case"
+    shutil.copytree(args.case.resolve().parent, case_dir)
+    case_path = case_dir / args.case.name
+    case_data = yaml.safe_load(case_path.read_text())
+    case_data["campaign"]["rounds"] = 3
+    case_path.write_text(yaml.safe_dump(case_data, sort_keys=False))
+    # A private configuration copy changes only the replay upstream when requested.
+    raw_providers = _read_yaml(providers_path)
+    fake = None
+    if args.replay:
+        fake_port = free_port()
+        fake = multiprocessing.Process(target=fake_server, args=(provider.api, fake_port))
+        fake.start()
+        ready(fake_port)
+        entry = raw_providers["providers"][provider.id]
+        entry["base_url"] = f"http://127.0.0.1:{fake_port}"
+        entry["auth"] = {"scheme": "none"}
+        entry["retry"] = {"max": 0}
+    config_path = work / "providers.yaml"
+    config_path.write_text(yaml.safe_dump(raw_providers, sort_keys=False))
+    gateway_port = free_port()
+    original_url = urlsplit(deploy["gateway"]["url"])
+    host = original_url.hostname
+    deploy["providers"] = str(config_path)
+    deploy["gateway"] = {"listen": f"0.0.0.0:{gateway_port}",
+                         "url": urlunsplit((original_url.scheme, f"{host}:{gateway_port}", "", "", "")),
+                         "state_dir": str(work / "gateway")}
+    deploy_path = work / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy, sort_keys=False))
+    gateway = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)])
+    try:
+        ready(gateway_port)
+        ctx, _ = open_deployment(deploy_path)
+        case = load_case(case_path, m=4)
+        run_dir = root / "campaigns" / case.case_id / run_id
+        campaign = run_tts_campaign(case, args.model_ref, run_dir, ctx)
+        completed_rounds = campaign.engine.state.next_round
+        if completed_rounds != 3:
+            raise RuntimeError(f"campaign completed {completed_rounds} rounds, expected 3")
+        export = root / "tts_export" / case.case_id / run_id
+        def cli(*arguments):
+            subprocess.run([sys.executable, "-m", "ldm_rl.cli", *map(str, arguments)], check=True)
+        cli("export-tree", "--deploy", deploy_path, "--run-dir", run_dir, "--output", export)
+        snapshot = f"{case.case_id}/{run_id}/r0"
+        cli("sample", "--deploy", deploy_path, "--case", case_path, "--run-id", run_id,
+            "--snapshot", snapshot, "--model-ref", args.model_ref, "--m", "4")
+        episode_root = root / "episodes" / run_id
+        records = [json.loads(path.read_text()) for path in episode_root.rglob("record.json")]
+        rows = lines(export / "calls.jsonl")
+        for record in records:
+            rows.extend(lines(root / record["calls"]))
+        gateway_rows = lines(run_dir / "gateway/index.jsonl")
+        for path in episode_root.rglob("raw/proxy/index.jsonl"):
+            gateway_rows.extend(lines(path))
+        attempts = lines(run_dir / "gateway/attempts.jsonl")
+        for path in episode_root.rglob("raw/proxy/attempts.jsonl"):
+            attempts.extend(lines(path))
+        checked, matched, no_next = reasoning_replay(root, rows, provider.api)
+        usage = Counter()
+        for row in rows:
+            usage.update(row.get("usage", {}))
+        stops = Counter(row.get("stop_reason") for row in rows)
+        failures = sum(bool(row.get("tool_results_missing")) for row in rows)
+        rates = sum(row.get("status") == 429 for row in attempts)
+        retry_after = sum(row.get("status") == 429 and row.get("retry_after_sec") is not None for row in attempts)
+        if len(records) < 4 or failures:
+            raise RuntimeError(f"episode records={len(records)}, missing tool results={failures}")
+        if not args.replay and model.reasoning_visibility == "plaintext" and (checked == 0 or checked != matched):
+            raise RuntimeError(f"reasoning replay mismatch: {matched}/{checked}")
+        label = "Replay, not verified against the real provider" if args.replay else "Measured against the official DeepSeek provider"
+        text = f'''# {provider.id} onboarding: {model.id}
+
+**{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`.
+
+- TTS: {completed_rounds} rounds. Episode records: {len(records)}, statuses: {dict(Counter(r["status"] for r in records))}.
+- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {sum(bool(r.get("output", {}).get("reasoning")) for r in rows)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no next request in the same recorded turn.
+- Token usage: {dict(usage)}. Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
+- Stop reasons: {dict(stops)}; truncation wire shape and context-overflow wire shape: unknown unless separately probed.
+- Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. The native request and response shapes are retained in the run records.
+- Gateway: {len(gateway_rows)} logical calls, {len(attempts)} attempts, {rates} HTTP 429 responses; {retry_after} of those included a retry delay. This is an observation of this run, not a limit estimate.
+
+Data root: `{root}`; campaign: `{run_dir}`; episodes: `{episode_root}`. Cross-turn reasoning replay and unobserved errors are unknown.
+'''
+        report = args.report or Path("docs/providers") / f"{provider.id}.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text(text)
+        print(text, flush=True)
+        print(f"ONBOARD_REPORT={report}", flush=True)
+    finally:
+        gateway.terminate()
+        gateway.wait(timeout=30)
+        if fake:
+            fake.terminate()
+            fake.join(timeout=30)
+
+
+if __name__ == "__main__":
+    main()
+PY

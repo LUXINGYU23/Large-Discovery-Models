@@ -72,6 +72,20 @@ def turns(scenario):
     return [{"text": "No submission."}] * 3
 
 
+def has_call(value, name):
+    if isinstance(value, list):
+        return any(has_call(item, name) for item in value)
+    if isinstance(value, dict):
+        if value.get("type") in ("function_call", "tool_use") and value.get("name") == name:
+            return True
+        if isinstance(value.get("function"), dict) and value["function"].get("name") == name:
+            return True
+        if isinstance(value.get("functionCall"), dict) and value["functionCall"].get("name") == name:
+            return True
+        return any(has_call(item, name) for item in value.values())
+    return False
+
+
 def serve(port, scenario, api):
     from aiohttp import web
 
@@ -81,7 +95,7 @@ def serve(port, scenario, api):
         main = "submit_research" in json.dumps(body.get("tools", []))
         if main:
             messages = body.get("input", body.get("messages", body.get("contents", [])))
-            submitted = "submit_research" in json.dumps(messages)
+            submitted = has_call(messages, "submit_research")
             turn = {"text": "Done."} if submitted else call("submit_research", {"brief": "Start."})
         elif _compaction(body):
             turn = {"text": "Summary of the conversation."}
