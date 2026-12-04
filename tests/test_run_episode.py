@@ -233,6 +233,8 @@ def test_harbor_episode_smoke(tmp_path):
         record = run_module.run_episode(spec, case, PROFILE_DIR, data_root)
         print(f"EPISODE_DATA={data_root}")
         print(f"EPISODE_SMOKE mode={mode} status={record.status} failure={record.failure} usage={record.usage}")
+        if os.environ.get("LDMRL_CODE_COMMIT"):
+            assert record.versions["code_commit"] == os.environ["LDMRL_CODE_COMMIT"]
         assert record.status == "ok", f"{record.status}/{record.failure}"
         assert record.calls.is_file() and record.calls.stat().st_size > 0
         assert (episode_dir(data_root, spec) / "raw/agent/submission/submission.json").is_file()
