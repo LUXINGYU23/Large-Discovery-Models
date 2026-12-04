@@ -1,0 +1,90 @@
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+import pytest
+
+from ldm_rl import cli
+from ldm_rl.cases.adapter import CaseAdapter
+from ldm_rl.episode.spec import EpisodeRecord, episode_dir
+
+CASE = Path("src/ldm_rl/cases/dev_d085/case.yaml")
+
+
+def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
+    created, evaluated = [], []
+
+    def run_group(specs, case, profile, data_root, *, max_parallel):
+        adapter = CaseAdapter(case)
+        records = []
+        for spec in specs:
+            folder = episode_dir(data_root, spec)
+            record_path = folder / "record.json"
+            if not record_path.exists():
+                created.append((spec.snapshot, spec.path_idx))
+                value = 0.4 + 0.3 * spec.path_idx + (0.8 if spec.snapshot.endswith("r1") else 0)
+                candidate = {"model_weights": [1, 1, 1], "model_share": value, "memory": 1,
+                             "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
+                             "strat": 1, "mix_depth": 1, "weather": 0}
+                canonical_id = adapter._candidate(candidate).canonical_key
+                submission = folder / "raw/agent/submission"
+                (submission / "files").mkdir(parents=True)
+                (submission / "files/0.json").write_text(json.dumps(candidate))
+                (submission / "submission.json").write_text(json.dumps([
+                    {"relative_path": "candidate.json", "file": "files/0.json"}
+                ]))
+                record = EpisodeRecord(str(folder.relative_to(data_root)), "ok", None, ["candidate.json"],
+                                       [{"canonical_id": canonical_id, "reason": None}], folder / "calls.jsonl",
+                                       {}, {})
+                data = asdict(record)
+                data["calls"] = str(data["calls"])
+                record_path.write_text(json.dumps(data))
+                (folder / "spec.json").write_text(json.dumps(asdict(spec)))
+            data = json.loads(record_path.read_text())
+            data["calls"] = Path(data["calls"])
+            records.append(EpisodeRecord(**data))
+        return records
+
+    def evaluate(self, path):
+        evaluated.append(path)
+        public = {"status": "succeeded", "reason": None, "metrics": {"objective": 3 - len(evaluated) * 0.5}}
+        return public, {**public, "error": "private scorer diagnostic"}
+
+    monkeypatch.setattr(cli, "run_group", run_group)
+    monkeypatch.setattr(CaseAdapter, "evaluate", evaluate)
+    shared = ["--case", str(CASE), "--data-root", str(tmp_path), "--run-id", "run"]
+    snapshot0 = "dev_d085/source/r0"
+    snapshot1 = "dev_d085/source/r1"
+    sample0 = ["sample", *shared, "--snapshot", snapshot0, "--m", "2", "--endpoint", "http://proxy/v1"]
+    assert cli.main(sample0) == cli.main(sample0) == 0
+    assert len(created) == 2
+    for kind in ("qei_single", "qei_marginal"):
+        args = ["reward", *shared, "--snapshot", snapshot0, "--type", kind]
+        assert cli.main(args) == cli.main(args) == 0
+    with pytest.raises(ValueError, match="prior incumbent"):
+        cli.main(["reward", *shared, "--snapshot", snapshot0, "--type", "measured"])
+    close0 = ["close", *shared, "--snapshot", snapshot0]
+    assert cli.main(close0) == cli.main(close0) == 0
+    assert len(evaluated) == 2
+    nxt = ["next-snapshot", *shared, "--from-snapshot", snapshot0]
+    assert cli.main(nxt) == cli.main(nxt) == 0
+    r1 = tmp_path / "snapshots" / snapshot1
+    assert json.loads((r1 / "meta.json").read_text())["gp_available"] is True
+    assert "private scorer diagnostic" not in (r1 / "visible/history.json").read_text()
+    assert "private scorer diagnostic" in (r1 / "private/receipts.jsonl").read_text()
+    assert len((tmp_path / "snapshots/index.jsonl").read_text().splitlines()) == 2
+    sample1 = ["sample", *shared, "--snapshot", snapshot1, "--m", "2", "--endpoint", "http://proxy/v1"]
+    assert cli.main(sample1) == cli.main(sample1) == 0
+    for kind in ("qei_single", "qei_marginal"):
+        args = ["reward", *shared, "--snapshot", snapshot1, "--type", kind, "--n-mc", "64"]
+        assert cli.main(args) == cli.main(args) == 0
+    close1 = ["close", *shared, "--snapshot", snapshot1]
+    assert cli.main(close1) == cli.main(close1) == 0
+    assert len(evaluated) == 4
+    measured = ["reward", *shared, "--snapshot", snapshot1, "--type", "measured"]
+    assert cli.main(measured) == cli.main(measured) == 0
+    rows = [json.loads(line) for line in (tmp_path / "rewards/run.jsonl").read_text().splitlines()]
+    assert len(rows) == 10
+    assert all(row["status"] == "gp_unavailable" for row in rows if row["snapshot_id"] == snapshot0)
+    assert all(row["value"] is not None for row in rows if row["snapshot_id"] == snapshot1)
+    assert len({(row["snapshot_id"], row["episode_id"], row["type"]) for row in rows}) == len(rows)
