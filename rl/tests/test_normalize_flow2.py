@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ldm_rl.normalize import normalize_responses
-from ldm_rl.tools.calls import build_call_row, next_dialogue_request
+from ldm_rl.tools.calls import build_call_row, next_dialogue_request, parse_response
 
 
 def compare_replay(root, api, count):
@@ -54,6 +54,18 @@ def compare_replay(root, api, count):
             assert new["usage"][field] == old["usage"].get(field, 0), (key, field)
         details = (old["usage"].get("input_tokens_details") or
                    old["usage"].get("prompt_tokens_details") or {})
+        assert new["usage"]["cached_tokens"] == details.get("cached_tokens", 0), key
+        legacy = parse_response(response.read_bytes())
+        assert new["output"]["reasoning"] == legacy["reasoning"], key
+        assert new["output"]["text"] == legacy["text"], key
+        assert len(new_tools) == len(legacy["tool_calls"]), key
+        for before, after in zip(legacy["tool_calls"], new_tools, strict=True):
+            assert before["call_id"] == after["call_id"] and before["name"] == after["name"], key
+            assert json.loads(before["arguments"]) == json.loads(after["arguments"]), key
+        for field in ("input_tokens", "output_tokens", "total_tokens"):
+            assert new["usage"][field] == legacy["usage"].get(field, 0), (key, field)
+        details = (legacy["usage"].get("input_tokens_details") or
+                   legacy["usage"].get("prompt_tokens_details") or {})
         assert new["usage"]["cached_tokens"] == details.get("cached_tokens", 0), key
 
 
