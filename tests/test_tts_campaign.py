@@ -1,22 +1,53 @@
 """H20 fake-model smoke for the complete teacher campaign."""
 
 import json
+import multiprocessing
 import os
 import socket
-import subprocess
-import sys
 import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
-
 from ldm_rl.cases.config import load_case
 from ldm_rl.profile import load_profile
 from ldm_rl.tts.campaign import run_tts_campaign
 from ldm_rl.tts.export_tts_tree import export_tts_tree
+
+
+def _fake_server(port, candidate):
+    from aiohttp import web
+
+    from ldm_rl.testing.fake_model import _events, _response
+
+    async def response(request):
+        body = await request.json()
+        messages = body["input"]
+        latest_user = max(i for i, item in enumerate(messages) if item.get("role") == "user")
+        after = messages[latest_user + 1:]
+        main = any(tool.get("name") == "submit_research" for tool in body["tools"])
+        if any(item.get("type") == "function_call" for item in after):
+            turn = {"text": "Done."}
+        elif main:
+            turn = {"function_calls": [{"name": "submit_research", "arguments": {"brief": "Start."}}]}
+        else:
+            turn = {"function_calls": [
+                {"name": "write", "arguments": {"path": "candidate.json", "content": json.dumps(candidate)}},
+                {"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}},
+            ]}
+        result = _response(turn, body.get("model", "fake"))
+        stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await stream.prepare(request)
+        for event in _events(result):
+            await stream.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+        await stream.write(b"data: [DONE]\n\n")
+        await stream.write_eof()
+        return stream
+
+    app = web.Application()
+    app.router.add_post("/v1/responses", response)
+    web.run_app(app, host="127.0.0.1", port=port, print=None, access_log=None)
 
 
 @pytest.mark.skipif(os.environ.get("LDM_TTS_INTEGRATION") != "1", reason="H20 sidecar integration only")
@@ -42,23 +73,14 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
     candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
                  "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1,
                  "mix_depth": 1, "weather": 0}
-    turn = {"function_calls": [
-        {"name": "write", "arguments": {"path": "candidate.json", "content": json.dumps(candidate)}},
-        {"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}},
-    ]}
-    script = {"turns": [{"function_calls": [{"name": "submit_research", "arguments": {"brief": "Start."}}]},
-                        *[turn for _ in range(4)]]}
-    script_path = tmp_path / "fake.yaml"
-    script_path.write_text(yaml.safe_dump(script))
     key = tmp_path / "key"
     key.write_text("fake-key")
     monkeypatch.setenv("LDM_TTS_KEY_FILE", str(key))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    process = subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.fake_model", "--listen",
-                                f"127.0.0.1:{port}", "--script", str(script_path)],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    process = multiprocessing.Process(target=_fake_server, args=(port, candidate))
+    process.start()
     try:
         for _ in range(100):
             try:
@@ -77,7 +99,7 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
         assert len((tmp_path / "tables/leaves.jsonl").read_text().splitlines()) == 4
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        process.join(timeout=10)
 
 
 def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch):
