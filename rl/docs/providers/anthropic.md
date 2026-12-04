@@ -9,4 +9,4 @@
 - There were 35 tool calls and zero missing tool results. A native `content_block_start` event contained a `tool_use` block with `id`, `input`, `name`, and `type`; normalized calls had `arguments`, `call_id`, and `name`.
 - The gateway recorded 56 logical calls and 56 attempts. No attempt returned HTTP 429 (0/56), so no `retry-after` was observed.
 
-The onboarding command returned `REMOTE_RC=0`. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-2278ee99eff2`; campaign: `campaigns/dev_d085/onboard-985c88457c6d`; episodes: `episodes/onboard-985c88457c6d`. The results describe replayed protocol behavior only; the real provider's capabilities remain unknown.
+The onboarding pytest invocation exited 0. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-2278ee99eff2`; campaign: `campaigns/dev_d085/onboard-985c88457c6d`; episodes: `episodes/onboard-985c88457c6d`. The results describe replayed protocol behavior only; the real provider's capabilities remain unknown.

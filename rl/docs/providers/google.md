@@ -9,4 +9,4 @@
 - There were 35 tool calls and zero missing tool results. A native `functionCall` part contained `args` and `name`; normalized calls had `arguments`, `call_id`, and `name`.
 - The gateway recorded 56 logical calls and 56 attempts. No attempt returned HTTP 429 (0/56), so no `retry-after` was observed.
 
-The onboarding command returned `REMOTE_RC=0`. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-5bac88884b9f`; campaign: `campaigns/dev_d085/onboard-830bee02c8f4`; episodes: `episodes/onboard-830bee02c8f4`. These are scripted protocol observations, not real Google capability measurements.
+The onboarding pytest invocation exited 0. Data root: `/Aidata/shared/xingyulu/ldm-rl/runs/onboard-check-5bac88884b9f`; campaign: `campaigns/dev_d085/onboard-830bee02c8f4`; episodes: `episodes/onboard-830bee02c8f4`. These are scripted protocol observations, not real Google capability measurements.
