@@ -4,7 +4,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 _SCRIPT = Path(__file__).resolve().parents[3] / "tools/pi_normalize/normalize.mjs"
 
 
