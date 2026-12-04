@@ -25,8 +25,19 @@ from pathlib import Path
 from aiohttp import web
 from ldm_rl.testing.fake_model import _events, _response
 
+seen = set()
 async def response(request):
     body = await request.json()
+    model = body.get('model')
+    if model in ('retry-provider', 'retry-throttled') and model not in seen:
+        seen.add(model)
+        status = 500 if model == 'retry-provider' else 429
+        return web.json_response({'error': {'message': 'injected failure', 'type': 'server_error'}},
+                                 status=status, headers={'Retry-After': '0'})
+    if model == 'no-retry-long':
+        return web.json_response({'error': {'message': "This model's maximum context length has been exceeded.",
+                                            'type': 'invalid_request_error', 'code': 'context_length_exceeded'}},
+                                 status=400)
     messages = body['input']
     latest = max(i for i, item in enumerate(messages) if item.get('role') == 'user')
     after = messages[latest + 1:]
@@ -70,7 +81,8 @@ cleanup() {
     [[ ! -f "$root/fake.log" ]] || cat "$root/fake.log" >&2
     [[ ! -f "$root/gateway.log" ]] || cat "$root/gateway.log" >&2
   fi
-  kill "$fake_pid" ${gateway_pid:+"$gateway_pid"} 2>/dev/null || true
+  mapfile -t children < <(jobs -pr)
+  if (( ${#children[@]} )); then kill "${children[@]}" 2>/dev/null || true; fi
   wait 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -87,13 +99,16 @@ providers:
     limits: {max_inflight: 16}
     retry: {max: 0}
     models:
-      fake:
+      fake: &fake_model
         context_window: 262144
         max_output_tokens: 32768
         thinking: off
         reasoning_visibility: plaintext
         capabilities: {tools: true, streaming: true}
         pi: {reasoning: true, input: [text]}
+      retry-provider: *fake_model
+      retry-throttled: *fake_model
+      no-retry-long: *fake_model
 YAML
 cat > "$root/deploy.yaml" <<YAML
 data_root: $root/data
@@ -171,16 +186,72 @@ for label in ('pooled', 'serial'):
 config = yaml.safe_load((root / 'deploy.yaml').read_text())
 config['scheduler']['slots']['episode'] = 4
 config['scheduler']['slots']['scorer'] = 1
+config['scheduler']['lease_sec'] = 10
+config['scheduler']['heartbeat_sec'] = 2
 (root / 'pooled.yaml').write_text(yaml.safe_dump(config))
 config['scheduler']['slots']['episode'] = 1
 (root / 'serial.yaml').write_text(yaml.safe_dump(config))
 print('EQUIVALENCE_SNAPSHOTS', len(snapshots[:19]), flush=True)
 PYPLAN
   python -m ldm_rl.cli index rebuild --deploy "$root/pooled.yaml" --run-id pooled
+  pooled=(python -m ldm_rl.cli pipeline --deploy "$root/pooled.yaml" --cases "$root/case/case.yaml"
+    --sampling tts --teacher fake/fake --student fake/fake --run-id pooled --m 4
+    --reward all --n-mc 64 --scorer-parallel 1 --from-stage sample --through-stage reward)
+  "${pooled[@]}" > "$root/pooled1.log" 2>&1 &
+  first_pid=$!
+  "${pooled[@]}" > "$root/pooled2.log" 2>&1 &
+  second_pid=$!
+  set +e
+  wait "$first_pid"; first_rc=$?
+  wait "$second_pid"; second_rc=$?
+  set -e
+  if (( first_rc != 0 || second_rc != 0 )); then
+    cat "$root/pooled1.log" "$root/pooled2.log" >&2
+    exit 1
+  fi
+  serial=(python -m ldm_rl.cli pipeline --deploy "$root/serial.yaml" --cases "$root/case/case.yaml"
+    --sampling tts --teacher fake/fake --student fake/fake --run-id serial --m 4
+    --reward all --n-mc 64 --scorer-parallel 1 --from-stage sample --through-stage reward)
+  "${serial[@]}" > "$root/serial-before-kill.log" 2>&1 &
+  serial_pid=$!
+  found=''
+  for _ in {1..12000}; do
+    found=$(find "$root/data/episodes/serial" -name record.json -print -quit 2>/dev/null || true)
+    [[ -z "$found" ]] || break
+    if ! kill -0 "$serial_pid" 2>/dev/null; then
+      cat "$root/serial-before-kill.log" >&2
+      echo 'serial scheduler exited before the first record' >&2
+      exit 1
+    fi
+    sleep .1
+  done
+  [[ -n "$found" ]] || { echo 'timed out waiting for the first record' >&2; exit 1; }
+  kill -9 "$serial_pid"
+  wait "$serial_pid" 2>/dev/null || true
+  python - "$root/data" "$root/resume-before.json" <<'PYBEFORE'
+import json, sys
+from pathlib import Path
+root, output = map(Path, sys.argv[1:])
+completed = {}
+for record in (root / 'episodes/serial').rglob('record.json'):
+    index = record.parent / 'raw/proxy/index.jsonl'
+    completed[record.relative_to(root).as_posix()] = len(index.read_text().splitlines()) if index.exists() else 0
+assert completed
+output.write_text(json.dumps(completed))
+PYBEFORE
+  sleep 11
+  "${serial[@]}"
+  python - "$root/data" "$root/resume-before.json" <<'PYAFTER'
+import json, sys
+from pathlib import Path
+root, before = map(Path, sys.argv[1:])
+completed = json.loads(before.read_text())
+for key, count in completed.items():
+    index = (root / key).parent / 'raw/proxy/index.jsonl'
+    assert (len(index.read_text().splitlines()) if index.exists() else 0) == count, key
+print('RESUME_OK completed_records_without_new_requests=', len(completed), flush=True)
+PYAFTER
   for label in pooled serial; do
-    python -m ldm_rl.cli pipeline --deploy "$root/$label.yaml" --cases "$root/case/case.yaml" \
-      --sampling tts --teacher fake/fake --student fake/fake --run-id "$label" --m 4 \
-      --reward all --n-mc 64 --scorer-parallel 1 --from-stage sample --through-stage reward
     python -m ldm_rl.cli rewards collect --deploy "$root/$label.yaml" --run-id "$label"
   done
   python - "$root/data" <<'PYCOMPARE'
@@ -194,6 +265,7 @@ for snap in snapshots:
     for run in ('pooled', 'serial'):
         snapshot_id = f'dev_d085/{run}/{snap.name}'
         episode_root = root / 'episodes' / run / snapshot_id / 'g0'
+        assert len(list(episode_root.glob('p*-a0/record.json'))) == 4
         records = []
         for path_index in range(4):
             candidates = sorted(episode_root.glob(f'p{path_index}-a*/record.json'))
@@ -217,4 +289,36 @@ for snap in snapshots:
     assert runs[0] == runs[1], (snap.name, runs)
 print('EQUIVALENCE_OK snapshots=19 paths=76 reward_types=3')
 PYCOMPARE
+  for model in retry-provider retry-throttled no-retry-long; do
+    set +e
+    python -m ldm_rl.cli sample --deploy "$root/pooled.yaml" --case "$root/case/case.yaml" \
+      --run-id inject --snapshot dev_d085/pooled/r1 --group-id "$model" --m 1 --model-ref "fake/$model"
+    result=$?
+    set -e
+    if [[ $model == no-retry-long ]]; then
+      (( result != 0 )) || { echo 'context overflow unexpectedly succeeded' >&2; exit 1; }
+    else
+      (( result == 0 )) || exit "$result"
+    fi
+  done
+  python - "$root/data" <<'PYRETRY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1]) / 'episodes/inject/dev_d085/pooled/r1'
+for model, failure in [('retry-provider', 'provider_error'), ('retry-throttled', 'throttled'),
+                       ('no-retry-long', 'prompt_too_long')]:
+    folder = root / model
+    first = folder / 'p0-a0/record.json'
+    record = json.loads(first.read_text())
+    assert (record['status'], record['failure']) == ('infra_failure', failure), (model, record)
+    retries = list(folder.glob('p0-a*/record.json'))
+    if model == 'no-retry-long':
+        assert len(retries) == 1
+    else:
+        retry = folder / 'p0-a1/record.json'
+        assert len(retries) == 2 and retry.is_file()
+        assert json.loads(retry.read_text())['status'] != 'infra_failure'
+        assert retry.stat().st_mtime - first.stat().st_mtime >= 0.9
+print('RETRY_OK provider_error=1 throttled=1 prompt_too_long=0')
+PYRETRY
 fi
