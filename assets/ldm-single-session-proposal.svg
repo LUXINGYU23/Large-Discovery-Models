@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="815" viewBox="0 0 1500 815" lang="zh-CN" role="img" aria-labelledby="title desc">
+<title id="title">单主会话直接提案：同一条 session 连续采样、提交、接收实验反馈</title>
+<desc id="desc">紫色实线为唯一会话，没有分叉。第一回合展开工具调用、工具返回、生成修订与提交。每轮的虚线把候选送到环境，再把结果送回下一回合。保存每轮奖励和训练数据，按 session ID 串联回报并训练同一个提案模型。</desc>
+<rect width="1500" height="815" fill="#fbfaf6"/><g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<text x="47" y="70" font-size="41" fill="#173739" font-weight="700" text-anchor="start">单主会话直接提案：一条 session 可以连续采样</text>
+<text x="48" y="115" font-size="22" fill="#48636b" font-weight="400" text-anchor="start">每个 case 只保留一个提案者。轮内可反复查询或修订；本轮提交后，用真实实验结果开始下一轮。</text>
+<path d="M 49 157 H 101" stroke="#852377" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="116" y="164" font-size="18" fill="#852377" font-weight="700" text-anchor="start">同一模型、同一会话</text>
+<circle cx="419" cy="157" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="437" y="164" font-size="18" fill="#48636b" font-weight="400" text-anchor="start">回合起点</text>
+<rect x="599" y="150" width="14" height="14" fill="#852377"/>
+<text x="626" y="164" font-size="18" fill="#48636b" font-weight="400" text-anchor="start">提交终点</text>
+<path d="M 815 157 H 870" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 862 152 l 8 5 -8 5" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="882" y="164" font-size="18" fill="#48636b" font-weight="400" text-anchor="start">环境与训练数据流</text>
+<path d="M 48 190 H 1451" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="58" y="237" font-size="25" fill="#852377" font-weight="700" text-anchor="start">第 1 轮 · 展开一条 rollout</text>
+<text x="700" y="237" font-size="25" fill="#852377" font-weight="700" text-anchor="start">第 2 轮</text>
+<text x="1068" y="237" font-size="25" fill="#852377" font-weight="700" text-anchor="start">第 3 轮</text>
+<path d="M 77 326 H 1407" stroke="#852377" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="77" cy="326" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="77" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">读历史</text>
+<circle cx="188" cy="326" r="6" fill="#852377" stroke="#852377" stroke-width="2.5"/>
+<text x="188" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">查工具</text>
+<circle cx="284" cy="326" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="284" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">读返回</text>
+<circle cx="410" cy="326" r="6" fill="#852377" stroke="#852377" stroke-width="2.5"/>
+<text x="410" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">采样 / 修订</text>
+<rect x="551" y="319" width="14" height="14" fill="#852377"/>
+<text x="558" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">提交候选</text>
+<circle cx="715" cy="326" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="715" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">读新测量</text>
+<rect x="924" y="319" width="14" height="14" fill="#852377"/>
+<text x="931" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">提交候选</text>
+<circle cx="1090" cy="326" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="1090" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">读新测量</text>
+<rect x="1384" y="319" width="14" height="14" fill="#852377"/>
+<text x="1391" y="302" font-size="18" fill="#852377" font-weight="600" text-anchor="middle">提交候选</text>
+<path d="M 277 346 Q 277 373 302 373 H 395 Q 410 373 410 348" stroke="#852377" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="340" y="401" font-size="16" fill="#852377" font-weight="400" text-anchor="middle">轮内可重复</text>
+<path d="M 558 340 V 431" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 553 423 l 5 8 5 -8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="558" y="464" font-size="20" fill="#145951" font-weight="700" text-anchor="middle">候选池 C1</text>
+<path d="M 562 478 Q 562 508 582 508 H 691 Q 715 508 715 483 V 343" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 710 351 l 5 -8 5 8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="640" y="550" font-size="18" fill="#48636b" font-weight="400" text-anchor="middle">批内实测最高 0.46</text>
+<path d="M 931 340 V 431" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 926 423 l 5 8 5 -8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="931" y="464" font-size="20" fill="#145951" font-weight="700" text-anchor="middle">候选池 C2</text>
+<path d="M 935 478 Q 935 508 955 508 H 1066 Q 1090 508 1090 483 V 343" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 1085 351 l 5 -8 5 8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1012" y="550" font-size="18" fill="#48636b" font-weight="400" text-anchor="middle">批内实测最高 0.45</text>
+<path d="M 1391 340 V 431" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 1386 423 l 5 8 5 -8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1391" y="464" font-size="20" fill="#145951" font-weight="700" text-anchor="middle">候选池 C3</text>
+<path d="M 1391 478 V 512" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 7"/>
+<path d="M 1386 504 l 5 8 5 -8" stroke="#48636b" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1380" y="550" font-size="18" fill="#48636b" font-weight="400" text-anchor="middle">批内实测最高 0.50</text>
+<text x="49" y="463" font-size="22" fill="#145951" font-weight="700" text-anchor="start">任务环境</text>
+<text x="49" y="499" font-size="18" fill="#48636b" font-weight="400" text-anchor="start">合法候选直接评估，或按固定预算选样后评估。</text>
+<path d="M 48 578 H 1451" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="49" y="626" font-size="22" fill="#173739" font-weight="700" text-anchor="start">每轮记分</text>
+<text x="240" y="626" font-size="21" fill="#173739" font-weight="400" text-anchor="start">若初始最优为 0.40，按实测改善计奖：</text>
+<text x="681" y="626" font-size="22" fill="#852377" font-weight="700" text-anchor="start">r₁ = 0.06</text>
+<text x="921" y="626" font-size="22" fill="#852377" font-weight="700" text-anchor="start">r₂ = 0.00</text>
+<text x="1210" y="626" font-size="22" fill="#852377" font-weight="700" text-anchor="start">r₃ = 0.04</text>
+<text x="49" y="685" font-size="22" fill="#173739" font-weight="700" text-anchor="start">进入训练</text>
+<text x="240" y="685" font-size="21" fill="#173739" font-weight="400" text-anchor="start">同一 session ID 串联三轮。若三轮后结束、γ = 1，回报依次为 0.10、0.04、0.04。</text>
+<text x="49" y="762" font-size="19" fill="#48636b" font-weight="700" text-anchor="start">PPO 样本</text>
+<text x="200" y="762" font-size="19" fill="#48636b" font-weight="400" text-anchor="start">每轮保存可见请求、工具返回、提案动作、旧 log-prob、提交 ID 和所选奖励；只有模型生成的动作参与更新。</text>
+</g></svg>

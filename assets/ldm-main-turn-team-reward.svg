@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="780" viewBox="0 0 1480 780" lang="zh-CN" role="img" aria-labelledby="title desc"><title id="title">M1 到 M4 都有本轮奖励，也能使用后续回报</title><desc id="desc">一个主 session 连续运行四轮，M1 至 M4 都保存动作。四轮分别产生候选池 C1 至 C4、送评批次和奖励 r1 至 r4。第四轮奖励只发生一次，但在跨轮训练时进入此前各轮的回报。图中分数为假设的实测改善。</desc><rect width="1480" height="780" fill="#fbfaf6"/><g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<text x="46" y="69" font-size="42" fill="#173739" font-weight="700" text-anchor="start">一条主 session，四个主回合，四份即时奖励</text>
+<text x="47" y="111" font-size="22" fill="#48636b" font-weight="400" text-anchor="start">紫色粗线是同一次主会话。每轮主模型提交简报并留下快照；下游团队结果到齐后，给这一轮记一次分。</text>
+<path d="M 48 144 H 1430" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="47" y="231" font-size="22" fill="#852377" font-weight="700" text-anchor="start">主 session</text>
+<path d="M 187 224 H 1387" stroke="#852377" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="45" y="334" font-size="20" fill="#48636b" font-weight="700" text-anchor="start">当轮下游</text>
+<text x="45" y="363" font-size="18" fill="#48636b" font-weight="400" text-anchor="start">分支提交后合池</text>
+<text x="45" y="448" font-size="21" fill="#173739" font-weight="700" text-anchor="start">即时奖励</text>
+<text x="320" y="195" font-size="23" fill="#852377" font-weight="700" text-anchor="middle">第 1 轮  ·  M1</text>
+<circle cx="320" cy="224" r="9" fill="#fbfaf6" stroke="#852377" stroke-width="3"/>
+<path d="M 320 236 V 276 Q 320 291 336 291 H 379" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="365" y="277" font-size="16" fill="#48636b" font-weight="400" text-anchor="start">本支</text>
+<path d="M 207 291 H 285" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="238" y="277" font-size="16" fill="#48636b" font-weight="middle" text-anchor="start">队友</text>
+<path d="M 286 291 Q 302 291 314 308 M 380 291 Q 345 291 326 308" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<text x="320" y="338" font-size="21" fill="#173739" font-weight="600" text-anchor="middle">汇总池 C1</text>
+<path d="M 320 348 V 374" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 315 366 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="320" y="402" font-size="19" fill="#48636b" font-weight="400" text-anchor="middle">送评 B1 · 取实测</text>
+<path d="M 320 408 V 429" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 315 421 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="320" y="464" font-size="25" fill="#173739" font-weight="700" text-anchor="middle">r1 = 0.02</text>
+<path d="M 320 478 V 513" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 315 505 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="320" y="551" font-size="26" fill="#852377" font-weight="700" text-anchor="middle">G1 = 0.11</text>
+<text x="630" y="195" font-size="23" fill="#852377" font-weight="700" text-anchor="middle">第 2 轮  ·  M2</text>
+<circle cx="630" cy="224" r="9" fill="#fbfaf6" stroke="#852377" stroke-width="3"/>
+<path d="M 630 236 V 276 Q 630 291 646 291 H 689" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="675" y="277" font-size="16" fill="#48636b" font-weight="400" text-anchor="start">本支</text>
+<path d="M 517 291 H 595" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="548" y="277" font-size="16" fill="#48636b" font-weight="middle" text-anchor="start">队友</text>
+<path d="M 596 291 Q 612 291 624 308 M 690 291 Q 655 291 636 308" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<text x="630" y="338" font-size="21" fill="#173739" font-weight="600" text-anchor="middle">汇总池 C2</text>
+<path d="M 630 348 V 374" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 625 366 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="630" y="402" font-size="19" fill="#48636b" font-weight="400" text-anchor="middle">送评 B2 · 取实测</text>
+<path d="M 630 408 V 429" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 625 421 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="630" y="464" font-size="25" fill="#173739" font-weight="700" text-anchor="middle">r2 = 0.00</text>
+<path d="M 630 478 V 513" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 625 505 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="630" y="551" font-size="26" fill="#852377" font-weight="700" text-anchor="middle">G2 = 0.09</text>
+<text x="940" y="195" font-size="23" fill="#852377" font-weight="700" text-anchor="middle">第 3 轮  ·  M3</text>
+<circle cx="940" cy="224" r="9" fill="#fbfaf6" stroke="#852377" stroke-width="3"/>
+<path d="M 940 236 V 276 Q 940 291 956 291 H 999" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="985" y="277" font-size="16" fill="#48636b" font-weight="400" text-anchor="start">本支</text>
+<path d="M 827 291 H 905" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="858" y="277" font-size="16" fill="#48636b" font-weight="middle" text-anchor="start">队友</text>
+<path d="M 906 291 Q 922 291 934 308 M 1000 291 Q 965 291 946 308" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<text x="940" y="338" font-size="21" fill="#173739" font-weight="600" text-anchor="middle">汇总池 C3</text>
+<path d="M 940 348 V 374" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 935 366 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="940" y="402" font-size="19" fill="#48636b" font-weight="400" text-anchor="middle">送评 B3 · 取实测</text>
+<path d="M 940 408 V 429" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 935 421 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="940" y="464" font-size="25" fill="#173739" font-weight="700" text-anchor="middle">r3 = 0.03</text>
+<path d="M 940 478 V 513" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 935 505 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="940" y="551" font-size="26" fill="#852377" font-weight="700" text-anchor="middle">G3 = 0.09</text>
+<text x="1250" y="195" font-size="23" fill="#852377" font-weight="700" text-anchor="middle">第 4 轮  ·  M4</text>
+<circle cx="1250" cy="224" r="9" fill="#fbfaf6" stroke="#852377" stroke-width="3"/>
+<path d="M 1250 236 V 276 Q 1250 291 1266 291 H 1309" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1295" y="277" font-size="16" fill="#48636b" font-weight="400" text-anchor="start">本支</text>
+<path d="M 1137 291 H 1215" stroke="#81968f" stroke-width="2.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1168" y="277" font-size="16" fill="#48636b" font-weight="middle" text-anchor="start">队友</text>
+<path d="M 1216 291 Q 1232 291 1244 308 M 1310 291 Q 1275 291 1256 308" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<text x="1250" y="338" font-size="21" fill="#173739" font-weight="600" text-anchor="middle">汇总池 C4</text>
+<path d="M 1250 348 V 374" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 1245 366 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1250" y="402" font-size="19" fill="#48636b" font-weight="400" text-anchor="middle">送评 B4 · 取实测</text>
+<path d="M 1250 408 V 429" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 1245 421 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1250" y="464" font-size="25" fill="#173739" font-weight="700" text-anchor="middle">r4 = 0.06</text>
+<path d="M 1250 478 V 513" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 6"/>
+<path d="M 1245 505 l 5 8 5 -8" stroke="#48636b" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1250" y="551" font-size="26" fill="#852377" font-weight="700" text-anchor="middle">G4 = 0.06</text>
+<text x="46" y="548" font-size="21" fill="#852377" font-weight="700" text-anchor="start">训练回报</text>
+<path d="M 49 584 H 1427" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="49" y="626" font-size="23" fill="#173739" font-weight="700" text-anchor="start">读数示例</text>
+<text x="188" y="626" font-size="21" fill="#48636b" font-weight="400" text-anchor="start">假设本轮奖励采用实测改善，四轮后结束，折扣 γ = 1。G2 = r2 + r3 + r4 = 0 + 0.03 + 0.06 = 0.09。</text>
+<text x="48" y="683" font-size="23" fill="#173739" font-weight="700" text-anchor="start">训练时</text>
+<text x="188" y="683" font-size="21" fill="#48636b" font-weight="400" text-anchor="start">每轮用自己的动作和优势更新主模型。r4 记入第 4 轮一次，通过未来回报影响此前三轮。</text>
+<text x="48" y="740" font-size="19" fill="#48636b" font-weight="700" text-anchor="start">候选来源</text>
+<text x="188" y="740" font-size="19" fill="#48636b" font-weight="400" text-anchor="start">队友可以从旧快照分叉；例如第 4 轮来自 M1 的候选仍计入 C4，其来源记录保留到 M1。数值为示意。</text>
+</g></svg>

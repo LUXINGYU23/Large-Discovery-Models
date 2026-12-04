@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="482" viewBox="0 0 1060 482" role="img" aria-labelledby="title desc"><title id="title">轨迹采样与奖励归因</title><desc id="desc">紫色为从轮初状态经主线 M1 到第一路原始提交的完整路径。TTS 与串行的提交保留提案位置，准入后汇总、选样和实测。三种奖励分别连接所需证据。实验回执反馈至下一轮状态。</desc><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L6 3.5L0 7" fill="none" stroke="#40545a" stroke-width="1.6"/></marker></defs><rect width="1060" height="640" fill="white"/><g font-family="'Times New Roman', SimSun, serif" fill="#172d34">
+<path d="M45 27 H91" fill="none" stroke="#80286b" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
+<text x="100" y="34" text-anchor="start" font-size="18">完整根至叶路径</text>
+<path d="M328 27 H365" fill="none" stroke="#3f5d63" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M378 27 H414" fill="none" stroke="#3f5d63" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<text x="425" y="34" text-anchor="start" font-size="18">主线／私有续写</text>
+<path d="M710 27 H755" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="768" y="34" text-anchor="start" font-size="18">数据与反馈</text>
+<path d="M44 51 H1015" fill="none" stroke="#bbc5c6" stroke-width="1" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M105 158 Q144 158 169 110 H507" fill="none" stroke="#3f5d63" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M105 158 Q144 158 169 110 H297" fill="none" stroke="#80286b" stroke-width="6" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M297 110 Q318 110 338 77 H701" fill="none" stroke="#80286b" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M507 110 Q522 110 543 148 H701" fill="none" stroke="#3f5d63" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<path d="M105 158 Q136 158 169 213 H701" fill="none" stroke="#3f5d63" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+<circle cx="105" cy="158" r="5" fill="white" stroke="#80286b" stroke-width="2.6"/>
+<circle cx="297" cy="110" r="5" fill="white" stroke="#80286b" stroke-width="2.6"/>
+<circle cx="507" cy="110" r="5" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="701" cy="77" r="5" fill="white" stroke="#80286b" stroke-width="2.6"/>
+<circle cx="701" cy="148" r="5" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="701" cy="213" r="5" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<text x="102" y="133" text-anchor="middle" font-size="21">状态 sₜ</text>
+<text x="201" y="98" text-anchor="middle" font-size="21">TTS 主线</text>
+<text x="295" y="139" text-anchor="middle" font-size="18">M₁</text>
+<text x="507" y="98" text-anchor="middle" font-size="18">M₂</text>
+<text x="471" y="71" text-anchor="middle" font-size="19">工具调用 · 返回 · 修订</text>
+<text x="689" y="68" text-anchor="middle" font-size="20">Pₜ,₁</text>
+<text x="627" y="141" text-anchor="middle" font-size="18">私有续写</text>
+<text x="689" y="140" text-anchor="middle" font-size="20">Pₜ,₂</text>
+<text x="229" y="201" text-anchor="middle" font-size="21">Sequential</text>
+<text x="444" y="201" text-anchor="middle" font-size="18">状态摘要 · 工具交互 · 提交</text>
+<text x="684" y="201" text-anchor="middle" font-size="20">Pₜ,ᵢ</text>
+<path d="M707 77 H751 V213 H707" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" />
+<path d="M707 148 H858" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<circle cx="870" cy="148" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<text x="879" y="129" text-anchor="middle" font-size="21">轨迹与原始提交</text>
+<text x="891" y="180" text-anchor="middle" font-size="21">(τₜ,ᵢ, Pₜ,ᵢ)</text>
+<path d="M870 188 V312" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="572" y="258" text-anchor="middle" font-size="18">同一起点独立采样 m 次形成串行组</text>
+<circle cx="870" cy="325" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="666" cy="325" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="474" cy="325" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="290" cy="325" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<circle cx="108" cy="325" r="4" fill="white" stroke="#3f5d63" stroke-width="2.6"/>
+<path d="M863 325 H675" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M659 325 H483" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M467 325 H299" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M283 325 H117" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="870" y="309" text-anchor="middle" font-size="21">原始序列</text>
+<text x="870" y="354" text-anchor="middle" font-size="22">Pₜ,ᵢ</text>
+<text x="666" y="309" text-anchor="middle" font-size="21">准入与规范化</text>
+<text x="666" y="354" text-anchor="middle" font-size="22">Cₜ,ᵢ</text>
+<text x="474" y="309" text-anchor="middle" font-size="21">组候选池</text>
+<text x="474" y="354" text-anchor="middle" font-size="22">Cₜ</text>
+<text x="290" y="309" text-anchor="middle" font-size="21">预算内送评</text>
+<text x="290" y="354" text-anchor="middle" font-size="22">Xₜ</text>
+<text x="108" y="309" text-anchor="middle" font-size="21">实验回执</text>
+<text x="108" y="354" text-anchor="middle" font-size="22">f(Xₜ)</text>
+<path d="M101 325 H29 V158 H95" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="39" y="250" text-anchor="start" font-size="17">更新</text>
+<text x="39" y="273" text-anchor="start" font-size="19">sₜ₊₁</text>
+<path d="M108 365 V396" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M474 365 V396" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<path d="M666 365 V396" fill="none" stroke="#40545a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="6 5" marker-end="url(#arrow)"/>
+<text x="108" y="425" text-anchor="middle" font-size="20">来源加权实测效用</text>
+<text x="474" y="425" text-anchor="middle" font-size="20">组内边际采集价值</text>
+<text x="666" y="425" text-anchor="middle" font-size="20">单轨迹采集价值</text>
+<text x="108" y="453" text-anchor="middle" font-size="18">式（9）</text>
+<text x="474" y="453" text-anchor="middle" font-size="18">式（7）</text>
+<text x="666" y="453" text-anchor="middle" font-size="18">式（6）</text>
+</g></svg>

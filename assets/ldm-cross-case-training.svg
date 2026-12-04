@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="660" viewBox="0 0 1160 660" role="img" aria-labelledby="title desc">
+<title id="title">单机 8×H100 部署与数据流</title>
+<desc id="desc">服务器内的入口并行启动独立 case。会话可调用机外教师 API 或本地教师、学生；工具与评估器在 case 环境运行。原始轨迹、轮前 GP 和实测结果落入本机数据区。整理后的教师样本直接进入训练或按奖励筛选，学生样本关联奖励后进入 RL。加载器送批次张量到 GPU，训练权重写回本机再由推理端加载。</desc>
+<defs>
+<marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0L7 4L0 8" fill="none" stroke="#395961" stroke-width="1.6"/></marker>
+<marker id="back" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0L7 4L0 8" fill="none" stroke="#71315f" stroke-width="1.6"/></marker>
+</defs>
+<rect width="1160" height="660" fill="white"/>
+<g font-family="'Times New Roman', SimSun, serif" fill="#172e35">
+<rect x="16" y="90" width="1128" height="554" rx="8" fill="#fbfcfc" stroke="#829797" stroke-width="1.8"/>
+<rect x="200" y="13" width="180" height="45" rx="5" fill="white" stroke="#809696"/>
+<text x="290" y="43" font-size="23" text-anchor="middle">外部教师 API</text>
+<text x="37" y="125" font-size="24" font-weight="bold">单机 8×H100</text>
+<text x="37" y="157" font-size="18">Discovery Bench 运行环境</text>
+<g fill="none" stroke="#395961" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+<path d="M290 62 V222" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<path d="M80 285 H115 Q126 285 137 264 L158 230 M111 285 H158 M115 285 Q126 285 137 306 L158 337"/>
+<path d="M231 230 H251 Q263 230 278 253 L292 282 M231 285 H292 M231 337 H248 Q262 337 275 314 L292 286"/>
+<path d="M302 276 Q336 263 355 213 L364 191 Q370 177 392 177 H470" marker-start="url(#arr)" marker-end="url(#arr)"/>
+<path d="M301 285 H488" marker-end="url(#arr)"/>
+<path d="M645 285 H698" marker-end="url(#arr)"/>
+<path d="M795 285 H938" marker-end="url(#arr)"/>
+<path d="M559 321 V418" marker-end="url(#arr)"/>
+<path d="M641 444 H746 V311" marker-end="url(#arr)"/>
+<path d="M993 311 V408" marker-end="url(#arr)"/>
+<path d="M992 463 V526 H815" marker-end="url(#arr)"/>
+</g>
+<path d="M690 551 H1101 V177 H656" fill="none" stroke="#71315f" stroke-width="2" stroke-dasharray="8 6" marker-end="url(#back)"/>
+<g font-size="20">
+<text x="304" y="82">请求／教师输出</text>
+<text x="37" y="252" font-size="22" font-weight="bold">运行入口</text>
+<circle cx="77" cy="285" r="5" fill="#395961"/>
+<text x="43" y="376">独立工作区 · 工具与评估器</text>
+<text x="173" y="236">case A</text><text x="173" y="291">case B</text><text x="173" y="343">case …</text>
+<circle cx="296" cy="285" r="5" fill="#395961"/>
+<path d="M290 226 V276" stroke="#395961" stroke-width="2.2" fill="none"/>
+<text x="379" y="163">上下文／动作</text>
+<text x="566" y="182" text-anchor="middle" font-size="24" font-weight="bold">本地模型推理</text>
+<text x="566" y="212" text-anchor="middle">教师或学生</text>
+<text x="394" y="270" text-anchor="middle">原始轨迹与候选</text>
+<text x="564" y="282" text-anchor="middle" font-size="23" font-weight="bold">本机数据目录</text>
+<text x="564" y="310" text-anchor="middle">按运行／case 落盘</text>
+<text x="749" y="282" text-anchor="middle" font-size="23" font-weight="bold">样本整理</text>
+<text x="749" y="309" text-anchor="middle">展开完整路径</text>
+<text x="866" y="270" text-anchor="middle">训练样本</text>
+<text x="993" y="282" text-anchor="middle" font-size="23" font-weight="bold">数据加载</text>
+<text x="993" y="310" text-anchor="middle">分词／动作掩码</text>
+<text x="547" y="364" text-anchor="end">提案来源 · 轮前 GP</text>
+<text x="547" y="391" text-anchor="end">实测奖励另读实验结果</text>
+<text x="560" y="449" text-anchor="middle" font-weight="bold" font-size="24">轨迹计奖</text>
+<text x="760" y="374">奖励</text><text x="760" y="403" font-size="17">RL ／可选 SFT 筛选</text>
+<text x="1006" y="371">批次张量</text>
+<text x="993" y="445" font-weight="bold" font-size="24" text-anchor="middle">训练 GPU</text>
+<text x="856" y="514">保存更新</text>
+<text x="719" y="529" text-anchor="middle" font-weight="bold" font-size="22">本机模型权重</text>
+<text x="894" y="582" text-anchor="middle" fill="#71315f">加载 SFT／RL 学生权重回采</text>
+<path d="M36 600 H1121" stroke="#bdcbcb"/>
+<text x="580" y="628" text-anchor="middle">分卡并行：推理与训练各占资源　　／　　共卡分时：采样、训练、加载后回采</text>
+</g></g></svg>

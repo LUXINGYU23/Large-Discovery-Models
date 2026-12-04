@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="850" viewBox="0 0 1520 850" role="img" lang="zh-CN" aria-labelledby="title desc">
+<title id="title">一次分支 rollout 就是一条 PPO 样本</title><desc id="desc">粗绿实线为主会话，细实线为分支。唯一的紫色实线从 M1 快照下方的起点圆开始，经过查询、工具观测、修订，到提交 F、G 的方形终点。虚线箭头只表示数据流。轨迹记录送入可选的奖励函数，并携带终点奖励和行为概率进入 PPO 批次。示例 R2 只重放数值选择器，不重新运行分支。</desc>
+<rect width="1520" height="850" fill="#fbfaf6"/><g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<text x="48" y="67" fill="#173739" font-size="43" font-weight="700" text-anchor="start">一次分支 rollout，就是一条训练样本</text>
+<text x="50" y="109" fill="#48636b" font-size="23" font-weight="400" text-anchor="start">第 4 轮示例：四条分支各走一次。紫色标出本次选来训练的完整轨迹。</text>
+<path d="M 56 152 h 50" stroke="#145951" stroke-width="9" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="118" y="159" fill="#173739" font-size="18" font-weight="400" text-anchor="start">主 session</text>
+<path d="M 277 152 h 47" stroke="#93a49f" stroke-width="2.6" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="334" y="159" fill="#173739" font-size="18" font-weight="400" text-anchor="start">其他分支</text>
+<path d="M 485 152 h 47" stroke="#852377" stroke-width="4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="543" y="159" fill="#852377" font-size="18" font-weight="700" text-anchor="start">本条 rollout τ</text>
+<path d="M 748 152 h 48" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 788 147 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="808" y="159" fill="#48636b" font-size="18" font-weight="400" text-anchor="start">数据传递</text>
+<path d="M 47 181 H 1471" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 62 256 H 1439" stroke="#145951" stroke-width="9" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="157" cy="256" r="8" fill="#fbfaf6" stroke="#145951" stroke-width="2.5"/>
+<text x="157" y="232" fill="#145951" font-size="21" font-weight="700" text-anchor="middle">M1</text>
+<circle cx="319" cy="256" r="8" fill="#fbfaf6" stroke="#145951" stroke-width="2.5"/>
+<text x="319" y="232" fill="#145951" font-size="21" font-weight="700" text-anchor="middle">M2</text>
+<circle cx="485" cy="256" r="8" fill="#fbfaf6" stroke="#145951" stroke-width="2.5"/>
+<text x="485" y="232" fill="#145951" font-size="21" font-weight="700" text-anchor="middle">M3</text>
+<circle cx="655" cy="256" r="8" fill="#fbfaf6" stroke="#145951" stroke-width="2.5"/>
+<text x="655" y="232" fill="#145951" font-size="21" font-weight="700" text-anchor="middle">M4</text>
+<circle cx="1344" cy="256" r="8" fill="#fbfaf6" stroke="#145951" stroke-width="2.5"/>
+<text x="1344" y="232" fill="#145951" font-size="21" font-weight="700" text-anchor="middle">M5</text>
+<text x="860" y="237" fill="#145951" font-size="19" font-weight="400" text-anchor="start">主会话跨轮持续</text>
+<text x="1344" y="206" fill="#145951" font-size="18" font-weight="400" text-anchor="middle">进入下一轮</text>
+<path d="M 655 262 V 303 Q 655 326 682 326 H 868" stroke="#93a49f" stroke-width="2.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="868" cy="326" r="4" fill="#93a49f" stroke="#93a49f" stroke-width="2.5"/>
+<text x="700" y="317" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">推进主方向</text>
+<text x="852" y="316" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">A、B</text>
+<path d="M 880 326 C 935 326 947 387 1004 387" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 996 382 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 485 262 V 364 Q 485 387 512 387 H 868" stroke="#93a49f" stroke-width="2.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="868" cy="387" r="4" fill="#93a49f" stroke="#93a49f" stroke-width="2.5"/>
+<text x="700" y="378" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">寻找替代方向</text>
+<text x="852" y="377" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">C、D</text>
+<path d="M 880 387 C 935 387 947 387 1004 387" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 996 382 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 319 262 V 425 Q 319 448 346 448 H 868" stroke="#93a49f" stroke-width="2.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="868" cy="448" r="4" fill="#93a49f" stroke="#93a49f" stroke-width="2.5"/>
+<text x="700" y="439" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">重审旧假设</text>
+<text x="852" y="438" fill="#48636b" font-size="17" font-weight="400" text-anchor="start">E、B</text>
+<path d="M 880 448 C 935 448 947 387 1004 387" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 996 382 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 157 265 V 305" stroke="#93a49f" stroke-width="2.7" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 157 309 V 481 Q 157 523 201 523 H 869" stroke="#852377" stroke-width="4.2" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="157" cy="309" r="9" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="174" y="315" fill="#852377" font-size="20" font-weight="700" text-anchor="start">起点</text>
+<text x="174" y="344" fill="#852377" font-size="17" font-weight="400" text-anchor="start">继承 M1 快照</text>
+<text x="174" y="368" fill="#852377" font-size="17" font-weight="400" text-anchor="start">补齐本轮证据</text>
+<circle cx="322" cy="523" r="6" fill="#852377" stroke="#852377" stroke-width="2.5"/>
+<text x="322" y="506" fill="#852377" font-size="20" font-weight="700" text-anchor="middle">查询历史</text>
+<text x="322" y="555" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">模型动作</text>
+<circle cx="486" cy="523" r="6" fill="#fbfaf6" stroke="#852377" stroke-width="2.5"/>
+<text x="486" y="506" fill="#852377" font-size="20" font-weight="700" text-anchor="middle">读取工具返回</text>
+<text x="486" y="555" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">新增观测</text>
+<circle cx="652" cy="523" r="6" fill="#852377" stroke="#852377" stroke-width="2.5"/>
+<text x="652" y="506" fill="#852377" font-size="20" font-weight="700" text-anchor="middle">修订候选</text>
+<text x="652" y="555" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">模型动作</text>
+<rect x="862" y="516" width="14" height="14" fill="#852377"/>
+<text x="858" y="501" fill="#852377" font-size="21" font-weight="700" text-anchor="middle">提交 F、G</text>
+<text x="858" y="557" fill="#852377" font-size="17" font-weight="700" text-anchor="middle">终点 · 提交获接收</text>
+<path d="M 881 523 C 957 523 956 401 1003 392" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 995 387 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1015" cy="387" r="7" fill="#fbfaf6" stroke="#48636b" stroke-width="2.5"/>
+<text x="1015" y="354" fill="#173739" font-size="20" font-weight="700" text-anchor="middle">汇集候选池</text>
+<path d="M 1026 387 H 1165" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 1157 382 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1178" cy="387" r="6" fill="#fbfaf6" stroke="#48636b" stroke-width="2.5"/>
+<text x="1178" y="354" fill="#173739" font-size="20" font-weight="700" text-anchor="middle">GP 选择 B、F</text>
+<path d="M 1189 387 H 1330" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 1322 382 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="1344" cy="387" r="6" fill="#fbfaf6" stroke="#48636b" stroke-width="2.5"/>
+<text x="1361" y="390" fill="#173739" font-size="20" font-weight="700" text-anchor="start">实测</text>
+<path d="M 1344 374 V 271" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 1339 279 l 5 -8 5 8" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1178" y="425" fill="#48636b" font-size="17" font-weight="middle" text-anchor="start">同轮候选及选择记录</text>
+<path d="M 1178 439 V 595 Q 1178 617 1155 617 H 910 Q 887 617 887 642 V 656" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 882 648 l 5 8 5 -8" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M 868 571 V 596 Q 868 615 842 615 H 458 Q 434 615 434 640 V 656" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 429 648 l 5 8 5 -8" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="434" cy="672" r="7" fill="#fbfaf6" stroke="#48636b" stroke-width="2.5"/>
+<text x="434" y="714" fill="#173739" font-size="24" font-weight="700" text-anchor="middle">封存 τ</text>
+<text x="434" y="741" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">父快照 · 本支动作与观测 · 提交 ID</text>
+<path d="M 447 672 H 869" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 861 667 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="650" y="657" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">本次执行记录</text>
+<circle cx="887" cy="672" r="7" fill="#fbfaf6" stroke="#48636b" stroke-width="2.5"/>
+<text x="887" y="714" fill="#173739" font-size="24" font-weight="700" text-anchor="middle">按配置计算 r(τ)</text>
+<text x="887" y="741" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">例：R2 按期望入选数给分</text>
+<path d="M 900 672 H 1256" stroke="#48636b" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 7"/>
+<path d="M 1248 667 l 8 5 -8 5" stroke="#48636b" stroke-width="2.4" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="1078" y="657" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">轨迹 τ + 终点奖励 r</text>
+<circle cx="1272" cy="672" r="8" fill="#145951" stroke="#145951" stroke-width="2.5"/>
+<text x="1272" y="714" fill="#145951" font-size="23" font-weight="700" text-anchor="middle">进入 PPO 批次</text>
+<text x="1272" y="741" fill="#48636b" font-size="17" font-weight="400" text-anchor="middle">核验行为概率，更新本支动作</text>
+<path d="M 47 780 H 1471" stroke="#d8dfd8" stroke-width="1" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="49" y="820" fill="#48636b" font-size="19" font-weight="400" text-anchor="start">可直接给已采轨迹计奖：R1 分支 qEI  /  R2 期望入选数  /  R4 入选候选的实测与 UCB。只有选择 R3、R5 时，才补采对照路径。</text>
+</g></svg>
