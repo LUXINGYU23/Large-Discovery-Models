@@ -112,7 +112,8 @@ def serve(port, scenario, api):
                     index = sum(item.get("role") == "user" and bool(request_view(api, {key: [item]}).last_user)
                                 for item in leaf.get(key, [])) - 1
                 elif scenario.startswith("B-") and "Summary of the conversation." in json.dumps(leaf):
-                    index = 4 + sum("candidate.json" in json.dumps(result) for result in outputs)
+                    contents = json.dumps(outputs, ensure_ascii=False)
+                    index = 4 + int("candidate.json" in contents) + int("Submission accepted" in contents)
                 else:
                     index = len(outputs)
             script = turns(scenario)

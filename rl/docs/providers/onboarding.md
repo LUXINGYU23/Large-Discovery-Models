@@ -26,7 +26,13 @@ Validate the entry from `rl/`:
 python -c 'from pathlib import Path; from ldm_rl.providers import load_providers, resolve; resolve(load_providers(Path("providers.yaml")), "example/fake")'
 ```
 
-For an existing deployment, add the `example` mapping under its existing `providers` mapping instead of replacing other entries. A configuration check confirms that the entry loads; it does not verify model behavior. The automated campaign, episode and reasoning-replay onboarding entry point is not yet available. Consult the [capability matrix](matrix.md) and provider pages for the evidence actually collected.
+For an existing deployment, add the `example` mapping under its existing `providers` mapping instead of replacing other entries. A configuration check confirms that the entry loads; it does not verify model behavior. Run the onboarding workflow from `rl/`, using a deployment file that specifies a data root, local scheduler, reachable gateway host, sidecar image, and guest paths:
+
+```sh
+LDM_ONBOARD_DEPLOY=/path/to/deploy.yaml scripts/onboard_provider.sh example/fake --replay
+```
+
+The script starts its own gateway, runs a three-round campaign and an m=4 episode group, compares visible reasoning with the following request, probes truncation and overflow, and writes `docs/providers/example.md`. `--replay` replaces the selected provider's upstream with a local scripted native-protocol server. Replay pages are marked as unverified against the real provider. For a real run, omit `--replay` and list the exact reference in `verify.real_providers`; only the official DeepSeek endpoint is authorized. The gateway reads the configured key file. Use `--report /path/to/page.md` to select another output path. Inspect the page and raw records, then update the [capability matrix](matrix.md), identifying measured results, replay and unknowns.
 
 Supporting a new Pi API requires changes in three protocol-specific places: add its defaults in `src/ldm_rl/providers/apis.py`, implement its request view in `src/ldm_rl/normalize/request.py`, and add its scripted wire behavior in `src/ldm_rl/testing/fake_upstream/`. Exercise Pi replay normalization and the gateway A–E comparison for the new API before registering provider capabilities. The gateway forwards native protocol paths and does not need a provider-specific adapter.
 
