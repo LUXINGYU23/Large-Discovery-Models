@@ -19,6 +19,7 @@ from ldm_rl.episode.run_episode import run_episode
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
 from ldm_rl.profile import PROFILE_DIR, load_profile
 from ldm_rl.testing.fake_model import _events, _response, is_compaction
+from ldm_rl.tools.calls import classify_kind
 from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
 from ldm_rl.tts.campaign import run_tts_campaign
 
@@ -171,7 +172,12 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         if scenario == "A":
             report = diff_requests(tts[0], episode[0], mode="first")
         elif scenario.startswith("B-"):
-            report = diff_sessions(tts, episode, mode="compaction")
+            # The inherited main turn produces a separate history summary. Compare
+            # the common turn-prefix summary without dropping any normal calls.
+            history = [path for path in tts if classify_kind(json.loads(path.read_bytes())) == "compaction_history"]
+            assert len(history) == 1
+            assert all(classify_kind(json.loads(path.read_bytes())) != "compaction_history" for path in episode)
+            report = diff_sessions([path for path in tts if path not in history], episode, mode="compaction")
         elif scenario == "E":
             report = diff_sessions(tts, episode, mode="nudge")
             assert len(tts) == len(episode) == 3
