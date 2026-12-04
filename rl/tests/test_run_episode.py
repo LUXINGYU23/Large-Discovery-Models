@@ -1,5 +1,7 @@
 import importlib
 import json
+import multiprocessing
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,10 +52,25 @@ def test_episode_gateway_records_and_idempotent_resume(tmp_path, monkeypatch):
         (proxy / "1.response.bin").write_bytes(b'response')
         (proxy / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "outcome": "ok", "attempts": 2,
             "queue_wait_sec": 0.5, "t_start": "2026-01-01T00:00:00+00:00", "t_end": "2026-01-01T00:00:01+00:00"}) + '\n')
+    entered = multiprocessing.Event()
+    def interrupted(*args, **kwargs):
+        entered.set()
+        time.sleep(60)
+    monkeypatch.setattr(run_module.subprocess, "run", interrupted)
+    child = multiprocessing.Process(target=run_module.run_episode,
+        args=(spec, SimpleNamespace(version="1", case_id="dev_d085"), profile, ctx))
+    child.start()
+    try:
+        assert entered.wait(15)
+    finally:
+        child.kill()
+        child.join(10)
+    assert child.exitcode is not None
     monkeypatch.setattr(run_module.subprocess, "run", execute)
     monkeypatch.setattr(run_module, "normalize_responses", lambda items: {1: {"message": {"stopReason": "stop", "model": "served", "content": [], "usage": {"input": 2, "output": 1, "totalTokens": 3}}, "overflow": False}})
     record = run_module.run_episode(spec, SimpleNamespace(version="1", case_id="dev_d085"), profile, ctx)
-    assert record.status == "ok" and record.interrupted == ["p0-a0.interrupted-1"]
+    assert record.status == "ok" and record.interrupted == ["p0-a0.interrupted-1", "p0-a0.interrupted-2"]
+    assert (out.parent / "p0-a0.interrupted-2/spec.json").is_file()
     assert (out.parent / "p0-a0.interrupted-1/raw/proxy/old").exists()
     assert not record.calls.is_absolute() and (tmp_path / record.calls).is_file()
     row = json.loads((tmp_path / record.calls).read_text())
