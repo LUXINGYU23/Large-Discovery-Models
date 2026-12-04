@@ -179,3 +179,22 @@ def test_train_stage_rejects_missing_episode_reward(tmp_path, monkeypatch):
                            train_cmd="train")
     with pytest.raises(ValueError, match="training group incomplete"):
         cli.pipeline(args)
+
+
+def test_queue_rebuild_recognizes_measured_reward_alias(tmp_path):
+    from dataclasses import asdict
+
+    index = SqliteIndex(tmp_path / "index/db.sqlite")
+    queue = SqliteQueue(index)
+    storage = LocalStorage(tmp_path)
+    task = Task("episode:run/case/r1/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})
+    folder = tmp_path / "groups/run/case/r1/g"
+    folder.mkdir(parents=True)
+    payload = {"snapshot": "case/r1", "group_id": "g", "reward_types": ["measured"]}
+    (folder / "group.json").write_text(json.dumps({"tasks": [asdict(task)], "close_payload": payload}))
+    (folder / "close.json").write_text('{"status":"complete"}')
+    (folder / "rewards.jsonl").write_text('{"type":"measured_attribution"}\n')
+    ctx = SimpleNamespace(storage=storage, index=index, data_root=tmp_path)
+    cli.rebuild_tasks(ctx, queue, "run")
+    close = queue.list("run", kind="close")
+    assert len(close) == 1 and close[0].state == "done"

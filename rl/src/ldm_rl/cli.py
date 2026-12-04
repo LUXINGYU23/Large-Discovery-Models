@@ -451,7 +451,7 @@ def next_snapshot(args, case, adapter):
 def rebuild_tasks(ctx, queue, run_id):
     from ldm_rl.index import Task, rebuild_queue
 
-    tasks = []
+    tasks, completed_closes = [], []
     for key in ctx.storage.list("campaigns/"):
         parts = Path(key).parts
         if len(parts) == 4 and parts[2] == run_id and parts[3] == "task.json":
@@ -466,9 +466,15 @@ def rebuild_tasks(ctx, queue, run_id):
         tasks.extend(Task(**row) for row in plan["tasks"])
         payload = plan["close_payload"]
         close_key = key.removesuffix("group.json") + "close.json"
-        if ctx.storage.exists(close_key):
-            tasks.append(Task(f"close:{run_id}/{payload['snapshot']}/{payload['group_id']}", "close", run_id,
-                              None, payload))
+        reward_key = key.removesuffix("group.json") + "rewards.jsonl"
+        required = {"measured_attribution" if kind == "measured" else kind for kind in payload["reward_types"]}
+        if ctx.storage.exists(close_key) and ctx.storage.exists(reward_key):
+            close = json.loads(ctx.storage.read_bytes(close_key))
+            rows = [json.loads(line) for line in ctx.storage.read_bytes(reward_key).decode().splitlines() if line.strip()]
+            if close.get("status") == "complete" and required <= {row["type"] for row in rows}:
+                completed_closes.append(Task(f"close:{run_id}/{payload['snapshot']}/{payload['group_id']}",
+                                             "close", run_id, None, payload, state="done",
+                                             result={"status": "complete", "failure": None}))
         folder = (ctx.data_root / key).parent
         if not folder.exists():
             ctx.storage.get_tree(key.removesuffix("/group.json"), folder)
@@ -480,7 +486,9 @@ def rebuild_tasks(ctx, queue, run_id):
                 payload_retry["spec"]["attempt"] = 1
                 tasks.append(Task(retry_id, "episode", run_id, initial["provider"], payload_retry, attempt=1))
     ctx.index.delete("tasks", {"run_id": run_id})
-    return rebuild_queue(ctx.storage, queue, run_id, tasks)
+    rebuilt = rebuild_queue(ctx.storage, queue, run_id, tasks)
+    queue.put(completed_closes)
+    return rebuilt + completed_closes
 
 
 def main(argv=None):
