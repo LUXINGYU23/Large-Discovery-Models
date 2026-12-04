@@ -1,0 +1,21 @@
+case_id: dev_d313
+version: "1"
+metric: Annual Energy Production (MWh/year)
+direction: maximize
+candidate: {format: json, suffixes: [".json"], max_bytes: 262144, submit_max: 4}
+images:
+  scorer: ldm-discovery-bench100:d313
+  task_image: ldm-discovery-bench100:d313
+  agent: ldm-agent:dev_d313
+scorer: {argv: [python3, -I, /app/ldm-public-grade.py, "{candidate}", "{report}"], timeout_sec: 300}
+bo:
+  encoder: {name: ScienceEncoder, version: "discovery-bench100-domain-v1:D313"}
+  gp: {kernel: rbf, lengthscale: sqrt_d, feature_scale_floor: 0.2, min_fit: 2}
+  selector: {name: ucb_topk, beta: 1.0, pool_size: 16, k: 2, seed: 0}
+reward: {utility: improvement_over_incumbent}
+public:
+  instruction: public/task.md
+  files: [baseline.json, iea37_config.json]
+  metric_keys: [Annual Energy Production (MWh/year)]
+  failure_reasons: [invalid_candidate, scorer_failed, timeout]
+campaign: {rounds: 20, leaves: 4}
