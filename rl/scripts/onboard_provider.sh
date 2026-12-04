@@ -350,6 +350,15 @@ def main():
         if set(latest) != set(range(4)) or any(record["status"] == "infra_failure" for _, record in latest.values()) or failures:
             raise RuntimeError(f"episode paths={sorted(latest)}, missing tool results={failures}")
         visible = sum(bool(row.get("output", {}).get("reasoning")) for row in rows)
+        opaque = sum(bool(row.get("output", {}).get("reasoning_opaque")) for row in rows)
+        reasoning_forms = set()
+        for row in rows:
+            if not row.get("output", {}).get("reasoning"):
+                continue
+            raw = (root / row["response_path"]).read_bytes()
+            for marker in ("reasoning_text", "reasoning_content", "encrypted_content", "thinking", "thought"):
+                if json.dumps(marker).encode() in raw:
+                    reasoning_forms.add(marker)
         if model.reasoning_visibility == "plaintext" and not visible:
             raise RuntimeError("registered plaintext reasoning was not observed")
         label = "Replay, not verified against the real provider" if args.replay else "Measured against the official DeepSeek provider"
@@ -359,7 +368,7 @@ def main():
 
 - TTS: {completed_rounds} rounds. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
 - Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}. Registered context window: {model.context_window}; output limit: {model.max_output_tokens}; thinking: `{model.thinking}`.
-- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session.
+- Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}; calls with opaque reasoning: {opaque}; observed wire markers: {sorted(reasoning_forms)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session.
 - Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens.
 - Stop reasons: {dict(stops)}. Truncation and overflow probe results (including usage where returned): `{json.dumps(probes, ensure_ascii=False)}`.
 - Tool calls: {sum(len(r.get("output", {}).get("tool_calls", [])) for r in rows)}; missing tool results: {failures}. Observed shape: `{tool_shape}`. The native request and response bytes are retained in the run records.
