@@ -105,10 +105,12 @@ import json
 import os
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
-from ldm_rl.reward.measured import check_conservation, close_group, reward_measured
+from ldm_rl.cli import _episodes, _snapshot_info, close as close_cli
+from ldm_rl.reward.measured import GroupClose, check_conservation, reward_measured
 from ldm_rl.reward.rewards import reward_marginal, reward_single
 
 root = Path(os.environ['DATA_ROOT'])
@@ -118,57 +120,26 @@ rows = []
 for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
     meta = json.loads(line)
     snapshot_id = meta['snapshot_id']
-    snapshot_dir = root / 'snapshots' / snapshot_id
-    history = json.loads((snapshot_dir / 'visible/history.json').read_text())['observations']
-    gp = json.loads((snapshot_dir / 'private/gp.json').read_text())
-    incumbent = json.loads((snapshot_dir / 'private/incumbent.json').read_text())
-    snapshot = {'snapshot_id': snapshot_id, 'group_id': 'group', 'gp': gp,
-                'incumbent': incumbent, 'utility': case.reward['utility']}
-    group_dir = root / 'episodes/flow' / snapshot_id / 'group'
-    eps, candidates = [], {}
-    for i in range(4):
-        directory = group_dir / f'p{i}-a1'
-        if not (directory / 'record.json').exists():
-            directory = group_dir / f'p{i}-a0'
-        record = json.loads((directory / 'record.json').read_text())
-        spec = json.loads((directory / 'spec.json').read_text())
-        features = {}
-        if record['status'] == 'ok':
-            submission_dir = directory / 'raw/agent/submission'
-            files = json.loads((submission_dir / 'submission.json').read_text())
-            for position, item in zip(record['admission'], files, strict=True):
-                if position['reason'] is None:
-                    candidate_id = position['canonical_id']
-                    candidate = adapter._candidate(submission_dir / item['file'])
-                    candidates[candidate_id] = candidate
-                    features[candidate_id] = adapter.encode([candidate])[0].tolist()
-        eps.append({'episode_id': record['episode_id'], 'rollout_id': spec['rollout_id'],
-                    'status': record['status'], 'admission': record['admission'],
-                    'features_by_canonical_id': features})
+    snapshot = _snapshot_info(root, snapshot_id, 'group', case)
+    eps, _ = _episodes(root, 'flow', snapshot_id, 'group', adapter)
+    if len(eps) != 4:
+        raise ValueError(f'{snapshot_id}: expected four completed episode records, got {len(eps)}')
     for ep in eps:
         reward = reward_single(snapshot, ep, n_mc=4096, seed=0)
         if reward is not None:
             rows.append(asdict(reward))
     rows.extend(asdict(r) for r in reward_marginal(snapshot, eps, n_mc=4096, seed=0))
-    def select(pool):
-        selected = adapter.select([candidates[key] for key in pool], history, round_idx=meta['round'])
-        return [candidate.canonical_key for candidate in selected]
-    def evaluate(candidate_id):
-        public, private = adapter.evaluate(candidates[candidate_id])
-        if public['status'] == 'succeeded':
-            sign = -1 if case.direction == 'minimize' else 1
-            private['utility'] = sign * float(public['metrics'][case.metric])
-        return private
-    close_snapshot = {'data_root': str(root), 'run_id': 'flow', 'snapshot_id': snapshot_id,
-                      'group_id': 'group', 'selector_config': case.bo['selector'],
-                      'y_std': gp.get('target_scale')}
-    close = close_group(close_snapshot, eps, select=select, evaluate=evaluate,
-                        k=case.bo['selector']['k'], remaining=meta['remaining_evaluations'])
-    measured = reward_measured(eps, close, utility=case.reward['utility'], incumbent=incumbent['I_t'])
-    if close.status == 'complete':
-        check_conservation(measured, close)
+    args = SimpleNamespace(data_root=root, run_id='flow', snapshot=snapshot_id, group_id='group')
+    close_cli(args, case, adapter)
+    close_file = root / 'groups/flow' / snapshot_id / 'group/close.json'
+    closed = GroupClose(**json.loads(close_file.read_text()))
+    measured = reward_measured(eps, closed, utility=case.reward['utility'],
+                               incumbent=snapshot['incumbent']['I_t'])
+    if closed.status == 'complete':
+        check_conservation(measured, closed)
     rows.extend(asdict(r) for r in measured)
-    print(snapshot_id, 'close:', close.status, 'pool:', len(close.C_t), 'selected:', len(close.X_t), flush=True)
+    print(snapshot_id, 'close:', closed.status, 'pool:', len(closed.C_t),
+          'selected:', len(closed.X_t), flush=True)
 out = root / 'rewards/flow.jsonl'
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
