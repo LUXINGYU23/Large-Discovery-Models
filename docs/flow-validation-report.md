@@ -38,13 +38,14 @@ Main G is the difference in the last main response input plus output token count
 it is an estimate, especially when compaction occurs. Disk bytes cover that round’s branch,
 main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event
 timestamps. Round and expansion start at campaign start or the preceding evaluation event;
-separate TTS generation, provider wait and tool times are not recorded here.
+Pi timestamps also give summed generation elapsed (including provider wait) and tool elapsed
+across nodes. Parallel leaf times overlap; provider wait cannot be separated from generation.
 
-| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 28 / 422941 / 46797 / 36086 / 372608 | 9600; 9580 / 5167.5 | 0 | {"ok": 4}; {"accepted": 9, "unrepresentable": 7} | 9; 2 | 13487595 | 125.2394745349884 / 123.94428515434265 / 0.002984285354614258 / 1.2922050952911377 |
-| 1 | 26 / 560241 / 46033 / 35009 / 522752 | 13646; 23228 / 20377 | 0 | {"ok": 4}; {"accepted": 11, "unrepresentable": 5} | 8; 2 | 14139676 | 122.49396705627441 / 121.19576811790466 / 0.004728555679321289 / 1.2934703826904297 |
-| 2 | 26 / 888859 / 33982 / 24536 / 833792 | 19359; 42583 / 40275 | 0 | {"ok": 4}; {"accepted": 12} | 8; 2 | 13243065 | 114.71182489395142 / 113.41359686851501 / 0.004899740219116211 / 1.2933282852172852 |
+| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds | Generation including wait / tools (summed node seconds; nodes timed) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 28 / 422941 / 46797 / 36086 / 372608 | 9600; 9580 / 5167.5 | 0 | {"ok": 4}; {"accepted": 9, "unrepresentable": 7} | 9; 2 | 13487595 | 125.2394745349884 / 123.94428515434265 / 0.002984285354614258 / 1.2922050952911377 | 257.7979998588562 / 15.817000150680542 (5/5) |
+| 1 | 26 / 560241 / 46033 / 35009 / 522752 | 13646; 23228 / 20377 | 0 | {"ok": 4}; {"accepted": 11, "unrepresentable": 5} | 8; 2 | 14139676 | 122.49396705627441 / 121.19576811790466 / 0.004728555679321289 / 1.2934703826904297 | 244.29100012779236 / 15.38200068473816 (5/5) |
+| 2 | 26 / 888859 / 33982 / 24536 / 833792 | 19359; 42583 / 40275 | 0 | {"ok": 4}; {"accepted": 12} | 8; 2 | 13243065 | 114.71182489395142 / 113.41359686851501 / 0.004899740219116211 / 1.2933282852172852 | 191.89100074768066 / 14.174998760223389 (5/5) |
 
 ## Snapshots and episodes
 
