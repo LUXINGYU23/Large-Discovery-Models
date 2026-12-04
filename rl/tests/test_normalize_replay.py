@@ -9,7 +9,8 @@ from ldm_rl.normalize import classify_call, normalize_responses
 
 
 def sse(*events):
-    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+    return "".join((f"event: {event['type']}\n" if "type" in event else "") +
+                   f"data: {json.dumps(event)}\n\n" for event in events).encode()
 
 
 @pytest.mark.parametrize("api,body", [
