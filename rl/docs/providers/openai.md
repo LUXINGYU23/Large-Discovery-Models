@@ -2,7 +2,7 @@
 
 **Replay, not verified against the real provider.** API: `openai-responses`. Commit: `d3ff01183b5897acf89ef26c47ca90ca9151862d`. Run: `onboard-4bcf11cde6e2`. The upstream responses were scripted using the protocol-native fake; no OpenAI endpoint was called.
 
-- TTS: 3 rounds. Episode group: m=4, 4 total attempt records; latest statuses: 4 `ok`. Served model: `fake`.
+- TTS: 3 rounds. Episode group: m=4, 4 total attempt records; latest statuses: 4 `ok`. Served model: `fake`; registered context window: 262,144; output limit: 32,768; thinking: `high`.
 - Registered reasoning visibility: `plaintext`. Calls with visible reasoning: 54. Diff F: 37/37 reasoning-bearing calls replayed verbatim in the next request; 17 had no following recorded request in that session. A stricter check at commit `2af17ca7be93f56ecd0063f4b93482532e29bd33` requires a new occurrence of the thought: TTS 29/29, with 13 lacking a following request; episodes 8/8, with 4 lacking one (`REMOTE_RC=0`).
 - Campaign and episode token usage: 4,320 input, 1,080 output, 540 cached, 0 cache-write, and 5,400 total tokens. Probe usage: 10 input and 16 output tokens; the error response omitted usage. Cache hit rate: 540/4,320 input tokens.
 - Stop reasons: 35 `tool_use`, 19 `stop`. The truncation probe returned HTTP 200 SSE with `response.incomplete` and reason `max_output_tokens`; the overflow probe returned HTTP 400 JSON with error code `context_length_exceeded`.
