@@ -128,12 +128,10 @@ class CaseAdapter:
                 candidate = self._candidate(Path(file))
             except (OSError, UnicodeError):
                 candidate = None
-            if (
-                candidate is None
-                or isinstance(candidate, CandidateRejection)
-                or not self.encoder.encode(candidate).metadata["representable"]
-            ):
-                results.append({"canonical_id": None, "reason": "invalid_candidate"})
+            if candidate is None or isinstance(candidate, CandidateRejection):
+                results.append({"canonical_id": None, "reason": "invalid_candidate_file"})
+            elif not self.encoder.encode(candidate).metadata["representable"]:
+                results.append({"canonical_id": None, "reason": "unrepresentable"})
             elif candidate.canonical_key in measured:
                 results.append({"canonical_id": candidate.canonical_key, "reason": "already_measured"})
             else:
