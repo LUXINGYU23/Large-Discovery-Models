@@ -1,12 +1,11 @@
 """Harbor Pi configured to match the LDM sidecar's agent profile."""
 
+import json
 import os
 import shlex
 
 from harbor.agents.installed.base import with_prompt_template
 from harbor.agents.installed.pi import Pi
-
-from ldm_rl.profile import load_profile
 
 
 class LdmPi(Pi):
@@ -27,25 +26,7 @@ class LdmPi(Pi):
                     "baseUrl": access.execution_base_url,
                     "apiKey": "$LDM_MODEL_KEY",
                     "api": self.options.model_api,
-                    "models": [{
-                        "id": model_id,
-                        "name": model_id,
-                        "reasoning": True,
-                        "compat": {"supportsStrictMode": True},
-                        "thinkingLevelMap": {
-                            "off": "none",
-                            "minimal": "minimal",
-                            "low": "low",
-                            "medium": "medium",
-                            "high": "high",
-                            "xhigh": "xhigh",
-                            "max": "max",
-                        },
-                        "input": ["text"],
-                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                        "contextWindow": int(os.environ.get("LDM_PROFILE_CONTEXT_WINDOW") or load_profile()["model"]["context_window"]),
-                        "maxTokens": int(os.environ.get("LDM_PROFILE_MAX_TOKENS") or load_profile()["model"]["max_output_tokens"]),
-                    }],
+                    "models": [json.loads(os.environ["LDM_PI_MODEL_ENTRY"])],
                 }
             }
         }
