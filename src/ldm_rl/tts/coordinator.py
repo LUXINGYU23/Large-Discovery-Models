@@ -2,7 +2,6 @@
 
 import json
 import shutil
-from pathlib import Path
 
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import HarnessError, HarnessSubmissionValidation, HarnessTurn, canonical_sha256
@@ -33,7 +32,6 @@ class TeacherCoordinator:
         round_number = t + 1
         main_root = self.root / "main"
         workspace = main_root / "sessions/main_research/workspace"
-        (workspace / "inputs").mkdir(parents=True, exist_ok=True)
         round_root = self.root / "branches" / f"round_{round_number:04d}"
         cursor = 0
         previous_path = self.root / "branches" / f"round_{round_number - 1:04d}" / "panel.json"
