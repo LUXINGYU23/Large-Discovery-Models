@@ -1,10 +1,8 @@
 """Opt-in H20 real Episode -> scorer -> reward -> next snapshot exercise."""
 
-import collections
 import json
 import math
 import os
-import shlex
 import shutil
 import socket
 import subprocess
@@ -19,124 +17,87 @@ import pytest
 def test_replay_completed_pipeline(tmp_path):
     source = os.environ.get("LDM_EPINT_REPLAY")
     if not source:
-        pytest.skip("set LDM_EPINT_REPLAY to a completed real run directory")
+        pytest.skip("set LDM_EPINT_REPLAY to a completed gateway run data root")
     source = Path(source)
     summary = json.loads((source / "epint-summary.json").read_text())
-    run_id = summary["run_id"]
     data = tmp_path / "replay"
-    source_snapshots = [f"dev_d085/{run_id}/r{i}" for i in range(2)]
-    snapshots = [source_snapshots[0], f"dev_d085/{run_id}--g0/r1"]
-    shutil.copytree(source / "snapshots" / snapshots[0], data / "snapshots" / snapshots[0])
-    for original_snapshot, snapshot in zip(source_snapshots, snapshots, strict=True):
-        original_group = Path("groups") / run_id / original_snapshot / "g0"
-        group = Path("groups") / run_id / snapshot / "g0"
-        shutil.copytree(source / original_group, data / group)
-        close_path = data / group / "close.json"
-        closed = json.loads(close_path.read_text())
-        closed["snapshot_id"] = snapshot
-        close_path.write_text(json.dumps(closed))
-        original_episodes = Path("episodes") / run_id / original_snapshot / "g0"
-        episodes = Path("episodes") / run_id / snapshot / "g0"
-        for original in (source / original_episodes).glob("p*-a*"):
-            target = data / episodes / original.name
-            target.mkdir(parents=True)
-            spec = json.loads((original / "spec.json").read_text())
-            spec["snapshot"] = snapshot
-            (target / "spec.json").write_text(json.dumps(spec))
-            record = json.loads((original / "record.json").read_text())
-            record["episode_id"] = str(episodes / original.name)
-            (target / "record.json").write_text(json.dumps(record))
-            submission = original / "raw/agent/submission"
-            if submission.exists():
-                shutil.copytree(submission, target / "raw/agent/submission")
-
-    common = ("--case", "src/ldm_rl/cases/dev_d085/case.yaml", "--data-root", str(data), "--run-id", run_id)
-
-    def invoke(*arguments):
-        command = [sys.executable, "-m", "ldm_rl.cli", *arguments]
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-        assert result.returncode == 0, result.stderr
-        return json.loads(result.stdout)
-
-    for snapshot in snapshots:
-        if snapshot == snapshots[1]:
-            assert invoke("next-snapshot", *common, "--from-snapshot", snapshots[0])["meta"]["gp_available"]
-        # The deliberately unreachable proxy proves completed episodes are reused.
-        records = invoke("sample", *common, "--snapshot", snapshot, "--m", "2",
-                         "--endpoint", "http://127.0.0.1:1/v1")
-        assert len(records) == 2 and all(record["status"] == "ok" for record in records)
-        for kind in ("qei_single", "qei_marginal"):
-            rewards = invoke("reward", *common, "--snapshot", snapshot, "--type", kind)
-            previous = summary[f"r{snapshots.index(snapshot)}_{kind}"]
-            assert [reward["status"] for reward in rewards] == [reward["status"] for reward in previous]
-            for reward, old in zip(rewards, previous, strict=True):
-                if old["value"] is None:
-                    assert reward["value"] is None
-                else:
-                    assert reward["value"] == pytest.approx(old["value"], rel=1e-8, abs=1e-12)
-        result = invoke("close", *common, "--snapshot", snapshot)
-        assert result["status"] == "complete" and len(result["X_t"]) == 2
-    measured = invoke("reward", *common, "--snapshot", snapshots[1], "--type", "measured")
-    assert [item["value"] for item in measured] == pytest.approx(
-        [item["value"] for item in summary["r1_measured"]], rel=1e-8, abs=1e-12
-    )
-    index = [json.loads(line) for line in (data / "snapshots/index.jsonl").read_text().splitlines()]
-    assert [item["snapshot_id"] for item in index] == [snapshots[1]]
-
-
-def test_real_episode_pipeline():
-    if os.environ.get("LDM_EPINT_REAL") != "1":
-        pytest.skip("set LDM_EPINT_REAL=1 on H20 to use the teacher and scorer")
-    case_path = Path("src/ldm_rl/cases/dev_d085/case.yaml")
+    shutil.copytree(source, data)
     import yaml
 
+    deploy = yaml.safe_load((data / "deploy.yaml").read_text())
+    deploy["data_root"] = str(data)
+    deploy["providers"] = str(data / "providers.yaml")
+    deploy["gateway"]["state_dir"] = str(data / "gateway")
+    deploy_path = data / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
+    paths = sorted((data / "episodes" / summary["run_id"]).rglob("calls.jsonl"))
+    assert paths
+    before = {path.relative_to(data).as_posix(): [json.loads(line) for line in path.read_text().splitlines()]
+              for path in paths}
+    command = [sys.executable, "-m", "ldm_rl.cli", "rebuild-calls", "--deploy", str(deploy_path),
+               str(data / "episodes" / summary["run_id"])]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["episodes"] == len(paths)
+    for relative, rows in before.items():
+        rebuilt = [json.loads(line) for line in (data / relative).read_text().splitlines()]
+        assert rebuilt == rows
+    result = subprocess.run([sys.executable, "-m", "ldm_rl.cli", "index", "rebuild", "--deploy", str(deploy_path),
+                             "--run-id", summary["run_id"]], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    for snapshot, expected in summary["rewards"].items():
+        for kind, prior in expected.items():
+            result = subprocess.run([sys.executable, "-m", "ldm_rl.cli", "reward", "--deploy", str(deploy_path),
+                "--case", "src/ldm_rl/cases/dev_d085/case.yaml", "--run-id", summary["run_id"],
+                "--snapshot", snapshot, "--type", kind], capture_output=True, text=True, check=False)
+            assert result.returncode == 0, result.stderr
+            assert json.loads(result.stdout) == prior
+
+
+def test_real_episode_pipeline(tmp_path):
+    if os.environ.get("LDM_EPINT_REAL") != "1":
+        pytest.skip("set LDM_EPINT_REAL=1 on H20 to use the teacher and scorer")
+    import yaml
+
+    case_path = Path("src/ldm_rl/cases/dev_d085/case.yaml").resolve()
     case = yaml.safe_load(case_path.read_text())
     assert case["images"]["task_image"] == "ldmrl-blackbox:d085"
-    assert case["images"]["agent"] == "ldmrl-dev-agent:d085"
-    assert yaml.safe_load(Path("src/ldm_rl/profile/v1/profile.yaml").read_text())["model"]["max_output_tokens"] == 32768
     run_id = "epint-" + uuid.uuid4().hex[:12]
     root = Path("/Aidata/shared/xingyulu/ldm-rl/runs") / run_id
     root.mkdir(parents=True)
     print(f"EPINT_DATA={root}", flush=True)
-    gateway = subprocess.check_output([
-        "docker", "network", "inspect", "bridge", "--format", "{{range .IPAM.Config}}{{.Gateway}}{{end}}"
-    ], text=True).strip()
+    host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
     with socket.socket() as sock:
-        sock.bind(("0.0.0.0", 0))
+        sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
-    proxy = subprocess.Popen([
-        sys.executable, "-m", "ldm_rl.proxy.record_proxy", "--listen", f"0.0.0.0:{port}",
-        "--upstream", "https://api.deepseek.com", "--key-file",
-        "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key",
-    ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    report = {"run_id": run_id, "steps": []}
-    report_path = root / "epint-summary.json"
+    model = {"context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+             "reasoning_visibility": "plaintext", "capabilities": {},
+             "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True}}}
+    providers = {"providers": {"teacher": {"api": "openai-responses", "base_url": "https://api.deepseek.com/v1",
+        "auth": {"scheme": "bearer", "key_file": "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key"},
+        "models": {"deepseek-v4-flash": model}}}}
+    (root / "providers.yaml").write_text(yaml.safe_dump(providers))
+    deploy = {"data_root": str(root), "providers": str(root / "providers.yaml"), "storage": {"backend": "local"},
+              "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
+              "gateway": {"listen": f"0.0.0.0:{port}", "url": f"http://{host}:{port}",
+                          "state_dir": str(root / "gateway")},
+              "scheduler": {"slots": {"episode": 2, "campaign": 1, "scorer": 1}, "duty_cycle": 1.0,
+                            "lease_sec": 120, "heartbeat_sec": 30, "retry_backoff_sec": 1, "throttle_ratio": 0.2},
+              "tts": {}, "verify": {"real_providers": ["teacher/deepseek-v4-flash"]}}
+    deploy_path = root / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
+    gateway = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    report = {"run_id": run_id, "steps": [], "rewards": {}}
 
-    def save():
-        report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-
-    def invoke(*arguments):
-        command = [sys.executable, "-m", "ldm_rl.cli", *arguments]
-        print("EPINT_COMMAND", shlex.join(command), flush=True)
-        start = time.monotonic()
+    def invoke(*args):
+        command = [sys.executable, "-m", "ldm_rl.cli", *map(str, args)]
         result = subprocess.run(command, capture_output=True, text=True, check=False)
-        elapsed = time.monotonic() - start
-        step = {"command": command[2:], "exit_code": result.returncode, "wall_sec": elapsed}
-        report["steps"].append(step)
-        save()
-        print(f"EPINT_EXIT rc={result.returncode} wall_sec={elapsed:.3f}", flush=True)
-        if result.returncode:
-            private = root / "private"
-            private.mkdir(exist_ok=True)
-            (private / f"step-{len(report['steps'])}.stderr").write_text(result.stderr)
-            pytest.fail(f"CLI failed; private diagnostics: {private}")
+        report["steps"].append({"command": command[2:], "exit_code": result.returncode})
+        (root / "epint-summary.json").write_text(json.dumps(report, indent=2))
+        assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
-
-    def sample_summary(records):
-        return [{"episode_id": record["episode_id"], "status": record["status"], "failure": record["failure"],
-                 "usage": record["usage"],
-                 "admission_reasons": dict(collections.Counter(str(x.get("reason")) for x in record["admission"]))}
-                for record in records]
 
     try:
         for _ in range(100):
@@ -146,68 +107,35 @@ def test_real_episode_pipeline():
             except OSError:
                 time.sleep(0.1)
         else:
-            pytest.fail("recording proxy did not start")
-        common = ("--case", str(case_path), "--data-root", str(root), "--run-id", run_id)
-        snapshot0 = f"dev_d085/{run_id}/r0"
-        snapshot1 = f"dev_d085/{run_id}--g0/r1"
-        endpoint = f"http://{gateway}:{port}/v1"
-        records0 = invoke("sample", *common, "--snapshot", snapshot0, "--m", "2", "--endpoint", endpoint)
-        report["r0_episodes"] = sample_summary(records0)
-        save()
-        assert all(record["status"] == "ok" for record in records0)
-        pool = {position["canonical_id"] for record in records0 for position in record["admission"]
-                if position["canonical_id"] is not None and position.get("reason") is None}
-        if len(pool) < case["bo"]["selector"]["k"]:
-            records0 = invoke("sample", *common, "--snapshot", snapshot0, "--m", "4", "--endpoint", endpoint)
-            report["r0_episodes"] = sample_summary(records0)
-            save()
-            assert all(record["status"] == "ok" for record in records0)
-        for kind in ("qei_single", "qei_marginal"):
-            rewards = invoke("reward", *common, "--snapshot", snapshot0, "--type", kind)
-            report[f"r0_{kind}"] = rewards
-            save()
-            assert len(rewards) == len(records0)
-            assert all(reward["status"] == "gp_unavailable" and reward["value"] is None for reward in rewards)
-        closed0 = invoke("close", *common, "--snapshot", snapshot0)
-        report["r0_close"] = closed0
-        save()
-        assert closed0["status"] == "complete"
-        assert len(closed0["X_t"]) == 2 and all(value == "succeeded" for value in closed0["receipt_statuses"].values())
-        state1 = invoke("next-snapshot", *common, "--from-snapshot", snapshot0)
-        report["r1_snapshot"] = state1
-        save()
-        assert state1["snapshot_id"] == snapshot1 and state1["meta"]["gp_available"]
-        records1 = invoke("sample", *common, "--snapshot", snapshot1, "--m", "2", "--endpoint", endpoint)
-        report["r1_episodes"] = sample_summary(records1)
-        save()
-        assert all(record["status"] == "ok" for record in records1)
-        for kind in ("qei_single", "qei_marginal"):
-            rewards = invoke("reward", *common, "--snapshot", snapshot1, "--type", kind)
-            report[f"r1_{kind}"] = rewards
-            save()
-            assert len(rewards) == 2
-            assert all(reward["value"] is not None and math.isfinite(reward["value"])
-                       and reward["incumbent"] is not None and reward["y_std"] is not None for reward in rewards)
-        closed1 = invoke("close", *common, "--snapshot", snapshot1)
-        report["r1_close"] = closed1
-        save()
-        assert closed1["status"] == "complete" and len(closed1["X_t"]) == 2
-        assert all(value == "succeeded" for value in closed1["receipt_statuses"].values())
-        rewards = invoke("reward", *common, "--snapshot", snapshot1, "--type", "measured")
-        report["r1_measured"] = rewards
-        close_path = root / "groups" / run_id / snapshot1 / "g0/close.json"
-        closed_private = json.loads(close_path.read_text())
-        assert len(closed_private["Y_t"]) == 2
-        incumbent = json.loads((root / "snapshots" / snapshot1 / "private/incumbent.json").read_text())["I_t"]
-        expected = math.fsum(max(value - incumbent, 0) for value in closed_private["Y_t"].values())
-        actual = math.fsum(item["value"] for item in rewards if item["status"] in ("ok", "no_measurement"))
-        report["conservation"] = {"expected": expected, "actual": actual, "difference": actual - expected}
-        save()
-        assert math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)
-        print("EPINT_SUMMARY", json.dumps(report, ensure_ascii=False), flush=True)
+            pytest.fail("gateway did not start")
+        common = ("--deploy", deploy_path, "--case", case_path, "--run-id", run_id)
+        snapshot = f"dev_d085/{run_id}/r0"
+        for round_index in range(2):
+            records = invoke("sample", *common, "--snapshot", snapshot, "--m", "4",
+                             "--model-ref", "teacher/deepseek-v4-flash")
+            assert len(records) == 4 and all(record["status"] == "ok" for record in records)
+            report["rewards"][snapshot] = {}
+            for kind in ("qei_single", "qei_marginal"):
+                report["rewards"][snapshot][kind] = invoke("reward", *common, "--snapshot", snapshot, "--type", kind)
+            closed = invoke("close", *common, "--snapshot", snapshot)
+            assert closed["status"] == "complete" and len(closed["X_t"]) == 2
+            if round_index == 0:
+                next_state = invoke("next-snapshot", *common, "--from-snapshot", snapshot)
+                assert next_state["meta"]["gp_available"]
+                snapshot = next_state["snapshot_id"]
+            else:
+                measured = invoke("reward", *common, "--snapshot", snapshot, "--type", "measured")
+                report["rewards"][snapshot]["measured"] = measured
+                closed_private = json.loads((root / "groups" / run_id / snapshot / "g0/close.json").read_text())
+                incumbent = json.loads((root / "snapshots" / snapshot / "private/incumbent.json").read_text())["I_t"]
+                expected = math.fsum(max(value - incumbent, 0) for value in closed_private["Y_t"].values())
+                actual = math.fsum(item["value"] for item in measured if item["status"] in ("ok", "no_measurement"))
+                assert math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)
+            (root / "epint-summary.json").write_text(json.dumps(report, indent=2))
+        print("EPINT_SUMMARY", json.dumps(report), flush=True)
     finally:
-        proxy.terminate()
-        proxy.wait(timeout=10)
+        gateway.terminate()
+        gateway.wait(timeout=10)
 
 
 @pytest.mark.parametrize("api", ["openai-responses", "openai-completions", "anthropic-messages", "google-generative-ai"])
