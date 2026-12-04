@@ -89,7 +89,7 @@ export UV_SYSTEM_CERTS=1 UV_CONCURRENT_DOWNLOADS=1 UV_HTTP_RETRIES=8
 export UV_PROJECT_ENVIRONMENT={HOT}/cache/venv-py312
 (
   flock -x 8
-  /home/zsgpu/.local/bin/uv sync --project "$snapshot" --python /usr/bin/python3.12 --group dev --no-install-project
+  /home/zsgpu/.local/bin/uv sync --inexact --project "$snapshot" --python /usr/bin/python3.12 --group dev --no-install-project
 ) 8>{HOT}/cache/venv-py312.lock
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 '''
