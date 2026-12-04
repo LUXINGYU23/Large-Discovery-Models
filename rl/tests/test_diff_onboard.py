@@ -29,9 +29,9 @@ def test_onboard_provider(tmp_path):
     if real:
         api = "openai-responses"
     model_spec = {"context_window": 262144, "max_output_tokens": 32768,
-                  "thinking": "high" if real else "off", "reasoning_visibility": "plaintext" if real else "none",
+                  "thinking": "high", "reasoning_visibility": "plaintext",
                   "capabilities": {"tools": True, "streaming": True},
-                  "pi": {"reasoning": real, "input": ["text"], "compat": {"supportsStrictMode": True},
+                  "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True},
                          "thinking_level_map": {"off": "none", "high": "high"}}}
     auth = {"scheme": "bearer", "key_file": "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key"} if real else {"scheme": "none"}
     config = {"providers": {provider: {"api": api, "base_url": "https://api.deepseek.com/v1" if real else urls[api],
