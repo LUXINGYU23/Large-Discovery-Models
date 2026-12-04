@@ -94,3 +94,58 @@ def test_two_processes_share_seventy_six_paths(tmp_path):
     assert len(records) == 76
     assert len({json.loads(path.read_text())["task_id"] for path in records}) == 76
     assert len(queue.list("run", state="done")) == 76
+
+
+def test_expired_lease_reuses_record_after_worker_killed(tmp_path):
+    import multiprocessing
+    import time
+
+    from ldm_rl.scheduler.backend import TaskResult
+    from ldm_rl.scheduler.loop import Scheduler
+
+    db = tmp_path / "queue.sqlite"
+    queue = SqliteQueue(db)
+    task = Task("episode:run/case/r1/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})
+    queue.put([task])
+    mp = multiprocessing.get_context("fork")
+    recorded = mp.Event()
+    config = {"retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 3, "heartbeat_sec": 1}
+    ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": config},
+                          providers={"p": SimpleNamespace(limits={"max_inflight": 1})})
+    record = tmp_path / "record.json"
+    requests = tmp_path / "requests.jsonl"
+
+    class Backend:
+        def __init__(self, hang):
+            self.hang = hang
+
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def run(self, item, context):
+            if not record.exists():
+                with requests.open("a") as stream:
+                    stream.write('{"request":1}\n')
+                record.write_text('{"status":"ok"}')
+            recorded.set()
+            if self.hang:
+                time.sleep(60)
+            return TaskResult(item.task_id, "done", {"status": "ok", "failure": None})
+
+    def run_first():
+        Scheduler(SqliteQueue(db), Backend(True), ctx, lambda: {"providers": {}}, worker_id="first").run("run")
+
+    process = mp.Process(target=run_first)
+    process.start()
+    try:
+        assert recorded.wait(15)
+    finally:
+        if process.is_alive():
+            process.kill()
+        process.join(10)
+    assert process.exitcode is not None
+    time.sleep(3.2)
+    Scheduler(queue, Backend(False), ctx, lambda: {"providers": {}}, worker_id="second").run("run")
+    assert len(requests.read_text().splitlines()) == 1
+    assert queue.list("run")[0].state == "done"
+    assert json.loads(record.read_text())["status"] == "ok"
