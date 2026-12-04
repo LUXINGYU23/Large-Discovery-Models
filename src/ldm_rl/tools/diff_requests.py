@@ -3,11 +3,14 @@
 import argparse
 import copy
 import difflib
+import itertools
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from ldm_rl.tools.calls import classify_kind
 
 Mode = Literal["first", "compaction", "tool_result", "submission", "nudge"]
 
@@ -172,13 +175,99 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode) -> DiffReport:
     return DiffReport(differences)
 
 
+def _summary_index(requests, side, differences):
+    for index, request in enumerate(requests):
+        if classify_kind(request).startswith("compaction_"):
+            return index
+    differences.append(f"{side}: no compaction request")
+    return None
+
+
+def _post_compaction_shape(request):
+    return {
+        "messages": [item.get("role", item.get("type")) for item in request.get("input", [])],
+        "tools": request.get("tools", []),
+    }
+
+
+def _nudges(requests, side, differences):
+    normal = [request for request in requests if classify_kind(request) == "normal"]
+    if not normal:
+        differences.append(f"{side}: no normal request")
+        return []
+    nudges = []
+    for previous, current in itertools.pairwise(normal):
+        before, after = previous.get("input", []), current.get("input", [])
+        if after[:len(before)] != before:
+            differences.append(f"{side}: cannot identify new messages after context changed")
+            continue
+        added = after[len(before):]
+        for index, item in enumerate(added):
+            if item.get("role") != "user":
+                continue
+            preceding = added[:index]
+            last_user = next((i for i in range(len(preceding) - 1, -1, -1)
+                              if preceding[i].get("role") == "user"), -1)
+            turn = preceding[last_user + 1:]
+            has_assistant = any(entry.get("role") == "assistant" for entry in turn)
+            has_tool = any(entry.get("type") in ("function_call", "function_call_output") for entry in turn)
+            if has_assistant and not has_tool:
+                nudges.append(_text(item.get("content", "")))
+            elif not has_assistant and not has_tool:
+                differences.append(f"{side}: cannot identify the preceding assistant turn")
+    return nudges
+
+
+def diff_sessions(
+    seq_a: list[Path | dict], seq_b: list[Path | dict], *, mode: Literal["compaction", "nudge"]
+) -> DiffReport:
+    """Compare ordered full request sequences. The first request includes any inherited history."""
+    if mode not in ("compaction", "nudge"):
+        raise ValueError(f"unknown session mode: {mode}")
+    left, right = [[_load(item) for item in seq] for seq in (seq_a, seq_b)]
+    differences = []
+    if mode == "nudge":
+        _compare(_nudges(left, "a", differences), _nudges(right, "b", differences), "$.nudges", differences)
+    else:
+        indices = [_summary_index(seq, side, differences) for seq, side in ((left, "a"), (right, "b"))]
+        if all(index is not None for index in indices):
+            a_index, b_index = indices
+            _compare(a_index + 1, b_index + 1, "$.compaction.request_number", differences)
+            for side, seq, index in (("a", left, a_index), ("b", right, b_index)):
+                if not any(classify_kind(item) == "normal" for item in seq[:index]):
+                    differences.append(f"{side}: no normal request before compaction")
+            summaries = []
+            for seq, index in ((left, a_index), (right, b_index)):
+                summary = copy.deepcopy(seq[index])
+                summary["input"] = _compaction(summary.get("input", []))
+                summaries.append(summary)
+            differences.extend(f"$.summary{item[1:]}" if item.startswith("$") else item
+                               for item in diff_requests(*summaries, mode="first").differences)
+            post = []
+            for side, seq, index in (("a", left, a_index), ("b", right, b_index)):
+                next_normal = next((item for item in seq[index + 1:] if classify_kind(item) == "normal"), None)
+                if next_normal is None:
+                    differences.append(f"{side}: no normal request after compaction")
+                else:
+                    post.append(_post_compaction_shape(next_normal))
+            if len(post) == 2:
+                _compare(post[0], post[1], "$.post_compaction", differences)
+    return DiffReport(differences)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("a", type=Path, help="TTS leaf request")
     parser.add_argument("b", type=Path, help="Episode request")
     parser.add_argument("--mode", required=True, choices=("first", "compaction", "tool_result", "submission", "nudge"))
+    parser.add_argument("--session", action="store_true", help="a and b contain JSON arrays of ordered requests")
     args = parser.parse_args()
-    report = diff_requests(args.a, args.b, mode=args.mode)
+    if args.session:
+        if args.mode not in ("compaction", "nudge"):
+            parser.error("--session requires compaction or nudge mode")
+        report = diff_sessions(json.loads(args.a.read_bytes()), json.loads(args.b.read_bytes()), mode=args.mode)
+    else:
+        report = diff_requests(args.a, args.b, mode=args.mode)
     print(report)
     return 0 if report.ok else 1
 

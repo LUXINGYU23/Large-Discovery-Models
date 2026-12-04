@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from ldm_rl.tools.diff_requests import diff_requests
+from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
 
 
 def request():
@@ -97,6 +97,65 @@ def test_nudges_compare_text_and_count():
     b["input"].append({"role": "user", "content": "nudge"})
     assert not diff_requests(a, b, mode="nudge").ok
     assert not diff_requests({"input": []}, {"input": []}, mode="nudge").ok
+
+
+def test_session_compaction_trigger_summary_and_post_structure():
+    fixtures = Path(__file__).parent / "fixtures" / "calls"
+    summary = json.loads((fixtures / "history.request.bin").read_bytes())
+    normal = request()
+    after = copy.deepcopy(normal)
+    after["input"].append({"role": "assistant", "content": "summary"})
+    a = [normal, summary, after]
+    b = copy.deepcopy(a)
+    b[1]["input"][-1]["content"][0]["text"] = b[1]["input"][-1]["content"][0]["text"].replace(
+        "First turn complete.", "Different history."
+    )
+    assert diff_sessions(a, b, mode="compaction").ok
+    b[1]["max_output_tokens"] = 123
+    assert "max_output_tokens" in str(diff_sessions(a, b, mode="compaction"))
+    b = copy.deepcopy(a)
+    b[2]["tools"].reverse()
+    assert "post_compaction.tools" in str(diff_sessions(a, b, mode="compaction"))
+    b = copy.deepcopy(a)
+    b.insert(1, copy.deepcopy(normal))
+    assert "request_number" in str(diff_sessions(a, b, mode="compaction"))
+    assert not diff_sessions([normal], [normal], mode="compaction").ok
+    assert not diff_sessions(a[:2], a[:2], mode="compaction").ok
+
+
+def test_session_nudges_ignore_inherited_history_and_check_text_and_count():
+    start = request()
+    start["input"].insert(1, {"role": "user", "content": "inherited history"})
+    start["input"].insert(2, {"role": "assistant", "content": "old answer"})
+
+    def advance(prior, text):
+        result = copy.deepcopy(prior)
+        result["input"].extend([{"role": "assistant", "content": "done"},
+                                {"role": "user", "content": text}])
+        return result
+
+    one = advance(start, "Please submit")
+    two = advance(one, "Please submit")
+    episode = request()
+    episode_one = advance(episode, "Please submit")
+    episode_two = advance(episode_one, "Please submit")
+    assert diff_sessions([start], [episode], mode="nudge").ok
+    assert diff_sessions([start, one, two], [episode, episode_one, episode_two], mode="nudge").ok
+    assert not diff_sessions([start, one, two], [episode, episode_one], mode="nudge").ok
+    episode_two["input"][-1]["content"] = "Changed"
+    assert "Changed" in str(diff_sessions([start, one, two], [episode, episode_one, episode_two], mode="nudge"))
+    tool = copy.deepcopy(start)
+    tool["input"].extend([{"type": "function_call", "name": "submit_candidates"},
+                          {"role": "user", "content": "not a nudge"}])
+    assert diff_sessions([start, tool], [episode], mode="nudge").ok
+
+
+def test_cli_session_mode(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps([request()]))
+    b.write_text(a.read_text())
+    args = [sys.executable, "-m", "ldm_rl.tools.diff_requests", str(a), str(b), "--mode", "nudge", "--session"]
+    assert subprocess.run(args, capture_output=True, text=True, check=False).returncode == 0
 
 
 def test_cli_paths_and_exit_status(tmp_path):
