@@ -1,0 +1,114 @@
+import gzip
+import json
+
+import pytest
+
+from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+from ldm_rl.episode.status import classify
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data))
+
+
+def result(root, exception=None, finished=True):
+    write_json(root / "harbor/job/trial/result.json", {
+        "exception_info": {"exception_type": exception} if exception else None,
+        "agent_execution": {"finished_at": "2026-01-01T00:00:00Z" if finished else None},
+    })
+
+
+def calls(root, *statuses):
+    proxy = root / "raw/proxy"
+    proxy.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for seq, status in enumerate(statuses, 1):
+        entries.append({"seq": seq, "status": status, "error": None})
+        if status == 400:
+            write_json(proxy / f"{seq}.response.bin", {
+                "error": {"code": "context_length_exceeded", "type": "invalid_request_error",
+                          "message": "This model's maximum context length has been exceeded.", "param": None},
+            })
+        elif status == 200:
+            write_json(proxy / f"{seq}.response.bin", {"status": "completed", "output": []})
+    (proxy / "index.jsonl").write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+
+
+@pytest.mark.parametrize(("scenario", "expected"), [
+    ("ok", ("ok", None)),
+    ("env", ("infra_failure", "env_error")),
+    ("prompt", ("infra_failure", "prompt_too_long")),
+    ("provider", ("infra_failure", "provider_error")),
+    ("timeout", ("policy_failure", "timeout")),
+    ("overflow", ("policy_failure", "context_overflow")),
+    ("rejected", ("policy_failure", "rejected")),
+    ("no_submission", ("policy_failure", "no_submission")),
+    ("unknown", ("infra_failure", "unknown")),
+])
+def test_nine_statuses(tmp_path, scenario, expected):
+    if scenario != "env":
+        result(tmp_path, exception="AgentTimeoutError" if scenario == "timeout" else None,
+               finished=scenario != "unknown")
+        calls(tmp_path, *({"prompt": [400], "provider": [200, 500], "overflow": [200, 400]}
+                          .get(scenario, [200])))
+    if scenario == "ok":
+        write_json(tmp_path / "raw/agent/submission/submission.json", [{"file": "files/0.json"}])
+        write_json(tmp_path / "raw/agent/submission/files/0.json", {"value": 1})
+    if scenario == "rejected":
+        write_json(tmp_path / "raw/agent/submission/attempts/0001/validation.json", {"valid": False})
+    assert classify(tmp_path) == expected
+
+
+def test_precedence_and_missing_artifacts(tmp_path):
+    result(tmp_path, "RuntimeError")
+    calls(tmp_path, 400)
+    assert classify(tmp_path) == ("infra_failure", "env_error")
+    write_json(tmp_path / "raw/agent/submission/submission.json", [{"file": "files/0.json"}])
+    assert classify(tmp_path) == ("infra_failure", "env_error")
+    write_json(tmp_path / "raw/agent/submission/files/0.json", {})
+    assert classify(tmp_path) == ("ok", None)
+
+
+@pytest.mark.parametrize("status", [None, 401, 403, 408, 409, 429, 499, 503])
+def test_last_provider_failure_takes_precedence_over_timeout(tmp_path, status):
+    result(tmp_path, "AgentTimeoutError")
+    calls(tmp_path, 200, status)
+    assert classify(tmp_path) == ("infra_failure", "provider_error")
+
+
+def test_verifier_exception_is_unknown(tmp_path):
+    result(tmp_path, "VerifierTimeoutError")
+    calls(tmp_path, 200)
+    assert classify(tmp_path) == ("infra_failure", "unknown")
+
+
+def test_compressed_context_overflow(tmp_path):
+    result(tmp_path)
+    calls(tmp_path, 200, 400)
+    response = tmp_path / "raw/proxy/2.response.bin"
+    response.write_bytes(gzip.compress(response.read_bytes()))
+    assert classify(tmp_path) == ("policy_failure", "context_overflow")
+
+
+@pytest.mark.parametrize("stream", [
+    b'data: {"type":"response.failed","response":{"status":"failed"}}\n\n',
+    b'data: {"type":"error","message":"bad"}\n\n',
+    b'data: [DONE]\n\n',
+])
+def test_stream_failure_is_provider_error(tmp_path, stream):
+    result(tmp_path)
+    calls(tmp_path, 200, 200)
+    (tmp_path / "raw/proxy/2.response.bin").write_bytes(stream)
+    assert classify(tmp_path) == ("infra_failure", "provider_error")
+    calls(tmp_path, 200)
+    (tmp_path / "raw/proxy/1.response.bin").write_bytes(stream)
+    assert classify(tmp_path) == ("infra_failure", "provider_error")
+
+
+def test_run_id_isolates_episode_paths(tmp_path):
+    endpoint = ModelEndpoint("http://localhost:8000/v1", "fake", "openai-responses")
+    spec = EpisodeSpec("first", "case/source/r0", endpoint, 1, "group", 2)
+    second = EpisodeSpec("second", "case/source/r0", endpoint, 1, "group", 2)
+    assert episode_dir(tmp_path, spec) == tmp_path / "episodes/first/case/source/r0/group/p2-a0"
+    assert episode_dir(tmp_path, spec) != episode_dir(tmp_path, second)

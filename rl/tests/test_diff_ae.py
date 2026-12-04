@@ -1,0 +1,250 @@
+"""H20 end-to-end comparison of the two Pi harnesses (design section 13.3)."""
+
+import json
+import multiprocessing
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from ldm_rl.cases.adapter import CaseAdapter
+from ldm_rl.cases.config import load_case
+from ldm_rl.episode.run_episode import run_episode
+from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+from ldm_rl.profile import PROFILE_DIR, load_profile
+from ldm_rl.testing.fake_model import _events, _response, is_compaction
+from ldm_rl.tools.calls import classify_kind, parse_response
+from ldm_rl.tools.diff_requests import diff_requests, diff_sessions
+from ldm_rl.tts.campaign import run_tts_campaign
+
+CANDIDATE = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1, "penetration": 1,
+             "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1,
+             "mix_depth": 1, "weather": 0}
+
+
+def call(name, arguments):
+    return {"function_calls": [{"name": name, "arguments": arguments}]}
+
+
+def turns(scenario):
+    good = [call("write", {"path": "candidate.json", "content": json.dumps(CANDIDATE)}),
+            call("submit_candidates", {"candidates": ["candidate.json"]}), {"text": "Done."}]
+    if scenario == "A":
+        return good
+    if scenario.startswith("B-"):
+        # Pi chooses a cut using actual message size, not the provider's token usage.
+        history = [call("bash", {"command": "head -c 45000 /dev/zero | tr \"\\0\" x"}) for _ in range(3)]
+        trigger = ({"text": "Continue.", "usage": {"input": 200000, "output": 10}}
+                   if scenario == "B-usage" else
+                   {"text": "Truncated.", "status": "incomplete", "usage": {"input": 1000, "output": 1000}})
+        return [*history, trigger, *good]
+    if scenario == "C":
+        probe = ("echo $0; echo $BASH_VERSION; a=(one two); echo ${a[1]}; "
+                 "env | LC_ALL=C sort | sed -E '/^(HOSTNAME|AI_AGENT|LDM_[^=]*|PI_[^=]*|TERM)=/d; "
+                 "s@^PATH=/tmp/harbor-pi-agent/bin:@PATH=@'; pwd; whoami; id -u; python -V; "
+                 "PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip list --format=freeze; "
+                 "python -c 'import numpy, scipy; print(\"imports ok\")'; "
+                 "echo LISTING_BEGIN; ls -la /workspace/inputs; echo LISTING_END; "
+                 "cat /workspace/inputs/task.md; echo test > /workspace/inputs/denied; "
+                 "nproc; echo MEMORY_BEGIN; free -m; echo MEMORY_END; "
+                 "for p in /opt/bench/evaluate.py /opt/bench/reference.json; do test -e $p && echo $p=present || echo $p=absent; done")
+        return [call("bash", {"command": probe}), call("read", {"path": "/workspace/inputs/state.json"}),
+                call("write", {"path": "edit.txt", "content": "before"}),
+                call("edit", {"path": "edit.txt", "edits": [{"oldText": "before", "newText": "after"}]}),
+                call("write", {"path": "/workspace/inputs/denied", "content": "no"}), *good]
+    if scenario == "D":
+        return [call("bash", {"command": "head -c 8193 /dev/zero > large.json"}),
+                *[call("submit_candidates", {"candidates": paths}) for paths in
+                  (["../escape.json"], ["wrong.txt"], ["large.json"], [], ["a.json"] * 5)], *good]
+    return [{"text": "No submission."}] * 3
+
+
+def serve(port, scenario):
+    from aiohttp import web
+
+    cursors = {}
+    async def response(request):
+        body = await request.json()
+        main = any(tool.get("name") == "submit_research" for tool in body.get("tools", []))
+        if main:
+            after = body.get("input", [])
+            submitted = any(item.get("type") == "function_call" and item.get("name") == "submit_research"
+                            for item in after)
+            turn = {"text": "Done."} if submitted else call("submit_research", {"brief": "Start."})
+        elif is_compaction(body):
+            turn = {"text": "Summary of the conversation."}
+        else:
+            key = body.get("prompt_cache_key", "episode")
+            index = cursors.get(key, 0)
+            script = turns(scenario)
+            turn = script[min(index, len(script) - 1)]
+            cursors[key] = index + 1
+        result = _response(turn, body.get("model", "fake"))
+        stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+        await stream.prepare(request)
+        for event in _events(result):
+            await stream.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
+        await stream.write(b"data: [DONE]\n\n")
+        return stream
+
+    app = web.Application()
+    app.router.add_post("/{tail:.*}", response)
+    web.run_app(app, host="0.0.0.0", port=port, print=None, access_log=None)
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("0.0.0.0", 0))
+        return sock.getsockname()[1]
+
+
+def ready(number):
+    for _ in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", number), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"server on port {number} did not start")
+
+
+def requests(path, pattern):
+    return sorted(path.glob(pattern), key=lambda p: int(p.name.split(".request")[0].split("-")[-1]))
+
+
+def normalize_probe(request):
+    outputs = [item for item in request["input"] if item.get("type") == "function_call_output"]
+    probe = outputs[0]["output"]
+    before, listing = probe.split("LISTING_BEGIN\n", 1)
+    listing, after = listing.split("LISTING_END\n", 1)
+    # D031 / ADDENDUM 1: compare file names and sizes, not VFS metadata.
+    entries = []
+    for line in listing.splitlines():
+        fields = line.split()
+        if fields and fields[0] != "total" and fields[-1] not in (".", ".."):
+            entries.append((fields[-1], int(fields[4])))
+    before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
+    memory, rest = memory.split("MEMORY_END\n", 1)
+    assert "Mem:" in memory and "Swap:" in memory
+    print("PROBE_MEMORY:\n" + memory.rstrip())
+    print("PROBE_INPUT_ENTRIES:", sorted(entries))
+    outputs[0]["output"] = before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest
+    denied = outputs[4]["output"]
+    assert "ERRNO_30" in denied or "EROFS" in denied, denied
+    print("PROBE_READ_ONLY:", denied)
+    outputs[4]["output"] = "<read-only filesystem>"
+    return request
+
+
+def leaf_turn(path):
+    request = json.loads(path.read_bytes())
+    items = request["input"]
+    for index, item in enumerate(items):
+        if item.get("role") == "user" and "## Current state" in json.dumps(item):
+            request["input"] = items[index:]
+            return request
+    raise AssertionError(f"leaf user message not found in {path}")
+
+
+@pytest.mark.skipif(os.environ.get("LDM_DIFF_AE") != "1", reason="H20 integration only")
+@pytest.mark.parametrize("scenario", ["A", "B-usage", "B-truncation", "C", "D", "E"])
+def test_diff_ae(tmp_path, monkeypatch, scenario):
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    assert case.images["task_image"] == "ldmrl-blackbox:d085"
+    case = replace(case, campaign={**case.campaign, "rounds": 1})
+    profile = load_profile()
+    root = tmp_path / scenario
+    root.mkdir()
+    key = root / "key"
+    key.write_text("fake-key")
+    monkeypatch.setenv("LDM_TTS_KEY_FILE", str(key))
+    fake_port, proxy_port = port(), port()
+    server = multiprocessing.Process(target=serve, args=(fake_port, scenario))
+    server.start()
+    proxy = None
+    try:
+        ready(fake_port)
+        gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                           "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.proxy.record_proxy", "--listen",
+                                  f"0.0.0.0:{proxy_port}", "--upstream", f"http://127.0.0.1:{fake_port}",
+                                  "--key-file", str(key)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ready(proxy_port)
+        snapshot = root / "snapshots/dev_d085/diff/r0"
+        CaseAdapter(case).r0_snapshot(snapshot)
+        spec = EpisodeSpec("diff", "dev_d085/diff/r0",
+                           ModelEndpoint(f"http://{gateway}:{proxy_port}/v1", "fake", "openai-responses"),
+                           42, "single", 0)
+        endpoint = ModelEndpoint(f"http://localhost:{fake_port}/v1", "fake", "openai-responses")
+        campaign = root / "campaign"
+        run_tts_campaign(case, profile, endpoint, campaign)
+        visible = campaign / "inputs/r0"
+        for name in ("state.json", "history.json"):
+            assert json.loads((visible / name).read_text()) == json.loads((snapshot / "visible" / name).read_text())
+        assert (visible / "task.md").read_bytes() == (snapshot / "visible/task.md").read_bytes()
+        # Both sides must see byte-identical inputs, including JSON key order.
+        shutil.rmtree(snapshot / "visible")
+        shutil.copytree(visible, snapshot / "visible")
+        record = run_episode(spec, case, PROFILE_DIR, root)
+        leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
+        expected = "policy_failure" if scenario == "E" else "ok"
+        assert record.status == expected, (record.status, record.failure)
+        assert leaves[0]["status"] == expected, leaves[0]
+        tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
+        episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
+        assert tts and episode, (tts, episode)
+        if scenario == "A":
+            for path in (tts[0], episode[0]):
+                assert "Current working directory: /workspace" in path.read_text()
+            report = diff_requests(tts[0], episode[0], mode="first")
+        elif scenario.startswith("B-"):
+            # The inherited main turn produces a separate history summary. Compare
+            # the common turn-prefix summary without dropping any normal calls.
+            history = [path for path in tts if classify_kind(json.loads(path.read_bytes())) == "compaction_history"]
+            assert len(history) == 1
+            assert all(classify_kind(json.loads(path.read_bytes())) != "compaction_history" for path in episode)
+            tts_without_history = [path for path in tts if path not in history]
+            for sequence in (tts_without_history, episode):
+                summary = next(i for i, path in enumerate(sequence)
+                               if classify_kind(json.loads(path.read_bytes())).startswith("compaction_"))
+                previous = sequence[summary - 1]
+                response_name = previous.name.replace(".request.bin", ".response.bin").replace(
+                    ".request.json", ".response.bin")
+                response = parse_response(previous.with_name(response_name).read_bytes())
+                if scenario == "B-usage":
+                    assert response["usage"]["input_tokens"] == 200000
+                else:
+                    assert response["status"] == "incomplete"
+            report = diff_sessions(tts_without_history, episode, mode="compaction")
+        elif scenario == "E":
+            report = diff_sessions(tts, episode, mode="nudge")
+            assert len(tts) == len(episode) == 3
+        else:
+            left, right = leaf_turn(tts[-1]), leaf_turn(episode[-1])
+            left_outputs = [item["output"] for item in left["input"] if item.get("type") == "function_call_output"]
+            right_outputs = [item["output"] for item in right["input"] if item.get("type") == "function_call_output"]
+            if scenario == "C":
+                assert len(left_outputs) == len(right_outputs) == 7
+                left, right = normalize_probe(left), normalize_probe(right)
+            else:
+                for outputs in (left_outputs, right_outputs):
+                    assert len(outputs) == 8
+                    assert all(expected in output for expected, output in zip(
+                        ("unsafe_artifact_path", "invalid_artifact_suffix", "artifact_too_large",
+                         "fewer than 1", "more than 4"), outputs[1:6], strict=True))
+                    assert "Submission accepted" in outputs[-1]
+            report = diff_requests(left, right, mode="tool_result" if scenario == "C" else "submission")
+        print(f"DIFF {scenario}: {report}")
+        assert report.ok, str(report)
+    finally:
+        if proxy:
+            proxy.terminate()
+            proxy.wait(timeout=10)
+        server.terminate()
+        server.join(timeout=10)
