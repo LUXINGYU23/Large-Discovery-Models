@@ -10,3 +10,11 @@ Commands use `python -m ldm_rl.cli` and a deployment file passed as `--deploy`. 
 - `index rebuild --run-id RUN` rebuilds index rows from stored artifacts; `index export --table TABLE [--output FILE]` exports JSONL. `queue rebuild --run-id RUN` rebuilds planned tasks from saved group plans and completion files.
 
 Old endpoint and API flags are replaced by `--teacher REF`, `--student REF`, or `--model-ref REF` plus `--deploy`. Configure model API, limits and authentication in the provider file, and configure gateway and resources in the deployment file. Real keys belong in the configured key files and are read by the gateway.
+
+| Earlier option | Current configuration |
+| --- | --- |
+| `--teacher-endpoint` / `--teacher-model` | `--teacher provider/model`; endpoint and model metadata come from the provider file. |
+| `--student-endpoint` / `--student-model` / `--student-api` | `--student provider/model`; the API comes from the provider file. |
+| `sample --endpoint` / `--model` / `--api` | `sample --model-ref provider/model`. |
+| `--student-recording-endpoint` / `--student-capture-direct` | Configure the capture service as a session-authenticated provider and select it with `--student`. |
+| `--data-root` | Set `data_root` in the deployment file and pass `--deploy`. |
