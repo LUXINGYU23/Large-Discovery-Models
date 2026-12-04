@@ -45,6 +45,35 @@ def test_code_commit_from_archive_environment(monkeypatch):
     assert run_module._code_commit() == "commit-from-runner"
 
 
+def test_capture_retry_continues_session_sequence(tmp_path, monkeypatch):
+    session = tmp_path / "capture" / "rollout"
+    session.mkdir(parents=True)
+    (session / "1.request.json").write_text("{}")
+    (session / "2.request.json").write_text("{}")
+    registered = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self):
+            return b"{}"
+
+    class Opener:
+        def open(self, request):
+            registered.append(json.loads(request.data))
+            return Response()
+
+    monkeypatch.setattr(run_module, "build_opener", lambda *_: Opener())
+    endpoint = ModelEndpoint("http://recorder/v1", "fake", "openai-responses", "rollout",
+                             capture_base_url="http://capture/v1", capture_store_path=str(session.parent))
+    run_module._register(endpoint, tmp_path / "record", {})
+    assert registered[0]["forward_key"] is True and registered[0]["start_seq"] == 3
+
+
 def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatch):
     calls = []
     registrations = []
@@ -142,6 +171,15 @@ def test_episode_records_calls_submission_and_run_isolation(tmp_path, monkeypatc
         "max_output_tokens": 1024
     }
     assert len(calls) == 2
+
+    direct_endpoint = ModelEndpoint("http://capture/v1", "fake", "openai-responses", api_key="session-1",
+                                    capture_base_url="http://capture/v1", record=False)
+    direct = replace(spec, run_id="direct", endpoint=direct_endpoint, rollout_id="session-1")
+    direct_record = run_module.run_episode(direct, case, profile, tmp_path)
+    assert direct_record.capture == {"session_id": "session-1", "base_url": "http://capture/v1",
+                                     "store_path": None}
+    assert len(registrations) == 2
+    assert calls[-1][calls[-1].index("--base-url") + 1] == "http://capture/v1"
 
 
 def test_rebuild_skips_reset_and_matches_next_attempt(tmp_path):
