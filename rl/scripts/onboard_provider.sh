@@ -327,6 +327,10 @@ def main():
         completed_rounds = campaign.engine.state.next_round
         if completed_rounds != 3:
             raise RuntimeError(f"campaign completed {completed_rounds} rounds, expected 3")
+        leaf_files = sorted((run_dir / "harness/branches").glob("round_*/leaves.json"))
+        leaf_statuses = Counter(leaf["status"] for path in leaf_files for leaf in json.loads(path.read_text())["leaves"])
+        if len(leaf_files) != 3:
+            raise RuntimeError(f"campaign has {len(leaf_files)} durable leaf batches, expected 3")
         export = root / "tts_export" / case.case_id / run_id
         def cli(*arguments):
             subprocess.run([sys.executable, "-m", "ldm_rl.cli", *map(str, arguments)], check=True)
@@ -402,7 +406,7 @@ def main():
 
 **{label}.** API: `{provider.api}`. Commit: `{os.environ.get("LDM_RL_COMMIT", "unknown")}`. Run: `{run_id}`. Seed: {args.seed}.
 
-- TTS: {completed_rounds} rounds. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
+- TTS: {completed_rounds} rounds, leaf statuses: {dict(leaf_statuses)}. Episode group: m=4, {len(records)} total attempt records; latest statuses: {dict(Counter(record["status"] for _, record in latest.values()))}.
 - Served models: {sorted({row.get("served_model") for row in rows if row.get("served_model")})}. Registered context window: {model.context_window}; output limit: {model.max_output_tokens}; thinking: `{model.thinking}`.
 - Registered reasoning visibility: `{model.reasoning_visibility}`. Calls with visible reasoning: {visible}; calls with opaque reasoning: {opaque}; observed wire markers: {sorted(reasoning_forms)}. Diff F: {matched}/{checked} reasoning-bearing calls replayed verbatim in the next request; {no_next} had no following recorded request in that session. TTS checked/matched/no-next: {tts_f}; episode checked/matched/no-next: {episode_f}.
 - Campaign and episode token usage: {dict(usage)}; probe usage: {dict(probe_tokens)} (errors may omit usage). Cache hit rate: {usage.get("cached_tokens", 0)}/{usage.get("input_tokens", 0)} input tokens ({cache_rate}).
