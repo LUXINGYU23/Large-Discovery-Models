@@ -265,7 +265,9 @@ def _group_config(args):
         raise ValueError("group size unknown; provide --m for an existing group")
     config = {"m": args.m, "failure_reward": getattr(args, "failure_reward", None) or 0.0}
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config) + "\n", encoding="utf-8")
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(config) + "\n", encoding="utf-8")
+    temporary.replace(path)
     return config
 
 

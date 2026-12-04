@@ -114,3 +114,68 @@ def test_warmup_group_has_no_reward_barrier(tmp_path, monkeypatch):
                            n_mc=16, scorer_parallel=1)
     cli._plan_group(args, tmp_path / "case.yaml", object(), snapshot, "p/model", "warmup")
     assert captured["reward_types"] == []
+
+
+def test_pipeline_all_stage_entry_points(tmp_path, monkeypatch):
+    events = []
+    case = SimpleNamespace(case_id="case")
+    snapshot = "case/run/r1"
+    rewards = [{"episode_id": episode, "snapshot_id": snapshot, "group_id": "g",
+                "type": "measured_attribution", "status": "ok", "value": 1}
+               for episode in ("a", "b")]
+    group = tmp_path / "groups/run" / snapshot / "g"
+    group.mkdir(parents=True)
+    (group / "rewards.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rewards))
+    output = tmp_path / "rewards/run.jsonl"
+    output.parent.mkdir()
+    output.write_text("".join(json.dumps(row) + "\n" for row in rewards))
+    index = SimpleNamespace(query=lambda *args, **kwargs: [{"state": "closed"}])
+    ctx = SimpleNamespace(data_root=tmp_path, index=index, storage=LocalStorage(tmp_path))
+    monkeypatch.setattr(cli, "load_case", lambda *args, **kwargs: case)
+    monkeypatch.setattr(cli, "CaseAdapter", lambda case: None)
+    monkeypatch.setattr(cli, "_eligible", lambda *args: [snapshot])
+    monkeypatch.setattr(cli, "_plan_campaign", lambda *args: events.append("campaign"))
+    monkeypatch.setattr(cli, "export_tts_tree", lambda *args, **kwargs: events.append("export"))
+    monkeypatch.setattr(cli, "export_snapshots", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "_plan_group", lambda *args, **kwargs: events.append("plan"))
+    monkeypatch.setattr(cli, "_run_queue", lambda *args, **kwargs: events.append("execute"))
+    monkeypatch.setattr(cli, "_episodes", lambda *args: ([{"episode_id": "a", "status": "ok"},
+                                                          {"episode_id": "b", "status": "ok"}], {}, True))
+    monkeypatch.setattr(cli, "collect_rewards", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *args, **kwargs: events.append("train")
+                        or SimpleNamespace(returncode=0))
+    expected = {"campaign": ["campaign", "execute", "export", "plan", "execute", "train"],
+                "export": ["export", "plan", "execute", "train"],
+                "sample": ["plan", "execute", "train"],
+                "reward": ["plan", "execute", "train"], "train": ["train"]}
+    for start, sequence in expected.items():
+        events.clear()
+        args = SimpleNamespace(ctx=ctx, queue=None, cases=[tmp_path / "case.yaml"], sampling="tts", teacher="p/m",
+                               student="p/m", reward="measured", run_id="run", group_id="g", m=2, seed=0,
+                               n_mc=16, student_rounds=1, from_stage=start, through_stage="train", gpus="",
+                               train_cmd="train")
+        assert cli.pipeline(args) == 0
+        assert events == sequence
+
+
+def test_train_stage_rejects_missing_episode_reward(tmp_path, monkeypatch):
+    import pytest
+
+    snapshot = "case/run/r1"
+    reward_file = tmp_path / "rewards/run.jsonl"
+    reward_file.parent.mkdir()
+    reward_file.write_text(json.dumps({"episode_id": "a", "snapshot_id": snapshot, "group_id": "g",
+                                       "type": "measured_attribution", "status": "ok"}) + "\n")
+    ctx = SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path))
+    monkeypatch.setattr(cli, "load_case", lambda *args, **kwargs: SimpleNamespace(case_id="case"))
+    monkeypatch.setattr(cli, "CaseAdapter", lambda case: None)
+    monkeypatch.setattr(cli, "_eligible", lambda *args: [snapshot])
+    monkeypatch.setattr(cli, "collect_rewards", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "_episodes", lambda *args: ([{"episode_id": "a", "status": "ok"},
+                                                          {"episode_id": "b", "status": "ok"}], {}, True))
+    args = SimpleNamespace(ctx=ctx, queue=None, cases=[tmp_path / "case.yaml"], sampling="tts", teacher="p/m",
+                           student="p/m", reward="measured", run_id="run", group_id="g", m=2, seed=0,
+                           n_mc=16, student_rounds=1, from_stage="train", through_stage="train", gpus="",
+                           train_cmd="train")
+    with pytest.raises(ValueError, match="training group incomplete"):
+        cli.pipeline(args)
