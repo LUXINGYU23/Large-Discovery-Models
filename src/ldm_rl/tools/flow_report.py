@@ -5,6 +5,7 @@ import json
 import math
 import statistics
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 
 from ldm_rl.tools.calls import parse_response
@@ -38,6 +39,53 @@ def usage(calls):
         out['reasoning_tokens'] += (value.get('output_tokens_details') or {}).get('reasoning_tokens', 0)
     out['cache_fraction'] = out['cached_tokens'] / out['input_tokens'] if out['input_tokens'] else None
     return dict(out)
+
+
+
+def session_timing(nodes, calls):
+    """Use Pi message timestamps; leaf session headers mark their fork time."""
+    by_node = Counter(call['node_id'] for call in calls)
+    mains = sorted((node for node in nodes if node['kind'] == 'main'), key=lambda n: n['round'])
+    result = {}
+    for node in nodes:
+        files = list((Path(node['session_dir']) / 'pi-session').glob('*.jsonl'))
+        if len(files) != 1:
+            continue
+        entries = jsonl(files[0])
+        if node['kind'] == 'main':
+            starts = [entry['timestamp'] for entry in entries
+                      if entry.get('type') == 'message' and entry['message']['role'] == 'user']
+            if len(starts) != len(mains):
+                continue
+            index = mains.index(node)
+            start = starts[index]
+            end = starts[index + 1] if index + 1 < len(starts) else None
+        else:
+            start, end = entries[0]['timestamp'], None
+        messages = [entry for entry in entries if entry.get('type') == 'message'
+                    and entry['timestamp'] >= start and (end is None or entry['timestamp'] < end)]
+        assistants = [entry for entry in messages if entry['message']['role'] == 'assistant']
+        if len(assistants) != by_node[node['node_id']]:
+            continue
+        generation = sum(datetime.fromisoformat(entry['timestamp']).timestamp()
+                         - entry['message']['timestamp'] / 1000 for entry in assistants)
+        tool_seconds, start_tool, end_tool = 0.0, None, None
+        for entry in messages:
+            role = entry['message']['role']
+            timestamp = datetime.fromisoformat(entry['timestamp']).timestamp()
+            if role == 'assistant':
+                if start_tool is not None and end_tool is not None:
+                    tool_seconds += end_tool - start_tool
+                start_tool = timestamp if any(part.get('type') == 'toolCall'
+                    for part in entry['message'].get('content', [])) else None
+                end_tool = None
+            elif role == 'toolResult' and start_tool is not None:
+                end_tool = timestamp
+        if start_tool is not None and end_tool is not None:
+            tool_seconds += end_tool - start_tool
+        result[node['node_id']] = {'generation_including_wait_sec': generation,
+                                   'tool_elapsed_sec': tool_seconds, 'calls': len(assistants)}
+    return result
 
 
 def distribution(rows):
@@ -99,6 +147,7 @@ def summarize(root):
                             'main_calls_without_descendants': len(main_ids - shares.keys()),
                             'max_weight_error': max((abs(weighted[i] - 1) for i in main_ids & shares.keys()),
                                                     default=None)}
+    timings = session_timing(nodes, calls)
     events = jsonl(campaign / 'events.jsonl')
     previous_end = 0
     for row in rounds:
@@ -109,6 +158,7 @@ def summarize(root):
         main_calls = sorted(by_node[main['node_id']], key=lambda c: c['seq']) if main else []
         prefixes = [c['usage'].get('input_tokens', 0) for c in main_calls]
         end = (prefixes[-1] + main_calls[-1]['usage'].get('output_tokens', 0)) if prefixes else None
+        timed = [timings[n['node_id']] for n in current_nodes if n['node_id'] in timings]
         round_leaves = [leaf for leaf in leaves if leaf['round'] == t]
         round_admissions = [a for leaf in round_leaves for a in leaf['admission']]
         # Branch snapshots and per-turn provider data; shared campaign files are not apportioned.
@@ -126,6 +176,9 @@ def summarize(root):
         started = max(prior) if prior else None
         evaluated = [event['timestamp_unix'] for event in round_events if event['event_type'] == 'candidate_evaluated']
         result['rounds'].append({'round': t, 'usage': usage(rcalls), 'main_usage': usage(main_calls),
+            'timed_nodes': len(timed), 'nodes': len(current_nodes),
+            'generation_including_wait_sec': sum(v['generation_including_wait_sec'] for v in timed),
+            'tool_elapsed_sec': sum(v['tool_elapsed_sec'] for v in timed),
             'expansion_wall_sec': expanded - started if expanded is not None and started is not None else None,
             'round_wall_sec': max(evaluated) - started if evaluated and started is not None else None,
             'selection_wall_sec': selected - expanded if selected is not None and expanded is not None else None,
@@ -228,9 +281,10 @@ def markdown(data):
         'it is an estimate, especially when compaction occurs. Disk bytes cover that round’s branch,',
         'main turn, input, GP and receipts, and exclude shared files. Selection/evaluation times use event',
         'timestamps. Round and expansion start at campaign start or the preceding evaluation event;',
-        'separate TTS generation, provider wait and tool times are not recorded here.', '',
-        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds |',
-        '| --- | --- | --- | --- | --- | --- | --- | --- |'])
+        'Pi timestamps also give summed generation elapsed (including provider wait) and tool elapsed',
+        'across nodes. Parallel leaf times overlap; provider wait cannot be separated from generation.', '',
+        '| Round | Calls / input / output / reasoning / cached | Main G; max / median prefix | Compaction | Leaf status; admissions | Pool; selected | Disk bytes | Round / expansion / selection / evaluation seconds | Generation including wait / tools (summed node seconds; nodes timed) |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- | --- |'])
     for row in data['rounds']:
         u = row['usage']
         lines.append(f"| {row['round']} | {u.get('calls', 0)} / {u.get('input_tokens', 0)} / "
@@ -240,7 +294,9 @@ def markdown(data):
                      f"{value(row['leaf_status'])}; {value(row['admissions'])} | {row['pool_size']}; "
                      f"{len(row['selected']) if row['selected'] is not None else None} | "
                      f"{row['attributed_disk_bytes']} | {row['round_wall_sec']} / {row['expansion_wall_sec']} / "
-                     f"{row['selection_wall_sec']} / {row['evaluation_wall_sec']} |")
+                     f"{row['selection_wall_sec']} / {row['evaluation_wall_sec']} | "
+                     f"{row['generation_including_wait_sec']} / {row['tool_elapsed_sec']} "
+                     f"({row['timed_nodes']}/{row['nodes']}) |")
     lines.extend(['', '## Snapshots and episodes', '',
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from ldm_rl.tools.flow_report import distribution, summarize, usage
+from ldm_rl.tools.flow_report import distribution, session_timing, summarize, usage
 
 
 def test_reward_distribution_excludes_pending_and_counts_group_zero():
@@ -42,7 +42,7 @@ def test_unrepresentable_rate_counts_positions(tmp_path):
     tables = tmp_path / 'tts_export/dev_d085/flow'
     tables.mkdir(parents=True)
     (tables / 'nodes.jsonl').write_text(json.dumps({
-        'node_id': 'leaf', 'parent_node_id': None, 'kind': 'leaf',
+        'node_id': 'leaf', 'parent_node_id': None, 'kind': 'leaf', 'session_dir': str(tmp_path),
     }) + '\n')
     (tables / 'leaves.jsonl').write_text(json.dumps({
         'leaf_id': 'leaf', 'status': 'ok', 'admission': [
@@ -54,3 +54,22 @@ def test_unrepresentable_rate_counts_positions(tmp_path):
     assert stats['total'] == 4
     assert stats['unrepresentable_fraction'] == 0.5
     assert stats['accepted_fraction'] == 0.25
+
+
+def test_session_timing_excludes_inherited_messages(tmp_path):
+    session = tmp_path / 'pi-session'
+    session.mkdir()
+    entries = [
+        {'type': 'session', 'timestamp': '2025-01-01T00:00:01Z'},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:00Z',
+         'message': {'role': 'assistant', 'timestamp': 1735689600000}},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:02Z', 'message': {'role': 'user'}},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:05Z',
+         'message': {'role': 'assistant', 'timestamp': 1735689603000, 'content': [{'type': 'toolCall'}]}},
+        {'type': 'message', 'timestamp': '2025-01-01T00:00:07Z', 'message': {'role': 'toolResult'}},
+    ]
+    (session / 'session.jsonl').write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+    nodes = [{'node_id': 'leaf', 'kind': 'leaf', 'session_dir': str(tmp_path)}]
+    assert session_timing(nodes, [{'node_id': 'leaf'}])['leaf'] == {
+        'generation_including_wait_sec': 2.0, 'tool_elapsed_sec': 2.0, 'calls': 1,
+    }
