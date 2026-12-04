@@ -1,4 +1,4 @@
-version: "v1"
+version: "v1.1"
 pi_version: "0.85.1"
 tools: [read, bash, edit, write, submit_candidates]
 agents_md: AGENTS.md

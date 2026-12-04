@@ -20,6 +20,41 @@ from ldm_rl.tts.campaign import run_tts_campaign
 from ldm_rl.tts.export_tts_tree import export_tts_tree
 
 
+def test_main_message_uses_previous_panel_cursor(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    import ldm_rl.tts.coordinator as module
+
+    turns = []
+    client = SimpleNamespace(config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=1)))
+
+    def run_turn(items, **kwargs):
+        turns.extend(items)
+        return (SimpleNamespace(submission_status="accepted", submission={"brief": "brief"},
+                                artifacts={"session": "session"}),)
+
+    client.run_turn = run_turn
+    runtime = SimpleNamespace(run_dir=tmp_path, case=SimpleNamespace(metric="score", direction="minimize",
+                                                                     campaign={"rounds": 3}),
+                              profiles=lambda *args, **kwargs: (),
+                              client=lambda *args, **kwargs: nullcontext(client))
+    coordinator = module.TeacherCoordinator(runtime)
+    coordinator.tree = SimpleNamespace(prepare=lambda *args: {}, materialize=lambda plan: {})
+    monkeypatch.setattr(module, "snapshot_fork", lambda *args: None)
+    state = {"instruction": "task", "remaining_evaluations": 4, "inputs": tmp_path}
+    history = [{"id": i} for i in range(20)]
+    coordinator.prepare(0, [], [], state)
+    assert json.loads(turns[-1].message)["new_measurements"] == []
+    panel = tmp_path / "harness/branches/round_0001/panel.json"
+    panel.parent.mkdir(parents=True, exist_ok=True)
+    panel.write_text(json.dumps({"history_count": 18}))
+    coordinator.prepare(1, history, [], state)
+    payload = json.loads(turns[-1].message)
+    assert payload["new_measurements"] == history[18:]
+    assert payload["recent_measurements"] == history[-16:]
+    assert turns[-1].history_from_seq == 18
+
+
 def _fake_server(port, candidate, fault, recovery):
     import asyncio
 
@@ -220,6 +255,7 @@ def test_one_round_fake_model(tmp_path, monkeypatch):
         else:
             result = run_tts_campaign(case, profile, endpoint, run)
         assert result.engine.state.next_round == rounds
+        assert json.loads((run / "run.json").read_text())["profile_version"] == "v1.1"
         for t in range(rounds):
             leaves = json.loads((run / f"harness/branches/round_{t + 1:04d}/leaves.json").read_text())["leaves"]
             if fault and fault not in ("main_no_brief", "interrupt", "evaluation_resume"):

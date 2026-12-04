@@ -320,9 +320,11 @@ def test_harbor_episode_smoke(tmp_path):
         proxy = episode_dir(data_root, spec) / "raw/proxy"
         requests = sorted(proxy.glob("*.request.json"), key=lambda path: int(path.name.split(".")[0]))
         assert requests and all(json.loads(path.read_text())["model"] == spec.endpoint.model for path in requests)
+        assert "private evaluator inputs, hidden labels, benchmark answers or credentials" in requests[0].read_text()
         expected_max = 32768
         assert all(json.loads(path.read_text())["max_output_tokens"] == expected_max for path in requests)
         stored = json.loads((episode_dir(data_root, spec) / "record.json").read_text())
+        assert stored["versions"]["profile_version"] == "v1.1"
         assert stored["request_overrides"] == {"max_output_tokens": expected_max}
         responses = [path.read_bytes() for path in proxy.glob("*.response.bin")]
         has_reasoning_text = any(b"reasoning_text" in (gzip.decompress(raw) if raw.startswith(b"\x1f\x8b")
