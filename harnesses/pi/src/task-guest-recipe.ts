@@ -22,6 +22,7 @@ export interface TaskGuestRecipe {
 export interface TaskGuestCommand {
 	taskId: string;
 	cacheDir: string;
+	imageDir?: string;
 }
 
 function record(value: unknown, name: string): Record<string, unknown> {
@@ -61,12 +62,13 @@ function imageDirectory(taskId: string): string {
 }
 
 function commandUsage(): string {
-	return "Usage: --task <task_id> --cache-dir <cache_root>";
+	return "Usage: --task <task_id> --cache-dir <cache_root> [--image-dir <directory>]";
 }
 
 export function parseTaskGuestCommand(argv: string[]): TaskGuestCommand {
 	let taskId: string | undefined;
 	let cacheDir: string | undefined;
+	let imageDir: string | undefined;
 	for (let index = 0; index < argv.length; index += 1) {
 		const option = argv[index];
 		const value = argv[index + 1];
@@ -80,15 +82,21 @@ export function parseTaskGuestCommand(argv: string[]): TaskGuestCommand {
 			index += 1;
 			continue;
 		}
+		if (option === "--image-dir" && value) {
+			imageDir = resolve(value);
+			index += 1;
+			continue;
+		}
 		throw new Error(commandUsage());
 	}
 	if (!taskId || !cacheDir) throw new Error(commandUsage());
 	if (!TASK_ID_PATTERN.test(taskId)) throw new Error("--task must be a lowercase task identifier");
-	return { taskId, cacheDir: resolve(cacheDir) };
+	return { taskId, cacheDir: resolve(cacheDir), ...(imageDir ? { imageDir } : {}) };
 }
 
-export async function loadTaskGuestRecipe(taskId: string): Promise<TaskGuestRecipe> {
-	const root = imageDirectory(taskId);
+export async function loadTaskGuestRecipe(taskId: string, imageDir?: string): Promise<TaskGuestRecipe> {
+	const defaultRoot = imageDirectory(taskId);
+	const root = imageDir ? resolve(imageDir) : defaultRoot;
 	const resolvedRoot = await realpath(root);
 	let descriptor: unknown;
 	try {
@@ -99,7 +107,11 @@ export async function loadTaskGuestRecipe(taskId: string): Promise<TaskGuestReci
 	const data = record(descriptor, "guest-image.json");
 	exactKeys(data, [
 		"schemaVersion", "imageId", "rootfsSize", "installPolicy", "recipeFiles", "smokeScript",
+		...(Object.hasOwn(data, "requireDigestPinnedBase") ? ["requireDigestPinnedBase"] : []),
 	], "guest-image.json");
+	if (data.requireDigestPinnedBase !== undefined && typeof data.requireDigestPinnedBase !== "boolean") {
+		throw new Error("guest-image.json.requireDigestPinnedBase must be a boolean");
+	}
 	if (data.schemaVersion !== 1) throw new Error("unsupported guest-image.json schemaVersion");
 	const imageId = string(data.imageId, "guest-image.json.imageId");
 	if (!IMAGE_ID_PATTERN.test(imageId)) throw new Error("guest-image.json.imageId must be lowercase hyphenated");
@@ -139,7 +151,7 @@ export async function loadTaskGuestRecipe(taskId: string): Promise<TaskGuestReci
 		smokeScript,
 	});
 	const dockerfile = await readFile(join(root, "Dockerfile"), "utf8");
-	const baseImageDigests = parseBaseImageDigests(dockerfile);
+	const baseImageDigests = parseBaseImageDigests(dockerfile, data.requireDigestPinnedBase !== false);
 	const imageRef = `ldm/${imageId}:${recipeSha256.slice(0, 12)}`;
 	const guestRuntime: GuestRuntimeConfig = {
 		imageRef,
@@ -157,16 +169,16 @@ export async function loadTaskGuestRecipe(taskId: string): Promise<TaskGuestReci
 	};
 }
 
-function parseBaseImageDigests(dockerfile: string): string[] {
+function parseBaseImageDigests(dockerfile: string, requireDigestPinnedBase: boolean): string[] {
 	const matches = [...dockerfile.matchAll(/^\s*FROM\s+(?:--[^\s]+\s+)*([^\s]+)/gim)];
 	if (matches.length === 0) throw new Error("task guest Dockerfile must declare a FROM image");
 	const digests = matches.map((match) => {
 		const image = match[1];
 		const digest = image?.match(/@sha256:([a-f0-9]{64})$/)?.[1];
-		if (!digest) throw new Error("every task guest Dockerfile FROM image must be digest-pinned");
-		return `sha256:${digest}`;
+		if (!digest && requireDigestPinnedBase) throw new Error("every task guest Dockerfile FROM image must be digest-pinned");
+		return digest ? `sha256:${digest}` : undefined;
 	});
-	return [...new Set(digests)].sort();
+	return [...new Set(digests.filter((digest): digest is string => digest !== undefined))].sort();
 }
 
 export function rootfsSizeMb(value: string): number {
