@@ -19,17 +19,34 @@ def test_replay_completed_pipeline(tmp_path):
     if not source:
         pytest.skip("set LDM_EPINT_REPLAY to a completed gateway run data root")
     source = Path(source)
-    summary = json.loads((source / "epint-summary.json").read_text())
     data = tmp_path / "replay"
     shutil.copytree(source, data)
     import yaml
 
-    deploy = yaml.safe_load((data / "deploy.yaml").read_text())
+    if (data / "epint-summary.json").exists():
+        summary = json.loads((data / "epint-summary.json").read_text())
+        source_deploy = data / "deploy.yaml"
+        source_providers = data / "providers.yaml"
+    else:
+        run_id = next((data / "episodes").iterdir()).name
+        summary = {"run_id": run_id, "rewards": {}}
+        source_deploy = data / "onboarding" / run_id / "deploy.yaml"
+        source_providers = data / "onboarding" / run_id / "providers.yaml"
+    deploy = yaml.safe_load(source_deploy.read_text())
     deploy["data_root"] = str(data)
-    deploy["providers"] = str(data / "providers.yaml")
+    deploy["providers"] = str(source_providers)
     deploy["gateway"]["state_dir"] = str(data / "gateway")
     deploy_path = data / "deploy.yaml"
     deploy_path.write_text(yaml.safe_dump(deploy))
+    if not summary["rewards"]:
+        for group in (data / "groups" / summary["run_id"]).rglob("group.json"):
+            snapshot = group.parent.relative_to(data / "groups" / summary["run_id"]).as_posix().rsplit("/", 1)[0]
+            result = subprocess.run([sys.executable, "-m", "ldm_rl.cli", "reward", "--deploy", str(deploy_path),
+                "--case", "src/ldm_rl/cases/dev_d085/case.yaml", "--run-id", summary["run_id"],
+                "--snapshot", snapshot, "--type", "qei_single"], capture_output=True, text=True, check=False)
+            assert result.returncode == 0, result.stderr
+            summary["rewards"][snapshot] = {"qei_single": json.loads(result.stdout)}
+    assert summary["rewards"]
     paths = sorted((data / "episodes" / summary["run_id"]).rglob("calls.jsonl"))
     assert paths
     before = {path.relative_to(data).as_posix(): [json.loads(line) for line in path.read_text().splitlines()]
