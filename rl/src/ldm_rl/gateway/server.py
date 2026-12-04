@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import random
 import time
+from urllib.parse import unquote_plus
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from multidict import CIMultiDict
@@ -295,9 +296,11 @@ class Gateway:
                     body = json.dumps(obj, ensure_ascii=False).encode()
             if spec["record"] == "full":
                 (route.directory / f"{seq}.request.json").write_bytes(body)
-            tail = request.match_info["tail"]
-            url = URL(provider.base_url.rstrip('/') + '/' + tail, encoded=True)
-            url = url.with_query([(k, v) for k, v in request.query.items() if k.lower() != 'key'])
+            raw_path, _, raw_query = request.raw_path.partition('?')
+            tail = raw_path.split('/', 3)[3]
+            query = '&'.join(part for part in raw_query.split('&')
+                             if part and unquote_plus(part.partition('=')[0]).lower() != 'key')
+            url = URL(provider.base_url.rstrip('/') + '/' + tail + ('?' + query if query else ''), encoded=True)
             headers = headers_without(request.headers, STRIP)
             scheme = provider.auth_scheme
             if scheme == 'session':
@@ -426,7 +429,7 @@ class Gateway:
             self.count('bytes_total', labels, len(body), direction='in')
             self.count('bytes_total', labels, bytes_out, direction='out')
             append(route.directory / 'index.jsonl', {
-                'seq': seq, 't_start': started, 't_end': now(), 'path': '/' + request.match_info['tail'],
+                'seq': seq, 't_start': started, 't_end': now(), 'path': '/' + request.raw_path.partition('?')[0].split('/', 3)[3],
                 'status': status, 'bytes_in': len(body), 'bytes_out': bytes_out, 'error': error,
                 'provider': spec['provider'], 'model': spec['model'], 'api': provider.api,
                 'attempts': attempts, 'queue_wait_sec': wait_total, 'ttfb_sec': ttfb,
