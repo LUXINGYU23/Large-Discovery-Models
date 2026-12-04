@@ -119,6 +119,7 @@ def summarize(root):
               'campaign': run, 'paths': {'campaign': str(campaign), 'tts_export': str(tables),
               'snapshots': str(root / 'snapshots'), 'episodes': str(root / 'episodes'),
               'groups': str(root / 'groups'), 'rewards': str(root / 'rewards/flow.jsonl')},
+              'table_rows': {name: len(rows) for name, rows in zip(('nodes', 'calls', 'leaves', 'rounds'), (nodes, calls, leaves, rounds), strict=True)},
               'tts_usage': usage(calls), 'call_kinds': dict(Counter(c['kind'] for c in calls)),
               'leaf_status': dict(Counter(l['status'] for l in leaves)), 'rounds': []}
     exchanges = [row for index in (campaign / 'harness').rglob('provider_index.jsonl')
@@ -250,20 +251,25 @@ def summarize(root):
 
 
 
-def markdown(data):
+def markdown(data, comparison=None):
     def value(obj):
         return json.dumps(obj, ensure_ascii=False, sort_keys=True)
 
-    lines = ['# Flow validation (pre-diff, dev black-box)', '',
-        'Development integration data only; not formal SFT data.', '',
-        'Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as',
-        'root and permissions alone do not make `/workspace/inputs` read-only. The diff C fix belongs',
-        'to X1RUN; these results do not establish parity with the TTS read-only mount.', '',
-        'The task text used for this run predates the EPINT correction: it did not state that',
-        '`entrainment_gate` must be a three-element array. The separately reported',
-        '`unrepresentable` fractions were observed with that old description; the cause of',
-        'each individual rejection has not been established here.', '',
-        f"Data root: `{data['data_root']}`", '', '## Artifacts', '']
+    if comparison is None:
+        title = 'Flow validation (pre-diff, dev black-box)'
+        notes = ['Development integration data only; not formal SFT data.', '',
+            'Known pre-diff limitation (lead decision D038): in this base, the Episode container runs as',
+            'root and permissions alone do not make `/workspace/inputs` read-only. The diff C fix belongs',
+            'to X1RUN; these results do not establish parity with the TTS read-only mount.', '',
+            'The task text used for this run predates the EPINT correction: it did not state that',
+            '`entrainment_gate` must be a three-element array. The separately reported',
+            '`unrepresentable` fractions were observed with that old description; the cause of',
+            'each individual rejection has not been established here.', '']
+    else:
+        title = 'Flow2 validation (post-diff, dev black-box)'
+        notes = ['Development black-box validation on one case; student sampling and the second case',
+                 'are outside this run. The old run used the earlier task description and pre-diff harness.', '']
+    lines = [f'# {title}', '', *notes, f"Data root: `{data['data_root']}`", '', '## Artifacts', '']
     lines.extend(f'- {name}: `{path}`' for name, path in data['paths'].items())
     lines.extend(['', '## Campaign', '',
         f"- Configuration and execution metadata: {value({key: val for key, val in data['campaign'].items() if key != 'alignment'})}",
@@ -320,6 +326,30 @@ def markdown(data):
                      f"selected={len(close['X_t'])}, measured={len(close['Y_t'])}, "
                      f"receipt statuses={value(dict(Counter(r['status'] for r in close['receipts'].values())))}, "
                      f"conservation difference={close['conservation_difference']}.")
+    if comparison is not None:
+        def comparable(run):
+            rounds = len(run['rounds'])
+            episodes = len(run['episodes'])
+            return {'rounds_exported': rounds, 'snapshots': len(run['snapshots']),
+                    'episode_records': episodes, 'campaign_calls_per_round':
+                    run['tts_usage'].get('calls', 0) / rounds if rounds else None,
+                    'campaign_input_tokens_per_round':
+                    run['tts_usage'].get('input_tokens', 0) / rounds if rounds else None,
+                    'campaign_output_tokens_per_round':
+                    run['tts_usage'].get('output_tokens', 0) / rounds if rounds else None,
+                    'episode_calls_per_record':
+                    run['episode_usage'].get('calls', 0) / episodes if episodes else None,
+                    'tts_admissions': run['tts_admissions'], 'episode_admissions': run['episode_admissions'],
+                    'reward_distribution': run['reward_distribution']}
+        lines.extend(['', '## Batch 2 checks and FLOW comparison', '',
+            f"- Completed exported rounds: {len(data['rounds'])} / {data['campaign'].get('rounds')}.",
+            f"- Four tables: {value(data['table_rows'])}; usable starting points: {len(data['snapshots'])}.",
+            f"- Snapshot groups closed: {len(data['group_closes'])}; expected: {len(data['snapshots'])}.",
+            f"- Compaction calls by round: {value({str(r['round']): r['compaction_calls'] for r in data['rounds'] if r['compaction_calls']})}.",
+            f"- FLOW baseline (`{comparison['data_root']}`): {value(comparable(comparison))}",
+            f"- FLOW2: {value(comparable(data))}",
+            '- Rates use submitted positions; token and call rates use the same denominators in both runs.',
+            '  Groups have different reward scales, so pooled reward variance is not a cross-run comparison.', ''])
     lines.extend(['', 'Unknown or pending evaluations are not retried automatically. Null values indicate',
                   'unavailable measurements; an empty list does not establish a passing criterion.', ''])
     return '\n'.join(lines)
@@ -330,9 +360,11 @@ def main():
     parser.add_argument('data_root', type=Path)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--markdown', action='store_true')
+    parser.add_argument('--comparison-root', type=Path)
     args = parser.parse_args()
     data = summarize(args.data_root)
-    report = markdown(data) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+    comparison = summarize(args.comparison_root) if args.comparison_root else None
+    report = markdown(data, comparison) if args.markdown else json.dumps(data, ensure_ascii=False, indent=2) + '\n'
     if args.output:
         args.output.write_text(report)
     else:

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from ldm_rl.tools.flow_report import distribution, session_timing, summarize, usage
+from ldm_rl.tools.flow_report import distribution, markdown, session_timing, summarize, usage
 
 
 def test_reward_distribution_excludes_pending_and_counts_group_zero():
@@ -73,3 +73,12 @@ def test_session_timing_excludes_inherited_messages(tmp_path):
     assert session_timing(nodes, [{'node_id': 'leaf'}])['leaf'] == {
         'generation_including_wait_sec': 2.0, 'tool_elapsed_sec': 2.0, 'calls': 1,
     }
+
+
+def test_post_diff_comparison_marks_incomplete_runs(tmp_path):
+    report = summarize(tmp_path)
+    rendered = markdown(report, report)
+    assert 'post-diff, dev black-box' in rendered
+    assert 'Completed exported rounds: 0 / None' in rendered
+    assert 'campaign_calls_per_round": null' in rendered
+    assert 'pre-diff limitation' not in rendered

@@ -93,8 +93,14 @@ try:
         snapshot = json.loads(line)['snapshot_id']
         specs = [EpisodeSpec('flow', snapshot, endpoint, 42 + i, 'group', i,
                              rollout_id=f'{snapshot}-p{i}') for i in range(4)]
-        records = run_group(specs, case, PROFILE_DIR, root, max_parallel=1)
+        records = run_group(specs, case, PROFILE_DIR, root,
+                            max_parallel=int(os.environ.get('FLOW_MAX_PARALLEL', '2')))
         print(snapshot, [(record.status, record.failure) for record in records], flush=True)
+        infra = sum(record.status == 'infra_failure' for record in records)
+        pool = {a['canonical_id'] for record in records if record.status == 'ok'
+                for a in record.admission if a['reason'] is None}
+        if infra >= 2 or not pool:
+            raise RuntimeError(f'systemic group problem: {snapshot}: infra={infra}, pool={len(pool)}')
 finally:
     proxy.terminate()
     proxy.wait(timeout=10)
@@ -141,13 +147,19 @@ for line in (root / 'snapshots/index.jsonl').read_text().splitlines():
     rows.extend(asdict(r) for r in measured)
     print(snapshot_id, 'close:', closed.status, 'pool:', len(closed.C_t),
           'selected:', len(closed.X_t), flush=True)
+    if not closed.C_t or closed.status != 'complete':
+        raise RuntimeError(f'systemic group closure problem: {snapshot_id}: {closed.status}')
 out = root / 'rewards/flow.jsonl'
 out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(''.join(json.dumps(row, ensure_ascii=False) + '\n' for row in rows))
 PYREWARD
     ;;
   report)
-    python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    if [[ -n "${FLOW_COMPARE_ROOT:-}" ]]; then
+      python -m ldm_rl.tools.flow_report "$DATA_ROOT" --comparison-root "$FLOW_COMPARE_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    else
+      python -m ldm_rl.tools.flow_report "$DATA_ROOT" --markdown --output "$DATA_ROOT/report.md"
+    fi
     ;;
   *) echo "usage: $0 {tts|export|groups|rewards|report}" >&2; exit 2 ;;
 esac
