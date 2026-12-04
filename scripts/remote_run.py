@@ -75,12 +75,13 @@ def main():
     inner = conn['inner']
     ldm = f"{HOT}/cache/ldm/{deps['LDM_COMMIT']}"
     ds = f"{HOT}/cache/ds/{deps['DS_TAG']}"
-    for dest, archive in (
-        (ldm, ['git', '-C', str(LDM), 'archive', deps['LDM_COMMIT'], 'ldm_tts']),
-        (ds, ['tar', '-C', str(DS), '--exclude=__pycache__', '-cf', '-', 'discovery_suite']),
-    ):
-        if run_ssh(relay, inner, f'test -d {shlex.quote(dest)}').returncode:
-            upload(relay, inner, archive, dest)
+    if not args.no_venv:
+        for dest, archive in (
+            (ldm, ['git', '-C', str(LDM), 'archive', deps['LDM_COMMIT'], 'ldm_tts']),
+            (ds, ['tar', '-C', str(DS), '--exclude=__pycache__', '-cf', '-', 'discovery_suite']),
+        ):
+            if run_ssh(relay, inner, f'test -d {shlex.quote(dest)}').returncode:
+                upload(relay, inner, archive, dest)
     # Each invocation owns a distinct directory, including repeated runs of one commit.
     venv = '' if args.no_venv else f'''
 export UV_SYSTEM_CERTS=1 UV_CONCURRENT_DOWNLOADS=1 UV_HTTP_RETRIES=8
@@ -96,8 +97,9 @@ export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 mkdir -p {HOT}/wt {HOT}/tmp {HOT}/cache
 finish() {{
   rc=$?
-  [ -z "${{runtmp:-}}" ] || rm -rf "$runtmp"
+  [ -z "${{runtmp:-}}" ] || rm -rf "$runtmp" || echo "WARNING: failed to remove $runtmp" >&2
   echo REMOTE_RC=$rc
+  exit "$rc"
 }}
 trap finish EXIT
 snapshot=$(mktemp -d {shlex.quote(f'{HOT}/wt/{args.slot}-{sha[:8]}-XXXXXX')})
