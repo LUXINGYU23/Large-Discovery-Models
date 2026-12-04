@@ -1,0 +1,187 @@
+"""Classify Pi requests and extract per-call outputs from Responses API records."""
+
+import json
+from pathlib import Path
+from typing import Literal
+
+# Pi 0.85.1: core/compaction/utils.js:139 and compaction/compaction.js:356,424,587.
+SUMMARY_SYSTEM = "You are a context summarization assistant."
+HISTORY_PROMPT = """The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+
+Use this EXACT format:
+
+## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
+
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages."""
+UPDATE_INSTRUCTIONS = """Update the existing structured summary with new information. RULES:
+- PRESERVE all existing information from the previous summary
+- ADD new progress, decisions, and context from the new messages
+- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
+- UPDATE "Next Steps" based on what was accomplished
+- PRESERVE exact file paths, function names, and error messages
+- If something is no longer relevant, you may remove it
+
+Use this EXACT format:
+
+## Goal
+[Preserve existing goals, add new ones if the task expanded]
+
+## Constraints & Preferences
+- [Preserve existing, add new ones discovered]
+
+## Progress
+### Done
+- [x] [Include previously done items AND newly completed items]
+
+### In Progress
+- [ ] [Current work - update based on progress]
+
+### Blocked
+- [Current blockers - remove if resolved]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale] (preserve all previous, add new)
+
+## Next Steps
+1. [Update based on current state]
+
+## Critical Context
+- [Preserve important context, add new if needed]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages."""
+UPDATE_PROMPT = (
+    "The messages above are NEW conversation messages to incorporate into the existing summary "
+    "provided in <previous-summary> tags.\n\n" + UPDATE_INSTRUCTIONS
+)
+TURN_PREFIX_PROMPT = """This is the PREFIX of a turn that was too large to keep. The SUFFIX (recent work) is retained.
+
+Summarize the prefix to provide context for the retained suffix:
+
+## Original Request
+[What did the user ask for in this turn?]
+
+## Early Progress
+- [Key decisions and work done in the prefix]
+
+## Context for Suffix
+- [Information needed to understand the retained recent work]
+
+Be concise. Focus on what's needed to understand the kept suffix."""
+
+
+def _text(content):
+    if isinstance(content, str):
+        return content
+    return "".join(part.get("text", "") for part in content if part.get("type") in ("input_text", "text"))
+
+
+def classify_kind(request_body: dict) -> Literal[
+    "normal", "compaction_history", "compaction_turn_prefix", "other"
+]:
+    items = request_body.get("input", [])
+    systems = [
+        _text(item.get("content", "")) for item in items if item.get("role") in ("system", "developer")
+    ]
+    system = request_body.get("instructions") or (systems[0] if systems else "")
+    users = [_text(item.get("content", "")) for item in items if item.get("role") == "user"]
+    if system.startswith(SUMMARY_SYSTEM) and not request_body.get("tools") and users:
+        if users[-1].endswith((HISTORY_PROMPT, UPDATE_PROMPT)):
+            return "compaction_history"
+        if users[-1].endswith(TURN_PREFIX_PROMPT):
+            return "compaction_turn_prefix"
+    if system and not system.startswith(SUMMARY_SYSTEM) and request_body.get("tools"):
+        return "normal"
+    return "other"
+
+
+def parse_response(raw: bytes) -> dict:
+    """Parse a Responses JSON body or SSE stream, preserving provider usage and arguments."""
+    payload = raw.decode("utf-8")
+    items = {}
+    if payload.lstrip().startswith("{"):
+        response = json.loads(payload)
+    else:
+        response = {}
+        # SSE uses blank lines between events; data fields may span multiple lines.
+        for block in payload.replace("\r\n", "\n").split("\n\n"):
+            data = "\n".join(line[5:].lstrip(" ") for line in block.split("\n") if line.startswith("data:"))
+            if not data or data == "[DONE]":
+                continue
+            event = json.loads(data)
+            kind = event.get("type")
+            if kind == "response.output_item.done":
+                items[event["output_index"]] = event["item"]
+            elif kind in ("response.completed", "response.incomplete", "response.failed"):
+                response = event["response"]
+            elif kind == "error":
+                response = {"status": "failed", "error": event}
+    if not items:
+        items = dict(enumerate(response.get("output", [])))
+    reasoning, text, tool_calls = [], [], []
+    for item in (items[index] for index in sorted(items)):
+        if item.get("type") == "reasoning":
+            # Pi prefers summary to reasoning content when both are present.
+            parts = item.get("summary") or item.get("content") or []
+            thought = "\n\n".join(part.get("text", "") for part in parts)
+            if thought:
+                reasoning.append(thought)
+        elif item.get("type") == "message":
+            text.extend(part.get("text", part.get("refusal", "")) for part in item.get("content", []))
+        elif item.get("type") == "function_call":
+            tool_calls.append({key: item[key] for key in ("call_id", "name", "arguments")})
+    error = response.get("error")
+    return {
+        "reasoning": reasoning,
+        "text": "".join(text),
+        "tool_calls": tool_calls,
+        "usage": response.get("usage") or {},
+        "status": response.get("status", "failed" if error else ""),
+        "error": error,
+    }
+
+
+def build_call_row(
+    *, call_id: str, node_id: str, seq: int, request_path: Path, response_path: Path,
+    compaction_as_action: bool = True, extra: dict | None = None,
+) -> dict:
+    request = json.loads(request_path.read_bytes())
+    parsed = parse_response(response_path.read_bytes())
+    kind = classify_kind(request)
+    return {
+        "call_id": call_id,
+        "node_id": node_id,
+        "seq": seq,
+        "kind": kind,
+        "is_action": kind == "normal" or (kind.startswith("compaction_") and compaction_as_action),
+        "request_path": str(request_path),
+        "response_path": str(response_path),
+        "output": {key: parsed[key] for key in ("reasoning", "text", "tool_calls")},
+        "tool_results": [item for item in request.get("input", []) if item.get("type") == "function_call_output"],
+        "usage": parsed["usage"],
+        **(extra or {}),
+    }

@@ -37,6 +37,14 @@ async def main():
         {'text': 'Second turn complete.', 'usage': {'input': 95000, 'output': 5}},
         {'text': 'Third turn complete.', 'usage': {'input': 50, 'output': 5}},
     ], 'compaction': {'text': 'Summary of the conversation.'}}
+    prompts = ('First turn.', 'Second turn.', 'Third turn.')
+    if os.environ.get('CAPTURE_NORMAL'):
+        script['turns'] = [
+            {'text': 'First turn complete.', 'usage': {'input': 50, 'output': 5}},
+            {'text': 'Second turn complete.', 'usage': {'input': 95000, 'output': 5}},
+            {'text': 'Third turn complete.', 'usage': {'input': 50, 'output': 5}},
+        ]
+        prompts = ('First turn.', 'Second turn. ' + 'x' * 5000, 'Third turn.')
     fake, fake_port = await serve(fake_app(script, records))
     proxy, port = await serve(proxy_app(f'http://127.0.0.1:{fake_port}', 'dummy'))
     try:
@@ -47,7 +55,7 @@ async def main():
         (config / 'models.json').write_text(json.dumps(models))
         (config / 'settings.json').write_text(json.dumps({'compaction': {'enabled': True, 'reserveTokens': 10000, 'keepRecentTokens': 1000}}))
         env = dict(os.environ, PI_CODING_AGENT_DIR=str(config))
-        for prompt in ('First turn.', 'Second turn.', 'Third turn.'):
+        for prompt in prompts:
             process = await asyncio.create_subprocess_exec(PI, '--print', '--session', str(root / 'session.jsonl'), '--provider', 'fake', '--model', 'fake', '--tools', 'bash', prompt, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             stdout, stderr = await process.communicate()
             print('PI_RC', process.returncode, 'OUT', stdout.decode()[-500:], 'ERR', stderr.decode()[-1000:])
