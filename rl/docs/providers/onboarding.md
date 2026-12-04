@@ -14,10 +14,10 @@ providers:
       fake:
         context_window: 262144
         max_output_tokens: 32768
-        thinking: off
-        reasoning_visibility: none
+        thinking: high
+        reasoning_visibility: plaintext
         capabilities: {tools: true, streaming: true}
-        pi: {reasoning: false, input: [text]}
+        pi: {reasoning: true, input: [text]}
 ```
 
 Validate the entry from `rl/`:

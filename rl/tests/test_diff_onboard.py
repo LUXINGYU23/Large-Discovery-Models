@@ -36,6 +36,9 @@ def test_onboard_provider(tmp_path):
     auth = {"scheme": "bearer", "key_file": "/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key"} if real else {"scheme": "none"}
     config = {"providers": {provider: {"api": api, "base_url": "https://api.deepseek.com/v1" if real else urls[api],
                                       "auth": auth, "retry": {"max": 0}, "models": {model: model_spec}}}}
+    if provider == "example":
+        document = Path("docs/providers/onboarding.md").read_text()
+        config = yaml.safe_load(document.split("```yaml\n", 1)[1].split("\n```", 1)[0])
     config_path = tmp_path / "providers.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
