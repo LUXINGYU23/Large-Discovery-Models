@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from ldm_rl import cli
 from ldm_rl.index import SqliteIndex, SqliteQueue, Task
 from ldm_rl.storage import LocalStorage
@@ -116,7 +118,7 @@ def test_warmup_group_has_no_reward_barrier(tmp_path, monkeypatch):
     assert captured["reward_types"] == []
 
 
-def test_pipeline_all_stage_entry_points(tmp_path, monkeypatch):
+def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch):
     events = []
     case = SimpleNamespace(case_id="case")
     snapshot = "case/run/r1"
@@ -213,3 +215,122 @@ def test_collect_filters_similar_storage_prefixes(tmp_path):
 
     assert cli.collect_rewards(tmp_path, "run", Storage())["rows"] == 1
     assert cli._lines(tmp_path / "rewards/run.jsonl") == [{"episode_id": "run"}]
+
+
+@pytest.mark.parametrize("retry_status", ["ok", "infra_failure"])
+def test_pipeline_failure_paths_and_retry(tmp_path, monkeypatch, retry_status):
+    from ldm_rl.scheduler import runtime
+    from ldm_rl.scheduler.backend import TaskResult
+    from ldm_rl.scheduler.loop import Scheduler
+
+    queue = SqliteQueue(tmp_path / "index/db.sqlite")
+    initial = Task("episode:run/case/r1/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})
+    queue.put([initial])
+    attempts = []
+
+    class Backend:
+        def slots(self):
+            return {"episode": 2, "campaign": 0, "close": 0}
+
+        def run(self, task, context):
+            attempts.append(task.attempt)
+            status = "infra_failure" if task.attempt == 0 else retry_status
+            return TaskResult(task.task_id, "done", {"status": status,
+                              "failure": "provider_error" if status == "infra_failure" else None})
+
+    ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": {
+        "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 5}},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 2})})
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+    monkeypatch.setattr(runtime, "scheduler", lambda context, tasks: Scheduler(
+        tasks, Backend(), context, lambda: {"providers": {}}))
+    cli._run_queue(ctx, queue, "run", close_groups=False)
+    assert attempts == [0, 1]
+    retry = next(task for task in queue.list("run") if task.attempt == 1)
+    assert retry.result["status"] == retry_status
+    assert len(queue.list("run")) == 2
+
+
+def test_rebuild_calls_uses_raw_without_changing_it(tmp_path, monkeypatch):
+    from ldm_rl import providers
+    from ldm_rl.scheduler import runtime
+
+    data_root = tmp_path / "data"
+    folder = data_root / "episodes/run/case/r1/g/p0-a0"
+    proxy = folder / "raw/proxy"
+    proxy.mkdir(parents=True)
+    raw = proxy / "1.response.bin"
+    raw.write_bytes(b"unaltered provider response")
+    (folder / "record.json").write_text(json.dumps({"episode_id": folder.relative_to(data_root).as_posix()}))
+    (folder / "spec.json").write_text(json.dumps({"endpoint": {"provider": "p", "model": "m"}, "rollout_id": "r"}))
+    ctx = SimpleNamespace(data_root=data_root, storage=LocalStorage(data_root), providers={})
+    monkeypatch.setattr(runtime, "open_deployment", lambda path: (ctx, None))
+    monkeypatch.setattr(providers, "resolve", lambda *args: ("provider", "model"))
+    def replay(raw_dir, episode_id, rollout_id, provider, model, root):
+        assert raw_dir == proxy and rollout_id == "r" and root == data_root
+        assert raw.read_bytes() == b"unaltered provider response"
+        return [], [{"episode_id": episode_id, "call_id": "1"}], {}
+    monkeypatch.setattr(cli, "_call_rows", replay)
+    assert cli.main(["rebuild-calls", "--deploy", "deploy.yaml", str(data_root / "episodes")]) == 0
+    assert raw.read_bytes() == b"unaltered provider response"
+    assert cli._lines(folder / "calls.jsonl")[0]["call_id"] == "1"
+
+
+def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
+    from ldm_rl.profile import PROFILE_DIR
+
+    snapshot = "case/source/r1"
+    source = tmp_path / "snapshots" / snapshot
+    (source / "visible").mkdir(parents=True)
+    (source / "private").mkdir()
+    (source / "meta.json").write_text('{"gp_available":true}')
+    (source / "visible/history.json").write_text('{"observations":[]}')
+    (source / "visible/state.json").write_text('{"round":1,"rounds_total":3,"remaining_evaluations":2}')
+    (source / "private/gp.json").write_text('{"available":false}')
+    (source / "private/incumbent.json").write_text('{"I_t":1}')
+    (source / "private/receipts.jsonl").write_text("")
+    provider = SimpleNamespace(id="p", auth_scheme="none", models={"m": SimpleNamespace(id="m")})
+    index = SqliteIndex(tmp_path / "index/db.sqlite")
+    queue = SqliteQueue(index)
+    ctx = SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path), index=index,
+                          providers={"p": provider}, gateway_url="http://gateway")
+    args = SimpleNamespace(ctx=ctx, queue=queue, data_root=tmp_path, case=tmp_path / "case.yaml",
+                           run_id="run", snapshot=snapshot, group_id="g", m=2, seed=7,
+                           model_ref="p/m", profile=PROFILE_DIR, reward="all", failure_reward=-1.0,
+                           n_mc=16, scorer_parallel=1)
+    case = SimpleNamespace(campaign={"rounds": 3}, bo={"selector": {"k": 2}},
+                           reward={"utility": "improvement_over_incumbent"})
+    monkeypatch.setattr(cli, "CaseAdapter", lambda case: None)
+    created = []
+
+    def run_queue(context, tasks, run_id, **kwargs):
+        for task in tasks.list(run_id, kind="episode"):
+            spec = task.payload["spec"]
+            episode_id = f"episodes/{run_id}/{snapshot}/g/p{spec['path_idx']}-a0"
+            folder = tmp_path / episode_id
+            if (folder / "record.json").exists():
+                continue
+            folder.mkdir(parents=True)
+            (folder / "spec.json").write_text(json.dumps(spec))
+            (folder / "record.json").write_text(json.dumps({"episode_id": episode_id,
+                "status": "policy_failure", "failure": "no_submission", "admission": []}))
+            created.append(episode_id)
+
+    monkeypatch.setattr(cli, "_run_queue", run_queue)
+    assert cli.sample(args, case, None) == cli.sample(args, case, None)
+    assert len(created) == 2
+    assert cli.close(args, case, None)["status"] == cli.close(args, case, None)["status"] == "complete"
+    for kind in ("qei_single", "qei_marginal", "measured"):
+        args.type = kind
+        assert cli.reward(args, case, None) == cli.reward(args, case, None)
+    cli.collect_rewards(tmp_path, "run", ctx.storage)
+    assert len(cli._lines(tmp_path / "rewards/run.jsonl")) == 6
+
+    def make_snapshot(adapter, history, round, rounds_total, folder, **kwargs):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "meta.json").write_text('{"gp_available":true}')
+
+    monkeypatch.setattr(cli, "make_snapshot", make_snapshot)
+    case.case_id = "case"
+    args.from_snapshot = snapshot
+    assert cli.next_snapshot(args, case, None) == cli.next_snapshot(args, case, None)
