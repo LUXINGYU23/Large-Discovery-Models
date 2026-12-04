@@ -54,7 +54,8 @@ def test_r0_snapshot_and_public_material(case_id, tmp_path):
     for token in case.scorer["argv"]:
         if token not in ("python3", "-I"):
             assert token not in visible
-    assert "scorer exception secret" not in visible
+    for token in ("reference.json", "incumbent.json", "score.py", "scorer exception secret"):
+        assert token not in visible
 
 
 def test_admission_preserves_duplicate_positions_and_excludes_history(adapter, tmp_path):

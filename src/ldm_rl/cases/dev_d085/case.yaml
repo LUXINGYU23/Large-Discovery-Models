@@ -6,7 +6,7 @@ candidate: {format: json, suffixes: [".json"], max_bytes: 8192, submit_max: 4}
 images:
   scorer: ldm-discovery-bench100:d085
   task_image: ldm-discovery-bench100:d085
-  agent: ldm-agent:dev_d085
+  agent: ldmrl-dev-agent:d085
 scorer: {argv: [python3, /opt/bench/evaluate.py, "{candidate}"], timeout_sec: 300}
 bo:
   encoder: {name: ScienceEncoder, version: "discovery-science-features-v1:D085"}
