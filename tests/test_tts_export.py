@@ -105,6 +105,8 @@ def test_export_per_leaf_and_partial_campaign(tmp_path):
     assert len(calls) == 27
     assert all(not call["is_action"] for call in calls if call["kind"].startswith("compaction_"))
     assert all(call["is_action"] for call in calls if call["kind"] == "normal")
+    result_call = next(call for call in calls if call["node_id"] == "leaf_0001_p0" and call["seq"] == 2)
+    assert result_call["tool_results"] and result_call["output"]["tool_calls"]
     assert rounds[0]["selected"] == ["y"] and rounds[1]["selected"] == [] and rounds[2]["selected"] is None
     assert rounds[0]["pool"] == [
         {"canonical_id": "x", "sources": [

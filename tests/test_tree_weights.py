@@ -16,6 +16,7 @@ def test_paths_counts_and_weights_after_filtering():
                                 ("m3", "m3", 0), ("a", "a", 0), ("b", "b", 0), ("c", "c", 0)]
     ]
     assert leaf_path(nodes, calls, "b") == ["m1a", "m1b", "m2", "b"]
+    assert leaf_path(nodes, calls, "c") == ["m1a", "m1b", "m2", "m3", "c"]
     retained = ["a", "b"]
     counts = share_counts(nodes, calls, retained)
     assert counts == {"m1a": 2, "m1b": 2, "m2": 1, "a": 1, "b": 1}
