@@ -161,6 +161,12 @@ def summarize(root):
         'unrepresentable_fraction': (sum(a['reason'] == 'unrepresentable' for a in episode_admissions)
                                      / len(episode_admissions) if episode_admissions else None),
     }
+    episode_exchanges = [entry for record in records
+                         for entry in jsonl(root / record['episode_id'] / 'raw/proxy/index.jsonl')]
+    result['episode_provider_attempts'] = {'count': len(episode_exchanges),
+        'http_statuses': dict(Counter(str(entry.get('status')) for entry in episode_exchanges)),
+        'errors': sum(bool(entry.get('error')) for entry in episode_exchanges),
+        'truncated': sum(record['usage']['truncated'] for record in records)}
     result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(Path(r['calls']))))
     result['episode_usage'] = usage([c for r in records for c in jsonl(Path(r['calls']))])
     rewards = jsonl(root / 'rewards/flow.jsonl')
@@ -238,6 +244,7 @@ def markdown(data):
     lines.extend(['', '## Snapshots and episodes', '',
         f"- Eligible snapshot index: {value(data['snapshots'])}",
         f"- Episode statuses: {value(data['episode_status'])}; admissions: {value(data['episode_admissions'])}",
+        f"- Episode provider attempts: {value(data['episode_provider_attempts'])}",
         f"- Episode call kinds: {value(data['episode_call_kinds'])}; usage: {value(data['episode_usage'])}",
         '', '| Episode | Status / failure | Calls, truncation, token and timing usage | Disk bytes |',
         '| --- | --- | --- | --- |'])
