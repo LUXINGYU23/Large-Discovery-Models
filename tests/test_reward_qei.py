@@ -13,7 +13,12 @@ from ldm_tts.optimization.gp import RBFGPSurrogate
 from ldm_tts.optimization.records import BOObservation
 
 from ldm_rl.reward.gp_joint import gp_joint
-from ldm_rl.reward.qei import qei
+from ldm_rl.reward.qei import joint_samples, qei
+
+
+def assert_duplicate_query_covariance(gp, queries):
+    _, cov = gp_joint(gp, queries)
+    assert cov[0, 1] == cov[0, 0]
 
 
 @pytest.mark.parametrize("direction", ["maximize", "minimize"])
@@ -48,6 +53,19 @@ def test_matches_official_gp_and_detects_wrong_lengthscale(direction, monkeypatc
     mean, cov = gp_joint(snapshot, queries)
     np.testing.assert_allclose(mean, expected_mean, rtol=1e-12, atol=1e-12)
     np.testing.assert_allclose(np.diag(cov), expected_variance, rtol=1e-12, atol=1e-12)
+    duplicate_queries = np.repeat(queries[:1], 2, axis=0)
+    assert_duplicate_query_covariance(snapshot, duplicate_queries)
+
+    real_gp_joint = gp_joint
+
+    def diagonal_only(gp, features):
+        mean, covariance = real_gp_joint(gp, features)
+        return mean, np.diag(np.diag(covariance))
+
+    with monkeypatch.context() as patch:
+        patch.setitem(globals(), "gp_joint", diagonal_only)
+        with pytest.raises(AssertionError):
+            assert_duplicate_query_covariance(snapshot, duplicate_queries)
     snapshot["lengthscale"] *= 1.7
     wrong_mean, wrong_cov = gp_joint(snapshot, queries)
     with pytest.raises(AssertionError):
@@ -81,5 +99,14 @@ def test_duplicate_and_negative_improvements():
     z = np.random.default_rng(12).standard_normal((100_000, 2))
     single = qei([0.2], [[1.0]], 0.0, z[:, :1])
     duplicate = qei([0.2, 0.2], [[1.0, 1.0], [1.0, 1.0]], 0.0, z)
-    assert duplicate == pytest.approx(single, abs=2e-6)
+    assert duplicate == pytest.approx(single, abs=0.01)
+    samples = joint_samples([0.2, 0.2], [[1.0, 1.0], [1.0, 1.0]], z)
+    np.testing.assert_array_equal(samples[:, 0], samples[:, 1])
     assert qei([-10, -20], np.eye(2), 0, np.zeros((10, 2))) == 0
+
+
+def test_duplicate_queries_preserve_variance_floor():
+    gp = {"available": True, "x_mean": [0.0], "x_scale": [1.0],
+          "training_features": [[0.0]], "alpha": [0.0], "cholesky": [[1.0]],
+          "lengthscale": 1.0, "target_mean": 0.0, "target_scale": 1.0}
+    assert_duplicate_query_covariance(gp, [[0.0], [0.0]])

@@ -8,3 +8,4 @@ runs/
 *.env
 .env*
 DONE_*.md
+BLOCKED_*.md

@@ -50,8 +50,6 @@ def _positions(ep: dict) -> list[str]:
 
 
 def _phi(value: float, utility: str, incumbent: float | None) -> float:
-    if utility == "raw_utility":
-        return float(value)
     if utility == "improvement_over_incumbent":
         if incumbent is None:
             raise ValueError("improvement_over_incumbent requires an incumbent")
@@ -129,8 +127,8 @@ def reward_measured(
     if missing:
         raise ValueError(f"measured candidates without admitted positions: {sorted(missing)}")
 
-    # Validate the utility even when there are no measurements.
-    _phi(0.0, utility, incumbent)
+    if utility != "improvement_over_incumbent":
+        raise ValueError(f"unknown utility: {utility}")
     rewards = []
     for ep, path in zip(eps, positions, strict=True):
         if ep["status"] == "infra_failure":
