@@ -65,7 +65,7 @@ def _normalize(value, *, system=False, tool=False, root=False):
         system = system or value.get("role") in ("system", "developer")
         is_call = value.get("type") in ("function_call", "function_call_output")
         return {
-            key: _normalize(item, system=system or (root and key == "instructions"), tool=tool)
+            key: _normalize(item, system=system or (root and key in ("instructions", "system", "systemInstruction")), tool=tool)
             for key, item in value.items()
             if not (root and key in ("prompt_cache_key", "session_id"))
             and not (is_call and key == "call_id")
@@ -217,7 +217,24 @@ def diff_requests(a: Path | dict, b: Path | dict, *, mode: Mode,
             return _native_first(_load(a), _load(b), api)
         if mode in ("tool_result", "submission"):
             return _native_results(_load(a), _load(b), api, mode=mode)
-        raise ValueError(f"{mode} comparison is not implemented for {api}")
+        if mode == "compaction":
+            left, right = _load(a), _load(b)
+            key = "contents" if api == "google-generative-ai" else "messages"
+            for body in (left, right):
+                body[key] = _compaction(body.get(key, []))
+            differences = []
+            _compare(_normalize(left, root=True), _normalize(right, root=True), "$", differences)
+            return DiffReport(differences)
+        if mode == "nudge":
+            differences = []
+            key = "contents" if api == "google-generative-ai" else "messages"
+            selected = []
+            for side, body in (("a", _load(a)), ("b", _load(b))):
+                texts = [request_view(api, {key: [item]}).last_user for item in body.get(key, [])
+                         if item.get("role") == "user"]
+                selected.append(_required([text for text in texts if text][1:], f"{side}.{key} nudge", differences))
+            _compare(*selected, "$.nudges", differences)
+            return DiffReport(differences)
     left, right = _normalize(_load(a), root=True), _normalize(_load(b), root=True)
     differences = []
     if mode == "first":

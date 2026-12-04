@@ -239,8 +239,6 @@ def test_native_first_checks_prefix_and_raw_fields(api, body):
     changed["tools"][0]["unexpected"] = True
     assert not diff_requests(changed, episode, mode="first", api=api).ok
     assert not diff_requests(episode, leaf, mode="first", api=api).ok
-    with pytest.raises(ValueError, match="not implemented"):
-        diff_requests(leaf, episode, mode="nudge", api=api)
 
 
 @pytest.mark.parametrize("api,body", [
@@ -299,3 +297,21 @@ def test_native_session_compaction_and_nudges(api):
                                   {"role": "user", "content": "Submit"}])
     assert diff_sessions([normal, next_request], [normal, next_request], mode="nudge", api=api).ok
     assert not diff_sessions([normal, next_request], [normal], mode="nudge", api=api).ok
+
+
+@pytest.mark.parametrize("api,key,system", [
+    ("openai-completions", "messages", {"role": "system", "content": "System"}),
+    ("anthropic-messages", "messages", None),
+    ("google-generative-ai", "contents", None),
+])
+def test_native_nudge_compares_text_and_count(api, key, system):
+    def message(text):
+        if api == "google-generative-ai":
+            return {"role": "user", "parts": [{"text": text}]}
+        return {"role": "user", "content": text}
+
+    body = {key: ([system] if system else []) + [message("Task"), message("Submit")]}
+    assert diff_requests(body, body, mode="nudge", api=api).ok
+    changed = copy.deepcopy(body)
+    changed[key].append(message("Again"))
+    assert not diff_requests(body, changed, mode="nudge", api=api).ok
