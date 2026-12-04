@@ -221,3 +221,27 @@ def test_rpm_bucket(tmp_path):
                     assert arrival[-1] - arrival[0] >= 3.8
                     assert len(rows(tmp_path / 'records/r1/index.jsonl')) == 64
     asyncio.run(run())
+
+
+def test_encoded_path_and_query(tmp_path):
+    from yarl import URL
+
+    async def run():
+        paths = []
+        async def upstream(request):
+            paths.append(request.raw_path)
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/{tail:.*}', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/v1'), None, scheme='none')
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec())
+                    url = URL(base + '/r/r1/a%2Fb?x=a%20b&%6bey=secret&z=%2F', encoded=True)
+                    async with client.post(url, data=b'{}') as resp:
+                        assert await resp.read() == b'ok'
+                    assert paths == ['/v1/a%2Fb?x=a%20b&z=%2F']
+                    assert rows(tmp_path / 'records/r1/index.jsonl')[0]['path'] == '/a%2Fb'
+    asyncio.run(run())
