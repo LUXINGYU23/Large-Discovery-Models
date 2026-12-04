@@ -5,7 +5,7 @@
 - Three TTS rounds produced 12 `ok` leaves. The m=4 episode group had four `ok` records.
 - Registered visibility was `plaintext`: 54 calls contained visible reasoning, none contained opaque-only reasoning, and the wire used `thought` markers. Strict diff F matched 29/29 TTS calls and 8/8 episode calls with a following request; 13 TTS and four episode calls had no following recorded request.
 - Campaign and episode usage was 4,320 input, 1,080 output and 540 cached input tokens, or 5,400 total. The simulated cache hit rate was 540/4,320 (12.50%). The truncation probe reported 10 input and 16 output tokens; the overflow error returned no usage.
-- The truncation probe returned HTTP 200 SSE with `finishReason: MAX_TOKENS`. The overflow probe returned HTTP 400 JSON with synthetic error code `context_length_exceeded`.
+- The 54 campaign and episode calls had 35 `tool_use`, 19 `stop`, and no `length` outcomes (replay truncation rate 0/54). The truncation probe returned HTTP 200 SSE with `finishReason: MAX_TOKENS`. The overflow probe returned HTTP 400 JSON with synthetic error code `context_length_exceeded`.
 - There were 35 tool calls and zero missing tool results. A native `functionCall` part contained `args` and `name`; normalized calls had `arguments`, `call_id`, and `name`.
 - The gateway recorded 56 logical calls and 56 attempts. No attempt returned HTTP 429 (0/56), so no `retry-after` was observed.
 
