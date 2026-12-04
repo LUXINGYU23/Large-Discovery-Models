@@ -126,3 +126,103 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch, capsys):
     private_rows = [json.loads(line) for line in (r2 / "private/receipts.jsonl").read_text().splitlines()]
     assert len(private_rows) == 3 and private_rows[0] == legacy_receipt
     assert "private scorer diagnostic" not in capsys.readouterr().out
+
+
+def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    events = []
+
+    def fake_campaign(case, profile, endpoint, run_dir, *, seed, resume):
+        events.append(('campaign', resume, endpoint.base_url))
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / 'checkpoint.json').write_text(json.dumps({'state': {'next_round': case.campaign['rounds']}}))
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=case.campaign['rounds'])))
+
+    def export(run_dir, out):
+        events.append(('export', str(out)))
+        index = tmp_path / 'snapshots/index.jsonl'
+        index.parent.mkdir(parents=True, exist_ok=True)
+        index.write_text(json.dumps({'case_id': 'dev_d085', 'snapshot_id': 'dev_d085/pipeline/r1'}) + '\n')
+
+    monkeypatch.setattr(cli, 'run_tts_campaign', fake_campaign)
+    monkeypatch.setattr(cli, 'export_tts_tree', lambda *args: events.append(('tree',)))
+    monkeypatch.setattr(cli, 'export_snapshots', export)
+    monkeypatch.setattr(cli, 'sample', lambda args, *rest: events.append(('sample', args.endpoint)) or [{'status': 'ok'}])
+    monkeypatch.setattr(cli, 'close', lambda *args: events.append(('close',)) or {'status': 'complete'})
+    monkeypatch.setattr(cli, 'reward', lambda args, *rest: events.append(('reward', args.type)))
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'tts', '--teacher-endpoint', 'teacher',
+            '--student-endpoint', 'student', '--data-root', str(tmp_path), '--reward', 'measured',
+            '--gpus', '2,3']
+    assert cli.main([*args, '--through-stage', 'reward']) == 0
+    assert events == [('campaign', False, 'teacher'), ('tree',), ('export', str(tmp_path)),
+                      ('sample', 'student'), ('close',), ('reward', 'measured')]
+    events.clear()
+    assert cli.main([*args, '--through-stage', 'reward']) == 0
+    assert not any(event[0] == 'campaign' for event in events)
+    events.clear()
+    assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
+    assert events == [('close',), ('reward', 'measured')]
+    rewards = tmp_path / 'rewards/pipeline.jsonl'
+    rewards.parent.mkdir()
+    rewards.write_text(''.join(json.dumps({'episode_id': str(i), 'snapshot_id': 'dev_d085/pipeline/r1',
+                                           'group_id': 'g0', 'type': 'measured_attribution', 'status': 'ok'})
+                               + '\n' for i in range(2)))
+    events.clear()
+    assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
+    assert events == []
+    assert cli.main([*args, '--from-stage', 'train']) == 1
+    assert '--train-cmd' in capsys.readouterr().err
+    calls = []
+    monkeypatch.setattr(cli.subprocess, 'run', lambda cmd, **kwargs: calls.append((cmd, kwargs))
+                        or SimpleNamespace(returncode=0))
+    assert cli.main([*args, '--from-stage', 'train', '--train-cmd', 'train --configured']) == 0
+    assert calls[0][0] == 'train --configured'
+    assert calls[0][1]['env']['CUDA_VISIBLE_DEVICES'] == '2,3'
+
+
+def test_campaign_resume_and_exports(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    run = tmp_path / 'run'
+    run.mkdir()
+    (run / 'checkpoint.json').write_text('{"state": {"next_round": 1}}')
+    calls = []
+    def campaign(case, profile, endpoint, run_dir, *, seed, resume):
+        calls.append(resume)
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=case.campaign['rounds'])))
+    monkeypatch.setattr(cli, 'run_tts_campaign', campaign)
+    assert cli.main(['campaign', '--case', str(CASE), '--run-dir', str(run), '--endpoint', 'teacher', '--resume']) == 0
+    assert calls == [True]
+    monkeypatch.setattr(cli, 'export_tts_tree', lambda run_dir, out: calls.append(('tree', run_dir, out)))
+    monkeypatch.setattr(cli, 'export_snapshots', lambda run_dir, out: calls.append(('snapshots', run_dir, out)))
+    for name in ('export-tree', 'export-snapshots'):
+        assert cli.main([name, '--run-dir', str(run), '--output', str(tmp_path / 'out')]) == 0
+    assert [entry[0] for entry in calls[1:]] == ['tree', 'snapshots']
+
+
+def test_pipeline_sequential_reuses_warmup_snapshot(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(cli, 'sample', lambda args, *rest: calls.append(('sample', args.snapshot, args.endpoint))
+                        or [{'status': 'ok'}])
+    monkeypatch.setattr(cli, 'close', lambda *args: calls.append(('close',)) or {'status': 'complete'})
+    monkeypatch.setattr(cli, 'reward', lambda *args: calls.append(('reward',)))
+
+    def advance(args, *rest):
+        calls.append(('advance',))
+        index = tmp_path / 'snapshots/index.jsonl'
+        index.parent.mkdir(parents=True, exist_ok=True)
+        snapshot = 'dev_d085/pipeline--warmup/r1'
+        index.write_text(json.dumps({'case_id': 'dev_d085', 'snapshot_id': snapshot}) + '\n')
+        return {'snapshot_id': snapshot, 'meta': {'gp_available': True}}
+
+    monkeypatch.setattr(cli, 'next_snapshot', advance)
+    args = ['pipeline', '--cases', str(CASE), '--sampling', 'sequential', '--teacher-endpoint', 'teacher-proxy',
+            '--student-endpoint', 'student-proxy', '--data-root', str(tmp_path), '--reward', 'qei_single',
+            '--through-stage', 'reward']
+    assert cli.main(args) == 0
+    assert calls == [('sample', 'dev_d085/pipeline/r0', 'teacher-proxy'), ('close',), ('advance',),
+                     ('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]
+    calls.clear()
+    assert cli.main(args) == 0
+    assert calls == [('sample', 'dev_d085/pipeline--warmup/r1', 'student-proxy'), ('reward',)]
