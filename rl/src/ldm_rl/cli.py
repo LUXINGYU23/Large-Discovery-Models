@@ -124,6 +124,7 @@ def pipeline(args):
         if any(not snapshots for snapshots in results.values()):
             print("no eligible training snapshots", file=sys.stderr)
             return 1
+        collect_rewards(args.data_root, args.run_id)
         rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
         kinds = ("qei_single", "qei_marginal", "measured_attribution") if args.reward == "all" else (
             "measured_attribution" if args.reward == "measured" else args.reward,)
@@ -332,8 +333,8 @@ def reward(args, case, adapter):
         rewards = reward_measured(episodes, result, utility=case.reward["utility"], incumbent=incumbent)
         if result.status == "complete":
             check_conservation(rewards, result)
-    path = args.data_root / "rewards" / f"{args.run_id}.jsonl"
-    key = lambda row: (row["episode_id"], row["snapshot_id"], row["group_id"], row["type"])
+    path = args.data_root / "groups" / args.run_id / args.snapshot / args.group_id / "rewards.jsonl"
+    key = lambda row: (row["episode_id"], row["type"])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.with_suffix(path.suffix + ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -345,6 +346,20 @@ def reward(args, case, adapter):
         temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows.values()), encoding="utf-8")
         temporary.replace(path)
     return [asdict(item) for item in rewards]
+
+
+def collect_rewards(data_root, run_id):
+    """Rebuild the run-level training input from the per-group reward files."""
+    root = Path(data_root)
+    output = root / "rewards" / f"{run_id}.jsonl"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for path in sorted((root / "groups" / run_id).rglob("rewards.jsonl")):
+        rows.extend(_lines(path))
+    temporary = output.with_suffix(".tmp")
+    temporary.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    temporary.replace(output)
+    return {"path": str(output), "rows": len(rows)}
 
 
 def next_snapshot(args, case, adapter):
@@ -368,6 +383,11 @@ def next_snapshot(args, case, adapter):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
+    command = sub.add_parser("rewards")
+    rewards_sub = command.add_subparsers(dest="rewards_command", required=True)
+    command = rewards_sub.add_parser("collect")
+    command.add_argument("--data-root", type=Path, required=True)
+    command.add_argument("--run-id", required=True)
     command = sub.add_parser("campaign")
     command.add_argument("--case", type=Path, required=True)
     command.add_argument("--run-dir", type=Path, required=True)
@@ -462,6 +482,9 @@ def main(argv=None):
             after += len(rows)
             count += 1
         print(json.dumps({"episodes": count, "before": before, "after": after}))
+        return 0
+    if args.command == "rewards":
+        print(json.dumps(collect_rewards(args.data_root, args.run_id), ensure_ascii=False))
         return 0
     if args.command == "pipeline":
         return pipeline(args)

@@ -1,0 +1,100 @@
+"""Execution interface and local implementation."""
+
+import json
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Protocol
+
+from ldm_rl.index import Index, Task
+from ldm_rl.providers.config import ProviderConfig
+from ldm_rl.storage import Storage
+
+
+@dataclass
+class RunContext:
+    data_root: Path
+    storage: Storage
+    index: Index
+    providers: dict[str, ProviderConfig]
+    gateway_url: str
+    deploy: dict
+
+
+@dataclass
+class TaskResult:
+    task_id: str
+    state: str
+    result: dict
+
+
+class ExecutionBackend(Protocol):
+    def slots(self) -> dict[str, int]: ...
+    def run(self, task: Task, ctx: RunContext) -> TaskResult: ...
+
+
+class LocalDockerBackend:
+    def __init__(self, limits: dict[str, int]):
+        self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0),
+                       "close": limits.get("scorer", 0)}
+        self.active = dict.fromkeys(self.limits, 0)
+        self.lock = threading.Lock()
+
+    def slots(self):
+        with self.lock:
+            return {kind: self.limits[kind] - self.active[kind] for kind in self.limits}
+
+    def run(self, task, ctx):
+        with self.lock:
+            self.active[task.kind] += 1
+        try:
+            return self._run(task, ctx)
+        finally:
+            with self.lock:
+                self.active[task.kind] -= 1
+
+    def _run(self, task, ctx):
+        from ldm_rl.cases.config import load_case
+
+        payload = task.payload
+        case = load_case(Path(payload["case"]), m=payload.get("m", 4))
+        if task.kind == "episode":
+            from ldm_rl.episode.run_episode import run_episode
+            from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+
+            values = dict(payload["spec"])
+            values["endpoint"] = ModelEndpoint(**values["endpoint"])
+            spec = EpisodeSpec(**values)
+            record_path = episode_dir(ctx.data_root, spec) / "record.json"
+            if record_path.exists():
+                record = json.loads(record_path.read_text())
+                return TaskResult(task.task_id, "done", {"status": record["status"], "failure": record["failure"]})
+            record = run_episode(spec, case, Path(payload["profile"]), ctx)
+            return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
+        if task.kind == "campaign":
+            from ldm_rl.tts.campaign import run_tts_campaign
+
+            run_dir = Path(payload["run_dir"])
+            checkpoint = run_dir / "checkpoint.json"
+            if checkpoint.exists():
+                data = json.loads(checkpoint.read_text())
+                if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
+                    return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+            result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
+                                      payload.get("seed", 0), checkpoint.exists())
+            return TaskResult(task.task_id, "done", {"status": result.status, "failure": None})
+        if task.kind == "close":
+            from ldm_rl.cases.adapter import CaseAdapter
+            from ldm_rl.cli import close, reward
+
+            args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id)
+            adapter = CaseAdapter(case)
+            result = close(args, case, adapter)
+            if result["status"] != "complete":
+                return TaskResult(task.task_id, "done", {"status": result["status"], "failure": None})
+            for kind in payload["reward_types"]:
+                args.type = kind
+                reward(args, case, adapter)
+            return TaskResult(task.task_id, "done", {"status": "complete", "failure": None})
+        raise ValueError(f"unknown task kind: {task.kind}")
