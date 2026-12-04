@@ -1,3 +1,4 @@
+import gzip
 import json
 
 import pytest
@@ -78,6 +79,14 @@ def test_verifier_exception_is_unknown(tmp_path):
     result(tmp_path, "VerifierTimeoutError")
     calls(tmp_path, 200)
     assert classify(tmp_path) == ("infra_failure", "unknown")
+
+
+def test_compressed_context_overflow(tmp_path):
+    result(tmp_path)
+    calls(tmp_path, 200, 400)
+    response = tmp_path / "raw/proxy/2.response.bin"
+    response.write_bytes(gzip.compress(response.read_bytes()))
+    assert classify(tmp_path) == ("policy_failure", "context_overflow")
 
 
 def test_run_id_isolates_episode_paths(tmp_path):

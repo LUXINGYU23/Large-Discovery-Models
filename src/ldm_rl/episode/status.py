@@ -1,5 +1,6 @@
 """Classify an episode from Harbor and recording-proxy artifacts."""
 
+import gzip
 import json
 from pathlib import Path
 
@@ -9,7 +10,8 @@ def _context_overflow(proxy_dir, entry):
     if not response.is_file():
         return False
     try:
-        body = json.loads(response.read_bytes())
+        raw = response.read_bytes()
+        body = json.loads(gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw)
     except (ValueError, UnicodeDecodeError):
         return False
     return (body.get("error") or {}).get("code") == "context_length_exceeded"

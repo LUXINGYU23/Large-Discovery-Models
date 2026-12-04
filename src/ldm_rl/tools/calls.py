@@ -1,5 +1,6 @@
 """Classify Pi requests and extract per-call outputs from Responses API records."""
 
+import gzip
 import json
 from pathlib import Path
 from typing import Literal
@@ -121,6 +122,8 @@ def classify_kind(request_body: dict) -> Literal[
 
 def parse_response(raw: bytes) -> dict:
     """Parse a Responses JSON body or SSE stream, preserving provider usage and arguments."""
+    if raw.startswith(b"\x1f\x8b"):
+        raw = gzip.decompress(raw)
     payload = raw.decode("utf-8")
     items = {}
     if payload.lstrip().startswith("{"):

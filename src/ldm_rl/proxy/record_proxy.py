@@ -73,6 +73,7 @@ class RecordProxy:
             request.headers, {"authorization", "x-api-key", "api-key", "host", "content-length", "content-encoding"}
         )
         headers["Authorization"] = f"Bearer {self.key}"
+        headers["Accept-Encoding"] = "identity"
         status = None
         error = None
         bytes_out = 0

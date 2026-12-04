@@ -150,3 +150,28 @@ def test_connection_failure_and_resume_sequence(tmp_path):
         assert b"real-secret-key" not in (tmp_path / "index.jsonl").read_bytes()
 
     asyncio.run(exercise())
+
+
+def test_upstream_requests_identity_encoding(tmp_path):
+    async def exercise():
+        received = []
+
+        async def upstream(request):
+            received.append(request.headers["Accept-Encoding"])
+            return web.Response(body=b"uncompressed response")
+
+        app = web.Application()
+        app.router.add_post("/v1/responses", upstream)
+        async with serve(app) as upstream_url, serve(create_app(upstream_url, "secret")) as proxy_url:  # noqa: SIM117
+            async with ClientSession() as client:
+                async with client.post(f"{proxy_url}/_routes", json={
+                    "route": "episode", "out_dir": str(tmp_path),
+                }) as response:
+                    assert response.status == 201
+                async with client.post(f"{proxy_url}/episode/v1/responses", json={},
+                                       headers={"Accept-Encoding": "gzip"}) as response:
+                    assert await response.read() == b"uncompressed response"
+        assert received == ["identity"]
+        assert (tmp_path / "1.response.bin").read_bytes() == b"uncompressed response"
+
+    asyncio.run(exercise())
