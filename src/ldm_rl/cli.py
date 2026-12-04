@@ -50,7 +50,11 @@ def pipeline(args):
             campaign(SimpleNamespace(run_dir=run_dir, endpoint=args.teacher_endpoint, model=args.teacher_model,
                                      seed=args.seed, resume=(run_dir / "checkpoint.json").exists()), case)
         if args.sampling == "tts" and start <= stages.index("export") <= end:
-            export_tts_tree(run_dir, args.data_root / "tts_export" / case.case_id / args.run_id)
+            tree_dir = args.data_root / "tts_export" / case.case_id / args.run_id
+            tables = [tree_dir / f"{name}.jsonl" for name in ("nodes", "calls", "leaves", "rounds")]
+            batches = list((run_dir / "harness/branches").glob("round_*/leaves.json"))
+            if not all(path.is_file() for path in tables) or len(_lines(tables[-1])) != len(batches):
+                export_tts_tree(run_dir, tree_dir)
             export_snapshots(run_dir, args.data_root)
         source = args.run_id if args.sampling == "tts" else f"{args.run_id}--warmup"
         snapshots = [row["snapshot_id"] for row in _lines(args.data_root / "snapshots/index.jsonl")
@@ -81,6 +85,13 @@ def pipeline(args):
                 if any(record["status"] != "ok" for record in records):
                     raise RuntimeError(f"sampling failed: {snapshot}")
             if start <= stages.index("reward") <= end:
+                reward_type = "measured_attribution" if args.reward == "measured" else args.reward
+                rows = _lines(args.data_root / "rewards" / f"{args.run_id}.jsonl")
+                rewarded = {row["episode_id"] for row in rows if row["snapshot_id"] == snapshot
+                            and row["group_id"] == args.group_id and row["type"] == reward_type
+                            and row["status"] != "pending"}
+                if len(rewarded) >= args.m:
+                    continue
                 if args.reward == "measured" and close(options, case, adapter)["status"] != "complete":
                     raise RuntimeError(f"group has unresolved receipts: {snapshot}")
                 reward(options, case, adapter)

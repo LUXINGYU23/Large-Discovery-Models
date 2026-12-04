@@ -163,6 +163,14 @@ def test_pipeline_tts_resume_and_training(tmp_path, monkeypatch, capsys):
     events.clear()
     assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
     assert events == [('close',), ('reward', 'measured')]
+    rewards = tmp_path / 'rewards/pipeline.jsonl'
+    rewards.parent.mkdir()
+    rewards.write_text(''.join(json.dumps({'episode_id': str(i), 'snapshot_id': 'dev_d085/pipeline/r1',
+                                           'group_id': 'g0', 'type': 'measured_attribution', 'status': 'ok'})
+                               + '\n' for i in range(2)))
+    events.clear()
+    assert cli.main([*args, '--from-stage', 'reward', '--through-stage', 'reward']) == 0
+    assert events == []
     assert cli.main([*args, '--from-stage', 'train']) == 1
     assert '--train-cmd' in capsys.readouterr().err
     calls = []
