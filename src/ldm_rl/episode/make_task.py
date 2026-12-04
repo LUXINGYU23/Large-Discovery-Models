@@ -34,6 +34,9 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
     env_dir = task_dir / "environment"
     env_dir.mkdir(parents=True)
     shutil.copytree(snapshot_dir / "visible", env_dir / "inputs")
+    (env_dir / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    volumes:\n      - ./inputs:/workspace/inputs:ro\n"
+    )
     shutil.copyfile(profile / config["agents_md"], env_dir / "AGENTS.md")
     for index, name in enumerate(config["skills"]):
         shutil.copytree(profile / "skills" / name, env_dir / "ldm-resources" / "skills" / str(index) / name)
