@@ -19,7 +19,7 @@ Allowances used:
 
 - Random cache/session/call identifiers and the three Pi documentation paths in the system prompt (§13.1). The first request's working-directory line is `/workspace` on both sides.
 - TTS's inherited main history and leaf branch instructions (§13.4). Its extra main-history summary is excluded when matching the shared turn-prefix summary; normal call order, preceding usage, summary request and post-compaction structure are still checked.
-- Probe host/session variables and the Pi-process-specific executable path (§12.7, §13.4); memory and swap values are recorded but not compared because container and microVM resources differ (§13.4). The image's thread variables are shared, and `nproc` is compared.
+- Probe excludes `HOSTNAME`, terminal and Pi/session process variables (`AI_AGENT`, `LDM_*`, `PI_*`), and removes the Episode Pi executable-directory prefix from `PATH` (§12.7, §13.4); memory and swap values are recorded but not compared because container and microVM resources differ (§13.4). The image's thread variables are shared, and `nproc` is compared.
 - `ls -la` total, `.` and `..`, permissions, owner and timestamps (D031 and ADDENDUM 1); each remaining entry's name and size are compared. The write-tool wording for the same read-only filesystem error is normalized as authorized in ADDENDUM 1.
 
 Changes outside the primary test files: `tts/runtime.py` removes the extra trailing system-prompt newline and uses the agent-image environment rather than overriding its thread settings; `profile/v1/ext/submit_candidates.ts` aligns the string schema with the sidecar; `episode/make_task.py` and `tests/test_make_task.py` implement and check the authorized read-only compose mount. No LDM sidecar changes or new dependencies were made.
