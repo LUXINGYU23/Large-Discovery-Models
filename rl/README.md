@@ -6,7 +6,13 @@ This framework collects teacher search trajectories, samples episodes, and compu
 
 The clean smoke run starts a scripted model and gateway, executes a two-round TTS campaign, exports snapshots, samples groups and calculates all three rewards. It also checks stage resumption and training input completeness. It makes no real provider calls. Run it from the repository root on H20:
 
+Build the pinned sidecar for the current commit before running the smoke. Its
+image tag contains the first eight characters of the commit; rebuild after every
+new commit. The case agent and scorer images and Gondolin guest cache must also
+be available (they need no rebuild if already prepared on H20):
+
 ```sh
+rl/scripts/build_sidecar_image.sh
 rl/scripts/remote_run.sh --slot docs --threads 4 --timeout 5400 -- bash -c 'cd tools/pi_normalize && npm ci --no-audit --no-fund && cd ../.. && bash scripts/smoke_clean.sh'
 ```
 

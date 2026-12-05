@@ -17,6 +17,14 @@ def _row(table, *sources):
     return {key: values[key] for key in columns(table) if key in values}
 
 
+def group_close_fields(close):
+    """Map a persisted group closure to its derived index fields."""
+    return {"state": "closed" if close["status"] == "complete" else "closing",
+            "pool_size": len(close["C_t"]), "selected": close["X_t"],
+            "receipts_ok": sum(receipt.get("status") == "succeeded"
+                               for receipt in close["receipts"].values())}
+
+
 def rebuild_index(storage, index, run_id):
     """Upsert rows from stored artifacts. Return counts per table; safe to repeat."""
     counts = {name: 0 for name in ("snapshots", "episodes", "groups", "rewards", "campaigns")}
@@ -49,7 +57,8 @@ def rebuild_index(storage, index, run_id):
             close = _json(storage, key[:-len("group.json")] + "close.json", {})
             fallback = {"run_id": run_id, "snapshot_id": snapshot_id, "group_id": group_id,
                         "case_id": parts[2], "state": "closed" if close.get("status") == "complete" else "sampling"}
-            index.upsert("groups", [_row("groups", fallback, _json(storage, key), close)])
+            derived = group_close_fields(close) if close else {}
+            index.upsert("groups", [_row("groups", fallback, _json(storage, key), derived)])
             counts["groups"] += 1
         elif key.startswith(f"groups/{run_id}/") and key.endswith("/rewards.jsonl"):
             for line in storage.read_bytes(key).decode().splitlines():

@@ -2,7 +2,7 @@
 
 A call row is derived from one successful logical provider call. Raw request and response bytes remain the source of truth; failed attempts and their timing are recorded by the gateway separately. Rebuild derived rows from those bytes after changing the normalizer.
 
-`call_id`, `node_id`, `seq`, and `rollout_id` identify the call and its trajectory. `kind` is `normal`, `compaction_history`, `compaction_turn_prefix`, or `other`; `is_action` includes normal calls and, when enabled, compaction calls. Classification uses the system prompt, last user text, and tool presence from the protocol-specific request view.
+`call_id`, `node_id`, and `seq` identify the call and its trajectory. TTS calls omit `rollout_id`; episode calls and reward rows have `rollout_id: null` for non-session providers and a value for session students. `kind` is `normal`, `compaction_history`, `compaction_turn_prefix`, or `other`; `is_action` includes normal calls and, when enabled, compaction calls. Classification uses the system prompt, last user text, and tool presence from the protocol-specific request view.
 
 `request_path` and `response_path` are relative to the data root. `provider`, `api`, `model`, `served_model`, and `reasoning_visibility` identify the registered and served model and the expected visibility of its reasoning. `output.reasoning` contains visible thinking blocks; `output.reasoning_opaque` identifies signed or redacted thinking without plaintext. `output.text` joins text blocks. `output.tool_calls` contains `call_id`, `name`, and `arguments`: arguments are compact JSON strings produced from Pi's parsed objects. Older rows preserved the original argument strings, so whitespace may differ; compare parsed JSON or inspect the raw response for the original bytes.
 

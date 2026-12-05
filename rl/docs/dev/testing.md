@@ -49,7 +49,7 @@ tool call followed by text.
 
 Pass `--faults faults.yaml` and optionally `--seed 0`. Sequence numbers are
 one-based incoming HTTP requests, including failed attempts. Injected failures
-occur before consuming a scripted turn, so a retry receives the same turn:
+at request start for 429, 5xx and reset occur before consuming a scripted turn, so a retry receives the same turn. A stream interruption occurs after the cursor advances, so the retry receives the next turn:
 
 ```yaml
 first_byte_delay: 0.1

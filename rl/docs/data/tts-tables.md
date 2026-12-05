@@ -23,12 +23,12 @@ opening a file. This differs from older exports, which used absolute paths.
   data-root relative.
 * `rounds` contains the case and profile versions, input, GP and receipt paths,
   candidate pool with its leaf sources, selected candidates, selector and previous
-  incumbent. A missing selection is distinct from an empty selection.
+  incumbent. Round t `receipts_path` points to `receipts/r{t+1}.jsonl`, the measurements of that round’s selection. `incumbent_before` is on the utility scale described in [group rewards](rewards-groups.md). A missing selection is distinct from an empty selection.
 
 A leaf's prefix consists of the calls on its actual parent chain, ordered within
 nodes. A physical call shared by k retained leaf paths has weight 1/k on each
-path, so its aggregate weight remains one. `tree_weights` computes these counts
-after filtering leaves; changing the retained set requires recomputing weights.
+path, so its aggregate weight remains one. `ldm_rl.tts.tree_weights.share_counts(nodes, calls, retained_leaf_ids)` returns the counts k
+after filtering leaves; compute weights as 1/k; changing the retained set requires recomputing weights.
 
 Snapshot exports materialize eligible round-start visible inputs, private GP,
 receipts and incumbent, plus `meta.json`, under `snapshots/<case>/<run>/r<round>`.

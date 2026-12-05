@@ -21,7 +21,7 @@ text is left intact. Choose an absolute data root accessible to the host.
 | `scheduler.retry_backoff_sec` | Delay before resampling an infrastructure failure. |
 | `scheduler.throttle_ratio` | Queue-time fraction at which a timed-out episode is classified as throttled. |
 | `tts.sidecar_image` | Sidecar image tag. |
-| `tts.guest_dir`, `guest_cache`, `guest_task_id`, `guest_label` | Guest build and task settings for the TTS runtime. |
+| `tts.guest_dir`, `guest_cache`, `guest_task_id`, `guest_label` | Guest build and task settings; `guest_label` is a label recorded in `run.json`. |
 | `verify.real_providers` | Provider/model references selected for real-provider verification. Missing key files use replay. |
 
 The example is a single-host local/SQLite configuration. To use PostgreSQL, change
@@ -31,3 +31,8 @@ with `backend: s3`, `endpoint_url`, `bucket`, `prefix`, `region`, `access_key_fi
 and `secret_key_file`. These credential fields are paths, not secrets. Install the
 corresponding optional backend dependencies and rebuild the derived index and queue
 after switching backends; the stored raw files remain the source of truth.
+
+On a single Docker host, obtain the bridge gateway address with
+`docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`.
+Set `gateway.listen` to an address reachable from containers (for example
+`0.0.0.0:PORT`) and `gateway.url` to `http://BRIDGE_GATEWAY:PORT`.
