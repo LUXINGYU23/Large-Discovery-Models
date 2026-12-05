@@ -1,5 +1,7 @@
 # Group rewards
 
+This page describes the files. For what each reward measures and how to use it in training, see [reward design](../rewards.md).
+
 A group is stored at `groups/<run>/<snapshot>/<group>/`. `group.json` records the group size, failure reward and task plan. `close.json` records the candidate pool `C_t`, selected candidates `X_t`, receipts, measured utilities `Y_t`, selector settings and closure status. It can contain private evaluator details and must remain on the host side. A closure is `pending`, `complete` or `insufficient_budget`; unknown or pending receipts leave it unresolved. Scheduler group states include `sampling`, `ready`, `closing`, `closed` and `all_infra`.
 
 `rewards.jsonl` contains the group's reward rows, keyed by `(episode_id, type)`. The types are `qei_single`, `qei_marginal` and `measured_attribution`. Statuses are `ok`, `gp_unavailable`, `single_path_degenerate`, `fully_covered`, `no_measurement`, `pending` and `episode_not_ok`. `gp_unavailable` and `pending` have null values; they are not zero rewards. A policy failure receives the configured failure reward. Infrastructure failures, including `throttled`, are excluded from rewards and can receive one retry; an all-infrastructure group is not rewarded.

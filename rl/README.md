@@ -21,5 +21,5 @@ The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and 
 ## Where to go next
 
 - [Documentation by task](docs/index.md), including configuration, operations and data contracts.
-- [Architecture](docs/architecture.md) and [training data contract](docs/data/contracts.md).
+- [Architecture](docs/architecture.md), [reward design](docs/rewards.md) and [training data contract](docs/data/contracts.md).
 - `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` contain verification and operational tools.
