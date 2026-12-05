@@ -9,3 +9,21 @@ For a complete measured closure, the implementation checks conservation: the sum
 Run `python -m ldm_rl.cli rewards collect --deploy deploy.yaml --run-id RUN` to rebuild `rewards/<run>.jsonl` from all group files. The run-level file is a derived training input, not the source of group rewards. Preserve raw episode, campaign and receipt data for rebuilding derived data.
 
 In the current data contract, `tool_calls[].arguments` is a normalized JSON string. Paths in derived calls and TTS tables are relative to the data root; resolve them against that root. `snapshots/index.jsonl` is no longer maintained by writers: use `index export --table snapshots` to export the index table when a JSONL copy is needed.
+
+## Reward row fields and scale
+
+| Field | Meaning |
+| --- | --- |
+| `episode_id`, `rollout_id`, `snapshot_id`, `group_id` | Episode directory relative to data root, optional session rollout, snapshot and group identifiers. |
+| `type`, `status`, `value` | Reward formula, outcome and numeric reward (or null for pending/unavailable). |
+| `utility` | Configured utility transformation. |
+| `incumbent` | Previous best value on the utility scale; null when unavailable. |
+| `y_std` | Snapshot GP `target_scale`, useful for within-snapshot normalization; may be null. |
+| `failure_reward` | Configured penalty for a policy failure. |
+| `n_mc`, `seed` | Monte Carlo sample count and random seed used by qEI; measured attribution uses 0 for both. |
+
+The utility scale is larger-is-better: for `direction: minimize`, the objective
+is negated. Thus `incumbent`, closure `Y_t`, snapshot `I_t`, and TTS
+`incumbent_before` are on this negated scale, while receipt `metrics.objective`
+is in the original objective units. Reward `value` represents improvement on
+the utility scale, subject to the selected formula and failure penalty.

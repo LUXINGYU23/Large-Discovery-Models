@@ -397,9 +397,9 @@ def _sync_group(args, close_result=None):
            "case_id": args.snapshot.split("/")[0], "m": config["m"],
            "failure_reward": config["failure_reward"]}
     if close_result is not None:
-        row.update(state="closed" if close_result.status == "complete" else "closing",
-                   pool_size=len(close_result.C_t), selected=close_result.X_t,
-                   receipts_ok=sum(receipt.get("status") == "succeeded" for receipt in close_result.receipts.values()))
+        from ldm_rl.index.rebuild import group_close_fields
+
+        row.update(group_close_fields(asdict(close_result)))
     ctx.index.upsert("groups", [row])
     from ldm_rl.index.schema import columns
     allowed = columns("rewards")

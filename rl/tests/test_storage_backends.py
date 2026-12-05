@@ -53,3 +53,19 @@ def test_local_same_directory_is_noop(tmp_path):
     store.put_tree("a", tmp_path / "a")
     store.get_tree("a", tmp_path / "a")
     assert store.read_bytes("a/file") == b"original"
+
+
+def test_migrated_snapshot_is_discoverable(storage, tmp_path):
+    from ldm_rl.index import SqliteIndex, rebuild_index
+
+    folder = tmp_path / "old-snapshot"
+    (folder / "private").mkdir(parents=True)
+    (folder / "meta.json").write_text('{"case_id":"case","gp_available":true}')
+    (folder / "private" / "incumbent.json").write_text('{}')
+    prefix = "snapshots/case/old/r1"
+    storage.put_tree(prefix, folder, plain=tuple(p.relative_to(folder).as_posix()
+                                                for p in folder.rglob("*") if p.is_file()))
+    idx = SqliteIndex(tmp_path / "index.sqlite")
+    assert rebuild_index(storage, idx, "old")["snapshots"] == 1
+    assert idx.query("snapshots", {"snapshot_id": "case/old/r1"})[0]["gp_available"] == 1
+    storage.delete_tree("snapshots/case/old/r1")

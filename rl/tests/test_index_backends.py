@@ -84,3 +84,33 @@ def test_100k_query_benchmark(index):
     print(f"{type(index).__name__} 100k equality query: {elapsed:.6f}s ({len(rows)} rows)")
     assert len(rows) == 100
     index.delete("episodes", {"run_id": run})
+
+
+def test_boolean_integer_columns(index):
+    key = uuid.uuid4().hex
+    index.upsert("snapshots", [{"snapshot_id": key, "gp_available": True}])
+    index.upsert("episodes", [{"episode_id": key, "truncated": False}])
+    assert index.query("snapshots", {"snapshot_id": key})[0]["gp_available"] == 1
+    assert index.query("episodes", {"episode_id": key})[0]["truncated"] == 0
+    index.delete("snapshots", {"snapshot_id": key})
+    index.delete("episodes", {"episode_id": key})
+
+
+def test_closed_group_rebuild_preserves_derived_fields(index, tmp_path):
+    from ldm_rl.index.rebuild import group_close_fields
+
+    run = uuid.uuid4().hex
+    store = LocalStorage(tmp_path / "artifacts")
+    base = f"groups/{run}/case/source/r1/g0/"
+    plan = {"m": 2, "failure_reward": -1}
+    close = {"status": "complete", "C_t": ["a", "b", "c"], "X_t": ["a", "c"],
+             "receipts": {"a": {"status": "succeeded"}, "c": {"status": "failed"}}}
+    for name, value in (("group.json", plan), ("close.json", close)):
+        store.write_bytes(base + name, json.dumps(value).encode())
+    index.upsert("groups", [{"run_id": run, "snapshot_id": "case/source/r1", "group_id": "g0",
+                              "case_id": "case", **plan, **group_close_fields(close)}])
+    before = index.query("groups", {"run_id": run})
+    index.delete("groups", {"run_id": run})
+    rebuild_index(store, index, run)
+    assert index.query("groups", {"run_id": run}) == before
+    index.delete("groups", {"run_id": run})

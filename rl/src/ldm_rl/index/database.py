@@ -3,7 +3,7 @@ import sqlite3
 from pathlib import Path
 from typing import Protocol
 
-from .schema import JSON, TABLES, columns, create_schema
+from .schema import INTEGER, JSON, TABLES, columns, create_schema
 
 
 class Index(Protocol):
@@ -14,6 +14,8 @@ class Index(Protocol):
 
 
 def encode(col, value):
+    if col in INTEGER and isinstance(value, bool):
+        return int(value)
     return json.dumps(value, ensure_ascii=False) if col in JSON and value is not None else value
 
 

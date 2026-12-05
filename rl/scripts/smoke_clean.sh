@@ -4,6 +4,10 @@ root=$(mktemp -d "${TMPDIR:-/tmp}/d31-clean-XXXXXX")
 echo "SMOKE_DATA=$root"
 revision=${LDM_RL_COMMIT:-$(git rev-parse HEAD)}
 sidecar=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}
+if ! docker image inspect "$sidecar" >/dev/null 2>&1; then
+  echo "Missing sidecar image: $sidecar. From the repository root, run: rl/scripts/build_sidecar_image.sh" >&2
+  exit 1
+fi
 guest_dir=${LDM_TTS_GUEST_DIR:-$(pwd)/src/ldm_rl/cases/dev_d085/guest}
 guest_cache=${LDM_TTS_GUEST_CACHE:-/Aidata/shared/xingyulu/ldm-rl/cache/gondolin}
 mkdir -p "$root/case"
@@ -17,62 +21,7 @@ case = yaml.safe_load(Path('src/ldm_rl/cases/dev_d085/case.yaml').read_text())
 case['campaign']['rounds'] = 2
 (root / 'case/case.yaml').write_text(yaml.safe_dump(case))
 PY
-cat > "$root/fake.py" <<'PY'
-import json
-import socket
-import sys
-from pathlib import Path
-from aiohttp import web
-from ldm_rl.testing.fake_model import _events, _response
-
-async def response(request):
-    body = await request.json()
-    model = body.get('model')
-    episodes = Path(sys.argv[1]).parent / 'data/episodes/inject'
-    finished = any(episodes.rglob(f'{model}/p0-a0/record.json')) if model else False
-    if model in ('retry-provider', 'retry-throttled') and not finished:
-        status = 500 if model == 'retry-provider' else 429
-        return web.json_response({'error': {'message': 'injected failure', 'type': 'server_error'}},
-                                 status=status, headers={'Retry-After': '0'})
-    if model == 'no-retry-long':
-        return web.json_response({'error': {'message': "This model's maximum context length has been exceeded.",
-                                            'type': 'invalid_request_error', 'code': 'context_length_exceeded'}},
-                                 status=400)
-    messages = body['input']
-    latest = max(i for i, item in enumerate(messages) if item.get('role') == 'user')
-    after = messages[latest + 1:]
-    main = any(tool.get('name') == 'submit_research' for tool in body['tools'])
-    if any(item.get('type') == 'function_call' for item in after):
-        turn = {'text': 'Done.'}
-    elif main:
-        turn = {'function_calls': [{'name': 'submit_research', 'arguments': {'brief': 'Explore.'}}]}
-    else:
-        content = json.dumps(messages[latest])
-        start = 1.25 if 'Round 1 of 2' in content else 0.5
-        base = {'model_weights': [1, 1, 1], 'memory': 1, 'penetration': 1, 'surface_share': 0,
-                'mix': 1, 'wind_power': 1, 'strat': 1, 'mix_depth': 1, 'weather': 0}
-        calls = [{'name': 'write', 'arguments': {'path': f'c{i}.json',
-                  'content': json.dumps({**base, 'model_share': start + i * 0.25})}} for i in range(2)]
-        calls.append({'name': 'submit_candidates', 'arguments': {'candidates': ['c0.json', 'c1.json']}})
-        turn = {'function_calls': calls}
-    result = _response(turn, body.get('model', 'fake'))
-    stream = web.StreamResponse(headers={'Content-Type': 'text/event-stream'})
-    await stream.prepare(request)
-    for event in _events(result):
-        await stream.write(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n'.encode())
-    await stream.write(b'data: [DONE]\n\n')
-    await stream.write_eof()
-    return stream
-
-app = web.Application()
-app.router.add_post('/v1/responses', response)
-sock = socket.socket()
-sock.bind(('0.0.0.0', 0))
-sock.listen()
-Path(sys.argv[1]).write_text(str(sock.getsockname()[1]))
-web.run_app(app, sock=sock, print=None, access_log=None)
-PY
-python "$root/fake.py" "$root/port" > "$root/fake.log" 2>&1 &
+python -m ldm_rl.testing.fake_campaign --port-file "$root/port" --data-root "$root/data" > "$root/fake.log" 2>&1 &
 fake_pid=$!
 gateway_pid=''
 cleanup() {

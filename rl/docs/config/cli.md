@@ -19,3 +19,5 @@ Old endpoint and API flags are replaced by `--teacher REF`, `--student REF`, or 
 | `sample --endpoint` / `--model` / `--api` | `sample --model-ref provider/model`. |
 | `--student-recording-endpoint` / `--student-capture-direct` | Configure the capture service as a session-authenticated provider and select it with `--student`. |
 | `--data-root` | Set `data_root` in the deployment file and pass `--deploy`. |
+
+`--profile` selects the episode profile only; TTS uses the shared profile. See [case and profile configuration](case-profile.md) for compaction and network behavior.
