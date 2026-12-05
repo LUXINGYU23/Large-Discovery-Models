@@ -1,0 +1,8 @@
+[
+  {"assay": "supernatant_binding", "quota": 32},
+  {"assay": "supernatant_binding", "quota": 32},
+  {"assay": "supernatant_binding", "quota": 32},
+  {"assay": "purified_affinity", "quota": 32},
+  {"assay": "purified_affinity", "quota": 32},
+  {"assay": "purified_affinity", "quota": 32}
+]

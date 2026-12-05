@@ -5,14 +5,12 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 
-from ldm_tts.async_runtime import ExperimentRequest, expected_status
-from ldm_tts.async_runtime.wire import digest
 from ldm_tts.contracts import Candidate, EvaluationResult
+
+from .schedule import ASSAYS, DEFAULT_ASSAYS, validate_round
 
 KIND = "minibinder.assay"
 VERSION = "1"
-SLOTS = 32
-ROUNDS = 6
 BACKENDS = ("mock", "dry", "wet")
 AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
 OUTCOMES = {"valid", "expression_failed", "qc_failed", "not_quantifiable"}
@@ -26,12 +24,15 @@ def nonblank(value, name):
 
 
 def assay_for_round(round_number):
-    if type(round_number) is not int or not 1 <= round_number <= ROUNDS:
-        raise ValueError(f"round must be an integer between 1 and {ROUNDS}")
-    return "supernatant_binding" if round_number <= 3 else "purified_affinity"
+    validate_round(round_number)
+    if round_number > len(DEFAULT_ASSAYS):
+        raise ValueError("round is outside the default schedule")
+    return DEFAULT_ASSAYS[round_number - 1]
 
 
-def make_candidate(candidate_id, sequence, target_construct_id, round_number):
+def make_candidate(candidate_id, sequence, target_construct_id, round_number, *, assay=None):
+    from ldm_tts.async_runtime.wire import digest
+
     nonblank(candidate_id, "candidate_id")
     nonblank(target_construct_id, "target_construct_id")
     if not isinstance(sequence, str):
@@ -39,10 +40,15 @@ def make_candidate(candidate_id, sequence, target_construct_id, round_number):
     sequence = sequence.strip().upper()
     if not 40 <= len(sequence) <= 100 or not set(sequence) <= AMINO_ACIDS:
         raise ValueError("sequence must contain 40–100 standard amino acids")
+    validate_round(round_number)
+    if assay is None:
+        assay = assay_for_round(round_number)
+    if assay not in ASSAYS:
+        raise ValueError("unsupported assay")
     spec = {
         "candidate_id": candidate_id, "sequence": sequence,
         "target_construct_id": target_construct_id, "round": round_number,
-        "assay": assay_for_round(round_number),
+        "assay": assay,
     }
     return Candidate(candidate_id, spec, digest([target_construct_id, sequence]), source="candidate_panel")
 
@@ -51,9 +57,12 @@ def validate_spec(spec):
     fields = {"candidate_id", "sequence", "target_construct_id", "round", "assay"}
     if not isinstance(spec, Mapping) or set(spec) != fields:
         raise ValueError(f"assay request requires {', '.join(sorted(fields))}")
-    normalized = make_candidate(spec["candidate_id"], spec["sequence"], spec["target_construct_id"], spec["round"])
+    if spec["assay"] not in ASSAYS:
+        raise ValueError("unsupported assay")
+    normalized = make_candidate(spec["candidate_id"], spec["sequence"], spec["target_construct_id"], spec["round"],
+                                assay=spec["assay"])
     if normalized.payload != spec:
-        raise ValueError("assay request must use the canonical sequence and scheduled assay")
+        raise ValueError("assay request must use the canonical sequence")
 
 
 def kd_value(value, unit):
@@ -121,10 +130,14 @@ class AssayCodec:
     version = VERSION
 
     def encode(self, candidate):
+        from ldm_tts.async_runtime import ExperimentRequest
+
         validate_spec(candidate.payload)
         return ExperimentRequest(KIND, VERSION, candidate.payload)
 
     def decode(self, candidate, resource):
+        from ldm_tts.async_runtime import expected_status
+
         status = expected_status(resource)
         if status != "succeeded":
             return EvaluationResult(candidate.candidate_id, status, error=(resource.get("failure") or {}).get("message", ""))

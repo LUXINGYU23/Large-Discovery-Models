@@ -19,7 +19,8 @@ from ldm_tts.async_runtime.wire import CAMPAIGN_PATTERN, canonical
 from ldm_tts.engine.run_store import atomic_json_write
 
 from .assays import AssayExecutor, ReceiptConflict, ReceiptStore
-from .protocol import SLOTS, assay_for_round, nonblank
+from .protocol import nonblank
+from .schedule import SLOTS, validate_round
 
 LOG = logging.getLogger(__name__)
 TOKEN_VAR = "MINIBINDER_TOKEN"
@@ -62,7 +63,7 @@ class LabHandler(BaseHTTPRequestHandler):
                     raise ValueError("campaign_id is required")
                 round_number = int(query["round"][0]) if "round" in query else None
                 if round_number is not None:
-                    assay_for_round(round_number)
+                    validate_round(round_number)
                 items = self.server.receipts.list(campaign, round_number=round_number, pending_only=True)
                 self.reply(200, {"items": items})
             elif method == "POST" and parts.path in ("/v1/lab-results", "/v1/lab-results:validate"):

@@ -1,4 +1,4 @@
-"""Fixed-panel WP01 campaign on the shared streaming controller."""
+"""Scheduled minibinder campaign on the shared streaming controller."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import random
 import time
 from collections import Counter
 from contextlib import nullcontext
+from dataclasses import asdict
 from threading import Event
 
 from ldm_tts.async_runtime import CampaignConfig, Controller, ESClient, FixedProposer, PacingDecision, RuntimeOptions
@@ -16,19 +17,24 @@ from ldm_tts.engine.run_store import atomic_json_write
 
 from .lab_service import TOKEN_VAR, endpoints, serve
 from .live_dashboard import serve_dashboard
-from .protocol import AMINO_ACIDS, ROUNDS, SLOTS, AssayCodec, make_candidate
+from .protocol import AMINO_ACIDS, MOLAR, AssayCodec, make_candidate
+from .schedule import AFFINITY, Schedule
 
 
-def candidate_panel(args):
+def candidate_panel(args, schedule=None):
+    schedule = schedule or Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
+    modeled = args.model_config is not None
     if args.candidates:
         rows = json.loads(args.candidates.read_text(encoding="utf-8"))
         if not isinstance(rows, list):
             raise ValueError("candidate panel must be a JSON array")
     elif args.backend != "wet":
         rng = random.Random(args.seed)
-        rows = [{"round": index // args.per_round + 1,
-                 "sequence": "".join(rng.choices(sorted(AMINO_ACIDS), k=40 + index % 61))}
-                for index in range(ROUNDS * args.per_round)]
+        rows = []
+        for number, (_, quota) in enumerate(schedule.rounds, 1):
+            for _ in range(quota * (2 if modeled else 1)):
+                length = 40 + len(rows) % 61
+                rows.append({"round": number, "sequence": "".join(rng.choices(sorted(AMINO_ACIDS), k=length))})
     else:
         raise ValueError("wet campaigns require an explicit candidate panel")
     candidates = []
@@ -36,10 +42,15 @@ def candidate_panel(args):
         if not isinstance(item, dict) or not {"sequence", "round"} <= item.keys() or \
                 item.keys() - {"candidate_id", "sequence", "round"}:
             raise ValueError(f"invalid candidate panel row {index}")
+        number = item["round"]
         candidates.append(make_candidate(item.get("candidate_id", f"candidate-{index:03}"),
-                                         item["sequence"], args.target_construct, item["round"]))
-    if Counter(c.payload["round"] for c in candidates) != {i: args.per_round for i in range(1, ROUNDS + 1)}:
-        raise ValueError(f"panel must contain {args.per_round} candidates in each of the six rounds")
+                                         item["sequence"], args.target_construct, number,
+                                         assay=schedule.assay(number)))
+    counts = Counter(c.payload["round"] for c in candidates)
+    for number, (_, quota) in enumerate(schedule.rounds, 1):
+        if counts[number] < quota or (not modeled and counts[number] != quota):
+            requirement = "at least" if modeled else "exactly"
+            raise ValueError(f"round {number} panel requires {requirement} {quota} candidates")
     for attribute in ("candidate_id", "canonical_key"):
         if len({getattr(c, attribute) for c in candidates}) != len(candidates):
             raise ValueError(f"duplicate {attribute} in the candidate panel")
@@ -50,35 +61,50 @@ class AssayRounds:
     name = "fixed_assay_rounds"
     version = "1"
 
-    def __init__(self, per_round):
-        self.per_round = per_round
+    def __init__(self, schedule):
+        self.schedule = schedule
 
     def decide(self, view):
-        if view.outstanding and view.budget.upper % self.per_round == 0:
+        if view.outstanding and view.budget.upper in self.schedule.boundaries:
             return PacingDecision("wait", "awaiting_round_settlement")
         return PacingDecision("dispatch")
 
 
 class AssayPanel(FixedProposer):
-    def __init__(self, candidates, per_round):
+    def __init__(self, candidates, schedule):
         super().__init__(candidates, name="minibinder_fixed_panel")
-        self.per_round = per_round
+        self.schedule = schedule
 
     def propose(self, view):
-        round_number = view.budget.upper // self.per_round + 1
+        round_number = self.schedule.next_round(view.budget.upper)
         return tuple(candidate for candidate in self.candidates if candidate.payload["round"] == round_number)
 
 
 def run(args, task_spec):
-    if not 1 <= args.per_round <= SLOTS or (args.backend == "wet" and args.per_round != SLOTS):
-        raise ValueError(f"per-round quota must be between 1 and {SLOTS}; wet runs use {SLOTS}")
     if args.backend == "wet" and args.target_construct == "mock-target-v1":
         raise ValueError("wet campaigns require an explicit target construct")
-    panel = candidate_panel(args)
+    schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
+    panel = candidate_panel(args, schedule)
+    extra = {"backend": args.backend, "target_construct": args.target_construct,
+             "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round}
+    if args.schedule:
+        extra["schedule"] = schedule.to_json()
+    selector = None
+    if args.features and not args.model_config:
+        raise ValueError("--features requires --model-config")
+    if args.model_config:
+        from .features import load_features
+        from .model_selection import ModelSelector, ModelSettings
+
+        settings = ModelSettings.load(args.model_config)
+        features, source = load_features(args.features, {c.payload["sequence"] for c in panel},
+                                         fixture=args.backend != "wet" and args.candidates is None)
+        selector = ModelSelector(settings, features, panel)
+        extra.update(model=asdict(settings), features_source=source,
+                     features_digest=digest({key: asdict(value) for key, value in features.items()}))
     config = CampaignConfig(
-        args.campaign_id, budget=len(panel), concurrency=args.per_round, seed=args.seed,
-        extra={"backend": args.backend, "target_construct": args.target_construct,
-               "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round},
+        args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
+        seed=args.seed, extra=extra,
     )
     if args.dry_run:
         print(json.dumps({"task": task_spec.to_dict(), "config": config.to_json()}, indent=2))
@@ -92,9 +118,11 @@ def run(args, task_spec):
         with Controller(
             directory / "controller.sqlite3", config,
             codec=AssayCodec(), client=ESClient(urls["es_url"], token=os.environ.get(TOKEN_VAR), timeout=3),
-            proposer=AssayPanel(panel, args.per_round), pacing=AssayRounds(args.per_round),
+            proposer=AssayPanel(panel, schedule), pacing=AssayRounds(schedule), selector=selector,
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
+            if selector is not None:
+                selector.history = controller.observations
             atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
             deadline = None if args.wait_seconds is None else time.monotonic() + args.wait_seconds
             while not controller.finished:
@@ -116,6 +144,10 @@ def run(args, task_spec):
                 ),
                 "stop_reason": view.stop_reason,
             }
+            if selector is not None:
+                summary["model"] = selector.settings.model
+                summary["kernel"] = selector.settings.kernel
+                summary["rounds"] = round_summary(schedule, observations)
             atomic_json_write(directory / "summary.json", summary)
             print(json.dumps(summary), flush=True)
             if len(observations) != config.budget:
@@ -126,3 +158,25 @@ def run(args, task_spec):
                 except KeyboardInterrupt:
                     pass
     return 0
+
+
+def round_summary(schedule, observations):
+    summaries = []
+    affinity_seen = 0
+    for number, (assay, quota) in enumerate(schedule.rounds, 1):
+        receipts = [obs.evaluation.metadata.get("receipt", {}) for obs in observations
+                    if obs.candidate.payload["round"] == number]
+        measurements = [receipt["measurement"] for receipt in receipts if receipt.get("outcome") == "valid"]
+        valid = len(measurements)
+        summary = {"round": number, "assay": assay, "quota": quota, "observations": len(receipts), "valid": valid}
+        if assay == AFFINITY:
+            exact = [kd["value"] * MOLAR[kd["unit"]] for item in measurements
+                     if (kd := item["kd"])["relation"] == "eq"]
+            summary.update(prior_valid_affinity=affinity_seen, affinity_cold_start=affinity_seen == 0,
+                           exact_affinity=len(exact), censored_affinity=valid - len(exact),
+                           best_exact_kd_molar=min(exact, default=None))
+            affinity_seen += valid
+        else:
+            summary["binding_detected"] = sum(item["binding_detected"] for item in measurements)
+        summaries.append(summary)
+    return summaries
