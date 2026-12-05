@@ -7,7 +7,7 @@ import os
 import random
 import time
 from collections import Counter
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import asdict
 from threading import Event
 
@@ -23,7 +23,7 @@ from .schedule import AFFINITY, Schedule
 
 def candidate_panel(args, schedule=None):
     schedule = schedule or Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
-    modeled = args.model_config is not None
+    modeled = args.model_config is not None or args.mock_agent is not None
     if args.candidates:
         rows = json.loads(args.candidates.read_text(encoding="utf-8"))
         if not isinstance(rows, list):
@@ -83,6 +83,13 @@ class AssayPanel(FixedProposer):
 def run(args, task_spec):
     if args.backend == "wet" and args.target_construct == "mock-target-v1":
         raise ValueError("wet campaigns require an explicit target construct")
+    if args.mock_agent and args.backend != "mock":
+        raise ValueError("the scripted agent requires the mock callback service")
+    if args.mock_agent == "pure" and (args.fast_acquisition or args.model_config):
+        raise ValueError("the pure agent submits its shortlist directly")
+    fast_policy = args.fast_acquisition or ("kg" if args.mock_agent == "ldm" else None)
+    if fast_policy and args.model_config is None:
+        raise ValueError("scheduled acquisition requires --model-config")
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
     panel = candidate_panel(args, schedule)
     extra = {"backend": args.backend, "target_construct": args.target_construct,
@@ -98,10 +105,17 @@ def run(args, task_spec):
 
         settings = ModelSettings.load(args.model_config)
         features, source = load_features(args.features, {c.payload["sequence"] for c in panel},
-                                         fixture=args.backend != "wet" and args.candidates is None)
-        selector = ModelSelector(settings, features, panel)
+                                         fixture=args.backend != "wet" and not args.mock_agent and args.candidates is None)
+        selector = ModelSelector(settings, features, panel, schedule=schedule, fast_policy=fast_policy)
         extra.update(model=asdict(settings), features_source=source,
                      features_digest=digest({key: asdict(value) for key, value in features.items()}))
+    if fast_policy:
+        extra["fast_acquisition"] = fast_policy
+    if args.mock_agent:
+        from ..repro.synthetic_mf.world import MockOracle
+
+        oracle = MockOracle(args.seed, args.mock_scenario)
+        extra.update(mock_agent=args.mock_agent, simulation_config=oracle.version)
     config = CampaignConfig(
         args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
         seed=args.seed, extra=extra,
@@ -112,22 +126,43 @@ def run(args, task_spec):
     directory = args.out_dir.resolve()
     context = serve(directory, args.backend) if args.embedded else nullcontext(endpoints(directory))
     dashboard = serve_dashboard(args, directory) if args.dashboard_port is not None else nullcontext()
-    with context as urls:
+    with ExitStack() as stack:
+        urls = stack.enter_context(context)
         if urls["backend"] != args.backend:
             raise ValueError("the service backend does not match the campaign")
+        agent = None
+        proposer = AssayPanel(panel, schedule)
+        if args.mock_agent:
+            from .simulation_bridge import simulation_socket
+            from .simulation_tools import SimulationTools
+            from ..repro.synthetic_mf.agent import MockAgentPanel, scripted_tool_client
+
+            simulation = stack.enter_context(SimulationTools(directory / "simulation.sqlite3", target=args.target_construct,
+                                                             schedule=schedule, config_id=oracle.version,
+                                                             evaluate=oracle.compute, allow_shortlist=args.mock_agent == "pure"))
+            socket = stack.enter_context(simulation_socket(simulation))
+            client = stack.enter_context(scripted_tool_client(socket, args.mock_agent))
+            agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client)
+            proposer = agent
+            if selector is not None:
+                selector.score_snapshot = lambda number: simulation.frozen(number)["scores"]
         with Controller(
             directory / "controller.sqlite3", config,
             codec=AssayCodec(), client=ESClient(urls["es_url"], token=os.environ.get(TOKEN_VAR), timeout=3),
-            proposer=AssayPanel(panel, schedule), pacing=AssayRounds(schedule), selector=selector,
+            proposer=proposer, pacing=AssayRounds(schedule), selector=selector,
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
             if selector is not None:
                 selector.history = controller.observations
+            if agent is not None:
+                agent.history = controller.observations
             atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
             deadline = None if args.wait_seconds is None else time.monotonic() + args.wait_seconds
             while not controller.finished:
                 progressed = controller.step()
                 view = controller.view()
+                if agent is not None:
+                    agent.while_waiting(view)
                 if view.paused:
                     raise RuntimeError(f"campaign paused: {', '.join(view.paused)}")
                 if deadline is not None and time.monotonic() >= deadline and not controller.finished:

@@ -30,16 +30,21 @@ def assay_for_round(round_number):
     return DEFAULT_ASSAYS[round_number - 1]
 
 
-def make_candidate(candidate_id, sequence, target_construct_id, round_number, *, assay=None):
-    from ldm_tts.async_runtime.wire import digest
-
-    nonblank(candidate_id, "candidate_id")
-    nonblank(target_construct_id, "target_construct_id")
+def canonical_sequence(sequence):
     if not isinstance(sequence, str):
         raise ValueError("sequence must be a string")
     sequence = sequence.strip().upper()
     if not 40 <= len(sequence) <= 100 or not set(sequence) <= AMINO_ACIDS:
         raise ValueError("sequence must contain 40–100 standard amino acids")
+    return sequence
+
+
+def make_candidate(candidate_id, sequence, target_construct_id, round_number, *, assay=None):
+    from ldm_tts.async_runtime.wire import digest
+
+    nonblank(candidate_id, "candidate_id")
+    nonblank(target_construct_id, "target_construct_id")
+    sequence = canonical_sequence(sequence)
     validate_round(round_number)
     if assay is None:
         assay = assay_for_round(round_number)

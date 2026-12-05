@@ -7,8 +7,7 @@ from dataclasses import asdict, dataclass
 import numpy as np
 from scipy.special import expit
 
-from ldm_tts.async_runtime.selection import Selection
-
+from .acquisition import plan_batch
 from .features import finite_value
 from .kernels import KERNELS, SequenceKernel
 from .models import MODELS, PKD_CENTER, MixedSequenceGP, assay_datum
@@ -54,8 +53,11 @@ class ModelSelector:
     name = "minibinder_mixed_feedback_ucb"
     version = "1"
 
-    def __init__(self, settings, features, panel):
+    def __init__(self, settings, features, panel, *, schedule=None, fast_policy=None, score_snapshot=None):
         self.settings, self.features = settings, features
+        self.panel, self.schedule, self.fast_policy = panel, schedule, fast_policy
+        self.score_snapshot = score_snapshot
+        self.plan_order = {}
         kernel = SequenceKernel(settings.kernel, features, kmer_sizes=settings.kmer_sizes,
                                 lengthscale=settings.lengthscale, local_weight=settings.local_weight)
         sequences = [c.payload["sequence"] for c in panel]
@@ -68,6 +70,8 @@ class ModelSelector:
         self.cache_key = None
 
     def select(self, view, candidates, seed):
+        from ldm_tts.async_runtime.selection import Selection
+
         eligible = [candidate for candidate in candidates if candidate.canonical_key not in view.dedup_keys]
         if not eligible:
             return None
@@ -76,15 +80,20 @@ class ModelSelector:
         if self.cache_key != key:
             self.rank(candidates, row["assay"], key)
             self.cache_key = key
-        chosen = max(eligible, key=lambda candidate: self.predictions[candidate.candidate_id][0])
+        if self.plan_order:
+            chosen = min((c for c in eligible if c.candidate_id in self.plan_order),
+                         key=lambda c: self.plan_order[c.candidate_id], default=None)
+            if chosen is None:
+                return None
+        else:
+            chosen = max(eligible, key=lambda candidate: self.predictions[candidate.candidate_id][0])
         score, mean, std = self.predictions[chosen.candidate_id]
-        feature = self.features.get(chosen.payload["sequence"])
         return Selection(chosen, record={
             "assay": row["assay"], "round": row["round"], "model": self.settings.model,
-            "kernel": self.settings.kernel, "acquisition": "ucb", "acquisition_score": score,
+            "kernel": self.settings.kernel, "acquisition": self.active_policy, "acquisition_score": score,
             "posterior_mean": mean, "posterior_std_latent": std,
             "posterior_mean_kind": "binding_probability" if row["assay"] == FAST else "pKD",
-            "training_counts": self.counts, "has_compute_score": feature is not None and feature.compute_score is not None,
+            "training_counts": self.counts, "has_compute_score": chosen.payload["sequence"] in self.available_scores,
             "calibrated_mean_active": self.gp.calibration is not None, "eligible_count": len(eligible),
             "affinity_cold_start": row["assay"] == AFFINITY and self.counts[AFFINITY] == 0,
         })
@@ -93,10 +102,18 @@ class ModelSelector:
         history = [obs for obs in self.history() if obs.candidate.payload["round"] < round_number]
         data = [datum for obs in history if (datum := assay_datum(obs)) is not None]
         counts = Counter(row.channel for row in data)
+        self.available_scores = {x: row.compute_score for x, row in self.features.items() if row.compute_score is not None}
+        if self.score_snapshot is not None:
+            self.available_scores.update(self.score_snapshot(round_number))
+        self.gp.set_scores(self.available_scores)
         self.counts = {FAST: counts[FAST], AFFINITY: counts[AFFINITY],
                        "censored_affinity": sum(row.value is None for row in data),
                        "compute_score": len(self.gp.scores), "excluded_receipts": len(history) - len(data)}
         self.gp.fit(data)
+        self.active_policy = "ucb"
+        if self.fast_policy is not None:
+            self.plan(candidates, assay, round_number)
+            return
         means, variances = self.gp.predict([c.payload["sequence"] for c in candidates], assay)
         stds = np.sqrt(variances)
         scores = means + self.settings.beta * stds
@@ -106,3 +123,26 @@ class ModelSelector:
             means += PKD_CENTER
         self.predictions = {candidate.candidate_id: (float(score), float(mean), float(std))
                             for candidate, score, mean, std in zip(candidates, scores, means, stds)}
+
+    def plan(self, candidates, assay, round_number):
+        affinity_rounds = [i for i, (kind, _) in enumerate(self.schedule.rounds, 1) if kind == AFFINITY]
+        future_rounds = [i for i in affinity_rounds if i > round_number]
+        anchors, anchor_quota = [], 0
+        if assay == FAST:
+            self.active_policy = self.fast_policy
+            if self.active_policy == "kg":
+                if not future_rounds:
+                    raise ValueError("knowledge gradient requires a future quantitative round")
+                anchor_round = future_rounds[0]
+                anchors = [c.payload["sequence"] for c in self.panel if c.payload["round"] == anchor_round]
+                anchor_quota = self.schedule.rounds[anchor_round - 1][1]
+        elif round_number == affinity_rounds[-1]:
+            self.active_policy = "mean"
+        sequences = [c.payload["sequence"] for c in candidates]
+        families = [self.features[x].scaffold_id if x in self.features and self.features[x].scaffold_id else x
+                    for x in sequences]
+        batch = plan_batch(self.gp, sequences, assay, self.schedule.rounds[round_number - 1][1],
+                           policy=self.active_policy, beta=self.settings.beta, anchors=anchors,
+                           anchor_quota=anchor_quota, families=families)
+        self.predictions = {candidates[row.index].candidate_id: (row.score, row.mean, row.std) for row in batch}
+        self.plan_order = {key: rank for rank, key in enumerate(self.predictions)}

@@ -4,6 +4,8 @@ The task connects a candidate panel to the shared asynchronous LDM controller an
 
 ## Model selection over a candidate panel
 
+The synthetic multi-fidelity benchmark and scripted Pi tool smoke are documented in [Synthetic multi-fidelity evaluation](repro/synthetic_mf/README.md).
+
 The model-enabled mock uses the same runner, Experiment Service and typed receipts as the fixed-panel run. From the repository root of a Linux environment with the task dependencies installed, run the following command.
 
 ```bash

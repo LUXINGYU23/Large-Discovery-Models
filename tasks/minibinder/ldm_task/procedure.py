@@ -21,6 +21,9 @@ def parse_args(argv=None):
     parser.add_argument("--schedule", type=Path, help="JSON array of externally assigned assay/quota pairs")
     parser.add_argument("--model-config", type=Path, help="JSON model and kernel settings for panel selection")
     parser.add_argument("--features", type=Path, help="JSON sequence-keyed auxiliary feature sidecar")
+    parser.add_argument("--fast-acquisition", choices=("kg", "positivity"), help="enable scheduled batch acquisition")
+    parser.add_argument("--mock-agent", choices=("ldm", "pure"), help="run the scripted agent and mock simulation tools")
+    parser.add_argument("--mock-scenario", default="positive")
     parser.add_argument("--per-round", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--wait-seconds", type=float)
@@ -37,6 +40,15 @@ def parse_args(argv=None):
 def describe_ldm_task(args):
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
     modeled = args.model_config is not None
+    scheduled = args.fast_acquisition or ("kg" if args.mock_agent == "ldm" else None)
+    if scheduled:
+        acquisition = AcquisitionSpec(scheduled, (), "maximize", "Select by assay and future quantitative utility.")
+    elif args.mock_agent == "pure":
+        acquisition = AcquisitionSpec("agent_selection", (), "maximize", "Dispatch the agent's frozen shortlist.")
+    elif modeled:
+        acquisition = AcquisitionSpec("ucb", (), "maximize", "Rank eligible sequences for the scheduled assay.")
+    else:
+        acquisition = AcquisitionSpec("fixed_order", (), "maximize", "Submit the next eligible panel candidate.")
     return LDMTaskSpec(
         task="minibinder",
         candidate_domain=CandidateDomainSpec(
@@ -45,8 +57,7 @@ def describe_ldm_task(args):
         ),
         objectives=(ObjectiveSpec("binding_detected", "maximize"), ObjectiveSpec("kd_molar", "minimize")),
         response_spaces=(ResponseSpaceSpec("panel", "json", description="Candidate sequence and assay round"),),
-        acquisition=(AcquisitionSpec("ucb", (), "maximize", "Rank eligible sequences for the scheduled assay.")
-                     if modeled else AcquisitionSpec("fixed_order", (), "maximize", "Submit the next eligible panel candidate.")),
+        acquisition=acquisition,
         reservoir=ReservoirSpec(
             "fixed_panel", (ReservoirExpansionSpec("panel", "emit_candidate", "panel", True),),
             "minibinder assay v1 sequence admission", "target construct and canonical sequence",
