@@ -28,7 +28,7 @@
       {
         "name": "kd_molar",
         "direction": "minimize",
-        "description": "Affinity endpoint for later optimization; WP01 uses fixed-order admission."
+        "description": "Affinity endpoint for scheduled quantitative rounds."
       }
     ],
     "diagnostic": []

@@ -74,6 +74,11 @@ async function refresh() {
   refreshing = true;
   try {
     snapshot = await request("/api/snapshot");
+    const roundFilter = $("round");
+    const knownRounds = new Set(Array.from(roundFilter.options, option => option.value));
+    for (const {round} of snapshot.rounds) {
+      if (!knownRounds.has(String(round))) roundFilter.add(new Option("第 " + round + " 轮", String(round)));
+    }
     $("session").textContent = snapshot.campaign_id + " · " + sources[snapshot.mode];
     $("progress").textContent = (snapshot.completed ? "Campaign 已完成" : "当前第 " + snapshot.current_round + " 轮") +
       " · 更新于 " + new Date(snapshot.updated_at).toLocaleTimeString();
@@ -184,7 +189,6 @@ async function runImport(commit) {
 
 for (const id of ["round", "assay", "state"]) $(id).addEventListener("change", tableView);
 for (const id of ["outcome", "relation"]) $(id).addEventListener("change", changeFields);
-for (let round = 1; round <= 6; round++) $("round").add(new Option("第 " + round + " 轮", String(round)));
 $("close").addEventListener("click", () => $("detail").close());
 $("batch").addEventListener("input", invalidatePreview);
 $("format").addEventListener("change", invalidatePreview);

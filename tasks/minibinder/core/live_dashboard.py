@@ -24,7 +24,7 @@ from ldm_tts.engine.run_store import atomic_json_write
 from .assays import ReceiptConflict, ReceiptStore, utc_now
 from .dashboard import round_counts, snapshot
 from .lab_service import MAX_BODY, start_http
-from .protocol import assay_for_round
+from .schedule import validate_round
 from .receipt_import import CSV_FIELDS, match_receipt, process_batch
 
 LOG = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if "round" not in query or len(query["round"]) != 1:
             raise ValueError("choose one round")
         round_number = int(query["round"][0])
-        assay_for_round(round_number)
+        validate_round(round_number)
         rows = self.server.store.list(self.server.campaign_id, round_number=round_number, pending_only=True)
         template = [{key: row[key] for key in ("experiment_id", "sample_id", "assay")} | {"outcome": ""}
                     for row in rows]

@@ -64,11 +64,11 @@ class AssayAcceptance(unittest.TestCase):
         self.assertEqual(int(code), expected, body)
         return json.loads(body)
 
-    def ready(self, list_url, process):
+    def ready(self, list_url, process, quota=32):
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and process.poll() is None:
             rows = self.curl(list_url)["items"]
-            if len(rows) == 32:
+            if len(rows) == quota:
                 return rows
             time.sleep(0.08)
         self.fail((self.directory / "runner.log").read_text())
@@ -171,6 +171,47 @@ class AssayAcceptance(unittest.TestCase):
         self.assertEqual((summary["source"], summary["observations"], summary["valid_measurements"]), ("dry", 192, 192))
         dashboard = self.cli("dashboard", "--campaign-id", "minibinder-wp01")[0]
         self.assertEqual((dashboard["rows"], dashboard["ingested"]), (192, 192))
+
+    def test_modeled_rounds_consume_typed_http_feedback(self):
+        from tasks.minibinder.core.schedule import AFFINITY, FAST
+
+        schedule = self.directory / "schedule.json"
+        rounds = [(FAST, 2), (FAST, 1), (FAST, 1), (AFFINITY, 3), (AFFINITY, 1), (AFFINITY, 1)]
+        schedule.write_text(json.dumps([{"assay": assay, "quota": quota} for assay, quota in rounds]))
+        with serve(self.directory, "mock") as urls:
+            process = self.start_campaign("--set=args.backend=mock", "--set=args.embedded=false",
+                                          f"--set=args.schedule={schedule}",
+                                          "--set=args.model-config=config/minibinder/model_shared.json")
+            lab = urls["lab_url"]
+            request_url = lab + "/v1/lab-requests?campaign_id=minibinder-wp01&round="
+            for number, (assay, quota) in enumerate(rounds, 1):
+                rows = self.ready(request_url + str(number), process, quota)
+                self.assertEqual({row["assay"] for row in rows}, {assay})
+                if number < len(rounds):
+                    self.assertEqual(self.curl(request_url + str(number + 1))["items"], [])
+                for index, row in enumerate(reversed(rows)):
+                    receipt = {key: row[key] for key in ("experiment_id", "sample_id", "assay")}
+                    if (number, index) == (1, 0):
+                        receipt.update(outcome="qc_failed", reason="fixture failed quality control")
+                    else:
+                        exact = {"value": 10, "unit": "nM", "relation": "eq"}
+                        kd = [exact | {"relation": "lt"},
+                              {"lower": 5, "upper": 20, "unit": "nM", "relation": "interval"}, exact][index]
+                        measurement = {"binding_detected": False} if assay == FAST else {"kd": kd}
+                        receipt.update(outcome="valid", measurement=measurement)
+                    self.curl(lab + "/v1/lab-results", receipt, expected=201)
+            self.assertEqual(process.wait(timeout=15), 0, (self.directory / "runner.log").read_text())
+        summary = json.loads((self.directory / "summary.json").read_text())
+        self.assertEqual([row["valid"] for row in summary["rounds"]], [1, 1, 1, 3, 1, 1])
+        self.assertEqual([row["affinity_cold_start"] for row in summary["rounds"][3:]], [True, False, False])
+        with sqlite3.connect(self.directory / "controller.sqlite3") as db:
+            records = [json.loads(row[0])["record"] for row in db.execute("SELECT snapshot_json FROM decisions")]
+            self.assertEqual(db.execute("SELECT COUNT(DISTINCT canonical_key) FROM observations").fetchone()[0], 9)
+        next_round = next(record for record in records if record["round"] == 5)
+        self.assertEqual(next_round["training_counts"][FAST], 3)
+        self.assertEqual(next_round["training_counts"][AFFINITY], 3)
+        self.assertEqual(next_round["training_counts"]["censored_affinity"], 2)
+        self.assertEqual(next_round["training_counts"]["excluded_receipts"], 1)
 
     def test_candidate_admission(self):
         first = make_candidate("first", " a" + "c" * 39 + " ", "construct-1", 1)
