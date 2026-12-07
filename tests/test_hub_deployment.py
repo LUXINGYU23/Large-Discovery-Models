@@ -101,3 +101,21 @@ def test_startup_credential_argument_overrides_file(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as empty:
         main(['serve','--data-dir',str(tmp_path/'data'),'--credential',''])
     assert empty.value.code == 2
+
+
+def test_controller_uses_configured_ca_for_https_hub(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    from ldm_tts.async_runtime.es_client import ESClient, ESUnavailable, UrllibTransport
+    if os.name == 'nt' or not shutil.which('openssl'):
+        pytest.skip('requires Linux openssl to create a test certificate')
+    cert, key = tmp_path/'cert.pem', tmp_path/'key.pem'
+    subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1',
+                    '-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1',
+                    '-keyout',str(key),'-out',str(cert)],check=True,capture_output=True)
+    with running(tmp_path/'hub',token='fixture',cert=cert,key=key,require_local_auth=True) as (_,server):
+        with pytest.raises(ESUnavailable):
+            ESClient(server.url,token='fixture').kind('minibinder.assay')
+        client=ESClient(server.url,token='fixture',transport=UrllibTransport(ca_file=str(cert)))
+        assert client.kind('minibinder.assay')

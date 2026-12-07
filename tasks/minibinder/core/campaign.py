@@ -13,6 +13,7 @@ from threading import Event
 
 from ldm_tts.async_runtime import CampaignConfig, Controller, ESClient, FixedProposer, PacingDecision, RuntimeOptions
 from ldm_tts.async_runtime.wire import digest
+from ldm_tts.async_runtime.es_client import UrllibTransport
 from ldm_tts.engine.run_store import atomic_json_write
 
 from .lab_service import TOKEN_VAR, endpoints, serve
@@ -290,7 +291,9 @@ def run(args, task_spec):
                 selector.score_snapshot = score_round
         with Controller(
             directory / "controller.sqlite3", config,
-            codec=AssayCodec(), client=ESClient(urls["es_url"], token=os.environ.get("LDM_HUB_TOKEN" if hub_url else TOKEN_VAR), timeout=3),
+            codec=AssayCodec(), client=ESClient(urls["es_url"],
+                token=hub_client.token if hub_client else os.environ.get(TOKEN_VAR), timeout=3,
+                transport=UrllibTransport(ca_file=os.environ.get("LDM_HUB_CA_FILE")) if hub_client else None),
             proposer=proposer,
             pacing=AssayRounds(schedule, round_panel_path=round_panel.panel_path if round_panel is not None else None),
             selector=selector,
@@ -311,7 +314,8 @@ def run(args, task_spec):
                 view = controller.view()
                 if hub_url and time.monotonic() >= next_heartbeat:
                     atomic_json_write(directory / "hub-status.json", {"state": "running", "updated_at": time.time(),
-                        "round": schedule.next_round(view.budget.upper), "budget": view.budget.to_dict(),
+                        "round": min(len(schedule.rounds), schedule.next_round(view.budget.consumed)),
+                        "budget": view.budget.to_dict(),
                         "pending": view.outstanding, "pid": os.getpid()})
                     next_heartbeat = time.monotonic()+2
                 if agent is not None:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -49,8 +50,10 @@ Transport = Callable[[str, str, "bytes | None", dict, float], "tuple[int, dict, 
 class UrllibTransport:
     """``(method, url, body, headers, timeout) -> (status, headers, body)``; 4xx/5xx are returned, not raised."""
 
-    def __init__(self, use_env_proxy: bool = False):
+    def __init__(self, use_env_proxy: bool = False, *, ca_file: str | None = None):
         handlers = [] if use_env_proxy else [urllib.request.ProxyHandler({})]
+        if ca_file:
+            handlers.append(urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=ca_file)))
         self._opener = urllib.request.build_opener(*handlers)
 
     def __call__(self, method, url, body, headers, timeout):
