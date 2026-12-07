@@ -6,8 +6,8 @@ technical and operational contracts.
 
 ## Core Guides
 
-- [LDM Hub](ldm-hub.md): independent session monitoring, evaluation routing,
-  platform-controlled mocks, task registration, and external experiment handoffs.
+- [LDM Hub](ldm-hub.md): service and administrator CLI on the LDM device, public
+  dashboard access, evaluation routing, administrator handoffs and task registration.
 
 - [LDM discovery concepts](concepts.md): canonical task-neutral terminology
   for candidates, reservoirs, evaluation, acquisition, and campaigns.

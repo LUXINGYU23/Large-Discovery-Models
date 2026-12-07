@@ -26,9 +26,9 @@ def run(data_dir, path="both"):
         raise ValueError("demo requires a new directory so prior experiments are never overwritten")
     root.mkdir(parents=True, exist_ok=True)
     summary = {"is_mock": True, "paths": {}}
-    with running(root) as (_, server):
+    with running(root) as (service, server):
         client = HubClient(server.url)
-        client.request("POST", "/api/v1/mock", {"enabled": True})
+        client.request("POST", "/api/v1/routes/apply", {**preset("mock"), "mock_enabled": True})
         if path in {"automatic", "both"}:
             client.request("POST", "/api/v1/routes/apply", preset("mock"))
             for method in ("ldm", "pure"):
@@ -81,7 +81,8 @@ def run(data_dir, path="both"):
                 if exported["sample_count"] != 1:
                     raise AssertionError("shared sample did not deduplicate")
                 client.request("POST", f"/api/v1/batches/{bid}/mark-sent", {})
-                text = client.request("POST", f"/api/v1/batches/{bid}/mock-csv", {})
+                from .handoff import mock_csv
+                text = mock_csv(service, bid)
                 body = {"batch_id": bid, "text": text}
                 if not client.request("POST", "/api/v1/imports/preview", body)["valid"]:
                     raise AssertionError("fixture preflight failed")

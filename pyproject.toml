@@ -20,6 +20,10 @@ Repository = "https://github.com/yzailab/Large-Discovery-Models"
 
 [project.scripts]
 ldm-tts = "ldm_tts.cli.runner:main"
+ldm-hub = "ldm_tts.hub.__main__:main"
+
+[project.optional-dependencies]
+hub = ["scipy>=1.10"]
 
 [dependency-groups]
 dev = [
@@ -32,11 +36,21 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["ldm_tts"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"experiment_service" = "experiment_service"
+"tasks/__init__.py" = "tasks/__init__.py"
+"tasks/minibinder" = "tasks/minibinder"
+"config/minibinder/model_shared.json" = "ldm_tts/hub/presets/model_shared.json"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "/LICENSE",
     "/README.md",
     "/docs",
     "/ldm_tts",
+    "/experiment_service",
+    "/tasks/__init__.py",
+    "/tasks/minibinder",
+    "/config/minibinder/model_shared.json",
     "/pyproject.toml",
 ]

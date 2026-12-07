@@ -41,12 +41,15 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):  # noqa: A002 - signature fixed by the base class
         log.debug("%s %s", self.address_string(), format % args)
 
+    def _authorized(self):
+        token = self.server.token
+        return not token or hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}")
+
     def _handle(self, method):
         url = urlsplit(self.path)
         try:
             body = self._body() if method in ("PUT", "POST") else None
-            token = self.server.token
-            if token and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
+            if not self._authorized():
                 raise Problem(401, "Missing or invalid bearer token", headers={"WWW-Authenticate": "Bearer"})
             path_matched = False
             for route_method, pattern, name in ROUTES:

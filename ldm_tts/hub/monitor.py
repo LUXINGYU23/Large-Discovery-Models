@@ -73,11 +73,13 @@ def comparisons(hub):
         provenance = receipt.get("details", {}).get("hub", provenance)
         key = canonical([row["session_id"], spec["target_construct_id"], spec.get("assay", "compute.score"),
                          spec.get("conditions"), provenance["provider"], provenance["provider_version"],
-                         provenance["config"], provenance["is_mock"], provenance.get("measurement_source")])
+                         provenance["config"], provenance["is_mock"], provenance.get("measurement_source"),
+                         provenance.get("destination"), provenance.get("result_unit")])
         g = groups.setdefault(key, {"session_id": row["session_id"], "target": spec["target_construct_id"],
              "evaluation": spec.get("assay", "compute.score"), "conditions": spec.get("conditions"),
              "provider": provenance["provider"], "config": provenance["config"], "is_mock": provenance["is_mock"],
              "provider_version": provenance["provider_version"], "measurement_source": provenance.get("measurement_source"),
+             "destination": provenance.get("destination"), "result_unit": provenance.get("result_unit"),
              "requests": 0, "valid": 0, "positive": 0, "failed": 0, "pending": 0,
              "shared": 0, "missing": 0, "exact_kd_molar": [], "bounded_kd": [], "rounds": {},
              "measurements": set(), "executions": set(), "cache_hits": 0, "binding_rounds": {}, "compute_scores": []})

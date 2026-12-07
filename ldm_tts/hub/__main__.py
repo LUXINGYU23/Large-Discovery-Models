@@ -7,20 +7,26 @@ import signal
 import threading
 
 from .client import HubClient
+from .settings import access_token
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=os.environ.get("LDM_HUB_URL", "http://127.0.0.1:52400"))
+    parser.add_argument("--token-file", type=Path, help="credential file on the LDM device (or LDM_HUB_TOKEN_FILE)")
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve")
     serve.add_argument("--data-dir", type=Path, required=True)
     serve.add_argument("--port", type=int, default=52400)
+    serve.add_argument("--host", default="127.0.0.1", help="listen address; use 0.0.0.0 for forwarded network access")
+    serve.add_argument("--public-origin", default=os.environ.get("LDM_HUB_PUBLIC_ORIGIN"),
+                       help="browser origin when it differs from the device address")
+    serve.add_argument("--require-local-auth", action="store_true",
+                       help="also authenticate loopback requests (use behind a loopback reverse proxy)")
     serve.add_argument("--compute-workers", type=int, default=4)
     serve.add_argument("--tls-cert")
     serve.add_argument("--tls-key")
-    serve.add_argument("--preset", choices=("mock", "hybrid", "live"))
-    serve.add_argument("--enable-mock", action="store_true")
+    serve.add_argument("--config", type=Path, help="versioned routing and evaluation configuration")
     sessions = sub.add_parser("sessions").add_subparsers(dest="action", required=True)
     sessions.add_parser("list")
     for name in ("show", "stop"):
@@ -46,11 +52,13 @@ def main(argv=None):
     requests.add_argument("action", choices=("list", "show"))
     requests.add_argument("id", nargs="?")
     requests.add_argument("--session-id")
+    for name in ("state", "delivery", "destination", "evaluation"):
+        requests.add_argument("--"+name)
+    sub.add_parser("todos")
     routes = sub.add_parser("routes")
     routes.add_argument("action", choices=("show", "validate", "apply"))
     routes.add_argument("file", nargs="?", type=Path)
-    mock = sub.add_parser("mock")
-    mock.add_argument("action", choices=("on", "off", "status"))
+
     export = sub.add_parser("export")
     export.add_argument("--batch-id", required=True)
     export.add_argument("--experiment-id", action="append", required=True)
@@ -58,10 +66,12 @@ def main(argv=None):
     export.add_argument("--plate96", action="store_true")
     export.add_argument("--preview", action="store_true")
     export.add_argument("--out-dir", type=Path)
+    export.add_argument("--group-by-destination", action="store_true")
     batches = sub.add_parser("batches")
-    batches.add_argument("action", choices=("list", "show", "mark-sent", "mock-csv"))
+    batches.add_argument("action", choices=("list", "show", "mark-sent", "download"))
     batches.add_argument("id", nargs="?")
     batches.add_argument("--output", type=Path)
+    batches.add_argument("--out-dir", type=Path)
     imp = sub.add_parser("import")
     imp.add_argument("file", type=Path)
     imp.add_argument("--batch-id", required=True)
@@ -75,23 +85,25 @@ def main(argv=None):
     demo.add_argument("--data-dir", type=Path, required=True)
     demo.add_argument("--path", choices=("automatic", "handoff", "both"), default="both")
     args = parser.parse_args(argv)
-    client = HubClient(args.url)
+    token = access_token(args.token_file)
+    client = HubClient(args.url, token)
     c, a = args.command, getattr(args, "action", None)
     if c == "serve":
         from .server import running
-        from .service import preset
+        if not token:
+            parser.error("configure LDM_HUB_TOKEN_FILE or LDM_HUB_TOKEN before starting Hub")
         repo = Path(__file__).resolve().parents[2]
         if args.data_dir.resolve().is_relative_to(repo):
             parser.error("Hub data directory must be outside the source repository")
         stopped = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stopped.set())
-        with running(args.data_dir, port=args.port, token=os.environ.get("LDM_HUB_TOKEN"),
-                     compute_workers=args.compute_workers, cert=args.tls_cert, key=args.tls_key) as (hub, server):
-            if args.preset:
-                hub.apply_routes(preset(args.preset))
-            if args.enable_mock:
-                hub.set_mock(True)
-            print(json.dumps({"url": server.url, "data_dir": str(args.data_dir.resolve()), **hub.health()}), flush=True)
+        with running(args.data_dir, host=args.host, port=args.port, token=token, public_origin=args.public_origin,
+                     compute_workers=args.compute_workers, cert=args.tls_cert, key=args.tls_key,
+                     require_local_auth=args.require_local_auth) as (hub, server):
+            if args.config:
+                hub.apply_routes(json.loads(args.config.read_text(encoding="utf-8")))
+            print(json.dumps({"url": server.url, "public_origin": server.public_origin,
+                              "data_dir": str(args.data_dir.resolve()), **hub.health()}), flush=True)
             try:
                 stopped.wait()
             except KeyboardInterrupt:
@@ -108,7 +120,7 @@ def main(argv=None):
         elif a == "stop":
             result = client.request("POST", f"/api/v1/sessions/{args.id}/stop", {})
         else:
-            body = {k:v for k,v in vars(args).items() if k not in {"command", "action", "url"} and v is not None}
+            body = {k:v for k,v in vars(args).items() if k not in {"command", "action", "url", "token_file"} and v is not None}
             result = client.request("POST", f"/api/v1/sessions/{a}", body)
     elif c == "tasks":
         if a == "check":
@@ -117,29 +129,34 @@ def main(argv=None):
             result = client.request("POST", "/api/v1/tasks/check", json.loads(args.file.read_text(encoding="utf-8")))
         else:
             result = client.request("GET", "/api/v1/tasks")
+    elif c == "todos":
+        result = client.request("GET", "/api/v1/admin/todos")
     elif c == "requests":
-        result = client.request("GET", f"/v1/experiments/{args.id}" if a == "show" else
-                                "/api/v1/requests"+(f"?session_id={args.session_id}" if args.session_id else ""))
+        from urllib.parse import urlencode
+        query = urlencode({k:getattr(args,k) for k in ("session_id", "state", "delivery", "destination", "evaluation") if getattr(args,k)})
+        result = client.request("GET", f"/api/v1/requests/{args.id}" if a == "show" else "/api/v1/requests?"+query)
     elif c == "routes":
         result = client.request("GET", "/api/v1/routes") if a == "show" else client.request(
             "POST", f"/api/v1/routes/{a}", json.loads(args.file.read_text(encoding="utf-8")))
-    elif c == "mock":
-        result = client.request("GET", "/api/v1/mock") if a == "status" else client.request("POST", "/api/v1/mock", {"enabled": a == "on"})
     elif c == "export":
-        result = client.request("POST", "/api/v1/export"+("/preview" if args.preview else ""),
+        endpoint = ("/api/v1/handoffs/"+("preview" if args.preview else "export")) if args.group_by_destination else "/api/v1/export"+("/preview" if args.preview else "")
+        result = client.request("POST", endpoint,
                                 {"batch_id": args.batch_id, "experiment_ids": args.experiment_id,
                                  "dedup": args.dedup, "plate96": args.plate96})
         if args.out_dir and not args.preview:
-            args.out_dir.mkdir(parents=True, exist_ok=True)
-            for name in ("samples.csv", "manifest.json"):
-                value = client.request("GET", f"/api/v1/batches/{args.batch_id}/{name}")
-                (args.out_dir/name).write_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
+            for item in result.get("items", [result]):
+                download_batch(client, item["id"], args.out_dir/item["id"] if args.group_by_destination else args.out_dir)
     elif c == "batches":
-        path = "/api/v1/batches"+(f"/{args.id}" if a != "list" else "")+(f"/{a}" if a in {"mark-sent", "mock-csv"} else "")
-        result = client.request("POST" if a in {"mark-sent", "mock-csv"} else "GET", path, {} if a in {"mark-sent", "mock-csv"} else None)
+        if a == "download":
+            if not args.out_dir:
+                parser.error("batches download requires --out-dir")
+            download_batch(client, args.id, args.out_dir)
+            result = {"id": args.id, "out_dir": str(args.out_dir)}
+        else:
+            path = "/api/v1/batches"+(f"/{args.id}" if a != "list" else "")+("/mark-sent" if a == "mark-sent" else "")
+            result = client.request("POST" if a == "mark-sent" else "GET", path, {} if a == "mark-sent" else None)
         if args.output:
-            args.output.write_text(result if isinstance(result, str) else json.dumps(result), encoding="utf-8")
-            result = {"output": str(args.output)}
+            args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     elif c == "import":
         result = client.request("POST", "/api/v1/imports/"+("commit" if args.commit else "preview"),
             {"batch_id": args.batch_id, "text": args.file.read_text(encoding="utf-8-sig"), "report_ref": args.report_ref,
@@ -148,6 +165,13 @@ def main(argv=None):
         result = client.request("GET", "/api/v1/comparisons")
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if isinstance(result, dict) and (result.get("valid") is False or result.get("ready") is False) else 0
+
+
+def download_batch(client, bid, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("samples.csv", "manifest.json"):
+        value = client.request("GET", f"/api/v1/batches/{bid}/{name}")
+        (directory/name).write_text(value if isinstance(value,str) else json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
 
 
 if __name__ == "__main__":

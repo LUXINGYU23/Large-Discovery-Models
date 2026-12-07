@@ -20,6 +20,11 @@ def hub(tmp_path):
         yield service, client, tmp_path
 
 
+def set_mock(client, enabled):
+    routes = client.request("GET", "/api/v1/routes")["routes"]
+    return client.request("POST", "/api/v1/routes/apply", {"routes": routes, "mock_enabled": enabled})
+
+
 def register(client, root, sid="s1"):
     path = root/sid
     path.mkdir(exist_ok=True)
@@ -55,9 +60,9 @@ def test_mock_switch_freezes_route_and_replays(hub):
     c.request("POST", "/api/v1/routes/apply", config)
     with pytest.raises(ValueError, match="Mock is disabled"):
         submit(c, "x", compute=True)
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     submit(c, "x", compute=True)
-    c.request("POST", "/api/v1/mock", {"enabled": False})
+    set_mock(c, False)
     c.request("POST", "/api/v1/routes/apply", preset("live"))
     result = settled(c, "x")
     assert result["result"]["provenance"]["provider"] == "mock.compute"
@@ -72,7 +77,7 @@ def test_compute_cache_and_config_isolation(hub):
     for sid in ("s1", "s2"):
         register(c, root, sid)
     c.request("POST", "/api/v1/routes/apply", preset("mock"))
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     for sid in ("s1", "s2"):
         submit(c, sid+".x", sid, compute=True)
     a, b = settled(c, "s1.x"), settled(c, "s2.x")
@@ -98,8 +103,8 @@ def test_arbitrary_external_count_and_shared_fanout(hub):
     assert len(c.request("GET", "/api/v1/requests")["items"]) == 45
     exported = c.request("POST", "/api/v1/export", {"batch_id": "b1", "experiment_ids": ids, "dedup": True})
     assert exported["sample_count"] == 1
-    c.request("POST", "/api/v1/mock", {"enabled": True})
-    text = c.request("POST", "/api/v1/batches/b1/mock-csv", {})
+    set_mock(c, True)
+    text = __import__("ldm_tts.hub.handoff", fromlist=["mock_csv"]).mock_csv(service, "b1")
     text = text.replace(",true\n", ",\n")  # Omitting the client marker cannot turn a server fixture real.
     payload = {"batch_id": "b1", "text": text}
     assert c.request("POST", "/api/v1/imports/preview", payload)["valid"]
@@ -162,7 +167,7 @@ def test_persistent_request_survives_restart(tmp_path):
     with running(tmp_path/"hub") as (_, server):
         c = HubClient(server.url)
         register(c, tmp_path)
-        c.request("POST", "/api/v1/mock", {"enabled": True})
+        set_mock(c, True)
         config = preset("mock")
         config["routes"][0]["config"].update(delay_min_s=1, delay_max_s=1)
         c.request("POST", "/api/v1/routes/apply", config)
@@ -178,7 +183,7 @@ def test_persistent_request_survives_restart(tmp_path):
 def test_mock_timeout_and_failure(hub):
     _, c, root = hub
     register(c, root)
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     config = preset("mock")
     config["routes"][0]["config"].update(delay_min_s=1, delay_max_s=1, timeout_s=.05)
     c.request("POST", "/api/v1/routes/apply", config)
@@ -206,7 +211,7 @@ def test_task_registration_preflight_and_specific_routes(hub):
     config = preset("hybrid")
     config["routes"].append({"evaluation": "compute.score", "target": "blocked-target", "provider": "unconfigured"})
     c.request("POST", "/api/v1/routes/apply", config)
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     assert c.request("POST", "/api/v1/tasks/check", required)["ready"]
     assert not c.request("POST", "/api/v1/tasks/check", {**required, "target": "blocked-target"})["ready"]
     assert not c.request("POST", "/api/v1/tasks/check", {**required, "required": ["unknown"]})["ready"]
@@ -237,7 +242,7 @@ def test_missing_retry_and_incompatible_score_snapshots(hub):
     from tasks.minibinder.core.schedule import Schedule
     service, c, root = hub
     register(c, root)
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     config = preset("mock")
     config["routes"][0]["config"].update(missing_rate=1, transient_failures=1)
     c.request("POST", "/api/v1/routes/apply", config)
@@ -259,7 +264,7 @@ def test_missing_retry_and_incompatible_score_snapshots(hub):
 
 def test_managed_session_stop_preserves_pending_requests(hub):
     service, c, root = hub
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     c.request("POST", "/api/v1/routes/apply", preset("hybrid"))
     c.request("POST", "/api/v1/sessions/create", {"id": "managed", "preset": "mock-pure", "rounds": 1,
                                                 "quota": 1, "pool_size": 2})
@@ -303,7 +308,7 @@ def test_cro_map_and_conditions_are_validated_before_commit(hub):
 def test_mock_missing_assay_times_out_and_bounds_are_not_exact(hub):
     _, c, root = hub
     register(c, root)
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     config = preset("mock")
     config["routes"][1]["config"].update(missing_rate=1, timeout_s=.1)
     c.request("POST", "/api/v1/routes/apply", config)
@@ -323,7 +328,7 @@ def test_mock_missing_assay_times_out_and_bounds_are_not_exact(hub):
 
 def test_stop_while_computing_and_external_cannot_claim_ownership(hub):
     service, c, root = hub
-    c.request("POST", "/api/v1/mock", {"enabled": True})
+    set_mock(c, True)
     config = preset("mock")
     config["routes"][0]["config"].update(delay_min_s=5, delay_max_s=5)
     c.request("POST", "/api/v1/routes/apply", config)

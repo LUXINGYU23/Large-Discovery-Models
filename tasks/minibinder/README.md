@@ -187,11 +187,16 @@ The Hub stays alive independently, accepts multiple registered sessions, and can
 create or stop sessions from installed presets. External runners use `--hub-url`.
 
 ```bash
-python -m ldm_tts.hub serve --data-dir /path/outside/repo/hub
-python -m ldm_tts.hub sessions create run-a --preset mock-ldm --rounds 2 --quota 4
+ldm-hub serve --data-dir /path/outside/repo/hub --port 52400
+ldm-hub sessions create run-a --preset mock-ldm --rounds 2 --quota 4
 ```
 
-Configure routes and explicitly enable mock before creating a mock-scored run.
+Install the `[hub]` extra in a virtual environment on the **LDM execution device**.
+Administrators SSH into that device and run `ldm-hub` there; their desktop only
+opens the public dashboard and enters the configured credential. See the Hub
+guide for listen address, public origin, credentials and port configuration.
+Mock availability is part of the versioned route configuration, with no dedicated
+dashboard toggle. Apply a suitable configuration before creating a mock-scored run.
 The live preset leaves real computation unconfigured. Stopping a session preserves
 accepted experiment requests and their eventual results.
 

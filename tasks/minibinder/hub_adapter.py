@@ -11,7 +11,7 @@ from .core.protocol import KIND, validate_spec
 from .feedback.contracts import canonical_sequence, validate_receipt, ASSAYS
 
 COMPUTE = "minibinder.compute"
-PROVIDERS = {"mock.compute", "mock.lab", "manual.cro", "unconfigured"}
+PROVIDERS = {"mock.compute", "mock.lab", "manual.cro", "manual.external", "unconfigured"}
 
 
 def requirements(target, schedule, *, compute=False):
@@ -71,8 +71,15 @@ def validate_route(row):
         raise ValueError("provider is not installed")
     if provider == "mock.compute" and row["evaluation"] != "compute.score":
         raise ValueError("compute provider requires compute.score")
-    if provider in {"manual.cro", "mock.lab"} and row["evaluation"] == "compute.score":
+    if provider == "mock.compute" and row.get("result_unit", "synthetic_score") != "synthetic_score":
+        raise ValueError("mock.compute returns synthetic_score units")
+    if provider == "mock.lab" and row["evaluation"] == "compute.score":
         raise ValueError("assay provider cannot execute compute requests")
+    expected = "manual" if provider.startswith("manual.") else "automatic"
+    if row.get("delivery", expected) != expected:
+        raise ValueError("delivery is incompatible with the installed executor")
+    if provider.startswith("mock.") and row.get("feedback_source", "simulated") != "simulated":
+        raise ValueError("a simulated executor cannot claim external measurements")
     cfg = row.get("config", {})
     allowed = {"seed", "scenario", "delay_min_s", "delay_max_s", "failure_rate", "missing_rate",
                "expression_fail_rate", "qc_fail_rate", "not_quantifiable_rate", "interval_rate", "transient_failures", "timeout_s"}

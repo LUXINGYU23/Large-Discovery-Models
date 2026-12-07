@@ -1,5 +1,4 @@
 """One HTTP origin for the existing ES API, Hub management API, and dashboard."""
-import hmac
 import csv
 import json
 import logging
@@ -15,6 +14,7 @@ from experiment_service.server import _Handler, ExperimentHTTPServer
 from experiment_service.service import Problem
 from . import handoff, launcher, monitor
 from .service import HubService
+from .settings import public_origin as normalize_origin
 
 WEB = Path(__file__).with_name("web")
 
@@ -23,25 +23,33 @@ class HubHTTPServer(ExperimentHTTPServer):
     @property
     def url(self):
         host, port = self.server_address[:2]
+        if host == "0.0.0.0":
+            host = "127.0.0.1"
         return f"{getattr(self, 'scheme', 'http')}://{host}:{port}"
 
 
 class Handler(_Handler):
+    def _authorized(self):
+        # Only the socket peer is trusted; forwarded headers never grant local access.
+        if (self.client_address[0] == "127.0.0.1" and not self.server.require_local_auth
+                and not self.headers.get("Authorization")):
+            return True
+        return super()._authorized()
+
     def _handle(self, method):
         path = urlsplit(self.path)
-        if path.path.startswith("/v1/"):
-            return super()._handle(method)
         try:
             if method == "GET" and path.path in {"/", "/app.js", "/style.css"}:
                 name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}[path.path]
                 return self.send_data((WEB/name).read_bytes(), {"/": "text/html", "/app.js": "text/javascript",
                                                              "/style.css": "text/css"}[path.path]+"; charset=utf-8")
-            token = self.server.token
-            if token and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
+            if not self._authorized():
                 raise Problem(401, "Hub token required")
             origin = self.headers.get("Origin")
-            if origin and origin != self.server.url:
+            if origin and origin not in {self.server.url, self.server.public_origin}:
                 raise Problem(403, "Cross-origin writes are not allowed")
+            if path.path.startswith("/v1/"):
+                return super()._handle(method)
             if not path.path.startswith("/api/v1/"):
                 raise Problem(404, "Route not found")
             body = self._body() if method in {"POST", "PUT"} else None
@@ -100,7 +108,17 @@ class Handler(_Handler):
             if p[2:] == ["artifacts"] and get:
                 return monitor.artifacts(hub, p[1], **{k:v for k,v in q.items() if k in {"path","offset","limit"}})
         if p == ["requests"] and get:
-            return {"items": hub.requests(session_id=q.get("session_id"))}
+            rows = hub.requests(session_id=q.get("session_id"))
+            for key in ("state", "delivery", "destination", "evaluation"):
+                if q.get(key):
+                    rows = [r for r in rows if r["workflow"][key] == q[key]]
+            return {"items": rows}
+        if len(p) == 2 and p[0] == "requests" and get:
+            return next((r for r in hub.requests() if r["experiment_id"] == p[1]), None) or (_ for _ in ()).throw(Problem(404, "Request not found"))
+        if p == ["admin", "todos"] and get:
+            return hub.admin_todos()
+        if p in (["handoffs", "preview"], ["handoffs", "export"]) and post:
+            return handoff.export_grouped(hub, body, preview=p[-1] == "preview")
         if p == ["routes"] and get:
             return hub.routes()
         if p == ["routes", "validate"] and post:
@@ -108,7 +126,7 @@ class Handler(_Handler):
         if p == ["routes", "apply"] and post:
             return hub.apply_routes(body)
         if p == ["mock"]:
-            return hub.set_mock(body["enabled"]) if post else {"enabled": hub.mock_enabled()}
+            raise Problem(410, "Use versioned route configuration; standalone mock controls were removed")
         if p == ["export", "preview"] and post:
             return handoff.export_batch(hub, body, preview=True)
         if p == ["export"] and post:
@@ -120,8 +138,6 @@ class Handler(_Handler):
                 return handoff.batch(hub, p[1])
             if p[2:] == ["mark-sent"] and post:
                 return handoff.mark_sent(hub, p[1])
-            if p[2:] == ["mock-csv"] and post:
-                return (handoff.mock_csv(hub, p[1]), "text/csv", p[1]+"-MOCK.csv")
             if len(p) == 3 and p[2] in {"samples.csv", "manifest.json"} and get:
                 directory = handoff.materialize(hub, p[1])
                 return ((directory/p[2]).read_text(encoding="utf-8"), "text/csv" if p[2].endswith("csv") else "application/json", p[2])
@@ -133,16 +149,26 @@ class Handler(_Handler):
 
 
 @contextmanager
-def running(data_dir, *, port=0, token=None, compute_workers=4, cert=None, key=None):
+def running(data_dir, *, host="127.0.0.1", port=0, token=None, compute_workers=4, cert=None, key=None,
+            public_origin=None, require_local_auth=False):
+    public_origin = normalize_origin(public_origin)
+    if (host not in {"127.0.0.1", "localhost"} or public_origin) and not token:
+        raise ValueError("A credential is required for network or public dashboard access")
     hub = HubService(data_dir, compute_workers=compute_workers)
     hub.children = {}
-    server = HubHTTPServer(hub, "127.0.0.1", port, token)
+    try:
+        server = HubHTTPServer(hub, host, port, token)
+    except Exception:
+        hub.close()
+        raise
     server.RequestHandlerClass = Handler
+    server.public_origin = public_origin
+    server.require_local_auth = require_local_auth
     if cert:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert, key)
         server.socket = ctx.wrap_socket(server.socket, server_side=True)
-    # A configured origin is also used by managed child sessions.
+    # Child sessions use the device address; public browser forwarding is separate.
     server.scheme = "https" if cert else "http"
     stop = threading.Event()
     def collect():

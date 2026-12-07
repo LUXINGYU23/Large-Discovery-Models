@@ -1,9 +1,11 @@
 """Small authenticated client shared by CLI, sessions and Agent tools."""
 import json
 import os
+import ssl
 import time
-from urllib.request import Request, build_opener, ProxyHandler
+from urllib.request import Request, build_opener, ProxyHandler, HTTPSHandler
 from urllib.error import HTTPError, URLError
+from .settings import access_token
 
 
 class SessionStopped(RuntimeError):
@@ -13,8 +15,12 @@ class SessionStopped(RuntimeError):
 class HubClient:
     def __init__(self, url, token=None, *, reconnect_seconds=0):
         self.url = url.rstrip("/")
-        self.token = token if token is not None else os.environ.get("LDM_HUB_TOKEN")
-        self.opener = build_opener(ProxyHandler({}))
+        self.token = token if token is not None else access_token()
+        cafile = os.environ.get("LDM_HUB_CA_FILE")
+        handlers = [ProxyHandler({})]
+        if cafile:
+            handlers.append(HTTPSHandler(context=ssl.create_default_context(cafile=cafile)))
+        self.opener = build_opener(*handlers)
         self.reconnect_seconds = reconnect_seconds
 
     def request(self, method, path, body=None):
@@ -131,7 +137,7 @@ class SimulationTools:
                 raise ValueError("cannot freeze a round with pending scores")
             if row.get("provenance"):
                 p = row["provenance"]
-                configurations.add(digest({k: p[k] for k in ("provider", "provider_version", "config", "is_mock")}))
+                configurations.add(digest({k: p.get(k) for k in ("provider", "provider_version", "config", "is_mock", "destination", "result_unit")}))
             if row.get("compute_score") is not None:
                 scores[self.state["candidates"][row["candidate_id"]]["sequence"]] = row["compute_score"]
         if len(configurations) > 1:

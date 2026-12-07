@@ -9,6 +9,7 @@ from pathlib import Path
 from experiment_service import ExperimentService, AttemptStatus, ExecutorCapabilities
 from experiment_service.service import Problem, canonical, digest, ID_PATTERN
 from .schema import SCHEMA
+from .workflow import delivery, destination, describe, todos
 
 
 def preset(name="live"):
@@ -38,12 +39,13 @@ class RoutedExecutor:
         hub = self.hub
         binding = hub.binding(attempt.experiment_id)
         route, spec = binding["route"], dict(attempt.spec)
-        if route["provider"] == "manual.cro":
+        if delivery(route) == "manual":
             return attempt.experiment_id
         if attempt.attempt_index <= route["config"].get("transient_failures", 0):
             return f"retry:{attempt.attempt_index}:{attempt.experiment_id}"
         identity = {k: v for k, v in spec.items() if k not in {"candidate_id", "round"}}
-        cache_key = digest([identity, route["provider"], route["provider_version"], route["config"]])
+        cache_key = digest([identity, route["provider"], route["provider_version"], route["config"],
+                            route["is_mock"], destination(route), route.get("result_unit")])
         if self.kind != hub.adapter.COMPUTE:
             cache_key = digest([cache_key, attempt.experiment_id])
         cfg = route["config"]
@@ -64,10 +66,13 @@ class RoutedExecutor:
             return AttemptStatus.failed("infrastructure", "injected transient failure")
         binding = hub.binding(ref)
         route = binding["route"]
-        if route["provider"] == "manual.cro":
+        if delivery(route) == "manual":
             row = hub.store.row("SELECT * FROM hub_receipts WHERE experiment_id=?", (ref,))
             if row is None:
                 return AttemptStatus.active("awaiting_external_feedback")
+            if self.kind == hub.adapter.COMPUTE:
+                return AttemptStatus.succeeded({**json.loads(row["body"]),
+                                                "execution_id": "manual:"+json.loads(row["body"])["provenance"]["measurement_id"]})
             return AttemptStatus.succeeded({"sample_id": ref, "source": row["source"],
                                             "receipt": json.loads(row["body"]), "received_at": row["received_at"]})
         job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (binding["job_id"],))
@@ -108,7 +113,7 @@ class RoutedExecutor:
         # External handoffs cannot be canceled after dispatch. Compute cancellation is local to a request.
         if ref.startswith("retry:"):
             return AttemptStatus.stopped()
-        if self.hub.binding(ref)["route"]["provider"] != "manual.cro":
+        if delivery(self.hub.binding(ref)["route"]) != "manual":
             self.hub.canceled.add(ref)
         return None
 
@@ -144,40 +149,50 @@ class HubService(ExperimentService):
         return json.loads(self.store.row("SELECT value FROM hub_settings WHERE key='mock_enabled'")["value"])
 
     def set_mock(self, enabled):
-        if type(enabled) is not bool:
-            raise ValueError("enabled must be boolean")
-        with self.admission_lock, self.store.tx() as db:
-            db.execute("UPDATE hub_settings SET value=? WHERE key='mock_enabled'", (canonical(enabled),))
-            self.audit("mock", {"enabled": enabled}, db)
-        return {"enabled": enabled, "accepted_jobs_unchanged": True}
+        # Internal compatibility for legacy tests. Public changes use versioned configuration.
+        return self.apply_routes({"routes": self.routes()["routes"], "mock_enabled": enabled})
 
     def routes(self):
         row = self.store.row("SELECT * FROM hub_routes ORDER BY version DESC LIMIT 1")
         return {"version": row["version"], **json.loads(row["config"]), "mock_enabled": self.mock_enabled()}
 
     def validate_routes(self, config):
-        if not isinstance(config, dict) or set(config) != {"routes"} or not isinstance(config["routes"], list):
+        if not isinstance(config, dict) or (not {"routes"} <= config.keys() or config.keys() - {"routes", "mock_enabled"}) or not isinstance(config["routes"], list):
             raise ValueError("configuration must contain a routes array")
+        enabled = config.get("mock_enabled", self.mock_enabled())
+        if type(enabled) is not bool:
+            raise ValueError("mock_enabled must be boolean")
         normalized, seen = [], set()
         for raw in config["routes"]:
-            if not isinstance(raw, dict) or raw.keys() - {"evaluation", "target", "provider", "config"}:
+            if not isinstance(raw, dict) or raw.keys() - {"evaluation", "target", "provider", "config", "delivery", "destination", "feedback_source", "result_unit"}:
                 raise ValueError("unknown route fields")
             row = {"target": "*", "config": {}, **raw}
             if any(not isinstance(row.get(k), str) or not row[k] for k in ("evaluation", "target", "provider")):
                 raise ValueError("route requires evaluation, target and provider")
+            row.setdefault("delivery", delivery(row))
+            row.setdefault("destination", destination(row))
+            row.setdefault("result_unit", "synthetic_score" if row["provider"] == "mock.compute" else "score")
+            if not isinstance(row["result_unit"], str) or not row["result_unit"].strip():
+                raise ValueError("result_unit must be a nonempty string")
+            row.setdefault("feedback_source", "simulated" if row["provider"].startswith("mock.") else "external")
+            if row["delivery"] not in {"manual", "automatic"} or not isinstance(row["destination"], str) or not row["destination"].strip():
+                raise ValueError("route requires a delivery method and destination")
+            if row["feedback_source"] not in {"external", "simulated"}:
+                raise ValueError("feedback_source must be external or simulated")
             self.adapter.validate_route(row)
             key = (row["evaluation"], row["target"])
             if key in seen:
                 raise ValueError("ambiguous duplicate route")
             seen.add(key)
             normalized.append(row)
-        return {"routes": normalized}
+        return {"routes": normalized, "mock_enabled": enabled}
 
     def apply_routes(self, config):
         normalized = self.validate_routes(config)
         with self.admission_lock, self.store.tx() as db:
             version = db.execute("SELECT COALESCE(MAX(version),0)+1 FROM hub_routes").fetchone()[0]
             db.execute("INSERT INTO hub_routes VALUES(?,?,?)", (version, canonical(normalized), time.time()))
+            db.execute("UPDATE hub_settings SET value=? WHERE key='mock_enabled'", (canonical(normalized["mock_enabled"]),))
             self.audit("routes", {"version": version}, db)
         return self.routes()
 
@@ -191,7 +206,7 @@ class HubService(ExperimentService):
         row = sorted(candidates, key=lambda r: r["target"] == "*", reverse=False)[0]
         if row["provider"] == "unconfigured":
             raise Problem(422, "Real compute provider is not configured")
-        is_mock = row["provider"].startswith("mock.")
+        is_mock = row["provider"].startswith("mock.") or row.get("feedback_source") == "simulated"
         if is_mock and not routes["mock_enabled"]:
             raise Problem(409, "Mock is disabled; configure a real route or enable mock")
         return {**row, "route_version": routes["version"], "provider_version": "1", "is_mock": is_mock}
@@ -314,7 +329,7 @@ class HubService(ExperimentService):
                                    (sid, self.adapter.COMPUTE)):
             if json.loads(row["spec"])["sequence"] == sequence:
                 route = json.loads(row["route"])
-                source = {k: route[k] for k in ("provider", "provider_version", "config", "is_mock")}
+                source = {k: route.get(k) for k in ("provider", "provider_version", "config", "is_mock", "destination", "result_unit")}
                 sources[digest(source)] = source
         return list(sources.values())
 
@@ -326,9 +341,26 @@ class HubService(ExperimentService):
                 continue
             resource = self.get(row["experiment_id"])
             receipt = (resource.get("result") or {}).get("receipt") or {}
-            source = receipt.get("details", {}).get("hub", self.provenance(row["experiment_id"]))
-            items.append({**resource, "session_id": row["session_id"], "provenance": source})
+            source = receipt.get("details", {}).get("hub", (resource.get("result") or {}).get("provenance", self.provenance(row["experiment_id"])))
+            item = {**resource, "session_id": row["session_id"], "provenance": source}
+            item["workflow"] = describe(self, item)
+            items.append(item)
         return items
+
+    def admin_todos(self):
+        return todos(self)
+
+    def _next_queued(self, pool):
+        if pool != "compute":
+            return super()._next_queued(pool)
+        # Manual computation is an external wait, not occupied compute capacity.
+        running = self.store.rows("SELECT e.experiment_id,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE e.pool='compute' AND e.state='RUNNING'")
+        used = sum(delivery(json.loads(r["route"])) == "automatic" for r in running)
+        rows = self.store.rows("SELECT e.*,b.route AS frozen_route FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE e.pool='compute' AND e.state='QUEUED' ORDER BY e.seq")
+        for row in rows:
+            if delivery(json.loads(row["frozen_route"])) == "manual" or used < self.pools[pool]:
+                return row
+        return None
 
     def health(self):
         return {"name": "LDM Hub", "mock_enabled": self.mock_enabled(), "sessions": len(self.sessions()),

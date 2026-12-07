@@ -1,5 +1,20 @@
-{"routes":[
-  {"evaluation":"compute.score","provider":"unconfigured","config":{}},
-  {"evaluation":"supernatant_binding","provider":"manual.cro","config":{}},
-  {"evaluation":"purified_affinity","provider":"manual.cro","config":{}}
-]}
+{
+  "routes": [
+    {
+      "evaluation": "compute.score",
+      "provider": "unconfigured",
+      "config": {}
+    },
+    {
+      "evaluation": "supernatant_binding",
+      "provider": "manual.cro",
+      "config": {}
+    },
+    {
+      "evaluation": "purified_affinity",
+      "provider": "manual.cro",
+      "config": {}
+    }
+  ],
+  "mock_enabled": false
+}

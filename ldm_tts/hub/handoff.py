@@ -3,6 +3,8 @@ import csv
 import io
 import json
 import time
+import math
+from .workflow import delivery, destination
 from collections import defaultdict
 
 from experiment_service.service import canonical, digest, Problem, ID_PATTERN
@@ -12,8 +14,8 @@ from tasks.minibinder.feedback.cro import _translate_cro_row, validate_column_ma
 
 
 FIELDS = ("batch_id", "cro_sample_id", "plate_id", "well", "sequence", "target_construct_id",
-          "assay", "conditions", "outcome", "binding_detected", "kd_value", "kd_unit", "kd_relation",
-          "kd_lower", "kd_upper", "reason", "is_mock")
+          "assay", "evaluation", "conditions", "outcome", "binding_detected", "kd_value", "kd_unit", "kd_relation",
+          "kd_lower", "kd_upper", "compute_score", "unit", "direction", "reason", "is_mock")
 
 
 def csv_text(rows, fields=FIELDS):
@@ -52,19 +54,26 @@ def export_batch(hub, body, *, preview=False):
                 raise Problem(409, "Batch ID already has a different frozen selection")
             return batch(hub, bid)
         groups, warnings = {}, []
+        destinations = set()
         history = hub.store.rows("SELECT body FROM hub_samples")
         historical_sequences = {json.loads(r["body"])["sequence"] for r in history}
         for eid in sorted(ids):
             request = hub.get(eid)
             binding = hub.binding(eid)
-            if request["kind"] != hub.adapter.KIND or binding["route"]["provider"] != "manual.cro":
-                raise ValueError("only manual external assay requests can be exported")
+            if delivery(binding["route"]) != "manual":
+                raise ValueError("only requests requiring manual handoff can be exported")
+            destinations.add(destination(binding["route"]))
+            if len(destinations) > 1:
+                raise ValueError("one handoff list must have one destination; use grouped export")
             if request["state"] not in {"QUEUED", "RUNNING"}:
                 raise ValueError(f"{eid}: request is already terminal")
             if hub.store.row("SELECT sample_id FROM hub_links WHERE experiment_id=?", (eid,)):
                 raise Problem(409, f"{eid}: already assigned to a batch")
-            spec = request["spec"]
-            identity = {k: spec.get(k) for k in ("sequence", "target_construct_id", "assay", "conditions", "repeat_id")}
+            spec = {**request["spec"], "evaluation": request["spec"].get("assay", "compute.score"),
+                    "kind": request["kind"], "result_unit": binding["route"].get("result_unit", "score"), "feedback_source": binding["route"].get("feedback_source", "external")}
+            if plate and request["kind"] == hub.adapter.COMPUTE:
+                raise ValueError("96-well layout is not applicable to compute requests")
+            identity = {k: spec.get(k) for k in ("sequence", "target_construct_id", "evaluation", "conditions", "repeat_id", "feedback_source", "result_unit")}
             # Missing declared conditions are deliberately not assumed compatible.
             key = digest(identity) if dedup and spec.get("conditions") else eid
             sample = groups.setdefault(key, {**spec, "sources": []})
@@ -75,7 +84,7 @@ def export_batch(hub, body, *, preview=False):
                 warnings.append(f"{eid}: sequence appears in an earlier batch (not reused)")
         grouped = defaultdict(list)
         for sample in groups.values():
-            group = digest([sample["target_construct_id"], sample["assay"], sample.get("conditions")])
+            group = digest([sample["target_construct_id"], sample["evaluation"], sample.get("conditions")])
             grouped[group].append(sample)
         samples = []
         for gi, (_, items) in enumerate(sorted(grouped.items()), 1):
@@ -85,7 +94,7 @@ def export_batch(hub, body, *, preview=False):
                                 "plate_id": f"{bid}-G{gi}-P{index//96+1}" if plate else "",
                                 "well": f"{'ABCDEFGH'[(index%96)//12]}{index%12+1:02d}" if plate else ""})
         manifest = {"schema": "ldm-hub-handoff-v1", "batch_id": bid, "dedup": dedup, "plate96": plate,
-                    "request_count": len(ids), "samples": samples, "warnings": sorted(set(warnings))}
+                    "destination": next(iter(destinations)), "request_count": len(ids), "samples": samples, "warnings": sorted(set(warnings))}
         result = {"id": bid, "manifest": manifest, "sample_count": len(samples), "received": 0, "sent_at": None}
         if preview:
             return result
@@ -124,6 +133,24 @@ def mark_sent(hub, bid):
         db.execute("UPDATE hub_batches SET sent_at=COALESCE(sent_at,?) WHERE id=?", (time.time(), bid))
         hub.audit("mark_sent", {"batch_id": bid}, db)
     return batch(hub, bid)
+
+
+def export_grouped(hub, body, *, preview=False):
+    """Validate all destinations before reserving lists; retries reuse frozen identities."""
+    with hub.admission_lock:
+        ids = body.get("experiment_ids", [])
+        if not ids or len(set(ids)) != len(ids):
+            raise ValueError("select distinct experiment_ids")
+        groups = defaultdict(list)
+        for eid in ids:
+            groups[destination(hub.binding(eid)["route"])].append(eid)
+        selections = [{**body, "batch_id": body["batch_id"]+(f"-{i}" if len(groups)>1 else ""),
+                       "experiment_ids": values} for i, (_, values) in enumerate(sorted(groups.items()), 1)]
+        plans = [export_batch(hub, selection, preview=True) for selection in selections]
+        if preview:
+            return {"items": plans}
+        # Admission is serialized; an interrupted export can safely resume with the same IDs.
+        return {"items": [export_batch(hub, selection) for selection in selections]}
 
 
 def import_results(hub, body, *, commit=False):
@@ -165,9 +192,23 @@ def _import_results(hub, body, *, commit=False):
                     raise ValueError(f"{key} differs from the frozen manifest")
             if raw.get("conditions") and json.loads(raw["conditions"]) != sample.get("conditions", {}):
                 raise ValueError("conditions differ from the frozen manifest")
-            is_mock = force_mock or str(raw.get("is_mock", "")).lower() in {"true", "1"}
+            is_mock = sample.get("feedback_source") == "simulated" or force_mock or str(raw.get("is_mock", "")).lower() in {"true", "1"}
             request_id = sample["sources"][0]["experiment_id"]
-            if cmap:
+            if sample.get("evaluation") == "compute.score":
+                if cmap:
+                    raise ValueError("assay column maps cannot parse compute results")
+                outcome = raw.get("outcome", "completed")
+                if outcome not in {"completed", "unavailable"}:
+                    raise ValueError("compute outcome must be completed or unavailable")
+                value = float(raw["compute_score"]) if outcome == "completed" else None
+                if value is not None and not math.isfinite(value):
+                    raise ValueError("compute_score must be finite")
+                if raw.get("direction") != "maximize" or not raw.get("unit", "").strip():
+                    raise ValueError("compute result requires maximize direction and a unit")
+                if raw["unit"] != sample["result_unit"]:
+                    raise ValueError("compute unit differs from the frozen route")
+                observation = {"status": outcome, "compute_score": value, "unit": raw["unit"], "direction": "maximize"}
+            elif cmap:
                 if cmap["assay"] != sample["assay"]:
                     raise ValueError("column map assay differs from the frozen manifest")
                 protocol = sample.get("conditions", {}).get("assay_protocol", sample.get("conditions", {}).get("protocol"))
@@ -196,7 +237,10 @@ def _import_results(hub, body, *, commit=False):
                 if force_mock:
                     provenance["measurement_source"] = {"provider": "mock.lab", "provider_version": "1",
                                                         "config": {"seed": 42, "scenario": "positive"}}
-                receipts.append((eid, hub.adapter.receipt(eid, sample, observation, provenance)))
+                if sample.get("evaluation") == "compute.score":
+                    receipts.append((eid, {**observation, "provenance": provenance}))
+                else:
+                    receipts.append((eid, hub.adapter.receipt(eid, sample, observation, provenance)))
             prepared[sid] = (normalized, is_mock, receipts)
             item.update(sample_id=sid, status="duplicate" if old["receipt"] else "validated", is_mock=is_mock)
         except (ValueError, TypeError, KeyError) as exc:

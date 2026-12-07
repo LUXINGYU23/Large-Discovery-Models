@@ -62,7 +62,10 @@ def create(hub, body, url, token):
     else:
         args += ["--backend", "mock", "--mock-agent", "ldm" if preset == "mock-ldm" else "pure"]
         if preset == "mock-ldm":
-            args += ["--model-config", str(repo/"config/minibinder/model_shared.json")]
+            model_config = repo/"config/minibinder/model_shared.json"
+            if not model_config.is_file():
+                model_config = Path(__file__).with_name("presets")/"model_shared.json"
+            args += ["--model-config", str(model_config)]
             if rounds == 1:
                 args += ["--fast-acquisition", "positivity"]
     args += ["--candidates", str(root/"candidates.json"), "--schedule", str(root/"schedule.json")]
@@ -71,6 +74,7 @@ def create(hub, body, url, token):
                           "config": {"managed": True, "preset": preset, "launch_state": "prepared"}})
     env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1"}
     if token:
+        env.pop("LDM_HUB_TOKEN_FILE", None)
         env["LDM_HUB_TOKEN"] = token
     kwargs = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     try:
