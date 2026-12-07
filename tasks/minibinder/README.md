@@ -223,3 +223,83 @@ ss -ltnp "sport = :$DASHBOARD_PORT"
 Stopping the runner closes the dashboard and the LDM session. With `args.embedded=true`, it also stops the embedded lab and Experiment Service listeners. A separately started `python3 -m tasks.minibinder serve` process has its own lifecycle. Stop it in its own launch terminal or send `SIGTERM` to that service's verified PID when you want to close those listeners too.
 
 Keep the run directory to retain saved receipts and observation history. Restart with the same campaign ID, run directory and task arguments to resume. To resume LDM without a live dashboard, omit `args.dashboard-port` from the runner command.
+
+## 5. Standalone feedback & CRO module (`tasks.minibinder.feedback`)
+
+`tasks/minibinder/feedback/` is a pure-stdlib subpackage (zero `numpy`/`scipy`/`ldm_tts` runtime dependencies); see [feedback/README.md](feedback/README.md) for the full architecture, `OracleConfig` schema, WP02 provider contracts, and CRO runbook:
+- **Independently deployable over HTTP**: `run-oracle`, `reconcile-cro`, `export-cro`, and `import-cro` communicate with WP01 strictly via HTTP (`/v1/info`, `/v1/lab-requests`, `/v1/lab-results`, `/v1/lab-results:validate`) with server-enforced `X-Minibinder-Expected-Backend` (`mock` for oracle, `wet` for CRO), accepting either a local `--run-dir` or remote `--lab-url` / URL.
+- **Runner-embedded fast cache**: `SimulationTools` (`fast_cache.py`) is embedded inside `campaign.run()` when `--fast-provider MODULE:FACTORY` (requiring `--model-config` or `--mock-agent`) is supplied. The factory returns `(evaluate, config_id)`, where `evaluate(spec, *, job_id)` returns `FastResult(compute_score, artifact_ref, elapsed_s, execution_id)` or `None`. `simulation.sqlite3` caches by `(target_construct_id, sequence, config_id)` and deduplicates `actual_executions` transactionally by durable `execution_id` across crash recovery.
+
+Run the hidden reference oracle in a separate process with its own `0700` `--state-dir` (single-instance lock + provider-bound `0600` private WP02 score cache) and config file:
+
+```bash
+python3 -m tasks.minibinder.feedback run-oracle \
+  --run-dir "$RUN_DIR" --campaign-id "$CAMPAIGN_ID" \
+  --provider tasks.minibinder.repro.synthetic_mf.world:reference_provider \
+  --oracle-config /private/path/oracle-config.json \
+  --state-dir /private/path/oracle-state
+```
+
+`run-oracle` enforces `expected_backend=mock` on every request and fails loud (non-zero exit with `experiment_id`) on permanent HTTP rejections or exhausted provider retries so campaigns never silently stall.
+
+## 6. CRO 96-well reconciliation, handoff, and multi-campaign import
+
+Before dispatching a wet round to WP01 (since issued requests cannot be cancelled), resolve cross-method and prior-round duplicates from each method's ordered backup shortlist with `reconcile-cro`:
+
+```bash
+python3 -m tasks.minibinder.feedback reconcile-cro \
+  --round 1 \
+  --panel ldm ldm-shortlist.json \
+  --panel pure pure-shortlist.json \
+  --panel method3 m3-shortlist.json \
+  --out-dir "$HANDOFF_DIR/reconciled"
+```
+
+This atomically publishes `$HANDOFF_DIR/reconciled/round-1/{ldm.json,pure.json,method3.json,reconcile-report.json}` after validating each method's panel rows and `candidate_id` uniqueness. Launch each wet runner against the shared `$HANDOFF_DIR/reconciled` root with its explicit `--panel-method` (independent of `--campaign-id`):
+
+```bash
+python3 scripts/run_ldm_tts.py config/minibinder/mock.yaml \
+  --set "args.out-dir=$RUN_LDM" --set "args.campaign-id=camp-ldm" \
+  --set args.backend=wet --set args.embedded=false \
+  --set "args.target-construct=TL1A-human-v1" --set args.per-round=32 \
+  --set "args.candidates=$HANDOFF_DIR/reconciled" --set args.panel-method=ldm \
+  --set args.wait-seconds=null
+```
+
+After Round 1 settles, publish Round 2 into the same `--out-dir "$HANDOFF_DIR/reconciled"`; `reconcile-cro` automatically excludes sequences frozen in prior `round-<k>/reconcile-report.json` files under that root (in addition to any `--prior-manifest` plates), and the same running wet runner processes automatically pick up `round-2/<method>.json`.
+
+After dispatching the reconciled 32-candidate panels, export the 96-well plate (`A01–H12`) atomically as a whole directory bundle (concurrent conflicting exports cannot mix `plate.csv` and `manifest.json`):
+
+```bash
+python3 -m tasks.minibinder.feedback export-cro \
+  --round 1 --plate-id PLATE-R1 \
+  --campaign ldm camp-ldm "$RUN_LDM" \
+  --campaign pure camp-pure "$RUN_PURE" \
+  --campaign method3 camp-m3 "$RUN_M3" \
+  --out-dir "$HANDOFF_DIR/round-01"
+```
+
+This atomically writes `plate.csv` (for the CRO) and `manifest.json` (frozen well-to-experiment routing; conflicting re-exports refuse to overwrite). When the CRO returns a CSV report, preflight first and then commit across all three campaigns using the matching column map (`config/minibinder/cro_supernatant_map.json` or `config/minibinder/cro_affinity_map.json`) and optional `--audit-out`:
+
+```bash
+python3 -m tasks.minibinder.feedback import-cro \
+  --manifest "$HANDOFF_DIR/round-01/manifest.json" \
+  --campaign ldm camp-ldm "$RUN_LDM" \
+  --campaign pure camp-pure "$RUN_PURE" \
+  --campaign method3 camp-m3 "$RUN_M3" \
+  --column-map config/minibinder/cro_supernatant_map.json \
+  --report-ref reports/PLATE-R1.pdf \
+  --check-only cro-round-01.csv
+
+python3 -m tasks.minibinder.feedback import-cro \
+  --manifest "$HANDOFF_DIR/round-01/manifest.json" \
+  --campaign ldm camp-ldm "$RUN_LDM" \
+  --campaign pure camp-pure "$RUN_PURE" \
+  --campaign method3 camp-m3 "$RUN_M3" \
+  --column-map config/minibinder/cro_supernatant_map.json \
+  --report-ref reports/PLATE-R1.pdf \
+  --audit-out "$HANDOFF_DIR/round-01/import-audit.json" \
+  cro-round-01.csv
+```
+
+All four commands are also exposed under `python3 -m tasks.minibinder {run-oracle,reconcile-cro,export-cro,import-cro}`. Each imported receipt stores `details.cro` (`schema_version: "cro_v1"`, `plate_id`, `well`, `cro_sample_id`, `target_construct_id`, `assay_protocol`, plus any mapped batch, control, expression, kinetics, or `curve_ref` fields). Partial plate returns leave missing wells pending, and replaying the same CSV after an interruption returns `duplicate` for already-stored rows.

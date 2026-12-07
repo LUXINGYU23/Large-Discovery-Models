@@ -105,10 +105,11 @@ class MockAgentPanel:
 
 @contextmanager
 def scripted_tool_client(socket_path, method):
+    safe_env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL") if key in os.environ}
+    safe_env.update({"MINIBINDER_SIM_SOCKET": str(socket_path), "MINIBINDER_AGENT_METHOD": method})
     with subprocess.Popen(["node", str(Path(__file__).with_name("scripted_tools.mjs"))],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-                          env={**os.environ, "MINIBINDER_SIM_SOCKET": str(socket_path),
-                               "MINIBINDER_AGENT_METHOD": method}) as process:
+                          env=safe_env) as process:
         def call(name, arguments):
             process.stdin.write(json.dumps({"name": name, "args": arguments}) + "\n")
             process.stdin.flush()

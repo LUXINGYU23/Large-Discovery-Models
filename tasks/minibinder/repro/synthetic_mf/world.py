@@ -9,6 +9,7 @@ from scipy.special import expit
 
 from ...core.protocol import AMINO_ACIDS, canonical_sequence
 from ...core.schedule import AFFINITY, FAST
+from ...feedback import FastResult
 
 ALPHABET = np.array(sorted(AMINO_ACIDS))
 AA_INDEX = {symbol: i for i, symbol in enumerate(ALPHABET)}
@@ -116,7 +117,25 @@ class MockOracle:
         return {"kd": {"value": 10 ** (9 - bound), "unit": "nM",
                        "relation": "gt" if pkd < 5.5 else "lt" if pkd > 8.5 else "eq"}}
 
+    def fast_score(self, spec, *, job_id, public_config_id=None):
+        score = self.compute(spec["sequence"])
+        if score is None:
+            return None
+        tag = public_config_id or VERSION
+        return FastResult(compute_score=score, artifact_ref=f"synthetic://{tag}/{job_id}", execution_id=job_id)
+
     def receipt(self, request):
         return {**{key: request[key] for key in ("experiment_id", "sample_id", "assay")},
                 "outcome": "valid", "measurement": self.measurement(request["sequence"], request["assay"]),
                 "details": {"oracle": self.version}}
+
+
+def fast_provider(config):
+    oracle = MockOracle(int(config.get("seed", 42)), str(config.get("scenario", "positive")))
+    public_id = str(config.get("public_config_id", f"{VERSION}:fast"))
+    return (lambda spec, *, job_id: oracle.fast_score(spec, job_id=job_id, public_config_id=public_id)), public_id
+
+
+def reference_provider(config):
+    oracle = MockOracle(int(config.get("seed", 42)), str(config.get("scenario", "positive")))
+    return lambda spec: oracle.reference(spec["sequence"])

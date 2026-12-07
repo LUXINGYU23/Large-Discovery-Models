@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from urllib.request import Request, urlopen
 
 from ...core.lab_service import TOKEN_VAR, serve
 from ...core.schedule import DEFAULT_ASSAYS
+from ...feedback import OracleConfig, OracleWorker
 from .world import MockOracle, random_families
 
 REPO = Path(__file__).resolve().parents[4]
@@ -62,37 +64,55 @@ def verify(directory, method, quota):
     return {"method": method, "receipts": 6 * quota, "simulation_jobs": compute, "trace_events": len(trace)}
 
 
-def run(directory, method, seed, quota, size):
+def run(directory, method, seed, quota, size, *, private_world_seed=None):
     directory.mkdir(parents=True, exist_ok=False)
-    oracle = MockOracle(seed, "positive")
+    private_dir = directory.parent / f".private-oracle-{directory.name}"
+    private_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
+    os.chmod(private_dir, 0o700)
+    world_seed = secrets.randbits(31) if private_world_seed is None else private_world_seed
+    oracle_seed = secrets.randbits(31) if private_world_seed is None else private_world_seed + 17
+    oracle = MockOracle(world_seed, "positive")
+    oracle_config = OracleConfig(
+        oracle_seed=oracle_seed, public_version="synthetic-mf-oracle-v1",
+        provider_config={"world_seed": world_seed},
+    )
     rows = random_families(seed, size)
     write(directory / "panel.json", [row.panel_row() for row in rows])
     write(directory / "schedule.json", [{"assay": assay, "quota": quota} for assay in DEFAULT_ASSAYS])
     write(directory / "features.json", {"source": "mock-families-v1", "sequences": {
         row.sequence: {"scaffold_id": row.family, "alignment": row.sequence} for row in rows
     }})
+    fast_cfg_path = private_dir / "fast-config.json"
+    write(fast_cfg_path, {"seed": world_seed, "scenario": "positive", "public_config_id": "synthetic-fast-v1"})
+    os.chmod(fast_cfg_path, 0o600)
     name = f"synthetic-mf-{method}"
     command = [sys.executable, "scripts/run_ldm_tts.py", "config/minibinder/mock.yaml"]
     values = {"backend": "mock", "embedded": "false", "campaign-id": name, "out-dir": directory, "seed": seed,
               "mock-agent": method, "wait-seconds": 150, "schedule": directory / "schedule.json",
-              "candidates": directory / "panel.json"}
+              "candidates": directory / "panel.json",
+              "fast-provider": "tasks.minibinder.repro.synthetic_mf.world:fast_provider",
+              "fast-config": fast_cfg_path}
     if method == "ldm":
         values.update({"model-config": "config/minibinder/model_shared.json", "features": directory / "features.json"})
     for key, value in values.items():
         command.extend(["--set", f"args.{key}={value}"])
 
     with serve(directory, "mock") as urls, (directory / "runner.log").open("a", encoding="utf-8") as log:
-        requests = f"{urls['lab_url']}/v1/lab-requests?campaign_id={name}"
-        post = f"{urls['lab_url']}/v1/lab-results"
+        worker = OracleWorker(
+            urls["lab_url"], name,
+            reference_score=lambda spec: oracle.reference(spec["sequence"]),
+            config=oracle_config, token=os.environ.get(TOKEN_VAR), poll_interval=0.05,
+            state_dir=private_dir / "oracle-state", provider_id="synthetic_mf:smoke",
+        )
+        worker.verify_mock_backend()
         deadline = time.monotonic() + 180
         with subprocess.Popen(command, cwd=REPO, stdout=log, stderr=subprocess.STDOUT) as process:
             try:
                 while process.poll() is None:
                     if time.monotonic() > deadline:
                         raise TimeoutError("standard runner did not complete the six mock rounds")
-                    for request in reversed(http(requests)["items"]):
-                        http(post, oracle.receipt(request))
-                    time.sleep(0.12)
+                    worker.step()
+                    time.sleep(0.08)
                 if process.returncode:
                     raise RuntimeError((directory / "runner.log").read_text(encoding="utf-8"))
             finally:

@@ -36,10 +36,13 @@ class Schedule:
             count = row["quota"]
             if type(count) is not int or not 1 <= count <= SLOTS:
                 raise ValueError(f"schedule round {number}: quota must be between 1 and {SLOTS}")
-            if wet and path is None and count != SLOTS:
-                raise ValueError(f"implicit wet schedule uses {SLOTS} samples per round; supply --schedule to change it")
+            if wet and count != SLOTS:
+                raise ValueError(f"wet schedule round {number} must allocate exactly {SLOTS} samples")
             rounds.append((row["assay"], count))
-        return cls(tuple(rounds))
+        schedule = cls(tuple(rounds))
+        if wet and tuple(assay for assay, _ in schedule.rounds) != DEFAULT_ASSAYS:
+            raise ValueError("wet campaigns must use three supernatant_binding rounds followed by three purified_affinity rounds")
+        return schedule
 
     @cached_property
     def boundaries(self):

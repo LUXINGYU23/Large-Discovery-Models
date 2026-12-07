@@ -1,4 +1,4 @@
-"""Run the assay service, import CRO receipts, or export a static dashboard."""
+"""Run the assay service, import receipts, export dashboards, or invoke feedback/CRO commands."""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ from .core.dashboard import render
 from .core.lab_service import TOKEN_VAR, endpoints, serve
 from .core.protocol import BACKENDS
 from .core.receipt_import import parse_rows
+from .feedback.__main__ import add_subcommands as add_feedback_subcommands
+from .feedback.__main__ import dispatch as dispatch_feedback
 
 
 def import_receipts(run_dir, path, check_only=False):
@@ -47,7 +49,9 @@ def import_receipts(run_dir, path, check_only=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    server, importer, dashboard = [sub.add_parser(command) for command in ("serve", "import-results", "dashboard")]
+    server = sub.add_parser("serve")
+    importer = sub.add_parser("import-results")
+    dashboard = sub.add_parser("dashboard")
     for command in (server, importer, dashboard):
         command.add_argument("--run-dir", required=True, type=Path)
     server.add_argument("--backend", required=True, choices=BACKENDS)
@@ -57,12 +61,18 @@ def main(argv=None):
     importer.add_argument("--check-only", action="store_true")
     dashboard.add_argument("--campaign-id", required=True)
     dashboard.add_argument("--output", type=Path)
+    add_feedback_subcommands(sub)
+
     args = parser.parse_args(argv)
+    feedback_rc = dispatch_feedback(args)
+    if feedback_rc is not None:
+        return feedback_rc
     if args.command == "import-results":
         return import_receipts(args.run_dir, args.file, args.check_only)
     if args.command == "dashboard":
         print(json.dumps(render(args.run_dir, args.campaign_id, args.output or args.run_dir / "dashboard.html")))
         return 0
+
     stopped = Event()
     signal.signal(signal.SIGTERM, lambda _signal, _frame: stopped.set())
     with serve(args.run_dir, args.backend, es_port=args.es_port, lab_port=args.lab_port) as urls:

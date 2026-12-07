@@ -61,12 +61,17 @@ class AssayRounds:
     name = "fixed_assay_rounds"
     version = "1"
 
-    def __init__(self, schedule):
+    def __init__(self, schedule, *, round_panel_path=None):
         self.schedule = schedule
+        self.round_panel_path = round_panel_path
 
     def decide(self, view):
         if view.outstanding and view.budget.upper in self.schedule.boundaries:
             return PacingDecision("wait", "awaiting_round_settlement")
+        if self.round_panel_path is not None:
+            next_round = self.schedule.next_round(view.budget.upper)
+            if next_round <= len(self.schedule.rounds) and not self.round_panel_path(next_round).is_file():
+                return PacingDecision("wait", "awaiting_next_round_panel")
         return PacingDecision("dispatch")
 
 
@@ -80,6 +85,57 @@ class AssayPanel(FixedProposer):
         return tuple(candidate for candidate in self.candidates if candidate.payload["round"] == round_number)
 
 
+class RoundDirPanel:
+    name = "minibinder_round_dir_panel"
+    version = "1"
+
+    def __init__(self, directory, panel_method, target_construct, schedule):
+        self.directory = directory.resolve()
+        self.panel_method = panel_method
+        self.target_construct = target_construct
+        self.schedule = schedule
+        self._cache = {}
+
+    def panel_path(self, round_number):
+        return self.directory / f"round-{round_number}" / f"{self.panel_method}.json"
+
+    def _load_round(self, round_number):
+        if round_number in self._cache:
+            return self._cache[round_number]
+        path = self.panel_path(round_number)
+        if not path.is_file():
+            return ()
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            raise ValueError(f"{path} must contain a JSON array")
+        assay, quota = self.schedule.rounds[round_number - 1]
+        candidates = []
+        for index, item in enumerate(rows, 1):
+            if not isinstance(item, dict) or not {"sequence", "round"} <= item.keys() or \
+                    item.keys() - {"candidate_id", "sequence", "round"}:
+                raise ValueError(f"invalid round-{round_number} row {index}")
+            if item["round"] != round_number:
+                raise ValueError(f"{path} row {index} has round {item['round']} != {round_number}")
+            candidates.append(make_candidate(
+                item.get("candidate_id", f"r{round_number}-candidate-{index:03}"),
+                item["sequence"], self.target_construct, round_number, assay=assay,
+            ))
+        if len(candidates) != quota:
+            raise ValueError(f"{path} requires exactly {quota} candidates; got {len(candidates)}")
+        for attr in ("candidate_id", "canonical_key"):
+            if len({getattr(c, attr) for c in candidates}) != len(candidates):
+                raise ValueError(f"duplicate {attr} in {path}")
+        result = tuple(candidates)
+        self._cache[round_number] = result
+        return result
+
+    def propose(self, view):
+        round_number = self.schedule.next_round(view.budget.upper)
+        if round_number > len(self.schedule.rounds):
+            return ()
+        return self._load_round(round_number)
+
+
 def run(args, task_spec):
     if args.backend == "wet" and args.target_construct == "mock-target-v1":
         raise ValueError("wet campaigns require an explicit target construct")
@@ -91,9 +147,28 @@ def run(args, task_spec):
     if fast_policy and args.model_config is None:
         raise ValueError("scheduled acquisition requires --model-config")
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
-    panel = candidate_panel(args, schedule)
-    extra = {"backend": args.backend, "target_construct": args.target_construct,
-             "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round}
+    round_dir = args.candidates.resolve() if args.candidates and args.candidates.is_dir() else None
+    panel_method = None
+    if round_dir is not None:
+        if args.model_config is not None or args.mock_agent is not None:
+            raise ValueError("per-round --candidates directories are for externally reconciled fixed panels")
+        if not args.panel_method:
+            raise ValueError("per-round --candidates directories require --panel-method")
+        from ..feedback.contracts import validate_method_name
+
+        panel_method = validate_method_name(args.panel_method, "panel_method")
+        first_panel = round_dir / "round-1" / f"{panel_method}.json"
+        if not first_panel.is_file():
+            raise ValueError(f"round panel directory {round_dir} must contain {first_panel.relative_to(round_dir)}")
+        panel = ()
+        extra = {"backend": args.backend, "target_construct": args.target_construct,
+                 "panel_mode": "round_dir", "panel_method": panel_method, "per_round": args.per_round}
+    else:
+        if getattr(args, "panel_method", None):
+            raise ValueError("--panel-method requires a per-round --candidates directory")
+        panel = candidate_panel(args, schedule)
+        extra = {"backend": args.backend, "target_construct": args.target_construct,
+                 "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round}
     if args.schedule:
         extra["schedule"] = schedule.to_json()
     selector = None
@@ -105,17 +180,35 @@ def run(args, task_spec):
 
         settings = ModelSettings.load(args.model_config)
         features, source = load_features(args.features, {c.payload["sequence"] for c in panel},
-                                         fixture=args.backend != "wet" and not args.mock_agent and args.candidates is None)
+                                         fixture=args.backend != "wet" and not args.mock_agent and not args.fast_provider and args.candidates is None)
         selector = ModelSelector(settings, features, panel, schedule=schedule, fast_policy=fast_policy)
         extra.update(model=asdict(settings), features_source=source,
                      features_digest=digest({key: asdict(value) for key, value in features.items()}))
     if fast_policy:
         extra["fast_acquisition"] = fast_policy
-    if args.mock_agent:
+    if args.fast_config and not args.fast_provider:
+        raise ValueError("--fast-config requires --fast-provider")
+    if args.fast_provider and not args.model_config and not args.mock_agent:
+        raise ValueError("--fast-provider requires --model-config or --mock-agent")
+    fast_provider = None
+    if args.fast_provider:
+        from ..feedback.contracts import load_factory
+
+        factory = load_factory(args.fast_provider)
+        fast_cfg = json.loads(args.fast_config.read_text(encoding="utf-8")) if args.fast_config else {}
+        if not isinstance(fast_cfg, dict):
+            raise ValueError("--fast-config must contain a JSON object")
+        fast_evaluate, fast_config_id = factory(fast_cfg)
+        fast_provider = (fast_evaluate, fast_config_id)
+        extra["simulation_config"] = fast_config_id
+    elif args.mock_agent:
         from ..repro.synthetic_mf.world import MockOracle
 
         oracle = MockOracle(args.seed, args.mock_scenario)
-        extra.update(mock_agent=args.mock_agent, simulation_config=oracle.version)
+        fast_provider = (oracle.fast_score, oracle.version)
+        extra["simulation_config"] = oracle.version
+    if args.mock_agent:
+        extra["mock_agent"] = args.mock_agent
     config = CampaignConfig(
         args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
         seed=args.seed, extra=extra,
@@ -131,25 +224,50 @@ def run(args, task_spec):
         if urls["backend"] != args.backend:
             raise ValueError("the service backend does not match the campaign")
         agent = None
-        proposer = AssayPanel(panel, schedule)
-        if args.mock_agent:
-            from .simulation_bridge import simulation_socket
-            from .simulation_tools import SimulationTools
-            from ..repro.synthetic_mf.agent import MockAgentPanel, scripted_tool_client
+        simulation = None
+        round_panel = RoundDirPanel(round_dir, panel_method, args.target_construct, schedule) if round_dir is not None else None
+        proposer = round_panel if round_panel is not None else AssayPanel(panel, schedule)
+        if fast_provider is not None:
+            from ..feedback.fast_cache import SimulationTools
 
-            simulation = stack.enter_context(SimulationTools(directory / "simulation.sqlite3", target=args.target_construct,
-                                                             schedule=schedule, config_id=oracle.version,
-                                                             evaluate=oracle.compute, allow_shortlist=args.mock_agent == "pure"))
-            socket = stack.enter_context(simulation_socket(simulation))
-            client = stack.enter_context(scripted_tool_client(socket, args.mock_agent))
-            agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client)
-            proposer = agent
-            if selector is not None:
-                selector.score_snapshot = lambda number: simulation.frozen(number)["scores"]
+            fast_evaluate, fast_config_id = fast_provider
+            simulation = stack.enter_context(SimulationTools(
+                directory / "simulation.sqlite3", target=args.target_construct,
+                schedule=schedule, config_id=fast_config_id,
+                evaluate=fast_evaluate, allow_shortlist=args.mock_agent == "pure",
+            ))
+            if args.mock_agent:
+                from .simulation_bridge import simulation_socket
+                from ..repro.synthetic_mf.agent import MockAgentPanel, scripted_tool_client
+
+                socket = stack.enter_context(simulation_socket(simulation))
+                client = stack.enter_context(scripted_tool_client(socket, args.mock_agent))
+                agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client)
+                proposer = agent
+                if selector is not None:
+                    selector.score_snapshot = lambda number: simulation.frozen(number)["scores"]
+            elif selector is not None:
+                simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
+                                      "round": c.payload["round"]} for c in panel])
+
+                def score_round(number):
+                    frozen = simulation.frozen(number)
+                    if frozen is not None:
+                        return frozen["scores"]
+                    ids = [row["candidate_id"] for row in simulation.catalog(number)]
+                    if ids:
+                        jobs = [row["job_id"] for row in simulation.submit(ids)["jobs"]]
+                        while any(row["status"] == "pending" for row in simulation.status(jobs)["jobs"]):
+                            time.sleep(0.02)
+                    return simulation.freeze(number)["scores"]
+
+                selector.score_snapshot = score_round
         with Controller(
             directory / "controller.sqlite3", config,
             codec=AssayCodec(), client=ESClient(urls["es_url"], token=os.environ.get(TOKEN_VAR), timeout=3),
-            proposer=proposer, pacing=AssayRounds(schedule), selector=selector,
+            proposer=proposer,
+            pacing=AssayRounds(schedule, round_panel_path=round_panel.panel_path if round_panel is not None else None),
+            selector=selector,
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
             if selector is not None:
@@ -183,6 +301,8 @@ def run(args, task_spec):
                 summary["model"] = selector.settings.model
                 summary["kernel"] = selector.settings.kernel
                 summary["rounds"] = round_summary(schedule, observations)
+            if simulation is not None:
+                summary["simulation_accounting"] = simulation.accounting()
             atomic_json_write(directory / "summary.json", summary)
             print(json.dumps(summary), flush=True)
             if len(observations) != config.budget:
