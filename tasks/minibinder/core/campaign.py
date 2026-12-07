@@ -267,7 +267,8 @@ def run(args, task_spec):
                     from ..repro.synthetic_mf.agent import scripted_tool_client
                     socket = stack.enter_context(simulation_socket(simulation))
                     client = stack.enter_context(scripted_tool_client(socket, args.mock_agent))
-                agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client)
+                agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client,
+                                       simulation_wait_seconds=getattr(args, "simulation_wait_seconds", 300))
                 proposer = agent
                 if selector is not None:
                     selector.score_snapshot = lambda number: simulation.frozen(number)["scores"]

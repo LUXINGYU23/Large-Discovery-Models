@@ -28,6 +28,8 @@ def parse_args(argv=None):
     parser.add_argument("--fast-provider", help="trusted WP02 fast-compute provider factory in MODULE:FACTORY format")
     parser.add_argument("--fast-config", type=Path, help="optional JSON config passed to --fast-provider")
     parser.add_argument("--mock-agent", choices=("ldm", "pure"), help="run the scripted agent and mock simulation tools")
+    parser.add_argument("--simulation-wait-seconds", type=float, default=300,
+                        help="scripted agent deadline for shared simulation queues")
     parser.add_argument("--mock-scenario", default="positive")
     parser.add_argument("--per-round", type=int, default=32)
     parser.add_argument("--seed", type=int, default=42)

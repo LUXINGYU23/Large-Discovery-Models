@@ -68,7 +68,7 @@ ldm-hub sessions show experiment-a
 ldm-hub sessions stop experiment-a
 ```
 
-`mock-ldm`、`mock-pure` 是不调用真实 LLM 的脚本化流程预设，分别使用现有 GP／采集选择与公开评分直接选择。它们不会自行开启平台 mock。`candidate-panel` 使用给定的 `--candidates` 和 `--schedule`，启动时冻结输入副本。
+`mock-ldm`、`mock-pure` 是不调用真实 LLM 的脚本化流程预设，分别使用现有 GP／采集选择与公开评分直接选择。它们不会自行开启平台 mock。脚本 Agent 等待共享计算队列的默认上限为 300 秒；外部 runner 可通过 `--simulation-wait-seconds` 调整，超时后用原运行目录恢复会复用已有请求。`candidate-panel` 使用给定的 `--candidates` 和 `--schedule`，启动时冻结输入副本。
 
 停止通过 session 目录内的持久化停止请求让 runner 协作退出，不删除数据、不撤销已交接实验。外部进程不能通过 Hub 停止。Hub 重启不重新启动已有 session；同一 ID 重复创建被拒绝，过期心跳标记为陈旧，不能当成完成。
 

@@ -16,10 +16,11 @@ class MockAgentPanel:
     name = "minibinder_mock_agent_panel"
     version = "1"
 
-    def __init__(self, panel, tools, directory, seed, method, selector, client):
+    def __init__(self, panel, tools, directory, seed, method, selector, client, simulation_wait_seconds=300):
         self.tools, self.directory, self.seed = tools, directory, seed
         self.method, self.selector = method, selector
         self.client = client
+        self.simulation_wait_seconds = simulation_wait_seconds
         self.history = None
         self.current = None
         self.catalog = ()
@@ -59,10 +60,11 @@ class MockAgentPanel:
             anchors = self.tools.catalog(anchor_round)
             scored["jobs"].extend(self.call("simulate_binding", candidate_ids=[c["candidate_id"] for c in anchors])["jobs"])
         jobs = [row["job_id"] for row in scored["jobs"]]
-        deadline = time.monotonic() + 15
+        # Shared Hub queues may contain several sessions' entire candidate panels.
+        deadline = time.monotonic() + self.simulation_wait_seconds
         while any(row["status"] == "pending" for row in scored["jobs"]):
             if time.monotonic() >= deadline:
-                raise TimeoutError("mock simulation jobs did not settle")
+                raise TimeoutError(f"simulation jobs remain pending after {self.simulation_wait_seconds}s; resume to reuse them")
             time.sleep(0.05)
             scored = self.call("simulation_status", job_ids=jobs)
         repeated = self.call("simulate_binding", candidate_ids=[current[0]["candidate_id"]])
