@@ -50,10 +50,10 @@ export HUB_PORT=52400
 export LDM_HUB_URL="http://127.0.0.1:${HUB_PORT}"
 export LDM_HUB_TOKEN_FILE=/path/to/private/hub-credential
 export LDM_HUB_PUBLIC_ORIGIN=https://dashboard.example.org
-ldm-hub serve --host 0.0.0.0 --port "$HUB_PORT" --data-dir /path/outside/repo/hub
+ldm-hub serve --credential "<访问凭证>" --host 0.0.0.0 --port "$HUB_PORT" --data-dir /path/outside/repo/hub
 ```
 
-凭证文件由部署者配置，文件中只放指定令牌并限制读取权限。也兼容 `LDM_HUB_TOKEN`；文件配置优先。不把凭证写进源码、启动参数或日志。`ldm-hub serve` 启动时必须配置凭证。`--token-file`、`--public-origin` 可替代对应环境变量；`--tls-cert`、`--tls-key` 支持设备端 TLS，也可沿用部署环境已有的公网入口。设备上使用自签或私有 CA 证书时，CLI 和 session 通过 `LDM_HUB_CA_FILE` 指定信任的证书文件，继续校验主机名和证书，不关闭 TLS 校验。
+凭证可直接通过启动参数 `--credential` 指定，没有内置默认值；显式参数优先于凭证文件和环境变量。也兼容 `--token-file`／`LDM_HUB_TOKEN_FILE` 及 `LDM_HUB_TOKEN`，文件优先于环境令牌。凭证文件中只放指定令牌并限制读取权限；不把实际凭证写进源码或日志。`ldm-hub serve` 启动时必须配置凭证。`--token-file`、`--public-origin` 可替代对应环境变量；`--tls-cert`、`--tls-key` 支持设备端 TLS，也可沿用部署环境已有的公网入口。设备上使用自签或私有 CA 证书时，CLI 和 session 通过 `LDM_HUB_CA_FILE` 指定信任的证书文件，继续校验主机名和证书，不关闭 TLS 校验。
 
 `--public-origin` 填浏览器看到的协议、主机和可选端口，不含路径；通过端口映射或反向代理访问时用于来源校验。Hub 不信任请求随意携带的转发头，也不自动推算公网端口。内部 CLI 和 Hub 创建的 session 始终使用设备侧地址；绑定 `0.0.0.0` 时子进程使用 `127.0.0.1`。
 

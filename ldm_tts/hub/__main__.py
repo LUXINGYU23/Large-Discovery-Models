@@ -17,6 +17,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     serve = sub.add_parser("serve")
     serve.add_argument("--data-dir", type=Path, required=True)
+    serve.add_argument("--credential", help="access credential for this service; overrides credential file and environment")
     serve.add_argument("--port", type=int, default=52400)
     serve.add_argument("--host", default="127.0.0.1", help="listen address; use 0.0.0.0 for forwarded network access")
     serve.add_argument("--public-origin", default=os.environ.get("LDM_HUB_PUBLIC_ORIGIN"),
@@ -85,13 +86,14 @@ def main(argv=None):
     demo.add_argument("--data-dir", type=Path, required=True)
     demo.add_argument("--path", choices=("automatic", "handoff", "both"), default="both")
     args = parser.parse_args(argv)
-    token = access_token(args.token_file)
+    explicit_credential = getattr(args, "credential", None)
+    token = explicit_credential if explicit_credential is not None else access_token(args.token_file)
     client = HubClient(args.url, token)
     c, a = args.command, getattr(args, "action", None)
     if c == "serve":
         from .server import running
         if not token:
-            parser.error("configure LDM_HUB_TOKEN_FILE or LDM_HUB_TOKEN before starting Hub")
+            parser.error("supply --credential or configure LDM_HUB_TOKEN_FILE / LDM_HUB_TOKEN before starting Hub")
         repo = Path(__file__).resolve().parents[2]
         if args.data_dir.resolve().is_relative_to(repo):
             parser.error("Hub data directory must be outside the source repository")

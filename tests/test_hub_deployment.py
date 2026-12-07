@@ -83,3 +83,21 @@ def test_forwarded_headers_cannot_grant_loopback_access():
     assert not handler._authorized()
     handler.headers['Authorization'] = 'Bearer configured'
     assert handler._authorized()
+
+
+def test_startup_credential_argument_overrides_file(tmp_path, monkeypatch):
+    from ldm_tts.hub.__main__ import main
+    import ldm_tts.hub.server as server_module
+    monkeypatch.setenv('LDM_HUB_TOKEN_FILE', str(tmp_path/'does-not-exist'))
+    monkeypatch.setattr('ldm_tts.hub.__main__.signal.signal', lambda *_: None)
+    class ConfigCaptured(Exception):
+        pass
+    def capture(*args, **kwargs):
+        assert kwargs['token'] == 'explicit-startup-credential'
+        raise ConfigCaptured
+    monkeypatch.setattr(server_module, 'running', capture)
+    with pytest.raises(ConfigCaptured):
+        main(['serve','--data-dir',str(tmp_path/'data'),'--credential','explicit-startup-credential'])
+    with pytest.raises(SystemExit) as empty:
+        main(['serve','--data-dir',str(tmp_path/'data'),'--credential',''])
+    assert empty.value.code == 2
