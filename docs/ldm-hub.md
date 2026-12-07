@@ -70,6 +70,27 @@ ldm-hub sessions stop experiment-a
 
 `mock-ldm`、`mock-pure` 是不调用真实 LLM 的脚本化流程预设，分别使用现有 GP／采集选择与公开评分直接选择。它们不会自行开启平台 mock。脚本 Agent 等待共享计算队列的默认上限为 300 秒；外部 runner 可通过 `--simulation-wait-seconds` 调整，超时后用原运行目录恢复会复用已有请求。`candidate-panel` 使用给定的 `--candidates` 和 `--schedule`，启动时冻结输入副本。
 
+### 真实研究 Agent
+
+`llm-ldm` 和 `llm-pure` 使用真实 Pi 研究 harness。前者为主研究 Agent 与四个分支，经 shared GP / k-mer / UCB 选择；后者由一个持续研究 Agent 直接提交名单。两者均可登记新序列，调用 Hub 计算评分，并在收到实验反馈后继续下一轮。模型来源与评估来源独立：真实 LLM 可以使用模拟评分，但界面和结果仍标记评分为模拟。
+
+管理员在 Hub 数据目录的 `profiles/<名称>.json` 安装配置，网页只选择配置名。必需项为 `base_url`、`model`、`api_key_env`（或设备上的 `api_key_file`）、`sidecar_image`、`cache_root`、`guest_runtime`、`target` 和 `task_description`。不支持配置内直接写 `api_key`。`guest_runtime` 使用 `PiGuestRuntime` 的四个字段：`image_ref`、`recipe_sha256`、`rootfs_size`、`install_policy`。按现有 Pi 构建流程构建 `tasks/minibinder/resources/harness/image`；配置必须指向已经构建并校验的 minibinder guest。
+
+可选项包括 `reference_candidates`、`schedule`（assay/quota 列表）、`model_settings`、`thinking`、`candidates_per_branch`、`max_candidates_per_round`。配置中的实验计划优先于创建页面的轮数和配额。目标和任务说明由配置确定，页面的脚本靶标输入不覆盖真实任务。
+
+预算默认每 session 最多 32 次模型请求，每次最多 4096 输出 token，累计墙钟 2700 秒，每研究 turn 600 秒。配置项分别为 `max_provider_calls`、`max_output_tokens`、`wall_time_seconds`、`turn_seconds`。总调用额度按计划轮数均分，为后续反馈迭代保留额度；可用 `max_calls_per_turn` 限制单个研究 turn，用 `tool_budgets` 配置工具调用次数。多分支研究需要为主 Agent 和各分支预留调用，默认额度不保证任意计划完成。
+
+调用前持久化授权；新的 provider 请求（包括使用新请求编号的重试）计入预算，同一授权编号和内容的重复校验不重复扣减。恢复不重置开始时间或调用数量。额度到期保留记录，不自动转为脚本或随机候选。计算工具对快速返回合并等待最多两秒，较慢任务仍返回任务编号并异步查询。
+
+```bash
+ldm-hub sessions create research-a --preset llm-ldm --profile minibinder-study --rounds 2 --quota 2
+ldm-hub sessions create research-b --preset llm-pure --profile minibinder-study --rounds 2 --quota 2
+ldm-hub sessions stop research-a
+ldm-hub sessions resume research-a
+```
+
+真实 session 的配置和轮次上下文在创建／研究时冻结。反馈来自控制器已消费的观察；未测、失败和阴性保持区别。计算队列完成后冻结评分，LDM 只选择分支已接受的候选；Pure Agent 使用明确提交名单。Hub 重启不自动重启研究进程；`resume` 仅适用于已退出的 Hub 管理真实 session，复用原目录和提交记录。运行中的进程不能重复启动。研究过程、分支谱系、调用账目和工具轨迹可在 session 详情中按需读取。
+
 停止通过 session 目录内的持久化停止请求让 runner 协作退出，不删除数据、不撤销已交接实验。外部进程不能通过 Hub 停止。Hub 重启不重新启动已有 session；同一 ID 重复创建被拒绝，过期心跳标记为陈旧，不能当成完成。
 
 Hub 客户端对查询、幂等提交及 session 注册提供短暂断线重连（runner 默认 30 秒）；管理端创建／导入等操作不会盲目自动重放。长时间停机后，应以原运行目录和配置恢复外部 runner；已接受请求及反馈留在 Hub 中。主动停止的 Hub session 不自动重启。
@@ -192,6 +213,14 @@ python scripts/accept_hub_admin.py --cli "$(command -v ldm-hub)" --data-dir /pat
 Hub 数据库拥有执行和交接记录；session 控制器拥有搜索历史。计算并发通过 `--compute-workers` 配置，外部等待不占计算容量。缓存按候选、靶标、评价、provider 版本、参数、接收目标、单位和模拟配置隔离；逻辑请求与物理执行分别统计。冻结评分不包含未完成任务，也不混合不兼容配置。
 
 看板按 session、靶标、条件、执行器及来源分组比较，展示有效数、缺失、失败、阳性率、Kd 和迭代结果。界限值不当作精确值，共享测量不当作独立重复。摘要每 5 秒读取；对话与分支只在打开时读取注册目录内的文本。
+
+### 页面元数据与按需加载
+
+浏览器总览使用 `/api/v1/overview`。请求、待办、session 和清单列表使用 `view=summary`，不传序列、原始结果、执行记录或清单映射；请求列表默认 50 条，最大 100 条，服务端筛选并返回 `next_cursor`。完整单条记录由 `/api/v1/requests/<id>` 按需读取。图表使用 `/api/v1/comparisons?view=summary` 的聚合计数、Kd 分箱和轮次统计，不传逐测量数值数组。
+
+待办分组只返回分组信息和数量，展开才读取当前页候选标识。跨页选择可使用分组 key、单条 ID 和排除 ID。`handoffs/preview-summary` 在服务端解析并冻结选择，返回计数和 `preview_token`；`handoffs/export-summary` 确认同一选择后形成清单。预览之后新增请求不加入该清单，选择改变必须重新预览。完整序列与映射只在下载 CSV／manifest 时传输。旧 CLI／完整 API 保持兼容。
+
+页面切换取消过期读取；隐藏页面暂停轮询，上一轮刷新完成后再等待 5 秒，避免公网请求堆积。HTTP 支持 gzip 和经过认证的 ETag 条件读取。公网转发和设备地址仍完全由部署参数决定。
 
 `tests/test_hub.py` 覆盖路由、缓存、任意数量交接、部分回传、冲突拒绝及恢复。旧 Unix socket 测试在 Linux 运行。Windows 测试用短临时目录，避免系统临时目录超过传统路径长度限制。
 

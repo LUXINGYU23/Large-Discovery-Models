@@ -1,5 +1,7 @@
 """One HTTP origin for the existing ES API, Hub management API, and dashboard."""
 import csv
+import gzip
+import hashlib
 import json
 import logging
 import os
@@ -12,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from experiment_service.server import _Handler, ExperimentHTTPServer
 from experiment_service.service import Problem
-from . import handoff, launcher, monitor
+from . import handoff, launcher, monitor, presentation
 from .service import HubService
 from .settings import public_origin as normalize_origin
 
@@ -67,11 +69,34 @@ class Handler(_Handler):
             logging.exception("Hub request failed")
             self._send_json(500, {"error": "Internal error; inspect server log"})
 
-    def send_data(self, data, content_type, filename=None):
-        self.send_response(200)
+    def _send_json(self, status, payload, headers=None, content_type="application/json"):
+        self.send_data(json.dumps(payload,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode(),
+                       content_type, status=status, headers=headers)
+
+    def send_data(self, data, content_type, filename=None, *, status=200, headers=None):
+        etag = '"'+hashlib.sha256(data).hexdigest()+'"'
+        cacheable = self.command == 'GET' and status == 200 and not filename
+        if cacheable and self.headers.get('If-None-Match') == etag:
+            self.send_response(304)
+            self.send_header('ETag',etag)
+            self.send_header('Cache-Control','private, no-cache')
+            self.send_header('Vary','Authorization, Accept-Encoding')
+            self.end_headers()
+            return
+        compressed = len(data)>1024 and 'gzip' in self.headers.get('Accept-Encoding','')
+        if compressed:
+            data = gzip.compress(data,compresslevel=5,mtime=0)
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "private, no-cache" if cacheable else "no-store")
+        self.send_header('Vary','Authorization, Accept-Encoding')
+        if cacheable:
+            self.send_header('ETag',etag)
+        if compressed:
+            self.send_header('Content-Encoding','gzip')
+        for key,value in (headers or {}).items():
+            self.send_header(key,value)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'")
         if filename:
@@ -84,12 +109,19 @@ class Handler(_Handler):
         get, post = method == "GET", method == "POST"
         if p == ["health"] and get:
             return hub.health()
+        if p == ['overview'] and get:
+            return presentation.overview(hub)
+        if p == ['handoffs','preview-summary'] and post:
+            return presentation.handoff(hub,body)
+        if p == ['handoffs','export-summary'] and post:
+            return presentation.handoff(hub,body,commit=True)
         if p == ["tasks"] and get:
             return {"items": [task.describe() for task in hub.tasks.values()], "routes": hub.routes()}
         if p == ["tasks", "check"] and post:
             return hub.check_capabilities(body)
         if p == ["sessions"] and get:
-            return {"items": hub.sessions(), "presets": launcher.PRESETS}
+            from .profiles import list_profiles
+            return {"items": presentation.sessions(hub) if q.get('view')=='summary' else hub.sessions(), "presets": launcher.PRESETS,'profiles':list_profiles(hub)}
         if p == ["sessions", "register"] and post:
             config = body.get("config", {})
             if not isinstance(config, dict):
@@ -99,23 +131,31 @@ class Handler(_Handler):
                                        if k not in {"managed", "preset", "pid", "started_at", "launch_state"}}}
             return hub.register_session(body)
         if p == ["sessions", "create"] and post:
-            return launcher.create(hub, body, self.server.url, self.server.token)
+            with hub.admission_lock:
+                return launcher.create(hub, body, self.server.url, self.server.token)
         if p[0] == "sessions" and len(p) >= 2:
             if len(p) == 2 and get:
                 return hub.session(p[1])
             if p[2:] == ["stop"] and post:
                 return launcher.stop(hub, p[1])
+            if p[2:] == ['resume'] and post:
+                with hub.admission_lock:
+                    return launcher.resume(hub,p[1],self.server.token)
             if p[2:] == ["artifacts"] and get:
                 return monitor.artifacts(hub, p[1], **{k:v for k,v in q.items() if k in {"path","offset","limit"}})
         if p == ["requests"] and get:
+            if q.get('view') == 'summary':
+                return presentation.requests(hub,q)
             rows = hub.requests(session_id=q.get("session_id"))
             for key in ("state", "delivery", "destination", "evaluation"):
                 if q.get(key):
                     rows = [r for r in rows if r["workflow"][key] == q[key]]
             return {"items": rows}
         if len(p) == 2 and p[0] == "requests" and get:
-            return next((r for r in hub.requests() if r["experiment_id"] == p[1]), None) or (_ for _ in ()).throw(Problem(404, "Request not found"))
+            return hub.request_detail(p[1])
         if p == ["admin", "todos"] and get:
+            if q.get('view') == 'summary':
+                return presentation.todos(hub,q)
             return hub.admin_todos()
         if p in (["handoffs", "preview"], ["handoffs", "export"]) and post:
             return handoff.export_grouped(hub, body, preview=p[-1] == "preview")
@@ -132,19 +172,22 @@ class Handler(_Handler):
         if p == ["export"] and post:
             return handoff.export_batch(hub, body)
         if p == ["batches"] and get:
+            if q.get('view') == 'summary':
+                return presentation.batches(hub,q)
             return {"items": [handoff.batch(hub, r["id"]) for r in hub.store.rows("SELECT id FROM hub_batches ORDER BY created_at DESC")]}
         if p[0] == "batches" and len(p) >= 2:
             if len(p) == 2 and get:
                 return handoff.batch(hub, p[1])
             if p[2:] == ["mark-sent"] and post:
-                return handoff.mark_sent(hub, p[1])
+                result = handoff.mark_sent(hub, p[1])
+                return {k:v for k,v in result.items() if k!='manifest'} if q.get('view')=='summary' else result
             if len(p) == 3 and p[2] in {"samples.csv", "manifest.json"} and get:
                 directory = handoff.materialize(hub, p[1])
                 return ((directory/p[2]).read_text(encoding="utf-8"), "text/csv" if p[2].endswith("csv") else "application/json", p[2])
         if p in (["imports", "preview"], ["imports", "commit"]) and post:
             return handoff.import_results(hub, body, commit=p[-1] == "commit")
         if p == ["comparisons"] and get:
-            return monitor.comparisons(hub)
+            return monitor.comparisons(hub, summary=q.get('view')=='summary')
         raise Problem(404, "Management operation not found")
 
 

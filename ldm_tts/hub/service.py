@@ -339,13 +339,17 @@ class HubService(ExperimentService):
         for row in rows:
             if session_id is not None and row["session_id"] != session_id:
                 continue
-            resource = self.get(row["experiment_id"])
-            receipt = (resource.get("result") or {}).get("receipt") or {}
-            source = receipt.get("details", {}).get("hub", (resource.get("result") or {}).get("provenance", self.provenance(row["experiment_id"])))
-            item = {**resource, "session_id": row["session_id"], "provenance": source}
-            item["workflow"] = describe(self, item)
-            items.append(item)
+            items.append(self.request_detail(row['experiment_id']))
         return items
+
+    def request_detail(self, eid):
+        resource = self.get(eid)
+        binding = self.binding(eid)
+        receipt = (resource.get('result') or {}).get('receipt') or {}
+        source = receipt.get('details',{}).get('hub',(resource.get('result') or {}).get('provenance',self.provenance(eid)))
+        item = {**resource,'session_id':binding['session_id'],'provenance':source}
+        item['workflow'] = describe(self,item)
+        return item
 
     def admin_todos(self):
         return todos(self)

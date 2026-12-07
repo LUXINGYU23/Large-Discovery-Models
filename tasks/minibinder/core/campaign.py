@@ -28,6 +28,8 @@ def candidate_panel(args, schedule=None):
         rows = json.loads(args.candidates.read_text(encoding="utf-8"))
         if not isinstance(rows, list):
             raise ValueError("candidate panel must be a JSON array")
+    elif getattr(args,'llm_agent',None):
+        rows=[]
     elif args.backend != "wet":
         rng = random.Random(args.seed)
         rows = []
@@ -49,6 +51,8 @@ def candidate_panel(args, schedule=None):
                                          repeat_id=item.get("repeat_id")))
     counts = Counter(c.payload["round"] for c in candidates)
     for number, (_, quota) in enumerate(schedule.rounds, 1):
+        if getattr(args,'llm_agent',None):
+            continue
         if counts[number] < quota or (not modeled and counts[number] != quota):
             requirement = "at least" if modeled else "exactly"
             raise ValueError(f"round {number} panel requires {requirement} {quota} candidates")
@@ -139,6 +143,11 @@ class RoundDirPanel:
 
 
 def run(args, task_spec):
+    real_agent=getattr(args,'llm_agent',None)
+    if real_agent and (not args.hub_url or not args.agent_profile or args.mock_agent):
+        raise ValueError('real Agent requires Hub and an installed runtime profile, without mock-agent')
+    if real_agent=='pure' and args.model_config:
+        raise ValueError('Pure Agent does not use GP selection')
     hub_url = getattr(args, "hub_url", None)
     if args.dashboard_port is not None:
         raise ValueError("The live dashboard is independent: start python -m ldm_tts.hub serve")
@@ -216,6 +225,9 @@ def run(args, task_spec):
         extra["simulation_config"] = oracle.version
     if args.mock_agent:
         extra["mock_agent"] = args.mock_agent
+    if real_agent:
+        extra['llm_agent']=real_agent
+        extra['agent_profile_digest']=digest(json.loads(args.agent_profile.read_text()))
     config = CampaignConfig(
         args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
         seed=args.seed, extra=extra,
@@ -232,7 +244,7 @@ def run(args, task_spec):
         hub_client = HubClient(hub_url, reconnect_seconds=30)
         hub_client.request("POST", "/api/v1/sessions/register", {"id": args.campaign_id,
             "method": getattr(args, "method", "external"), "run_dir": str(directory), "config": extra,
-            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or selector))})
+            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or selector or real_agent))})
         context = nullcontext({"es_url": hub_url, "backend": args.backend})
     else:
         context = serve(directory, args.backend) if args.embedded else nullcontext(endpoints(directory))
@@ -245,12 +257,12 @@ def run(args, task_spec):
         simulation = None
         round_panel = RoundDirPanel(round_dir, panel_method, args.target_construct, schedule) if round_dir is not None else None
         proposer = round_panel if round_panel is not None else AssayPanel(panel, schedule)
-        if fast_provider is not None or (hub_url and (args.mock_agent or selector is not None)):
+        if fast_provider is not None or (hub_url and (args.mock_agent or selector is not None or real_agent)):
             if hub_url:
                 from ldm_tts.hub.client import SimulationTools
                 simulation = stack.enter_context(SimulationTools(directory / "hub-tools.json", client=hub_client,
                     session_id=args.campaign_id, target=args.target_construct, schedule=schedule,
-                    allow_shortlist=args.mock_agent == "pure"))
+                    allow_shortlist=args.mock_agent == "pure" or real_agent=='pure'))
             else:
                 from ..feedback.fast_cache import SimulationTools
                 fast_evaluate, fast_config_id = fast_provider
@@ -259,7 +271,14 @@ def run(args, task_spec):
                     schedule=schedule, config_id=fast_config_id,
                     evaluate=fast_evaluate, allow_shortlist=args.mock_agent == "pure",
                 ))
-            if args.mock_agent:
+            if real_agent:
+                from .real_agent import RealAgentPanel
+                agent=RealAgentPanel(args,simulation,directory,selector)
+                stack.callback(agent.close)
+                proposer=agent
+                if selector is not None:
+                    selector.score_snapshot=lambda number: simulation.frozen(number)['scores']
+            elif args.mock_agent:
                 from ..repro.synthetic_mf.agent import MockAgentPanel
                 if hub_url:
                     client = simulation.dispatch

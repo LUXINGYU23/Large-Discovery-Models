@@ -30,7 +30,7 @@ def main(argv=None):
     serve.add_argument("--config", type=Path, help="versioned routing and evaluation configuration")
     sessions = sub.add_parser("sessions").add_subparsers(dest="action", required=True)
     sessions.add_parser("list")
-    for name in ("show", "stop"):
+    for name in ("show", "stop", 'resume'):
         sessions.add_parser(name).add_argument("id")
     register = sessions.add_parser("register")
     register.add_argument("id")
@@ -38,7 +38,8 @@ def main(argv=None):
     register.add_argument("--method", default="external")
     create = sessions.add_parser("create")
     create.add_argument("id")
-    create.add_argument("--preset", choices=("mock-ldm", "mock-pure", "candidate-panel"), required=True)
+    create.add_argument("--preset", choices=("mock-ldm", "mock-pure", "candidate-panel",'llm-ldm','llm-pure'), required=True)
+    create.add_argument('--profile',help='administrator-installed runtime profile name')
     create.add_argument("--rounds", type=int, default=2)
     create.add_argument("--quota", type=int, default=4)
     create.add_argument("--pool-size", type=int, default=12)
@@ -119,8 +120,8 @@ def main(argv=None):
             result = client.request("GET", "/api/v1/sessions")
         elif a == "show":
             result = client.request("GET", f"/api/v1/sessions/{args.id}")
-        elif a == "stop":
-            result = client.request("POST", f"/api/v1/sessions/{args.id}/stop", {})
+        elif a in {'stop','resume'}:
+            result = client.request("POST", f"/api/v1/sessions/{args.id}/{a}", {})
         else:
             body = {k:v for k,v in vars(args).items() if k not in {"command", "action", "url", "token_file"} and v is not None}
             result = client.request("POST", f"/api/v1/sessions/{a}", body)

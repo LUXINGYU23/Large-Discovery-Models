@@ -11,12 +11,18 @@ def main():
     parser.add_argument("--url", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--expect-todos", action="store_true")
+    parser.add_argument('--slow-network',action='store_true',help='100 KB/s and 300 ms latency')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="msedge", headless=True)
         page = browser.new_page(viewport={"width":1440,"height":1000})
+        if args.slow_network:
+            cdp=page.context.new_cdp_session(page)
+            cdp.send('Network.enable')
+            cdp.send('Network.emulateNetworkConditions',{'offline':False,'latency':300,
+                     'downloadThroughput':100000,'uploadThroughput':100000})
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(args.url)
         credential = os.environ.get("LDM_HUB_TOKEN", "")
@@ -37,6 +43,11 @@ def main():
             page.get_by_role("button", name=name, exact=True).click()
             expect(page.locator("#title")).to_have_text(name)
             expect(page.locator("body")).to_have_attribute("data-loading", "false")
+        navigate("Sessions")
+        page.locator("#new-preset").select_option("llm-ldm")
+        expect(page.locator("#new-profile")).to_be_visible()
+        page.locator("#new-preset").select_option("llm-pure")
+        expect(page.locator("#new-profile")).to_be_visible()
         for name in ["评估请求","管理员待办","交接清单","结果导入","对比分析","路由与执行器"]:
             navigate(name)
             assert not page.get_by_role("button", name="开启 Mock").count()
@@ -47,7 +58,7 @@ def main():
             expect(page.locator("[data-select-group]").first).to_be_visible()
             page.locator("[data-select-group]").first.check()
             chosen = page.locator("#selection-count").inner_text()
-            with page.expect_response(lambda r: r.url.endswith("/api/v1/admin/todos"), timeout=12000):
+            with page.expect_response(lambda r: "/api/v1/admin/todos?" in r.url, timeout=12000):
                 pass
             expect(page.locator("#selection-count")).to_have_text(chosen)
             page.get_by_role("button", name="预览清单", exact=True).click()
@@ -69,7 +80,7 @@ def main():
         assert not errors, errors
         browser.close()
     result={"passed":True,"browser_errors":errors,"read_only":True,
-            "checks":["login gate","invalid credential","logout","navigation","no mock buttons","selection refresh","preview","request filters","charts"]}
+            "checks":["login gate","invalid credential","logout","navigation","real Agent presets","no mock buttons","selection refresh","preview","request filters","charts"]}
     (args.output/"result.json").write_text(json.dumps(result,indent=2),encoding="utf-8")
     print(json.dumps(result))
 

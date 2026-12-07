@@ -63,7 +63,7 @@ def artifacts(hub, sid, *, path=None, offset=0, limit=200):
     return {"path": path, "offset": offset, "next_offset": offset+len(lines), "text": "".join(lines)}
 
 
-def comparisons(hub):
+def comparisons(hub, *, summary=False):
     from tasks.minibinder.feedback.contracts import MOLAR
     groups = {}
     for row in hub.requests():
@@ -124,4 +124,16 @@ def comparisons(hub):
         g["physical_executions"] = len(g.pop("executions"))
         g["positive_rate"] = g["positive"]/g["valid"] if g["valid"] and g["evaluation"] == "supernatant_binding" else None
         g["failure_rate"] = g["failed"]/(g["requests"]-g["pending"]) if g["requests"] > g["pending"] else None
+    if summary:
+        import math
+        for g in groups.values():
+            values = g.pop('exact_kd_molar')
+            g['exact_kd_count'] = len(values)
+            g['bounded_kd_count'] = len(g.pop('bounded_kd'))
+            bins = defaultdict(int)
+            for value in values:
+                bins[math.floor(math.log10(value)*2)/2] += 1
+            g['kd_histogram'] = [{'log10_molar':k,'count':v} for k,v in sorted(bins.items())]
+            g.pop('compute_scores',None)
+            g.pop('config',None)
     return {"groups": list(groups.values())}

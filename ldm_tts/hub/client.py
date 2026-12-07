@@ -117,7 +117,7 @@ class SimulationTools:
     def frozen(self, number):
         return self.state["snapshots"].get(str(number))
 
-    def freeze(self, number, *, selected_ids=None):
+    def freeze(self, number, *, selected_ids=None, reservoir_ids=None):
         from experiment_service.service import digest
         old = self.frozen(number)
         if old is not None:
@@ -125,6 +125,14 @@ class SimulationTools:
                 raise ValueError("round shortlist is already frozen")
             return old
         candidates = self.catalog(number)
+        if reservoir_ids is not None:
+            unique={}
+            for row in candidates:
+                if row['candidate_id'] in reservoir_ids:
+                    unique.setdefault(row['sequence'],row)
+            candidates=list(unique.values())
+            if len(candidates)<self.schedule.rounds[number-1][1]:
+                raise ValueError('accepted research reservoir is smaller than assay quota')
         if selected_ids is not None:
             index = {r["candidate_id"]: r for r in candidates}
             if len(selected_ids) != self.schedule.rounds[number-1][1] or len(set(selected_ids)) != len(selected_ids):

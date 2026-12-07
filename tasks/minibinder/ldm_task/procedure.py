@@ -28,6 +28,8 @@ def parse_args(argv=None):
     parser.add_argument("--fast-provider", help="trusted WP02 fast-compute provider factory in MODULE:FACTORY format")
     parser.add_argument("--fast-config", type=Path, help="optional JSON config passed to --fast-provider")
     parser.add_argument("--mock-agent", choices=("ldm", "pure"), help="run the scripted agent and mock simulation tools")
+    parser.add_argument('--llm-agent', choices=('ldm','pure'), help='real research harness, with Hub evaluations')
+    parser.add_argument('--agent-profile',type=Path,help='frozen administrator runtime profile')
     parser.add_argument("--simulation-wait-seconds", type=float, default=300,
                         help="scripted agent deadline for shared simulation queues")
     parser.add_argument("--mock-scenario", default="positive")
@@ -50,7 +52,7 @@ def describe_ldm_task(args):
     scheduled = args.fast_acquisition or ("kg" if args.mock_agent == "ldm" else None)
     if scheduled:
         acquisition = AcquisitionSpec(scheduled, (), "maximize", "Select by assay and future quantitative utility.")
-    elif args.mock_agent == "pure":
+    elif args.mock_agent == "pure" or args.llm_agent == 'pure':
         acquisition = AcquisitionSpec("agent_selection", (), "maximize", "Dispatch the agent's frozen shortlist.")
     elif modeled:
         acquisition = AcquisitionSpec("ucb", (), "maximize", "Rank eligible sequences for the scheduled assay.")
