@@ -34,12 +34,11 @@ class Schedule:
             if not isinstance(row, dict) or set(row) != {"assay", "quota"} or row["assay"] not in ASSAYS:
                 raise ValueError(f"schedule round {number} must specify a supported assay and quota")
             count = row["quota"]
-            if type(count) is not int or not 1 <= count <= SLOTS:
-                raise ValueError(f"schedule round {number}: quota must be between 1 and {SLOTS}")
-            if wet and path is None and count != SLOTS:
-                raise ValueError(f"implicit wet schedule uses {SLOTS} samples per round; supply --schedule to change it")
+            if type(count) is not int or count < 1:
+                raise ValueError(f"schedule round {number}: quota must be positive")
             rounds.append((row["assay"], count))
-        return cls(tuple(rounds))
+        schedule = cls(tuple(rounds))
+        return schedule
 
     @cached_property
     def boundaries(self):

@@ -1,0 +1,41 @@
+{
+  "assay": "supernatant_binding",
+  "assay_protocol": "carterra_supernatant_single_conc_v1",
+  "columns": {
+    "plate_id": "plate_id",
+    "well": "well",
+    "cro_sample_id": "cro_sample_id",
+    "sequence": "sequence",
+    "outcome": "outcome",
+    "binding_detected": "binding_detected",
+    "reason": "reason"
+  },
+  "details_columns": {
+    "sample_batch": "sample_batch",
+    "assay_batch": "assay_batch",
+    "measured_at": "measured_at",
+    "concentration": "concentration",
+    "concentration_unit": "concentration_unit",
+    "expression": "expression",
+    "controls": "controls",
+    "call_criteria": "call_criteria",
+    "qc_status": "qc_status",
+    "curve_ref": "curve_ref"
+  },
+  "outcome_map": {
+    "valid": "valid",
+    "pass": "valid",
+    "expression_failed": "expression_failed",
+    "no_expression": "expression_failed",
+    "qc_failed": "qc_failed",
+    "qc_fail": "qc_failed"
+  },
+  "binding_map": {
+    "true": true,
+    "false": false,
+    "positive": true,
+    "negative": false,
+    "yes": true,
+    "no": false
+  }
+}

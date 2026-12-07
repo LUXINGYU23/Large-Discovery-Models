@@ -1,0 +1,5 @@
+{"routes":[
+  {"evaluation":"compute.score","provider":"mock.compute","config":{"seed":42,"scenario":"positive"}},
+  {"evaluation":"supernatant_binding","provider":"mock.lab","config":{"seed":42,"delay_min_s":0.1,"delay_max_s":0.5}},
+  {"evaluation":"purified_affinity","provider":"mock.lab","config":{"seed":42,"interval_rate":0.15}}
+]}

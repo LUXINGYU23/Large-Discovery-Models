@@ -19,7 +19,7 @@ from ldm_tts.async_runtime.wire import CAMPAIGN_PATTERN, canonical
 from ldm_tts.engine.run_store import atomic_json_write
 
 from .assays import AssayExecutor, ReceiptConflict, ReceiptStore
-from .protocol import nonblank
+from .protocol import KIND, VERSION, nonblank
 from .schedule import SLOTS, validate_round
 
 LOG = logging.getLogger(__name__)
@@ -54,9 +54,17 @@ class LabHandler(BaseHTTPRequestHandler):
         if token and not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {token}".encode()):
             self.reply(401, {"error": "invalid bearer token"})
             return
+        expected_backend = (self.headers.get("X-Minibinder-Expected-Backend") or "").strip()
+        if expected_backend and expected_backend != self.server.receipts.backend:
+            self.reply(409, {
+                "error": f"backend mismatch: expected {expected_backend!r}, service is {self.server.receipts.backend!r}",
+            })
+            return
         parts = urlsplit(self.path)
         try:
-            if method == "GET" and parts.path == "/v1/lab-requests":
+            if method == "GET" and parts.path == "/v1/info":
+                self.reply(200, {"backend": self.server.receipts.backend, "kind": KIND, "version": VERSION})
+            elif method == "GET" and parts.path == "/v1/lab-requests":
                 query = parse_qs(parts.query)
                 campaign = query.get("campaign_id", [""])[0]
                 if not CAMPAIGN_PATTERN.fullmatch(campaign):
@@ -64,7 +72,12 @@ class LabHandler(BaseHTTPRequestHandler):
                 round_number = int(query["round"][0]) if "round" in query else None
                 if round_number is not None:
                     validate_round(round_number)
-                items = self.server.receipts.list(campaign, round_number=round_number, pending_only=True)
+                pending_param = query.get("pending_only", ["true"])[0].lower()
+                if pending_param not in ("true", "false"):
+                    raise ValueError("pending_only must be true or false")
+                items = self.server.receipts.list(
+                    campaign, round_number=round_number, pending_only=pending_param == "true",
+                )
                 self.reply(200, {"items": items})
             elif method == "POST" and parts.path in ("/v1/lab-results", "/v1/lab-results:validate"):
                 self.accept(check_only=parts.path.endswith(":validate"))

@@ -16,12 +16,17 @@ def parse_args(argv=None):
     parser.add_argument("--backend", choices=("mock", "dry", "wet"), default="dry")
     parser.add_argument("--campaign-id", default="minibinder-wp01")
     parser.add_argument("--out-dir", type=Path, default=Path("runs/minibinder-wp01"))
+    parser.add_argument("--hub-url", help="independent LDM Hub URL")
+    parser.add_argument("--method", default="external", help="display label in LDM Hub")
     parser.add_argument("--target-construct", default="mock-target-v1")
     parser.add_argument("--candidates", type=Path)
+    parser.add_argument("--panel-method", help="method name under a per-round --candidates directory")
     parser.add_argument("--schedule", type=Path, help="JSON array of externally assigned assay/quota pairs")
     parser.add_argument("--model-config", type=Path, help="JSON model and kernel settings for panel selection")
     parser.add_argument("--features", type=Path, help="JSON sequence-keyed auxiliary feature sidecar")
     parser.add_argument("--fast-acquisition", choices=("kg", "positivity"), help="enable scheduled batch acquisition")
+    parser.add_argument("--fast-provider", help="trusted WP02 fast-compute provider factory in MODULE:FACTORY format")
+    parser.add_argument("--fast-config", type=Path, help="optional JSON config passed to --fast-provider")
     parser.add_argument("--mock-agent", choices=("ldm", "pure"), help="run the scripted agent and mock simulation tools")
     parser.add_argument("--mock-scenario", default="positive")
     parser.add_argument("--per-round", type=int, default=32)
@@ -73,7 +78,19 @@ def main(argv=None):
     from tasks.minibinder.core.campaign import run
 
     args = parse_args(argv)
-    return run(args, describe_ldm_task(args))
+    try:
+        return run(args, describe_ldm_task(args))
+    except BaseException as exc:
+        if args.hub_url and not args.dry_run:
+            import time
+            from ldm_tts.hub.client import SessionStopped
+            from ldm_tts.engine.run_store import atomic_json_write
+            if isinstance(exc, SessionStopped):
+                atomic_json_write(args.out_dir / "hub-status.json", {"state": "stopped", "updated_at": time.time()})
+                return 0
+            atomic_json_write(args.out_dir / "hub-status.json", {"state": "failed", "updated_at": time.time(),
+                                                                "error": str(exc)})
+        raise
 
 
 if __name__ == "__main__":

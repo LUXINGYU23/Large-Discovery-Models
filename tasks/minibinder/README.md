@@ -1,10 +1,17 @@
 # Minibinder assay contract and sequence models
 
+## LDM Hub
+
+The independent [LDM Hub](../../docs/ldm-hub.md) is the current live dashboard and
+evaluation router. Start it outside the repository, then connect runners with
+`--hub-url`, or create sessions from its UI/CLI. Computation and assay requests
+share the experiment API. Hub supports arbitrary batch sizes, optional shared
+measurements, and platform-controlled mock providers. The six-round/32-slot
+examples below are reproducible legacy presets, not platform limits.
+
 The task connects a candidate panel to the shared asynchronous LDM controller and Experiment Service. The default schedule uses three rounds of qualitative supernatant assays followed by three rounds of quantitative purified-sample affinity assays, with 32 distinct sequences per round. A sequence can have any integer length from 40 to 100 and use any of the 20 standard amino acids. The construct identifies the assay under a fixed task. The model takes the sequence as its design variable. Structural and novelty checks are upstream panel responsibilities.
 
 ## Model selection over a candidate panel
-
-The synthetic multi-fidelity benchmark and scripted Pi tool smoke are documented in [Synthetic multi-fidelity evaluation](repro/synthetic_mf/README.md).
 
 The model-enabled mock uses the same runner, Experiment Service and typed receipts as the fixed-panel run. From the repository root of a Linux environment with the task dependencies installed, run the following command.
 
@@ -172,56 +179,38 @@ Open the downloaded file in a browser. **Receipt saved** means the lab service h
 
 Run the HTTP and restart acceptance checks with `python3 -m unittest -v tasks.minibinder.tests.test_procedure`. The tests use `curl` and preserve their run directories when `MINIBINDER_ACCEPTANCE_DIR` is set.
 
-## Optional live dashboard on H20
+## Independent dashboard and experiment handoff
 
-Set `--dashboard-port` to enable the dashboard for that runner session. The H20 local range is `52306–52356`. The gateway forwards each port to its local port plus 400, so local `52306` maps to public `52706`. Set `DASHBOARD_HOST` to the name or IP covered by your certificate and `TLS_CERT` and `TLS_KEY` to absolute paths on H20.
-
-Dashboard authentication is optional. An unset or empty `MINIBINDER_DASHBOARD_PASSWORD` lets anyone with network access view the dashboard and submit receipts for a manual session. If you want a login, choose a password when starting the runner and sign in as `operator`. The runner reads the password from its environment. It is never written to the run directory. The browser uses the same login for viewing, form submissions and batch imports.
-
-```bash
-# Optional, in the launch shell. Press Enter for passwordless access.
-read -rsp 'Choose a dashboard password: ' MINIBINDER_DASHBOARD_PASSWORD
-echo
-export MINIBINDER_DASHBOARD_PASSWORD
-```
+Use [LDM Hub](../../docs/ldm-hub.md) for current session monitoring and evaluations.
+The runner no longer starts a live dashboard with `--dashboard-port`.
+The Hub stays alive independently, accepts multiple registered sessions, and can
+create or stop sessions from installed presets. External runners use `--hub-url`.
 
 ```bash
-python3 scripts/run_ldm_tts.py config/minibinder/mock.yaml \
-  --set "args.out-dir=$RUN_DIR" --set "args.campaign-id=$CAMPAIGN_ID" \
-  --set args.backend=mock --set args.embedded=true --set args.wait-seconds=null \
-  --set args.dashboard-port=52306 --set args.dashboard-bind=172.24.169.117 \
-  --set "args.dashboard-public-host=$DASHBOARD_HOST" \
-  --set "args.dashboard-tls-cert=$TLS_CERT" --set "args.dashboard-tls-key=$TLS_KEY"
+python -m ldm_tts.hub serve --data-dir /path/outside/repo/hub
+python -m ldm_tts.hub sessions create run-a --preset mock-ldm --rounds 2 --quota 4
 ```
 
-The runner prints the session ID, local address and public HTTPS URL and saves them in `dashboard.json`. Use a certificate trusted by the operators' browsers for routine access. The runner keeps the dashboard available after the last result until the process is stopped. For a separately launched lab service, use `args.embedded=false` and start that service first.
+Configure routes and explicitly enable mock before creating a mock-scored run.
+The live preset leaves real computation unconfigured. Stopping a session preserves
+accepted experiment requests and their eventual results.
 
-Select a round, assay or status to filter the live table. Open a pending sample to enter a receipt. The browser updates progress every five seconds and distinguishes stored receipts from observations ingested by LDM. Dry oracle results appear with their own source.
-
-Use the current-round CSV or JSON template to get the pending IDs. Complete the outcome and measurement fields, then paste the text or upload the file. The preview resolves each `sample_id` or `experiment_id` within the current session. When both are present, they must agree. Click confirm to submit the acceptable rows. The server rechecks each row at submission and reports saved, duplicate or rejected. Correct rejected rows and preview again. The same typed measurements and receipt rules apply to browser, CLI and `curl` submissions.
-
-Run `python3 -m unittest -v tasks.minibinder.tests.test_live_dashboard` to check dashboard HTTPS authentication, manual submission, CSV preview and commit, ID mismatches and restart persistence.
-
-### Stop or resume a session
-
-The runner owns the live dashboard. Stop a foreground runner with `Ctrl+C` in its launch terminal. Closing the browser leaves the session running.
-
-For a background session, find the process listening on its H20 dashboard port, then verify that the process is for your run directory before sending `SIGTERM`.
+`export-cro` and `import-cro` are compatibility command names for the Hub API;
+use the new Hub arguments, not the old per-service campaign/manifest arguments:
 
 ```bash
-DASHBOARD_PORT=52306
-ss -ltnp "sport = :$DASHBOARD_PORT"
-read -rp 'Runner PID: ' RUNNER_PID
-ps -p "$RUNNER_PID" -o pid,args
+python -m tasks.minibinder export-cro --batch-id batch-a --experiment-id run-a.d000001.s0 --plate96 --preview
+python -m tasks.minibinder import-cro results.csv --batch-id batch-a --check-only
+python -m tasks.minibinder import-cro results.csv --batch-id batch-a --commit
 ```
 
-Once the command line shows the intended run directory, stop the verified process and check that the listener is gone.
+Batches have arbitrary size. Optional 96-well layouts span multiple plates.
+Deduplication shares one measurement among compatible requests without topping up
+shortlists. Per-candidate `conditions` and optional `repeat_id` can be included in
+candidate-panel JSON. Requests with undeclared conditions are not merged.
 
-```bash
-if [[ "$RUNNER_PID" =~ ^[1-9][0-9]*$ ]]; then kill -TERM "$RUNNER_PID"; fi
-ss -ltnp "sport = :$DASHBOARD_PORT"
-```
-
-Stopping the runner closes the dashboard and the LDM session. With `args.embedded=true`, it also stops the embedded lab and Experiment Service listeners. A separately started `python3 -m tasks.minibinder serve` process has its own lifecycle. Stop it in its own launch terminal or send `SIGTERM` to that service's verified PID when you want to close those listeners too.
-
-Keep the run directory to retain saved receipts and observation history. Restart with the same campaign ID, run directory and task arguments to resume. To resume LDM without a live dashboard, omit `args.dashboard-port` from the runner command.
+The feedback contracts and CRO column parsers are reused by the Hub. The old
+`run-oracle`, local fast cache and CRO Python helpers remain for isolated WP03
+regression/reproduction; they are not the Hub execution or handoff path.
+`reconcile-cro` is a legacy fixed 3-by-32 reproduction command, not a prerequisite
+for Hub export. See [feedback/README.md](feedback/README.md).

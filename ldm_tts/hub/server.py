@@ -1,0 +1,171 @@
+"""One HTTP origin for the existing ES API, Hub management API, and dashboard."""
+import hmac
+import csv
+import json
+import logging
+import os
+import signal
+import ssl
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from experiment_service.server import _Handler, ExperimentHTTPServer
+from experiment_service.service import Problem
+from . import handoff, launcher, monitor
+from .service import HubService
+
+WEB = Path(__file__).with_name("web")
+
+
+class HubHTTPServer(ExperimentHTTPServer):
+    @property
+    def url(self):
+        host, port = self.server_address[:2]
+        return f"{getattr(self, 'scheme', 'http')}://{host}:{port}"
+
+
+class Handler(_Handler):
+    def _handle(self, method):
+        path = urlsplit(self.path)
+        if path.path.startswith("/v1/"):
+            return super()._handle(method)
+        try:
+            if method == "GET" and path.path in {"/", "/app.js", "/style.css"}:
+                name = {"/": "index.html", "/app.js": "app.js", "/style.css": "style.css"}[path.path]
+                return self.send_data((WEB/name).read_bytes(), {"/": "text/html", "/app.js": "text/javascript",
+                                                             "/style.css": "text/css"}[path.path]+"; charset=utf-8")
+            token = self.server.token
+            if token and not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {token}"):
+                raise Problem(401, "Hub token required")
+            origin = self.headers.get("Origin")
+            if origin and origin != self.server.url:
+                raise Problem(403, "Cross-origin writes are not allowed")
+            if not path.path.startswith("/api/v1/"):
+                raise Problem(404, "Route not found")
+            body = self._body() if method in {"POST", "PUT"} else None
+            parts = [unquote(s) for s in path.path[len("/api/v1/"):].split("/")]
+            query = {k: v[0] for k, v in parse_qs(path.query).items()}
+            result = self.manage(method, parts, query, body or {})
+            if isinstance(result, tuple):
+                return self.send_data(result[0].encode(), result[1], result[2] if len(result)>2 else None)
+            self._send_json(200, result)
+        except Problem as exc:
+            self._send_json(exc.status, exc.to_json())
+        except (ValueError, TypeError, KeyError, OSError, csv.Error) as exc:
+            self._send_json(422, {"error": str(exc)})
+        except Exception:
+            logging.exception("Hub request failed")
+            self._send_json(500, {"error": "Internal error; inspect server log"})
+
+    def send_data(self, data, content_type, filename=None):
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'")
+        if filename:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def manage(self, method, p, q, body):
+        hub = self.server.service
+        get, post = method == "GET", method == "POST"
+        if p == ["health"] and get:
+            return hub.health()
+        if p == ["tasks"] and get:
+            return {"items": [task.describe() for task in hub.tasks.values()], "routes": hub.routes()}
+        if p == ["tasks", "check"] and post:
+            return hub.check_capabilities(body)
+        if p == ["sessions"] and get:
+            return {"items": hub.sessions(), "presets": launcher.PRESETS}
+        if p == ["sessions", "register"] and post:
+            config = body.get("config", {})
+            if not isinstance(config, dict):
+                raise ValueError("config must be an object")
+            # Ownership is set only by the installed launcher, never by a registering runner.
+            body = {**body, "config": {k: v for k, v in config.items()
+                                       if k not in {"managed", "preset", "pid", "started_at", "launch_state"}}}
+            return hub.register_session(body)
+        if p == ["sessions", "create"] and post:
+            return launcher.create(hub, body, self.server.url, self.server.token)
+        if p[0] == "sessions" and len(p) >= 2:
+            if len(p) == 2 and get:
+                return hub.session(p[1])
+            if p[2:] == ["stop"] and post:
+                return launcher.stop(hub, p[1])
+            if p[2:] == ["artifacts"] and get:
+                return monitor.artifacts(hub, p[1], **{k:v for k,v in q.items() if k in {"path","offset","limit"}})
+        if p == ["requests"] and get:
+            return {"items": hub.requests(session_id=q.get("session_id"))}
+        if p == ["routes"] and get:
+            return hub.routes()
+        if p == ["routes", "validate"] and post:
+            return hub.validate_routes(body)
+        if p == ["routes", "apply"] and post:
+            return hub.apply_routes(body)
+        if p == ["mock"]:
+            return hub.set_mock(body["enabled"]) if post else {"enabled": hub.mock_enabled()}
+        if p == ["export", "preview"] and post:
+            return handoff.export_batch(hub, body, preview=True)
+        if p == ["export"] and post:
+            return handoff.export_batch(hub, body)
+        if p == ["batches"] and get:
+            return {"items": [handoff.batch(hub, r["id"]) for r in hub.store.rows("SELECT id FROM hub_batches ORDER BY created_at DESC")]}
+        if p[0] == "batches" and len(p) >= 2:
+            if len(p) == 2 and get:
+                return handoff.batch(hub, p[1])
+            if p[2:] == ["mark-sent"] and post:
+                return handoff.mark_sent(hub, p[1])
+            if p[2:] == ["mock-csv"] and post:
+                return (handoff.mock_csv(hub, p[1]), "text/csv", p[1]+"-MOCK.csv")
+            if len(p) == 3 and p[2] in {"samples.csv", "manifest.json"} and get:
+                directory = handoff.materialize(hub, p[1])
+                return ((directory/p[2]).read_text(encoding="utf-8"), "text/csv" if p[2].endswith("csv") else "application/json", p[2])
+        if p in (["imports", "preview"], ["imports", "commit"]) and post:
+            return handoff.import_results(hub, body, commit=p[-1] == "commit")
+        if p == ["comparisons"] and get:
+            return monitor.comparisons(hub)
+        raise Problem(404, "Management operation not found")
+
+
+@contextmanager
+def running(data_dir, *, port=0, token=None, compute_workers=4, cert=None, key=None):
+    hub = HubService(data_dir, compute_workers=compute_workers)
+    hub.children = {}
+    server = HubHTTPServer(hub, "127.0.0.1", port, token)
+    server.RequestHandlerClass = Handler
+    if cert:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(cert, key)
+        server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    # A configured origin is also used by managed child sessions.
+    server.scheme = "https" if cert else "http"
+    stop = threading.Event()
+    def collect():
+        while not stop.is_set():
+            try:
+                monitor.collect(hub)
+                for sid, child in list(hub.children.items()):
+                    if child.poll() is not None:
+                        del hub.children[sid]
+            except Exception:
+                logging.exception("Summary collection failed")
+            stop.wait(5)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    collector = threading.Thread(target=collect, daemon=True)
+    hub.start_background(.05)
+    thread.start()
+    collector.start()
+    try:
+        yield hub, server
+    finally:
+        stop.set()
+        collector.join(6)
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+        hub.close()

@@ -6,6 +6,9 @@ technical and operational contracts.
 
 ## Core Guides
 
+- [LDM Hub](ldm-hub.md): independent session monitoring, evaluation routing,
+  platform-controlled mocks, task registration, and external experiment handoffs.
+
 - [LDM discovery concepts](concepts.md): canonical task-neutral terminology
   for candidates, reservoirs, evaluation, acquisition, and campaigns.
 - [Testing and coverage](testing.md): isolated environments, test lanes, and
@@ -31,6 +34,8 @@ technical and operational contracts.
 - [nanoGPT](../tasks/nanogpt/README.md)
 - [Small molecule](../tasks/small_molecule/README.md)
 - [Antibody](../tasks/antibody/README.md)
+- [Minibinder](../tasks/minibinder/README.md)
+- [Minibinder WP03 feedback & CRO handoff](../tasks/minibinder/feedback/README.md)
 - [Adaptive KV-cache quantization](../tasks/llm_kv_adaptive_quantization/README.md)
 - [AI4Bio mutation-effect prediction](../tasks/ai4bio_mutation_effect_prediction/README.md)
 - [Discrete causal discovery](../tasks/causal_discovery_discrete/README.md)

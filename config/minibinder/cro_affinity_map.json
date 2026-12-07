@@ -1,0 +1,58 @@
+{
+  "assay": "purified_affinity",
+  "assay_protocol": "carterra_purified_spr_multi_conc_v1",
+  "default_kd_unit": "nM",
+  "columns": {
+    "plate_id": "plate_id",
+    "well": "well",
+    "cro_sample_id": "cro_sample_id",
+    "sequence": "sequence",
+    "outcome": "outcome",
+    "kd_value": "kd_value",
+    "kd_unit": "kd_unit",
+    "kd_relation": "kd_relation",
+    "kd_lower": "kd_lower",
+    "kd_upper": "kd_upper",
+    "reason": "reason"
+  },
+  "details_columns": {
+    "sample_batch": "sample_batch",
+    "assay_batch": "assay_batch",
+    "measured_at": "measured_at",
+    "concentration": "concentration",
+    "concentration_unit": "concentration_unit",
+    "expression": "expression",
+    "purity": "purity",
+    "controls": "controls",
+    "qc_status": "qc_status",
+    "fit_status": "fit_status",
+    "ka": "ka",
+    "kd_off": "kd_off",
+    "rmax": "rmax",
+    "chi2": "chi2",
+    "lod": "lod",
+    "loq": "loq",
+    "curve_ref": "curve_ref"
+  },
+  "outcome_map": {
+    "valid": "valid",
+    "pass": "valid",
+    "expression_failed": "expression_failed",
+    "qc_failed": "qc_failed",
+    "not_quantifiable": "not_quantifiable",
+    "nq": "not_quantifiable"
+  },
+  "relation_map": {
+    "eq": "eq",
+    "=": "eq",
+    "lt": "lt",
+    "<": "lt",
+    "le": "le",
+    "<=": "le",
+    "gt": "gt",
+    ">": "gt",
+    "ge": "ge",
+    ">=": "ge",
+    "interval": "interval"
+  }
+}

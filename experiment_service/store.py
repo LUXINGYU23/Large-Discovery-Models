@@ -1,7 +1,7 @@
 """Single-writer SQLite store. The experiments table is also the queue (design 3.3, 3.9)."""
 from __future__ import annotations
 
-import fcntl
+from .file_lock import lock_file
 import json
 import sqlite3
 import threading
@@ -81,7 +81,7 @@ class Store:
         self._instance_lock = lock_path.open("a")
         try:
             try:
-                fcntl.flock(self._instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                lock_file(self._instance_lock)
             except BlockingIOError as exc:
                 raise ServiceAlreadyRunning(f"experiment service already running for {self.path}") from exc
             self.db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None, timeout=30)

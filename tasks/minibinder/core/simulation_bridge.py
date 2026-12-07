@@ -1,5 +1,7 @@
 """Unix-socket bridge for Pi's minibinder tool extension."""
 
+from __future__ import annotations
+
 import json
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler
@@ -27,6 +29,8 @@ def simulation_socket(tools):
                 status = 200
             except (KeyError, TypeError, ValueError) as exc:
                 result, status = {"error": str(exc)}, 422
+            except Exception:
+                result, status = {"error": "simulation_internal_error"}, 500
             body = json.dumps(result, allow_nan=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", "application/json")

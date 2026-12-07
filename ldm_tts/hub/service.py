@@ -1,0 +1,335 @@
+"""Durable routing over the existing Experiment Service, not a second job protocol."""
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+
+from experiment_service import ExperimentService, AttemptStatus, ExecutorCapabilities
+from experiment_service.service import Problem, canonical, digest, ID_PATTERN
+from .schema import SCHEMA
+
+
+def preset(name="live"):
+    compute = "unconfigured" if name == "live" else "mock.compute"
+    assay = "mock.lab" if name == "mock" else "manual.cro"
+    return {"routes": [{"evaluation": key, "provider": provider, "config": {"seed": 42}}
+                       for key, provider in (("compute.score", compute),
+                                             ("supernatant_binding", assay), ("purified_affinity", assay))]}
+
+
+class RoutedExecutor:
+    kind_version = "1"
+
+    def __init__(self, hub, kind, pool):
+        self.hub, self.kind = hub, kind
+        self.capabilities = ExecutorCapabilities(pool=pool, dispatch="idempotent", cancel_running="cooperative",
+                                                 retry_safe=True, cancel_idempotent=True)
+
+    def validate(self, spec):
+        try:
+            self.hub.adapter.validate(self.kind, spec)
+            return []
+        except (ValueError, TypeError, KeyError) as exc:
+            return [str(exc)]
+
+    def start(self, attempt):
+        hub = self.hub
+        binding = hub.binding(attempt.experiment_id)
+        route, spec = binding["route"], dict(attempt.spec)
+        if route["provider"] == "manual.cro":
+            return attempt.experiment_id
+        if attempt.attempt_index <= route["config"].get("transient_failures", 0):
+            return f"retry:{attempt.attempt_index}:{attempt.experiment_id}"
+        identity = {k: v for k, v in spec.items() if k not in {"candidate_id", "round"}}
+        cache_key = digest([identity, route["provider"], route["provider_version"], route["config"]])
+        if self.kind != hub.adapter.COMPUTE:
+            cache_key = digest([cache_key, attempt.experiment_id])
+        cfg = route["config"]
+        delay = hub.adapter.draw(spec, cfg, "delay").uniform(cfg.get("delay_min_s", 0), cfg.get("delay_max_s", 0))
+        with hub.store.tx() as db:
+            old = db.execute("SELECT id FROM hub_jobs WHERE id=?", (cache_key,)).fetchone()
+            db.execute("INSERT OR IGNORE INTO hub_jobs(id,due,created_at) VALUES(?,?,?)",
+                       (cache_key, time.time()+delay, time.time()))
+            db.execute("UPDATE hub_bindings SET job_id=?,cache_hit=? WHERE experiment_id=?",
+                       (cache_key, int(binding["cache_hit"] or (old is not None and binding.get("job_id") != cache_key)), attempt.experiment_id))
+        return attempt.experiment_id
+
+    def poll(self, ref):
+        hub = self.hub
+        if ref in hub.canceled:
+            return AttemptStatus.stopped()
+        if ref.startswith("retry:"):
+            return AttemptStatus.failed("infrastructure", "injected transient failure")
+        binding = hub.binding(ref)
+        route = binding["route"]
+        if route["provider"] == "manual.cro":
+            row = hub.store.row("SELECT * FROM hub_receipts WHERE experiment_id=?", (ref,))
+            if row is None:
+                return AttemptStatus.active("awaiting_external_feedback")
+            return AttemptStatus.succeeded({"sample_id": ref, "source": row["source"],
+                                            "receipt": json.loads(row["body"]), "received_at": row["received_at"]})
+        job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (binding["job_id"],))
+        cfg = route["config"]
+        if not job["result"] and not job["failure"]:
+            if cfg.get("timeout_s") and time.time()-job["created_at"] >= cfg["timeout_s"] and job["due"] > time.time():
+                with hub.store.tx() as db:
+                    db.execute("UPDATE hub_jobs SET failure=? WHERE id=?", ("timeout", job["id"]))
+                return AttemptStatus.failed("timeout", "simulated deadline exceeded")
+            if job["due"] > time.time():
+                return AttemptStatus.active("computing" if self.kind == hub.adapter.COMPUTE else "awaiting_mock_assay")
+            spec = hub.get(ref)["spec"]
+            if self.kind != hub.adapter.COMPUTE and hub.adapter.draw(spec, cfg, "missing").random() < cfg.get("missing_rate", 0):
+                if cfg.get("timeout_s") and time.time()-job["created_at"] >= cfg["timeout_s"]:
+                    with hub.store.tx() as db:
+                        db.execute("UPDATE hub_jobs SET failure=? WHERE id=?", ("timeout", job["id"]))
+                    return AttemptStatus.failed("timeout", "simulated missing feedback deadline exceeded")
+                return AttemptStatus.active("simulated_missing_feedback")
+            failure = hub.adapter.draw(spec, cfg, "failure").random() < cfg.get("failure_rate", 0)
+            result = None if failure else hub.adapter.mock_result(spec, route)
+            with hub.store.tx() as db:
+                db.execute("UPDATE hub_jobs SET result=?,failure=?,executions=executions+1 WHERE id=? AND result IS NULL AND failure IS NULL",
+                           (canonical(result) if result is not None else None, "execution_error" if failure else None, job["id"]))
+            job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (job["id"],))
+        if job["failure"]:
+            return AttemptStatus.failed(job["failure"], "simulated evaluation failure")
+        output = json.loads(job["result"])
+        provenance = hub.provenance(ref)
+        if self.kind == hub.adapter.COMPUTE:
+            return AttemptStatus.succeeded({**output, "provenance": provenance, "execution_id": job["id"],
+                                            "elapsed_s": max(0, job["due"]-job["created_at"])})
+        spec = hub.get(ref)["spec"]
+        receipt = hub.adapter.receipt(ref, spec, output, provenance)
+        return AttemptStatus.succeeded({"sample_id": ref, "source": "mock", "receipt": receipt,
+                                        "received_at": time.time()})
+
+    def cancel(self, ref):
+        # External handoffs cannot be canceled after dispatch. Compute cancellation is local to a request.
+        if ref.startswith("retry:"):
+            return AttemptStatus.stopped()
+        if self.hub.binding(ref)["route"]["provider"] != "manual.cro":
+            self.hub.canceled.add(ref)
+        return None
+
+
+class HubService(ExperimentService):
+    def __init__(self, data_dir, *, compute_workers=4):
+        from .registry import installed_tasks
+        self.tasks = installed_tasks()
+        self.adapter = hub_adapter = self.tasks["minibinder"].adapter
+        self.data_dir = Path(data_dir).resolve()
+        self.admission_lock = threading.RLock()
+        self.canceled = set()
+        executors = [RoutedExecutor(self, hub_adapter.COMPUTE, "compute"),
+                     RoutedExecutor(self, hub_adapter.KIND, "external")]
+        super().__init__(self.data_dir / "hub.sqlite3", executors,
+                         pools={"compute": compute_workers, "external": None},
+                         max_queued_per_campaign=None, max_infra_retries=3)
+        with self.store.lock:
+            self.store.db.executescript(SCHEMA)
+        with self.store.tx() as db:
+            db.execute("INSERT OR IGNORE INTO hub_settings VALUES('mock_enabled','false')")
+        if not self.store.row("SELECT version FROM hub_routes LIMIT 1"):
+            self.apply_routes(preset())
+
+    def audit(self, event, body, db=None):
+        if db is None:
+            with self.store.tx() as db:
+                self.audit(event, body, db)
+        else:
+            db.execute("INSERT INTO hub_audit(event,body,created_at) VALUES(?,?,?)", (event, canonical(body), time.time()))
+
+    def mock_enabled(self):
+        return json.loads(self.store.row("SELECT value FROM hub_settings WHERE key='mock_enabled'")["value"])
+
+    def set_mock(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be boolean")
+        with self.admission_lock, self.store.tx() as db:
+            db.execute("UPDATE hub_settings SET value=? WHERE key='mock_enabled'", (canonical(enabled),))
+            self.audit("mock", {"enabled": enabled}, db)
+        return {"enabled": enabled, "accepted_jobs_unchanged": True}
+
+    def routes(self):
+        row = self.store.row("SELECT * FROM hub_routes ORDER BY version DESC LIMIT 1")
+        return {"version": row["version"], **json.loads(row["config"]), "mock_enabled": self.mock_enabled()}
+
+    def validate_routes(self, config):
+        if not isinstance(config, dict) or set(config) != {"routes"} or not isinstance(config["routes"], list):
+            raise ValueError("configuration must contain a routes array")
+        normalized, seen = [], set()
+        for raw in config["routes"]:
+            if not isinstance(raw, dict) or raw.keys() - {"evaluation", "target", "provider", "config"}:
+                raise ValueError("unknown route fields")
+            row = {"target": "*", "config": {}, **raw}
+            if any(not isinstance(row.get(k), str) or not row[k] for k in ("evaluation", "target", "provider")):
+                raise ValueError("route requires evaluation, target and provider")
+            self.adapter.validate_route(row)
+            key = (row["evaluation"], row["target"])
+            if key in seen:
+                raise ValueError("ambiguous duplicate route")
+            seen.add(key)
+            normalized.append(row)
+        return {"routes": normalized}
+
+    def apply_routes(self, config):
+        normalized = self.validate_routes(config)
+        with self.admission_lock, self.store.tx() as db:
+            version = db.execute("SELECT COALESCE(MAX(version),0)+1 FROM hub_routes").fetchone()[0]
+            db.execute("INSERT INTO hub_routes VALUES(?,?,?)", (version, canonical(normalized), time.time()))
+            self.audit("routes", {"version": version}, db)
+        return self.routes()
+
+    def resolve_route(self, kind, spec):
+        routes = self.routes()
+        evaluation = self.adapter.evaluation(kind, spec)
+        candidates = [r for r in routes["routes"] if r["evaluation"] == evaluation and
+                      r["target"] in {"*", spec["target_construct_id"]}]
+        if not candidates:
+            raise Problem(422, "No evaluation route configured")
+        row = sorted(candidates, key=lambda r: r["target"] == "*", reverse=False)[0]
+        if row["provider"] == "unconfigured":
+            raise Problem(422, "Real compute provider is not configured")
+        is_mock = row["provider"].startswith("mock.")
+        if is_mock and not routes["mock_enabled"]:
+            raise Problem(409, "Mock is disabled; configure a real route or enable mock")
+        return {**row, "route_version": routes["version"], "provider_version": "1", "is_mock": is_mock}
+
+    def register_session(self, body):
+        sid = body.get("id")
+        if not isinstance(sid, str) or not ID_PATTERN.fullmatch(sid) or sid.endswith(".compute"):
+            raise ValueError("invalid session id (suffix .compute is reserved)")
+        directory = Path(body["run_dir"]).resolve()
+        if not directory.is_dir():
+            raise ValueError("run_dir must be an existing local directory")
+        method = body.get("method", "external")
+        config = body.get("config", {})
+        if not isinstance(method, str) or not isinstance(config, dict):
+            raise ValueError("invalid session metadata")
+        requirements = body.get("requirements")
+        if requirements is not None:
+            report = self.check_capabilities(requirements)
+            if not report["ready"] and not self.store.row("SELECT id FROM hub_sessions WHERE id=?", (sid,)):
+                raise Problem(422, "Required evaluations unavailable", details=report)
+            config = {**config, "requirements": requirements}
+        with self.store.tx() as db:
+            old = db.execute("SELECT * FROM hub_sessions WHERE id=?", (sid,)).fetchone()
+            if old and (old["run_dir"] != str(directory) or old["method"] != method):
+                raise Problem(409, "Session identity already registered")
+            db.execute("INSERT OR IGNORE INTO hub_sessions(id,method,run_dir,config,created_at) VALUES(?,?,?,?,?)",
+                       (sid, method, str(directory), canonical(config), time.time()))
+        return self.session(sid)
+
+    def check_capabilities(self, requirements):
+        """Preflight task requirements without executing or freezing any evaluation."""
+        if not isinstance(requirements, dict):
+            raise ValueError("requirements must be an object")
+        task = self.tasks.get(requirements.get("task"))
+        if task is None or requirements.get("version", task.version) != task.version:
+            raise ValueError("task adapter or version is not installed")
+        target = requirements.get("target")
+        if not isinstance(target, str) or not target.strip():
+            raise ValueError("requirements need a target")
+        required, optional = requirements.get("required", []), requirements.get("optional", [])
+        if any(not isinstance(items, list) or any(not isinstance(x, str) for x in items)
+               for items in (required, optional)):
+            raise ValueError("required and optional evaluations must be string arrays")
+        definitions = {e["evaluation"]: e for e in task.evaluations}
+        rows = []
+        with self.admission_lock:
+            for name in dict.fromkeys(required+optional):
+                row = {"evaluation": name, "required": name in required, "available": False}
+                if name not in definitions:
+                    row["reason"] = "evaluation is not declared by this task"
+                else:
+                    try:
+                        route = self.resolve_route(definitions[name]["kind"],
+                                                   {"target_construct_id": target, "assay": name})
+                        row.update(available=True, provider=route["provider"], is_mock=route["is_mock"])
+                    except Problem as exc:
+                        row["reason"] = str(exc)
+                rows.append(row)
+            version = self.routes()["version"]
+        return {"task": task.task, "target": target, "route_version": version, "evaluations": rows,
+                "ready": all(r["available"] for r in rows if r["required"])}
+
+    def session(self, sid):
+        row = self.store.row("SELECT * FROM hub_sessions WHERE id=?", (sid,))
+        if row is None:
+            raise Problem(404, "Session not found")
+        return {**row, "config": json.loads(row["config"]), "summary": json.loads(row["summary"])}
+
+    def sessions(self):
+        return [self.session(r["id"]) for r in self.store.rows("SELECT id FROM hub_sessions ORDER BY created_at")]
+
+    def binding(self, eid):
+        row = self.store.row("SELECT * FROM hub_bindings WHERE experiment_id=?", (eid,))
+        if row is None:
+            raise Problem(404, "Request routing record missing")
+        return {**row, "route": json.loads(row["route"])}
+
+    def provenance(self, eid):
+        b = self.binding(eid)
+        return {**b["route"], "execution_id": b["job_id"], "cache_hit": bool(b["cache_hit"])}
+
+    def submit(self, experiment_id, body):
+        # Admission and route changes serialize, while ES owns its original wire request/digest.
+        with self.admission_lock:
+            if self.store.row("SELECT experiment_id FROM experiments WHERE experiment_id=?", (experiment_id,)):
+                return super().submit(experiment_id, body)
+            if not isinstance(body, dict):
+                raise Problem(400, "Request must be an object")
+            kind, spec = body.get("kind"), body.get("spec")
+            try:
+                self.adapter.validate(kind, spec)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise Problem(422, str(exc)) from exc
+            campaign = body.get("campaign_id", "")
+            sid = campaign.removesuffix(".compute") if kind == self.adapter.COMPUTE else campaign
+            self.session(sid)
+            if kind == self.adapter.COMPUTE and campaign != sid + ".compute":
+                raise Problem(422, "Compute uses the session's .compute channel")
+            old = self.store.row("SELECT * FROM hub_bindings WHERE experiment_id=?", (experiment_id,))
+            identity = digest({k: body.get(k) for k in ("campaign_id", "kind", "kind_version", "spec", "limits")})
+            if old and old["body_digest"] != identity:
+                raise Problem(409, "Request conflicts with durable routing reservation")
+            if old is None:
+                route = self.resolve_route(kind, spec)
+                route["design_sources"] = self.design_sources(sid, spec["sequence"]) if kind != self.adapter.COMPUTE else []
+                with self.store.tx() as db:
+                    db.execute("INSERT INTO hub_bindings(experiment_id,session_id,body_digest,route) VALUES(?,?,?,?)",
+                               (experiment_id, sid, identity, canonical(route)))
+            try:
+                return super().submit(experiment_id, body)
+            except Exception:
+                if old is None:
+                    with self.store.tx() as db:
+                        db.execute("DELETE FROM hub_bindings WHERE experiment_id=?", (experiment_id,))
+                raise
+
+    def design_sources(self, sid, sequence):
+        sources = {}
+        for row in self.store.rows("SELECT e.spec,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE b.session_id=? AND e.kind=? AND e.state='SUCCEEDED'",
+                                   (sid, self.adapter.COMPUTE)):
+            if json.loads(row["spec"])["sequence"] == sequence:
+                route = json.loads(row["route"])
+                source = {k: route[k] for k in ("provider", "provider_version", "config", "is_mock")}
+                sources[digest(source)] = source
+        return list(sources.values())
+
+    def requests(self, *, session_id=None):
+        rows = self.store.rows("SELECT e.experiment_id,b.session_id FROM experiments e JOIN hub_bindings b USING(experiment_id) ORDER BY e.seq")
+        items = []
+        for row in rows:
+            if session_id is not None and row["session_id"] != session_id:
+                continue
+            resource = self.get(row["experiment_id"])
+            receipt = (resource.get("result") or {}).get("receipt") or {}
+            source = receipt.get("details", {}).get("hub", self.provenance(row["experiment_id"]))
+            items.append({**resource, "session_id": row["session_id"], "provenance": source})
+        return items
+
+    def health(self):
+        return {"name": "LDM Hub", "mock_enabled": self.mock_enabled(), "sessions": len(self.sessions()),
+                "compute_workers": self.pools["compute"], "external_capacity": None}

@@ -9,7 +9,7 @@ import numpy as np
 
 from tasks.minibinder.core.acquisition import plan_batch
 from tasks.minibinder.core.schedule import AFFINITY, FAST, Schedule
-from tasks.minibinder.core.simulation_tools import SimulationTools
+from tasks.minibinder.feedback import FastResult, SimulationTools
 from tasks.minibinder.repro.synthetic_mf.world import MockOracle, random_families
 
 
@@ -58,9 +58,9 @@ class SyntheticMFTests(unittest.TestCase):
     def test_score_snapshots_hide_late_results_and_restart_uses_cache(self):
         calls = []
 
-        def evaluate(sequence):
-            calls.append(sequence)
-            return 0.5
+        def evaluate(spec, *, job_id):
+            calls.append((spec["sequence"], job_id))
+            return FastResult(compute_score=0.5, execution_id=job_id)
 
         def finished(tools, job):
             for _ in range(100):

@@ -74,8 +74,9 @@ class ExperimentService:
         self.clock = clock or RealClock()
         self.pools = dict(pools or {"default": 1})
         for name, capacity in self.pools.items():
-            if not isinstance(name, str) or not name or type(capacity) is not int or capacity < 1:
-                raise ValueError("pools map non-empty names to positive integer capacities")
+            if not isinstance(name, str) or not name or (capacity is not None and
+                    (type(capacity) is not int or capacity < 1)):
+                raise ValueError("pools map names to positive capacities or None for external waits")
         self.executors = {}
         for executor in executors:
             problems = executor_problems(executor)
@@ -86,7 +87,7 @@ class ExperimentService:
                 raise ValueError(f"duplicate executor for kind {executor.kind!r}")
             if caps.pool not in self.pools:
                 raise ValueError(f"executor {executor.kind!r} uses undeclared pool {caps.pool!r}")
-            if caps.units > self.pools[caps.pool]:
+            if self.pools[caps.pool] is not None and caps.units > self.pools[caps.pool]:
                 raise ValueError(f"executor {executor.kind!r} needs more units than pool {caps.pool!r} has")
             self.executors[executor.kind] = executor
         self.max_queued, self.max_running = max_queued_per_campaign, max_running_per_campaign
@@ -498,7 +499,7 @@ class ExperimentService:
         with self.store.lock:
             used = self.store.db.execute("SELECT COALESCE(SUM(units), 0) FROM experiments WHERE state='RUNNING' AND pool=?",
                                          (pool,)).fetchone()[0]
-            if used >= capacity:
+            if capacity is not None and used >= capacity:
                 return None
             queued = [dict(r) for r in self.store.db.execute(
                 "SELECT * FROM experiments WHERE state='QUEUED' AND pool=? ORDER BY campaign_id, seq", (pool,))]
@@ -515,7 +516,7 @@ class ExperimentService:
         order = sorted(heads)
         last = self._rr.get(pool)
         chosen = heads[next((c for c in order if last is not None and c > last), order[0])]
-        return chosen if chosen["units"] <= capacity - used else None  # no overtaking: the head waits for room
+        return chosen if capacity is None or chosen["units"] <= capacity - used else None
 
     def _dispatch(self, row):
         """Persist the attempt before calling ``start`` (design 4.5)."""

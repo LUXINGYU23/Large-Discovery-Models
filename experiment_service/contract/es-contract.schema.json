@@ -216,7 +216,7 @@
         "kind_version": {"type": "string", "minLength": 1},
         "capabilities": {"$ref": "#/$defs/Capabilities"},
         "pool": {"type": "object", "required": ["name", "capacity"],
-                 "properties": {"name": {"type": "string", "minLength": 1}, "capacity": {"type": "integer", "minimum": 1}},
+                 "properties": {"name": {"type": "string", "minLength": 1}, "capacity": {"type": ["integer", "null"], "minimum": 1}},
                  "additionalProperties": false},
         "schema": {"type": ["object", "null"], "description": "optional executor-supplied description of spec and result; free-form"}
       },
