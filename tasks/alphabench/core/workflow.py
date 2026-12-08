@@ -12,6 +12,7 @@ from ldm_tts.contracts.evaluation import EvaluationPaused
 from ldm_tts.engine.expansion import CallableReservoirExpander
 from ldm_tts.engine import LDMEngine, LDMEngineState
 from ldm_tts.engine.run_store import BudgetExceededError, CampaignRuntime, atomic_json_write, unique_run_dir
+from ldm_tts.harness.runtime import HarnessRuntime
 from ldm_tts.transport import CallableProposalClient
 from ldm_tts.transport.openai import OpenAICompatibleProposalClient
 from ldm_tts.registration.experiment import load_active_experiment_contract, snapshot_experiment_contract
@@ -184,11 +185,12 @@ def run(args, protocol, spec):
             gateway = OracleGateway(protocol, runtime, endpoint=args.oracle_url, mock=args.mock)
             gateway.preflight()
             if harness_method:
+                harness_rt = HarnessRuntime.from_args(args)
                 expander = open_proposals(protocol, gateway, collection, api_key=key,
-                    sidecar_image=args.harness_sidecar_image, stack=stack)
+                    sidecar_image=args.harness_sidecar_image, stack=stack, harness_runtime=harness_rt)
                 if compiled_selector:
                     open_policy(protocol, gateway, compiled_selector, expander.meter, api_key=key,
-                        sidecar_image=args.harness_sidecar_image, stack=stack)
+                        sidecar_image=args.harness_sidecar_image, stack=stack, harness_runtime=harness_rt)
             else:
                 expander = DirectExpander(Generator(protocol, runtime, client, gateway, collection))
             checkpoint = runtime.load_checkpoint()

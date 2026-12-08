@@ -2,7 +2,10 @@
 
 import json
 import os
+import re
+import socket
 import socketserver
+import stat
 import tempfile
 from pathlib import Path
 from threading import Thread
@@ -27,15 +30,30 @@ def check_position(round_idx, candidate):
     return ["harness_check", round_idx, candidate.candidate_id]
 
 
+_STABLE_SOCKET_ID_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
 class HarnessToolService:
-    def __init__(self, protocol, gateway, socket_root, *, surrogate_query):
+    def __init__(self, protocol, gateway, socket_root, *, surrogate_query, stable_socket_id=None):
         self.protocol, self.gateway = protocol, gateway
-        Path(socket_root).mkdir(parents=True, exist_ok=True)
-        self.socket_dir = Path(tempfile.mkdtemp(prefix="t3-", dir=socket_root))
-        self.socket_path = self.socket_dir / "host.sock"
+        socket_root_path = Path(socket_root)
+        socket_root_path.mkdir(parents=True, exist_ok=True)
+        if stable_socket_id is None:
+            self._owns_socket_dir = True
+            self.socket_dir = Path(tempfile.mkdtemp(prefix="t3-", dir=socket_root_path))
+            self.socket_path = self.socket_dir / "host.sock"
+        else:
+            if not isinstance(stable_socket_id, str) or not _STABLE_SOCKET_ID_RE.fullmatch(stable_socket_id):
+                raise ValueError("stable_socket_id must be a safe non-empty identifier")
+            self._owns_socket_dir = False
+            self.socket_dir = socket_root_path
+            self.socket_path = self.socket_dir / f"t3-{stable_socket_id}.sock"
         if len(os.fsencode(self.socket_path)) >= 108:
-            self.socket_dir.rmdir()
+            if self._owns_socket_dir:
+                self.socket_dir.rmdir()
             raise ValueError("Harness Host socket path exceeds the Unix limit")
+        if not self._owns_socket_dir:
+            self._clean_stale_socket()
         self.domain = FactorDomain(protocol.backend, protocol.grammar_depth)
         self.encoder = FactorEncoder() if surrogate_query else None
         self.active = None
@@ -43,12 +61,31 @@ class HarnessToolService:
         try:
             self.server = _UnixServer(str(self.socket_path), _ToolHandler)
         except BaseException:
-            self.socket_dir.rmdir()
+            if self._owns_socket_dir:
+                self.socket_dir.rmdir()
             raise
         self.server.service = self
         self.thread = Thread(target=self.server.serve_forever, name="t3-harness-tools", daemon=True)
         self.thread.start()
         self.socket_path.chmod(0o600)
+
+    def _clean_stale_socket(self):
+        try:
+            st = os.lstat(self.socket_path)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISSOCK(st.st_mode):
+            raise ValueError(f"Refusing to replace non-socket path: {self.socket_path}")
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            probe.settimeout(0.5)
+            probe.connect(str(self.socket_path))
+        except (ConnectionRefusedError, FileNotFoundError):
+            self.socket_path.unlink(missing_ok=True)
+        else:
+            raise OSError(f"Harness Host socket is already active: {self.socket_path}")
+        finally:
+            probe.close()
 
     def __enter__(self):
         return self
@@ -61,7 +98,8 @@ class HarnessToolService:
         self.server.server_close()
         self.thread.join(timeout=5)
         self.socket_path.unlink(missing_ok=True)
-        self.socket_dir.rmdir()
+        if self._owns_socket_dir:
+            self.socket_dir.rmdir()
 
     def prepare(self, request):
         history = [public_observation(item) for item in request.observations]
@@ -184,7 +222,7 @@ class _ToolHandler(socketserver.StreamRequestHandler):
         except Exception as exc:
             if isinstance(exc, (BudgetExceededError, EvaluationPaused)):
                 try:
-                    service.gateway.host.call(lambda: setattr(service, "failure", exc))
+                    service.gateway.host.call(lambda err=exc: setattr(service, "failure", err))
                 except RuntimeError:
                     pass
             response = {"ok": False, "error": str(exc)}
