@@ -104,7 +104,7 @@ def _load_config_source(source: Any) -> HarnessRuntimeConfig:
         return load_runtime_config(source)
     if isinstance(source, str):
         stripped = source.strip()
-        if stripped.startswith("{"):
+        if stripped.startswith(("{", "[")):
             try:
                 parsed = json.loads(stripped)
             except json.JSONDecodeError as exc:
