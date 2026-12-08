@@ -222,9 +222,10 @@ def test_read_stat_errors(monkeypatch, tmp_path, reply, exception):
     assert target.exists() is (exception is not FileNotFoundError)
 
 
-def test_read_sandbox_gone_propagates(monkeypatch, tmp_path):
+@pytest.mark.parametrize("error_type", ["sandbox_not_found", "not_found"])
+def test_read_sandbox_gone_propagates(monkeypatch, tmp_path, error_type):
     provider = DeltaCliSandbox()
-    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": "sandbox_not_found"}))
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": error_type}))
     with pytest.raises(SandboxGone):
         provider.read("sid", "/path", tmp_path / "target")
 

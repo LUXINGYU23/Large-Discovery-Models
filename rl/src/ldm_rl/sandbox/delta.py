@@ -172,9 +172,6 @@ class DeltaCliSandbox:
                 continue
             if rc == 12:
                 raise SandboxTransferError(str(result.get("error")))
-            error = result.get("error") or {}
-            if rc == 5 and error.get("type") == "not_found" and not self._sandbox_missing(error):
-                raise FileNotFoundError(path)
             data = self._check(rc, result)
             if data.get("size") == 0 and not data.get("digest_verified"):
                 stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
