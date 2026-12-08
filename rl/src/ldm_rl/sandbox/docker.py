@@ -25,6 +25,8 @@ class DockerSandbox:
     def create(self, spec):
         name = f"ldmsb-{uuid.uuid4().hex[:12]}"
         args = ["run", "-d", "--name", name]
+        if "SYS_ADMIN" in self.caps:
+            args += ["--security-opt", "seccomp=unconfined"]
         for cap in self.caps:
             args += ["--cap-add", cap]
         result = self._run(*args, spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec)
