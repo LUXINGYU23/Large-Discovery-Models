@@ -23,11 +23,17 @@ def build_provider(name, deploy):
     config = load_sandbox_config(deploy)["providers"][name]
     kind = config["type"]
     if kind == "delta_cli":
-        return DeltaCliSandbox(cli_bin=config.get("cli_bin", "delta-cli"),
-                               bypass_proxy=config.get("bypass_proxy", False), no_proxy=config.get("no_proxy"))
-    if kind == "docker":
-        return DockerSandbox(docker_bin=config.get("docker_bin", "docker"), caps=config.get("caps", ()))
-    raise ValueError(f"unknown sandbox provider type: {kind}")
+        provider = DeltaCliSandbox(cli_bin=config.get("cli_bin", "delta-cli"),
+                                   bypass_proxy=config.get("bypass_proxy", False), no_proxy=config.get("no_proxy"))
+    elif kind == "docker":
+        provider = DockerSandbox(docker_bin=config.get("docker_bin", "docker"), caps=config.get("caps", ()))
+    else:
+        raise ValueError(f"unknown sandbox provider type: {kind}")
+    ledger = load_sandbox_config(deploy).get("ledger")
+    if ledger:
+        from .ledger import LedgerProvider
+        provider = LedgerProvider(provider, name, ledger)
+    return provider
 
 
 def resolve_profile(profile_name, deploy):

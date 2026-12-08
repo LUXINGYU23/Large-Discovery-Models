@@ -39,3 +39,40 @@ def reap(ledger, providers):
         except PermissionError:
             continue
     return killed
+
+
+class LedgerProvider:
+    """Record lifecycle events for one named provider."""
+
+    def __init__(self, provider, name, ledger, owner=""):
+        self.provider = provider
+        self.name = name
+        self.ledger = ledger
+        self.owner = owner
+        self.keys = {}
+
+    def __getattr__(self, name):
+        return getattr(self.provider, name)
+
+    def create(self, spec):
+        from dataclasses import replace
+        from uuid import uuid4
+
+        from .base import register, unregister
+
+        if not spec.key:
+            spec = replace(spec, key=uuid4().hex)
+        sid = self.provider.create(spec)
+        self.keys[sid] = spec.key
+        register(self, sid)
+        unregister(self.provider, sid)
+        append(self.ledger, "create", sid, self.name, key=spec.key, owner=self.owner)
+        return sid
+
+    def kill(self, sid):
+        from .base import unregister
+
+        self.provider.kill(sid)
+        if sid in self.keys:
+            append(self.ledger, "kill", sid, self.name, key=self.keys.pop(sid), owner=self.owner)
+        unregister(self, sid)

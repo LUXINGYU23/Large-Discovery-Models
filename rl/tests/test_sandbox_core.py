@@ -1,3 +1,4 @@
+import json
 import os
 import signal
 import subprocess
@@ -110,3 +111,17 @@ def test_signal_cleanup(tmp_path):
     proc = subprocess.run([sys.executable, "-c", script, str(output)], check=False)
     assert proc.returncode == -signal.SIGTERM
     assert set((output.read_text()[:3], output.read_text()[3:])) == {"one", "two"}
+
+
+def test_recorded_provider_lifecycle(tmp_path):
+    from ldm_rl.sandbox.fake import FakeSandboxProvider
+    from ldm_rl.sandbox.ledger import LedgerProvider
+
+    path = tmp_path / "ledger"
+    provider = LedgerProvider(FakeSandboxProvider(), "fake", path)
+    sid = provider.create(SandboxSpec("image", 1, "1Gi"))
+    provider.kill(sid)
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [item["event"] for item in records] == ["create", "kill"]
+    assert records[0]["key"] == records[1]["key"] and records[0]["key"]
+    assert records[0]["sandbox_id"] == sid
