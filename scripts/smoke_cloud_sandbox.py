@@ -1038,22 +1038,20 @@ def run_smoke(
             seq_encoder = NucleotideHammingEncoder(MOCK_CONTEXT)
             hist_vec = seq_encoder.encode(initial_obs.candidate)
             bo_history = (
-                BOObservation(
-                    candidate_id=initial_obs.candidate.candidate_id,
-                    feature_vector=hist_vec.values,
-                    objective_values={"utility": -1.0},
-                    scalar_score=-1.0,
+                BOObservation.scalar(
+                    initial_obs.candidate.candidate_id,
+                    -1.0,
+                    hist_vec.values,
+                    feature_version=hist_vec.version,
                     metadata={"round_idx": 0},
                 ),
             )
             representations = {cand.candidate_id: seq_encoder.encode(cand) for cand in admitted}
             baseline_preds = [
-                BOPrediction(
-                    candidate_id=cand.candidate_id,
-                    mean={"utility": -0.5},
-                    std={"utility": 0.2},
-                    scalar_mean=-0.5,
-                    scalar_std=0.2,
+                BOPrediction.scalar(
+                    cand.candidate_id,
+                    mean=-0.5,
+                    std=0.2,
                     acquisition_score=-0.3,
                 )
                 for cand in admitted
