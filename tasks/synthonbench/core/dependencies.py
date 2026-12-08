@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import importlib.util
+import json
 from pathlib import Path
 from typing import Any
 
 from ldm_tts.harness import HarnessRuntime
+from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV
 from ldm_tts.registration.dependencies import (
     DependencyCheck,
     arg_value,
@@ -15,6 +17,7 @@ from ldm_tts.registration.dependencies import (
     fail,
     ok,
     plan_check_context,
+    resolve_task_path,
 )
 from tasks.synthonbench.core.constants import (
     OFFICIAL_PACKAGE_VERSION,
@@ -33,7 +36,7 @@ def check_task_dependencies(plan: dict[str, Any], *, include_optional: bool = Tr
     """Validate imports for the official example and pinned real-track assets."""
 
     del include_optional
-    task, args, env, _cwd, mode = plan_check_context(plan)
+    task, args, env, cwd, mode = plan_check_context(plan)
     checks = [_package_check(task, "synthonbench"), _package_check(task, "rdkit")]
     if mode == "mock" or bool(args.get("mock")):
         return checks
@@ -42,20 +45,49 @@ def check_task_dependencies(plan: dict[str, Any], *, include_optional: bool = Tr
         checks.append(ok(task, "proposal provider", "Pure BO does not use a model endpoint."))
     else:
         checks.extend(_provider_checks(task, args, env))
-    checks.extend(_harness_runtime_checks(task, args, env))
+    checks.extend(_harness_runtime_checks(task, args, env, cwd))
     return checks
+
+
+def _resolve_runtime_source(raw: str | None, cwd: Path) -> str | None:
+    if raw is None:
+        return None
+    stripped = str(raw).strip()
+    if not stripped:
+        return None
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            if isinstance(json.loads(stripped), dict):
+                return stripped
+        except json.JSONDecodeError:
+            pass
+    resolved = resolve_task_path(stripped, cwd)
+    return str(resolved) if resolved is not None else None
 
 
 def _harness_runtime_checks(
     task: str,
     args: Mapping[str, Any],
     env: Mapping[str, str],
+    cwd: Path,
 ) -> list[DependencyCheck]:
-    search_method = arg_value(dict(args), "search-method", default="ldm_harness_compiled")
+    resolved_args = dict(args)
+    search_method = arg_value(resolved_args, "search-method", default="ldm_harness_compiled")
     if search_method not in PERSISTENT_HARNESS_METHODS:
         return []
+    raw_cli_cfg = arg_value(resolved_args, "harness-runtime-config", "harness_runtime_config")
+    if raw_cli_cfg:
+        resolved_cli = resolve_task_path(raw_cli_cfg, cwd)
+        if resolved_cli is not None:
+            resolved_args["harness-runtime-config"] = str(resolved_cli)
+            if "harness_runtime_config" in resolved_args:
+                resolved_args["harness_runtime_config"] = str(resolved_cli)
+    resolved_env = dict(env)
+    resolved_env_cfg = _resolve_runtime_source(resolved_env.get(RUNTIME_CONFIG_ENV), cwd)
+    if resolved_env_cfg is not None:
+        resolved_env[RUNTIME_CONFIG_ENV] = resolved_env_cfg
     try:
-        runtime = HarnessRuntime.from_args(args, env=env)
+        runtime = HarnessRuntime.from_args(resolved_args, env=resolved_env)
     except ValueError as exc:
         return [fail(task, "harness runtime config", str(exc))]
     if (
