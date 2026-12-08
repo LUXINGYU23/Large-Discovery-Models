@@ -82,13 +82,20 @@ def open_policy(args, runtime, target, encoder, *, stack: ExitStack, api_key: st
         beta=args.acquisition_beta, z_clip=args.acquisition_z_clip,
     )
     harness_runtime = HarnessRuntime.from_args(provider_args)
+    effective_docker_host = (
+        args.harness_docker_host or harness_runtime.config.sidecar.docker_host
+    )
+    effective_container_user = resolve_container_user(
+        args.harness_container_user
+        if args.harness_container_user is not None
+        else harness_runtime.config.sidecar.container_user,
+        effective_docker_host,
+    )
     executor = harness_runtime.build_policy_executor(
         task_id="reasyn",
         image=args.policy_runner_image,
-        docker_host=args.harness_docker_host,
-        container_user=resolve_container_user(
-            args.harness_container_user, args.harness_docker_host
-        ),
+        docker_host=effective_docker_host,
+        container_user=effective_container_user,
         ledger_root=root,
         docker_executor_cls=DockerPolicyExecutor,
     )

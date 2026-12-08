@@ -13,18 +13,21 @@ from types import SimpleNamespace
 import pytest
 
 from ldm_tts.harness import (
+    DockerPolicyExecutor,
     HarnessRuntime,
     RemoteToolHost,
     SandboxPolicyExecutor,
 )
 from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV
 from ldm_tts.harness.ucb_diagnostics import DIAGNOSTICS_PATH
-from ldm_tts.registration.dependencies import has_failures
+from ldm_tts.registration.dependencies import check_plan, has_failures
 from ldm_tts.sandbox import FakeSandboxProvider
 from tasks.reasyn.core import harness_runtime
 from tasks.reasyn.core.surrogate import MoleculeEncoder
 from tasks.reasyn.core.workflow_args import jsonable_args, parse_args
 from tasks.reasyn.ldm_task.dependencies import check_dependencies
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _make_fake_harness_dir(root: Path) -> Path:
@@ -276,3 +279,180 @@ def test_process_remote_sandbox_assembly_for_proposals_and_policy(
         assert isinstance(controller.executor, SandboxPolicyExecutor)
         assert controller.executor.spec.image == "delta-policy:v1"
         assert controller.executor.provider is fake_provider
+
+
+def test_check_plan_resolves_relative_env_and_cli_runtime_config_from_plan_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    plan_cwd = tmp_path / "plan_cwd"
+    plan_cwd.mkdir()
+    (plan_cwd / "runtime.json").write_text(json.dumps(_remote_config(harness_dir)), encoding="utf-8")
+
+    empty_bin = tmp_path / "empty_bin"
+    empty_bin.mkdir()
+    plan_bin = tmp_path / "plan_bin"
+    plan_bin.mkdir()
+    for name, body in (
+        ("node", "#!/bin/sh\necho v24.1.0\n"),
+        ("delta-cli", "#!/bin/sh\nexit 0\n"),
+    ):
+        script = plan_bin / name
+        script.write_text(body, encoding="utf-8")
+        script.chmod(stat.S_IRWXU)
+
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setenv("PATH", str(empty_bin))
+    monkeypatch.delenv(YAML_SANDBOX_ENV, raising=False)
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+
+    env_checks = check_plan(
+        {
+            "task": "reasyn",
+            "mode": "mock",
+            "argv": ["--mock", "--search-method", "ldm_harness_compiled"],
+            "cwd": str(plan_cwd),
+            "env_overrides": {
+                "PATH": str(plan_bin),
+                "LLM_BASE_URL": "https://provider.example/v1",
+                "LLM_MODEL_NAME": "fixture-model",
+                RUNTIME_CONFIG_ENV: "runtime.json",
+            },
+        },
+        include_optional=False,
+    )
+    assert not has_failures(env_checks), env_checks
+    env_by_name = {item.name: item for item in env_checks}
+    assert env_by_name["harness_node"].status == "ok"
+    assert env_by_name["sandbox_delta_cli"].status == "ok"
+
+    cli_checks = check_plan(
+        {
+            "task": "reasyn",
+            "mode": "mock",
+            "argv": [
+                "--mock",
+                "--search-method",
+                "ldm_harness_compiled",
+                "--harness-runtime-config",
+                "missing.json",
+                "--harness-runtime-config",
+                "runtime.json",
+            ],
+            "cwd": str(plan_cwd),
+            "env_overrides": {
+                "PATH": str(plan_bin),
+                "LLM_BASE_URL": "https://provider.example/v1",
+                "LLM_MODEL_NAME": "fixture-model",
+            },
+        },
+        include_optional=False,
+    )
+    assert not has_failures(cli_checks), cli_checks
+
+
+def test_open_policy_inherits_yaml_sidecar_docker_host_and_container_user(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+    captured_commands: list[list[str]] = []
+
+    class CaptureClient:
+        def __init__(self, command, **kwargs):
+            self.command = command
+            self.config = kwargs["config"]
+            captured_commands.append(command)
+
+        def start(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(harness_runtime, "HarnessClient", CaptureClient)
+
+    yaml_cfg_path = tmp_path / "local_custom_docker.json"
+    yaml_cfg_path.write_text(
+        json.dumps({
+            "mode": "local_gondolin",
+            "sidecar": {"docker_host": "unix:///custom/docker.sock"},
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(YAML_SANDBOX_ENV, str(yaml_cfg_path))
+    args = parse_args([
+        "--mock",
+        "--benchmark",
+        "tdc",
+        "--search-method",
+        "ldm_harness_compiled",
+        "--llm-url",
+        "https://provider.example/v1",
+        "--llm-model",
+        "fixture",
+        "--harness-cache-dir",
+        str(tmp_path / "cache"),
+    ])
+    fake_runtime = SimpleNamespace(
+        run_dir=tmp_path / "run_docker_host",
+        run_id="camp-dh",
+        consume_many=lambda *_a, **_kw: None,
+    )
+    with ExitStack() as stack:
+        _, controller = harness_runtime.open_policy(
+            args,
+            fake_runtime,
+            "",
+            MoleculeEncoder(mock=True),
+            stack=stack,
+            api_key="fixture-secret",
+        )
+    assert isinstance(controller.executor, DockerPolicyExecutor)
+    assert controller.executor.docker_host == "unix:///custom/docker.sock"
+    assert "--host" in captured_commands[-1]
+    assert "unix:///custom/docker.sock" in captured_commands[-1]
+
+    yaml_cfg_user = tmp_path / "local_custom_user.json"
+    yaml_cfg_user.write_text(
+        json.dumps({
+            "mode": "local_gondolin",
+            "sidecar": {
+                "docker_host": "unix:///custom/docker.sock",
+                "container_user": "1001:1001",
+            },
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv(YAML_SANDBOX_ENV, str(yaml_cfg_user))
+    args_user = parse_args([
+        "--mock",
+        "--benchmark",
+        "tdc",
+        "--search-method",
+        "ldm_harness_compiled",
+        "--llm-url",
+        "https://provider.example/v1",
+        "--llm-model",
+        "fixture",
+        "--harness-cache-dir",
+        str(tmp_path / "cache"),
+    ])
+    fake_runtime_user = SimpleNamespace(
+        run_dir=tmp_path / "run_docker_user",
+        run_id="camp-du",
+        consume_many=lambda *_a, **_kw: None,
+    )
+    with ExitStack() as stack:
+        _, controller_user = harness_runtime.open_policy(
+            args_user,
+            fake_runtime_user,
+            "",
+            MoleculeEncoder(mock=True),
+            stack=stack,
+            api_key="fixture-secret",
+        )
+    assert isinstance(controller_user.executor, DockerPolicyExecutor)
+    assert controller_user.executor.docker_host == "unix:///custom/docker.sock"
+    assert controller_user.executor.container_user == "1001:1001"

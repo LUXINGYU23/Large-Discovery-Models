@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 import importlib.util
+import json
 import shutil
 from pathlib import Path
-from ldm_tts.harness.runtime import HarnessRuntime
+from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV, HarnessRuntime
 from ldm_tts.registration.dependencies import (
     arg_value, configured_value, ok, fail, warn, plan_check_context, resolve_task_path,
 )
@@ -122,6 +123,31 @@ def check_dependencies(plan, *, include_optional=True):
     return checks
 
 
+def _resolve_runtime_inputs(args, env, cwd):
+    runtime_args = dict(args)
+    raw_cli_cfg = arg_value(args, "harness-runtime-config")
+    if raw_cli_cfg:
+        resolved_cli = resolve_task_path(raw_cli_cfg, cwd)
+        if resolved_cli is not None:
+            runtime_args["harness-runtime-config"] = str(resolved_cli)
+    runtime_env = dict(env)
+    for key in (YAML_SANDBOX_ENV, RUNTIME_CONFIG_ENV):
+        raw = (runtime_env.get(key) or "").strip()
+        if not raw:
+            continue
+        if raw.startswith("{") and raw.endswith("}"):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, dict):
+                continue
+        resolved = resolve_task_path(raw, cwd)
+        if resolved is not None:
+            runtime_env[key] = str(resolved)
+    return runtime_args, runtime_env
+
+
 def _provider_checks(task, args, env, cwd):
     checks = []
     method = args.get("search-method", "ldm_harness_compiled")
@@ -174,14 +200,9 @@ def _provider_checks(task, args, env, cwd):
             )
         )
     if harness:
-        runtime_args = dict(args)
-        raw_runtime_config = arg_value(args, "harness-runtime-config")
-        if raw_runtime_config:
-            resolved_cfg = resolve_task_path(raw_runtime_config, cwd)
-            if resolved_cfg is not None:
-                runtime_args["harness-runtime-config"] = str(resolved_cfg)
+        runtime_args, runtime_env = _resolve_runtime_inputs(args, env, cwd)
         try:
-            runtime = HarnessRuntime.from_args(runtime_args, env=env)
+            runtime = HarnessRuntime.from_args(runtime_args, env=runtime_env)
         except ValueError as exc:
             checks.append(fail(task, "harness_runtime_config", str(exc)))
         else:
