@@ -155,3 +155,74 @@ def test_gateway_status_uses_replay_results(tmp_path, monkeypatch):
     assert classify(tmp_path, context_window=1000) == ("policy_failure", "context_overflow")
     assert [item["id"] for item in seen] == [1, 2]
     assert all(item["context_window"] == 1000 for item in seen)
+
+
+def exec_json(root, *, runner="sandbox", exception_type=None, finished=True):
+    write_json(root / "raw/exec.json", {
+        "runner": runner,
+        "exception_type": exception_type,
+        "finished": finished,
+        "pi_version": "0.85.1",
+        "wall_sec": 10.0,
+        "failure_detail": None,
+        "environment": None,
+    })
+
+
+@pytest.mark.parametrize(("scenario", "expected"), [
+    ("ok", ("ok", None)),
+    ("timeout", ("policy_failure", "timeout")),
+    ("throttled", ("infra_failure", "throttled")),
+    ("sandbox_error", ("infra_failure", "env_error")),
+    ("missing_trial", ("infra_failure", "env_error")),
+    ("no_submission", ("policy_failure", "no_submission")),
+    ("rejected", ("policy_failure", "rejected")),
+    ("prompt_too_long", ("infra_failure", "prompt_too_long")),
+    ("unknown", ("infra_failure", "unknown")),
+    ("missing_both", ("infra_failure", "env_error")),
+])
+def test_classify_from_exec_json_only(tmp_path, scenario, expected):
+    if scenario == "missing_both":
+        calls(tmp_path, 200)
+        assert classify(tmp_path) == expected
+        return
+    if scenario == "ok":
+        exec_json(tmp_path)
+        calls(tmp_path, 200)
+        write_json(tmp_path / "raw/agent/submission/submission.json", [{"file": "files/0.json"}])
+        write_json(tmp_path / "raw/agent/submission/files/0.json", {"value": 1})
+    elif scenario in ("timeout", "throttled"):
+        exec_json(tmp_path, exception_type="AgentTimeoutError", finished=False)
+        calls(tmp_path, 200)
+        if scenario == "throttled":
+            index = tmp_path / "raw/proxy/index.jsonl"
+            entry = json.loads(index.read_text())
+            entry["queue_wait_sec"] = 3.0
+            index.write_text(json.dumps(entry) + "\n")
+    elif scenario == "sandbox_error":
+        exec_json(tmp_path, exception_type="SandboxError", finished=False)
+        calls(tmp_path, 200)
+    elif scenario == "missing_trial":
+        exec_json(tmp_path, runner="harbor", exception_type="MissingTrialError", finished=False)
+        calls(tmp_path, 200)
+    elif scenario == "no_submission":
+        exec_json(tmp_path, exception_type=None, finished=True)
+        calls(tmp_path, 200)
+    elif scenario == "rejected":
+        exec_json(tmp_path, exception_type=None, finished=True)
+        calls(tmp_path, 200)
+        write_json(tmp_path / "raw/agent/submission/attempts/0001/validation.json", {"valid": False})
+    elif scenario == "prompt_too_long":
+        exec_json(tmp_path, exception_type=None, finished=True)
+        calls(tmp_path, 400)
+    elif scenario == "unknown":
+        exec_json(tmp_path, exception_type=None, finished=False)
+        calls(tmp_path, 200)
+    assert classify(tmp_path, wall_sec=10.0, throttle_ratio=0.2) == expected
+
+
+def test_exec_json_takes_precedence_over_harbor_result(tmp_path):
+    result(tmp_path, exception=None, finished=True)
+    exec_json(tmp_path, runner="harbor", exception_type="MissingTrialError", finished=False)
+    calls(tmp_path, 200)
+    assert classify(tmp_path) == ("infra_failure", "env_error")

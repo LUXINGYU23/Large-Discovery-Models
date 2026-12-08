@@ -1,0 +1,600 @@
+"""Unit tests for SandboxEpisodeRunner against FakeSandboxProvider."""
+
+import json
+import math
+import os
+import re
+import subprocess
+import tarfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from ldm_rl.episode import run_episode as run_module
+from ldm_rl.episode.pi_command import custom_models_json
+from ldm_rl.episode.runners import SandboxEpisodeRunner
+from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+from ldm_rl.episode.status import classify
+from ldm_rl.profile import PROFILE_DIR
+from ldm_rl.providers.config import ModelSpec, ProviderConfig, pi_models_entry
+from ldm_rl.sandbox.base import (
+    ExecResult,
+    SandboxCreateError,
+    SandboxGone,
+    SandboxTransferError,
+)
+from ldm_rl.sandbox.config import Execution
+from ldm_rl.sandbox.fake import FakeSandboxProvider
+
+
+class EpisodeFakeSandbox(FakeSandboxProvider):
+    """FakeSandboxProvider extended to map /opt, /logs and stub root utilities."""
+
+    def __init__(self, tmp_path: Path, *, pi_script: str | None = None):
+        super().__init__()
+        self.created_specs = []
+        self.exec_commands = []
+        self.written_paths = []
+        self.snapshots_before_kill = {}
+        self.on_create = None
+        self.on_exec = None
+        self.bin_dir = tmp_path / f"fake-bin-{id(self)}"
+        self.bin_dir.mkdir(parents=True, exist_ok=True)
+        for tool in ("chown", "mount", "useradd"):
+            script = self.bin_dir / tool
+            script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            script.chmod(0o755)
+        su_script = self.bin_dir / "su"
+        su_script.write_text(
+            "#!/bin/sh\n"
+            "while [ \"$#\" -gt 0 ]; do\n"
+            "  case \"$1\" in\n"
+            "    -c) shift; exec /bin/bash -c \"$1\" ;;\n"
+            "    *) shift ;;\n"
+            "  esac\n"
+            "done\n",
+            encoding="utf-8",
+        )
+        su_script.chmod(0o755)
+        if pi_script is not None:
+            pi = self.bin_dir / "pi"
+            pi.write_text(pi_script, encoding="utf-8")
+            pi.chmod(0o755)
+
+    def create(self, spec):
+        self.created_specs.append(spec)
+        if self.on_create is not None:
+            return self.on_create(spec)
+        return super().create(spec)
+
+    def _remap(self, sid: str, command: str) -> str:
+        root = self._path(sid, "/")
+        command = re.sub(
+            r"(?<![\w])/(workspace|ldm|opt|logs)(?=/|[\s\'\";]|$)",
+            lambda m: str(root / m.group(1)),
+            command,
+        )
+        return re.sub(
+            r"(?<![\w])/tmp/harbor-pi-agent(?=/|[\s\'\";]|$)",
+            str(root / "tmp/harbor-pi-agent"),
+            command,
+        )
+
+    def write(self, sandbox_id, path, source):
+        self.written_paths.append(path)
+        super().write(sandbox_id, path, source)
+
+    def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
+        self.exec_commands.append((command, timeout_sec))
+        if self.on_exec is not None:
+            override = self.on_exec(sandbox_id, command, timeout_sec)
+            if override is not None:
+                return override
+        root = self._path(sandbox_id, "/")
+        remapped = self._remap(sandbox_id, command)
+        start = time.monotonic()
+        env = {**os.environ, "PATH": f"{self.bin_dir}:{os.environ.get('PATH', '')}"}
+        try:
+            proc = subprocess.run(
+                remapped, shell=True, cwd=root, capture_output=True, timeout=timeout_sec, env=env
+            )
+            return ExecResult(proc.returncode, proc.stdout, proc.stderr, False, time.monotonic() - start)
+        except subprocess.TimeoutExpired as exc:
+            return ExecResult(None, exc.stdout or b"", exc.stderr or b"", True, time.monotonic() - start)
+
+    def kill(self, sandbox_id):
+        path = self.sandboxes.get(sandbox_id)
+        if path is not None and path.exists():
+            subprocess.run(["chmod", "-R", "u+rwX", str(path)], check=False)
+            self.snapshots_before_kill[sandbox_id] = sorted(
+                p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_file()
+            )
+        super().kill(sandbox_id)
+
+
+def _make_snapshot(root: Path) -> Path:
+    snap = root / "snapshots/dev_d085/smoke/r0"
+    (snap / "visible").mkdir(parents=True)
+    (snap / "private").mkdir(parents=True)
+    (snap / "meta.json").write_text(json.dumps({"case_id": "dev_d085", "source_run": "smoke", "round": 0}))
+    (snap / "visible/task.md").write_text("Propose a candidate JSON.\n")
+    (snap / "visible/state.json").write_text(json.dumps({
+        "round": 0, "rounds_total": 5, "remaining_evaluations": 10,
+        "direction": "minimize", "metric": "objective",
+    }))
+    (snap / "visible/history.json").write_text('{"observations": []}')
+    (snap / "private/secret_ref.json").write_text('{"secret": "DO_NOT_LEAK"}')
+    return snap
+
+
+def _make_model_and_provider():
+    model = ModelSpec(
+        "fake-model", 262144, 32768, "high", "plaintext", {}, {"reasoning": True, "input": ["text"]}
+    )
+    provider = ProviderConfig(
+        "test", "openai-responses", "http://upstream/v1", "none", None, {}, {}, "max_output_tokens",
+        {"fake-model": model},
+    )
+    return provider, model
+
+
+def _make_case():
+    return SimpleNamespace(
+        case_id="dev_d085",
+        version="1",
+        images={"agent": "logical-agent:v1", "scorer": "logical-scorer:v1"},
+        candidate={"submit_max": 4, "suffixes": [".json"], "max_bytes": 8192},
+    )
+
+
+def _default_pi_script(version="0.85.1", exit_code=0, write_submission=True):
+    sub_block = ""
+    if write_submission:
+        sub_block = (
+            'mkdir -p "$LOG_DIR/submission/files"\n'
+            'printf \'{"x":1}\' > "$LOG_DIR/submission/files/0.json"\n'
+            'printf \'[{"ordinal":0,"relative_path":"c.json","file":"files/0.json","size_bytes":7}]\' '
+            '> "$LOG_DIR/submission/submission.json"\n'
+        )
+    return (
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then\n'
+        f'  printf "{version}\\n"\n'
+        "  exit 0\n"
+        "fi\n"
+        'SESSION_DIR=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--session-dir" ]; then\n'
+        '    SESSION_DIR="$2"\n'
+        "    shift 2\n"
+        "  else\n"
+        "    shift\n"
+        "  fi\n"
+        "done\n"
+        'LOG_DIR=$(dirname "$(dirname "$SESSION_DIR")")\n'
+        'cat > "$LOG_DIR/received_instruction.txt"\n'
+        'printf "%s|%s|%s" "$LDM_MODEL_KEY" "$LDM_NUDGE_MAX" "$PI_CODING_AGENT_DIR" > "$LOG_DIR/env_seen.txt"\n'
+        'mkdir -p "$SESSION_DIR"\n'
+        'printf \'{"type":"session"}\\n\' > "$SESSION_DIR/s1.jsonl"\n'
+        f"{sub_block}"
+        'printf \'{"type":"done"}\\n\'\n'
+        f"exit {exit_code}\n"
+    )
+
+
+def _make_ctx(tmp_path: Path, provider, *, layout=None, pi_runtime=None, profile_layout=None):
+    sandbox_cfg = {
+        "providers": {"fake": {"type": "docker"}},
+        "profiles": {
+            "task-cpu": {
+                "provider": "fake",
+                "cpu": 4,
+                "memory": "8Gi",
+                "gpu": 0,
+                "max_life_min": 30,
+                **({"layout": profile_layout} if profile_layout is not None else {}),
+            }
+        },
+        "images": {"fake": {"logical-agent:v1": "platform-agent:v1"}},
+        "default_profile": "task-cpu",
+    }
+    if layout is not None:
+        sandbox_cfg["layout"] = layout
+    if pi_runtime is not None:
+        sandbox_cfg["runtime"] = {"pi": pi_runtime}
+    return SimpleNamespace(
+        data_root=tmp_path,
+        providers={"test": provider},
+        gateway_url="http://gw:8900",
+        deploy={"sandbox": sandbox_cfg},
+        execution=Execution(episode="sandbox", profile="task-cpu"),
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: None),
+        index=SimpleNamespace(upsert=lambda *a: None),
+    )
+
+
+@pytest.mark.parametrize("layout", [
+    {"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False},
+    {"user": "root", "readonly": "bind_mount", "egress": "open", "hide_platform_dirs": False},
+])
+def test_sandbox_runner_uploads_files_and_redirects_stdin_outside_agent_command(tmp_path, monkeypatch, layout):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    case = _make_case()
+    ctx = _make_ctx(tmp_path, provider, layout=layout)
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900", "tok-key"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=case, profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+
+    assert execution.runner == "sandbox"
+    assert execution.exception_type is None
+    assert execution.finished is True
+    assert execution.pi_version == "0.85.1"
+    assert execution.failure_detail is None
+    assert execution.environment["provider"] == "fake"
+    assert execution.environment["image"] == "platform-agent:v1"
+    assert execution.environment["layout"] == layout
+
+    # SandboxSpec invariants: shared_workspace=False, mapped image, max_life_min >= ceil((1800+600)/60)=40
+    assert len(fake.created_specs) == 1
+    sb_spec = fake.created_specs[0]
+    assert sb_spec.shared_workspace is False
+    assert sb_spec.image == "platform-agent:v1"
+    assert sb_spec.max_life_min == math.ceil((1800 + 600) / 60)
+    assert sb_spec.key.startswith("ep-")
+    assert fake.killed == [execution.environment["sandbox_id"]]
+
+    # Uploaded files mirror templates/Dockerfile and exclude private/
+    files = set(fake.snapshots_before_kill[execution.environment["sandbox_id"]])
+    assert "workspace/AGENTS.md" in files
+    assert "workspace/inputs/task.md" in files
+    assert "workspace/inputs/state.json" in files
+    assert "workspace/inputs/history.json" in files
+    assert any(f.startswith("workspace/.ldm-resources/skills/0/experimental-design/") for f in files)
+    assert "opt/ldm-agent/runtime.md" in files
+    assert "opt/ldm-agent/contract.json" in files
+    assert "opt/ldm-agent/submit_candidates.ts" in files
+    assert "opt/ldm-agent/settings.json" in files
+    assert "tmp/harbor-pi-agent/models.json" in files
+    assert "tmp/harbor-pi-agent/settings.json" in files
+    assert "ldm/run/instruction" in files
+    assert not any("secret_ref" in f or "private" in f for f in files)
+
+    # Instruction stdin redirection is OUTSIDE TaskLayout.agent_command
+    pi_cmds = [cmd for cmd, _ in fake.exec_commands if "pi --print --mode json" in cmd]
+    assert len(pi_cmds) == 1
+    assert pi_cmds[0].endswith("< /ldm/run/instruction")
+    if layout["user"] != "root":
+        assert pi_cmds[0].startswith("su -s /bin/bash ldmagent -c ")
+        # Redirection appears after the closing single quote of su -c '...'
+        before_redir = pi_cmds[0].removesuffix(" < /ldm/run/instruction")
+        assert before_redir.endswith("'")
+
+    # Pulled artifacts preserve stdin instruction, env, session, submission, pi.txt, and exec.json
+    assert "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent" in pi_cmds[0]
+    task_instruction = next((tmp_path / "tasks").rglob("instruction.md")).read_text()
+    assert (out / "raw/agent/received_instruction.txt").read_text() == task_instruction
+    env_seen = (out / "raw/agent/env_seen.txt").read_text()
+    assert env_seen.startswith("tok-key|2|") and env_seen.endswith("/tmp/harbor-pi-agent")
+    assert (out / "raw/agent/pi/sessions/s1.jsonl").is_file()
+    assert (out / "raw/agent/pi.txt").is_file()
+    assert (out / "raw/agent/submission/submission.json").is_file()
+    assert json.loads((out / "raw/exec.json").read_text())["runner"] == "sandbox"
+
+
+def test_sandbox_runner_models_json_matches_helper(tmp_path, monkeypatch):
+    captured_models = {}
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    orig_kill = fake.kill
+
+    def capture_before_kill(sid):
+        p = fake.sandboxes[sid] / "tmp/harbor-pi-agent/models.json"
+        if p.is_file():
+            captured_models["data"] = json.loads(p.read_text())
+        orig_kill(sid)
+
+    monkeypatch.setattr(fake, "kill", capture_before_kill)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/k/tok/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert captured_models["data"] == custom_models_json(
+        "http://gw:8900/k/tok/r/ep1", provider.api, pi_models_entry(model)
+    )
+
+
+def test_sandbox_runner_pi_version_mismatch_maps_to_env_error_and_kills(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script(version="0.84.0"))
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type == "SandboxError"
+    assert execution.finished is False
+    assert execution.pi_version is None
+    assert "pi version mismatch" in execution.failure_detail["error"]
+    assert fake.killed == [execution.environment["sandbox_id"]]
+    assert classify(out) == ("infra_failure", "env_error")
+
+
+def test_sandbox_runner_timeout_pulls_partial_artifacts_and_kills(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+
+    def on_exec(sid, command, timeout_sec):
+        if "pi --print --mode json" in command:
+            sessions = fake.sandboxes[sid] / "logs/agent/pi/sessions"
+            sessions.mkdir(parents=True, exist_ok=True)
+            (sessions / "partial.jsonl").write_text('{"type":"partial"}\n')
+            return ExecResult(None, b"", b"", True, 1.5)
+        return None
+
+    fake.on_exec = on_exec
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type == "AgentTimeoutError"
+    assert execution.finished is False
+    assert (out / "raw/agent/pi/sessions/partial.jsonl").is_file()
+    assert fake.killed == [execution.environment["sandbox_id"]]
+
+
+def test_sandbox_runner_exit_code_none_without_timeout_maps_to_sandbox_error(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    fake.on_exec = lambda sid, cmd, t: ExecResult(None, b"", b"", False, 0.2) if "pi --print" in cmd else None
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type == "SandboxError"
+    assert execution.finished is False
+    assert "SandboxUnknownState" in execution.failure_detail["error"]
+    assert fake.killed == [execution.environment["sandbox_id"]]
+    assert classify(out) == ("infra_failure", "env_error")
+
+
+def test_sandbox_runner_nonzero_pi_exit_counts_as_finished(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script(exit_code=1, write_submission=False))
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type is None
+    assert execution.finished is True
+    assert fake.killed == [execution.environment["sandbox_id"]]
+
+
+@pytest.mark.parametrize("exc_cls", [SandboxCreateError, SandboxGone, SandboxTransferError])
+def test_sandbox_runner_error_mapping_and_cleanup(tmp_path, monkeypatch, exc_cls):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    if exc_cls is SandboxCreateError:
+        def fail_create(spec):
+            raise SandboxCreateError("quota denied", retryable=False)
+        fake.on_create = fail_create
+    else:
+        def fail_exec(sid, cmd, timeout_sec):
+            if "pi --print" in cmd:
+                raise exc_cls("injected failure")
+            return None
+        fake.on_exec = fail_exec
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type == "SandboxError"
+    assert execution.finished is False
+    assert exc_cls.__name__ in execution.failure_detail["error"]
+    if exc_cls is SandboxCreateError:
+        assert execution.environment["sandbox_id"] is None
+        assert fake.killed == []
+    else:
+        assert fake.killed == [execution.environment["sandbox_id"]]
+    assert classify(out) == ("infra_failure", "env_error")
+
+
+def test_sandbox_runner_bundle_mode(tmp_path, monkeypatch):
+    # Create a real .tar.gz bundle containing bin/pi; fake has NO pi in PATH.
+    bundle_src = tmp_path / "bundle_src"
+    (bundle_src / "bin").mkdir(parents=True)
+    pi_bin = bundle_src / "bin/pi"
+    pi_bin.write_text(_default_pi_script(), encoding="utf-8")
+    pi_bin.chmod(0o755)
+    archive = tmp_path / "pi-bundle.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(bundle_src, arcname=".")
+
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=None)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(
+        tmp_path,
+        provider,
+        layout={"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        pi_runtime={"mode": "bundle", "archive": str(archive)},
+    )
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type is None
+    assert execution.finished is True
+    assert execution.pi_version == "0.85.1"
+    assert "/ldm/pi-bundle.tar.gz" in fake.written_paths
+    assert any("tar -xzf /ldm/pi-bundle.tar.gz -C /opt/ldm-pi" in cmd for cmd, _ in fake.exec_commands)
+    assert any("PATH=/opt/ldm-pi/bin:" in cmd for cmd, _ in fake.exec_commands if "pi --version" in cmd)
+    assert (out / "raw/agent/submission/submission.json").is_file()
+    assert fake.killed == [execution.environment["sandbox_id"]]
+
+
+def test_sandbox_runner_bootstrap_mode_success_and_failure(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=None)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+
+    # Failure when bootstrap command exits non-zero.
+    ctx_fail = _make_ctx(
+        tmp_path, provider,
+        layout={"user": "root", "readonly": "bind_mount", "egress": "open"},
+        pi_runtime={"mode": "bootstrap", "command": "echo boom >&2; exit 7"},
+    )
+    out_fail = tmp_path / "ep_fail"
+    out_fail.mkdir()
+    exec_fail = SandboxEpisodeRunner().run(
+        out=out_fail, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx_fail,
+    )
+    assert exec_fail.exception_type == "SandboxError"
+    assert "pi bootstrap failed" in exec_fail.failure_detail["error"]
+    assert exec_fail.environment["sandbox_id"] in fake.killed
+
+    # Success when bootstrap installs pi into /opt/ldm-pi/bin and bin_dir is set.
+    pi_file = tmp_path / "boot_pi.sh"
+    pi_file.write_text(_default_pi_script(), encoding="utf-8")
+    pi_file.chmod(0o755)
+    ctx_ok = _make_ctx(
+        tmp_path, provider,
+        layout={"user": "root", "readonly": "bind_mount", "egress": "open"},
+        pi_runtime={
+            "mode": "bootstrap",
+            "command": f"mkdir -p /opt/ldm-pi/bin && cp {pi_file} /opt/ldm-pi/bin/pi && chmod +x /opt/ldm-pi/bin/pi",
+            "bin_dir": "/opt/ldm-pi/bin",
+        },
+    )
+    out_ok = tmp_path / "ep_ok"
+    out_ok.mkdir()
+    exec_ok = SandboxEpisodeRunner().run(
+        out=out_ok, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx_ok,
+    )
+    assert exec_ok.exception_type is None
+    assert exec_ok.finished is True
+    assert exec_ok.pi_version == "0.85.1"
+
+
+def test_sandbox_runner_invalid_pi_mode_raises_value_error(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, pi_runtime={"mode": "invalid_mode"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="unknown pi runtime mode"):
+        SandboxEpisodeRunner().run(
+            out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+            provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+        )
+    assert fake.created_specs == []
+
+
+def test_run_episode_with_sandbox_runner_end_to_end_and_resume(tmp_path, monkeypatch):
+    from ldm_rl.cases.adapter import CaseAdapter
+
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    monkeypatch.setattr(run_module, "_register", lambda *args: ("route1", "http://gw:8900/r/route1", "gw"))
+    closed = []
+    monkeypatch.setattr(run_module, "_close", lambda *args: closed.append(args))
+    monkeypatch.setattr(run_module, "_code_commit", lambda: "abc123")
+    monkeypatch.setattr(CaseAdapter, "__init__", lambda self, case: None)
+    monkeypatch.setattr(CaseAdapter, "admit", lambda *args: [{"canonical_id": "c0"}])
+    monkeypatch.setattr(run_module, "normalize_responses", lambda items: {})
+
+    _make_snapshot(tmp_path)
+    provider, _ = _make_model_and_provider()
+    ctx = _make_ctx(
+        tmp_path, provider,
+        layout={"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+    )
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://stale:1"), 7, "g", 0)
+    record = run_module.run_episode(spec, _make_case(), PROFILE_DIR, ctx)
+
+    assert record.status == "ok"
+    assert record.failure is None
+    assert record.versions["pi_version"] == "0.85.1"
+    assert record.execution["runner"] == "sandbox"
+    assert record.execution["environment"]["provider"] == "fake"
+    assert record.execution["environment"]["image"] == "platform-agent:v1"
+    assert len(closed) == 1 and closed[0][2] == "http://gw:8900"
+
+    # Reload from record.json preserves execution identically.
+    reloaded = run_module.run_episode(spec, _make_case(), PROFILE_DIR, ctx)
+    assert reloaded == record
+    assert reloaded.execution == record.execution
+    assert len(closed) == 1
