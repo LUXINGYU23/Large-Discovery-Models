@@ -12,7 +12,7 @@ from aiohttp import web
 
 def expose(cli_bin, sandbox_id, port):
     result = subprocess.run(
-        [cli_bin, 'sandbox', 'expose', sandbox_id, '--port', str(port), '--format', 'json'],
+        [cli_bin, 'sandbox', 'expose', sandbox_id, '--port', str(port)],
         check=True, capture_output=True, text=True,
     )
     return json.loads(result.stdout)['data']['public_url']

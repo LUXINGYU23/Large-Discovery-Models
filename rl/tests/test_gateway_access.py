@@ -174,3 +174,16 @@ def test_publish_after_binding(tmp_path, monkeypatch):
             with pytest.raises(asyncio.CancelledError):
                 await task
     asyncio.run(run())
+
+
+def test_expose_cli_arguments(tmp_path):
+    from ldm_rl.gateway.advertise import expose
+
+    cli = tmp_path / 'cli'
+    cli.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$(dirname "$0")/args"\n'
+                   'printf \'{"data":{"public_url":"http://public"}}\\n\'\n')
+    cli.chmod(0o755)
+    assert expose(str(cli), 'sandbox-id', 8900) == 'http://public'
+    assert (tmp_path / 'args').read_text().splitlines() == [
+        'sandbox', 'expose', 'sandbox-id', '--port', '8900',
+    ]
