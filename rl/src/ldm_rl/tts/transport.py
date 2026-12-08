@@ -37,6 +37,10 @@ server.listen(Number(process.env.LDM_RELAY_PORT), '127.0.0.1', async () => {
 """
 
 
+def _abspath(path: Path | str) -> Path:
+    return Path(os.path.abspath(os.fspath(path)))
+
+
 def _default_harness_dir() -> Path:
     return Path(__file__).resolve().parents[4] / "harnesses" / "pi"
 
@@ -250,8 +254,8 @@ class ProcessTransport:
         profile_dir: Path | Callable[[], Path] | None = None,
         code_commit: str | None = None,
     ) -> None:
-        self.run_dir = Path(run_dir).resolve()
-        self.harness_dir = Path(harness_dir).resolve() if harness_dir is not None else _default_harness_dir()
+        self.run_dir = _abspath(run_dir)
+        self.harness_dir = _abspath(harness_dir) if harness_dir is not None else _default_harness_dir()
         self.node = str(node)
         self.local_url = local_url
         self._profile_dir_source = profile_dir
@@ -285,16 +289,16 @@ class ProcessTransport:
         return self._resources_dir
 
     def command(self, artifact_root: Path, *, inputs: Path, agents_file: Path | None) -> list[str]:
-        Path(artifact_root).resolve().mkdir(parents=True, exist_ok=True)
+        _abspath(artifact_root).mkdir(parents=True, exist_ok=True)
         self.resources()
-        return [self.node, str((self.harness_dir / "dist" / "main.js").resolve())]
+        return [self.node, str(_abspath(self.harness_dir / "dist" / "main.js"))]
 
     def artifact_root(self, host_root: Path) -> Path:
-        return Path(host_root).resolve()
+        return _abspath(host_root)
 
     def agents_path(self, agents_file: Path | None, default_name: str) -> Path:
         if agents_file is not None:
-            return Path(agents_file).resolve()
+            return _abspath(agents_file)
         return self.resources() / default_name
 
     def base_url(self, route_base_url: str) -> str:

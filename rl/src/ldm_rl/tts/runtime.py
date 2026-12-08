@@ -2,11 +2,13 @@
 
 import json
 import math
+import os
 import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import yaml
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import HarnessClient, HarnessLimits, HarnessProfile
 from ldm_tts.harness.pi import PiHarnessConfig
@@ -17,9 +19,39 @@ from ldm_rl.profile import PROFILE_DIR
 from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxProvider, SandboxSpec
 from ldm_rl.sandbox.config import load_sandbox_config, map_image
+from ldm_rl.sandbox.delta import DeltaCliSandbox
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.tts.tool_host import RemoteToolHost
 from ldm_rl.tts.transport import DockerTransport, SidecarTransport
+
+_DELTA_DEFAULT_LAYOUT: dict[str, object] = {
+    "user": "ldmagent",
+    "readonly": "permissions",
+    "egress": "open",
+    "hide_platform_dirs": False,
+}
+
+
+def _abspath(path: Path | str) -> Path:
+    return Path(os.path.abspath(os.fspath(path)))
+
+
+def _is_delta_cli_provider(provider: SandboxProvider | None, provider_name: str | None, sandbox_cfg: dict) -> bool:
+    if provider_name:
+        providers_cfg = sandbox_cfg.get("providers") or {}
+        if isinstance(providers_cfg, dict):
+            entry = providers_cfg.get(provider_name)
+            if isinstance(entry, dict) and entry.get("type") == "delta_cli":
+                return True
+    inner = getattr(provider, "provider", provider)
+    return isinstance(inner, DeltaCliSandbox)
+
+
+def _load_frozen_profile(resource_dir: Path, fallback: dict) -> dict:
+    profile_path = resource_dir / "profile.yaml"
+    if profile_path.is_file():
+        return yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    return fallback
 
 
 class _ManagedHarnessClient:
@@ -87,7 +119,11 @@ class TeacherPi:
         self.case = case
         self.profile = profile
         self.endpoint = endpoint
-        self.run_dir = Path(run_dir).resolve()
+        self.run_dir = (
+            _abspath(run_dir)
+            if (transport is not None and transport.kind == "process")
+            else Path(run_dir).resolve()
+        )
         self.provider, self.model = provider, model
         self.sidecar_image = sidecar_image
         self.guest_dir = Path(guest_dir).resolve() if guest_dir is not None else None
@@ -121,6 +157,9 @@ class TeacherPi:
         self.relay_url = self.transport.base_url(endpoint.base_url)
 
         resource_source = self._resource_source()
+        if self.transport.kind == "process":
+            self.profile = _load_frozen_profile(resource_source, fallback=profile)
+        active_profile = self.profile
         if tool_backend == "gondolin":
             if self.guest_dir is None or self.guest_cache is None:
                 raise ValueError("guest_dir and guest_cache are required when tool_backend is 'gondolin'")
@@ -134,7 +173,7 @@ class TeacherPi:
             self.remote_environment = None
             self.alignment = {
                 "builtinTools": ["read", "bash", "edit", "write"],
-                "appendSystemPrompt": (resource_source / profile["runtime_md"]).read_text().rstrip("\n"),
+                "appendSystemPrompt": (resource_source / active_profile["runtime_md"]).read_text().rstrip("\n"),
                 "agentsGuestPath": "/workspace/AGENTS.md",
                 "promptCwd": "/workspace",
                 "shell": ["/bin/bash", "-c"],
@@ -146,7 +185,7 @@ class TeacherPi:
                 "contextWindow": model.context_window,
                 "gateway": True,
                 "compaction": json.loads((resource_source / "settings.json").read_text())["compaction"],
-                "maxContinuations": profile["nudge"]["max"],
+                "maxContinuations": active_profile["nudge"]["max"],
                 "continuationText": "No submission has been accepted. Address any validation errors, "
                 "use the available tools as needed, and call submit_candidates with the complete result.",
             }
@@ -161,7 +200,13 @@ class TeacherPi:
             self.sandbox_provider_name = sandbox_provider_name or self.sandbox_profile.get("provider")
             self.sandbox_profile_name = sandbox_profile_name
             sandbox_cfg = load_sandbox_config(self.deploy)
+            base_layout = (
+                dict(_DELTA_DEFAULT_LAYOUT)
+                if _is_delta_cli_provider(sandbox_provider, self.sandbox_provider_name, sandbox_cfg)
+                else {}
+            )
             self.sandbox_layout = {
+                **base_layout,
                 **dict(sandbox_cfg.get("layout") or {}),
                 **dict(self.sandbox_profile.get("layout") or {}),
             }
@@ -181,7 +226,7 @@ class TeacherPi:
             guest_env = json.loads(env_path.read_text(encoding="utf-8")) if env_path.is_file() else {}
             self.alignment = {
                 "builtinTools": ["read", "bash", "edit", "write"],
-                "appendSystemPrompt": (resource_source / profile["runtime_md"]).read_text().rstrip("\n"),
+                "appendSystemPrompt": (resource_source / active_profile["runtime_md"]).read_text().rstrip("\n"),
                 "agentsGuestPath": "/workspace/AGENTS.md",
                 "promptCwd": "/workspace",
                 "shell": ["/bin/bash", "-c"],
@@ -192,7 +237,7 @@ class TeacherPi:
                 "contextWindow": model.context_window,
                 "gateway": True,
                 "compaction": json.loads((resource_source / "settings.json").read_text())["compaction"],
-                "maxContinuations": profile["nudge"]["max"],
+                "maxContinuations": active_profile["nudge"]["max"],
                 "continuationText": "No submission has been accepted. Address any validation errors, "
                 "use the available tools as needed, and call submit_candidates with the complete result.",
             }
@@ -278,7 +323,10 @@ class TeacherPi:
 
     def profiles(self, agents_file=None, *, ids=None):
         resource_source = self._resource_source()
-        agents_host = Path(agents_file).resolve() if agents_file else resource_source / self.profile["agents_md"]
+        if agents_file:
+            agents_host = _abspath(agents_file) if self.transport.kind == "process" else Path(agents_file).resolve()
+        else:
+            agents_host = resource_source / self.profile["agents_md"]
         sidecar_agents = self.transport.agents_path(agents_file, self.profile["agents_md"])
         sidecar_skills_root = self.transport.resources() / "skills"
         skills = self.profile["skills"]
@@ -294,7 +342,8 @@ class TeacherPi:
         )
 
     def client(self, root, inputs, profiles, contract, *, fork_sources=None, agents_file=None):
-        root, inputs = Path(root).resolve(), Path(inputs).resolve()
+        root = _abspath(root) if self.transport.kind == "process" else Path(root).resolve()
+        inputs = Path(inputs).resolve()
         root.mkdir(parents=True, exist_ok=True)
         command = self.transport.command(root, inputs=inputs, agents_file=agents_file)
         wall = self.profile["limits"]["wall_time_sec"]

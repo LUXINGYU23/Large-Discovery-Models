@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.request import ProxyHandler, Request, build_opener
 
+import yaml
 from discovery_suite.campaign import candidate_task_spec
 from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
 from ldm_tts.contracts import EvaluationResult
@@ -155,14 +156,20 @@ def _resolve_tts_modes(execution, deploy):
 
 def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=False):
     """Run or resume a teacher campaign through its registered gateway route."""
-    run_dir = Path(run_dir).resolve()
-    data_root = Path(ctx.data_root).resolve()
-    prefix = run_dir.relative_to(data_root).as_posix()
-    run_dir.mkdir(parents=True, exist_ok=True)
-    provider, model = resolve(ctx.providers, teacher_ref)
-    profile = load_profile()
     execution = getattr(ctx, "execution", None)
     tool_backend, sidecar_mode, tts, sidecar_cfg = _resolve_tts_modes(execution, ctx.deploy)
+    if sidecar_mode == "process":
+        run_dir = Path(os.path.abspath(os.fspath(run_dir)))
+        data_root = Path(os.path.abspath(os.fspath(ctx.data_root)))
+    else:
+        run_dir = Path(run_dir).resolve()
+        data_root = Path(ctx.data_root).resolve()
+    try:
+        prefix = run_dir.relative_to(data_root).as_posix()
+    except ValueError:
+        prefix = run_dir.resolve().relative_to(data_root.resolve()).as_posix()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    provider, model = resolve(ctx.providers, teacher_ref)
     commit = _code_commit()
 
     cpus, guest_memory_mb, sidecar_cpu_overhead, sidecar_memory_overhead_mb = 4, 8192, 1, 1024
@@ -185,6 +192,7 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             guest_cache=tts.get("guest_cache"),
             image_id=image_id,
         )
+        profile = load_profile()
     else:
         sidecar = None
         image_id = None
@@ -195,6 +203,12 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             node=sidecar_cfg.get("node") or tts.get("node") or "node",
             local_url=local_url,
             code_commit=commit,
+        )
+        frozen_profile = transport.resources() / "profile.yaml"
+        profile = (
+            yaml.safe_load(frozen_profile.read_text(encoding="utf-8"))
+            if frozen_profile.is_file()
+            else load_profile()
         )
     sidecar_identity = transport.identity()
 
