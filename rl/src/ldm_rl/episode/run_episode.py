@@ -1,12 +1,9 @@
-"""Run one Harbor trial and preserve its raw model and agent records."""
+"""Run one episode trial and preserve its raw model and agent records."""
 
 import gzip
 import json
 import os
-import shutil
 import subprocess
-import threading
-import time
 import uuid
 from dataclasses import asdict, replace
 from datetime import datetime
@@ -18,21 +15,23 @@ import yaml
 
 from ldm_rl.index.schema import columns
 from ldm_rl.normalize import classify_call, normalize_responses, request_view
-from ldm_rl.providers.config import pi_models_entry, resolve
+from ldm_rl.providers.config import resolve
 from ldm_rl.tools.calls import build_call_row, next_dialogue_request
 
+from .runners import _TASK_LOCK, build_episode_runner
 from .spec import EpisodeRecord, EpisodeSpec, ModelEndpoint, episode_dir
 from .status import classify
 
-_TASK_LOCK = threading.Lock()
+__all__ = ["_TASK_LOCK", "run_episode"]
 
 
 def _write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _register(spec, provider, model, proxy, data_root):
+def _register(spec, provider, model, proxy, data_root, gateway_url=None):
     endpoint = spec.endpoint
+    url = (gateway_url or endpoint.gateway_url).rstrip("/")
     route = "episode-" + uuid.uuid4().hex
     capture = Path(endpoint.capture_store_path) / endpoint.api_key if endpoint.capture_store_path else None
     existing = [int(path.name.split(".")[0]) for path in capture.glob("*.request.json")] if capture else []
@@ -41,15 +40,16 @@ def _register(spec, provider, model, proxy, data_root):
             "output_cap": None if provider.auth_scheme == "session" else model.max_output_tokens,
             "start_seq": max(existing, default=0) + 1,
             "tags": {"run_id": spec.run_id, "kind": "episode", "task_id": f"episode:{proxy.parent.parent.relative_to(data_root / 'episodes')}"}}
-    request = Request(endpoint.gateway_url.rstrip("/") + "/_routes", data=json.dumps(body).encode(),
+    request = Request(url + "/_routes", data=json.dumps(body).encode(),
                       headers={"Content-Type": "application/json"})
     with build_opener(ProxyHandler({})).open(request) as response:
         base_url = json.load(response)["base_url"]
     return route, base_url, urlsplit(base_url).hostname
 
 
-def _close(endpoint, route):
-    request = Request(endpoint.gateway_url.rstrip("/") + "/_routes/" + route, method="DELETE")
+def _close(endpoint, route, gateway_url=None):
+    url = (gateway_url or endpoint.gateway_url).rstrip("/")
+    request = Request(url + "/_routes/" + route, method="DELETE")
     with build_opener(ProxyHandler({})).open(request) as response:
         return json.load(response)
 
@@ -138,7 +138,6 @@ def _publish(ctx, out, spec, record):
 
 def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
     from ldm_rl.cases.adapter import CaseAdapter
-    from ldm_rl.episode.make_task import make_task
 
     data_root, profile = Path(ctx.data_root), Path(profile)
     provider, model = resolve(ctx.providers, f"{spec.endpoint.provider}/{spec.endpoint.model}")
@@ -156,6 +155,9 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
         saved_spec["endpoint"] = ModelEndpoint(**saved_spec["endpoint"])
         _publish(ctx, out, EpisodeSpec(**saved_spec), result)
         return result
+    execution_cfg = getattr(ctx, "execution", None)
+    runner_kind = getattr(execution_cfg, "episode", "harbor") if execution_cfg is not None else "harbor"
+    runner = build_episode_runner(runner_kind)
     interrupted = sorted(path.name for path in out.parent.glob(out.name + ".interrupted-*") if path.is_dir())
     if out.exists():
         number = 1
@@ -177,39 +179,26 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
     config = yaml.safe_load((profile / "profile.yaml").read_text())
     proxy = out / "raw/proxy"
     proxy.mkdir(parents=True, exist_ok=True)
-    route, base_url, host = _register(spec, provider, model, proxy, data_root)
+    gateway_url = getattr(ctx, "gateway_url", None) or spec.endpoint.gateway_url
+    route, base_url, host = _register(spec, provider, model, proxy, data_root, gateway_url)
     snapshot = data_root / "snapshots" / spec.snapshot
     try:
-        with _TASK_LOCK:
-            task = make_task(snapshot, case, profile, data_root / "tasks", allowed_hosts=[host])
-        jobs = out / "harbor"
-        jobs.mkdir(exist_ok=True)
-        before = set(jobs.iterdir())
-        started = time.monotonic()
-        env = {**os.environ, "LDM_MODEL_KEY": spec.endpoint.api_key,
-               "LDM_PI_MODEL_ENTRY": json.dumps(pi_models_entry(model), ensure_ascii=False)}
-        harbor = subprocess.run([
-            "harbor", "run", "-p", str(task), "-a", "ldm_rl.episode.harbor_pi:LdmPi",
-            "-m", f"harbor-endpoint/{model.id}", "--base-url", base_url,
-            "--api-key-name", "LDM_MODEL_KEY", "--ak", f"model_api={provider.api}",
-            "--ak", f"thinking={model.thinking}", "--jobs-dir", str(jobs),
-            "--n-attempts", "1", "--max-retries", "0", "--n-concurrent", "1",
-        ], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace", check=False)
+        execution = runner.run(
+            out=out,
+            snapshot=snapshot,
+            case=case,
+            profile=profile,
+            spec=spec,
+            provider=provider,
+            model=model,
+            base_url=base_url,
+            gateway_host=host,
+            ctx=ctx,
+        )
     finally:
-        _close(spec.endpoint, route)
-    wall_time = time.monotonic() - started
-    new_jobs = [path for path in set(jobs.iterdir()) - before if path.is_dir()]
-    trials = list(new_jobs[0].glob("*/result.json")) if len(new_jobs) == 1 else []
-    failure_detail = None
-    if harbor.returncode != 0 or len(trials) != 1:
-        harbor_log = jobs / "harbor.log"
-        stderr_tail = "\n".join(harbor.stderr.splitlines()[-50:])
-        harbor_log.write_text(f"exit_code: {harbor.returncode}\nstderr (last 50 lines):\n{stderr_tail}\n")
-        failure_detail = {"harbor_exit_code": harbor.returncode,
-                          "harbor_log": harbor_log.relative_to(data_root).as_posix()}
-    result = json.loads(trials[0].read_text()) if len(trials) == 1 else {}
-    if len(trials) == 1 and (trials[0].parent / "agent").is_dir():
-        shutil.copytree(trials[0].parent / "agent", out / "raw/agent", dirs_exist_ok=True)
+        _close(spec.endpoint, route, gateway_url)
+    wall_time = execution.wall_sec
+    failure_detail = execution.failure_detail
     episode_id = str(out.relative_to(data_root))
     entries, rows, outcomes = _call_rows(proxy, episode_id, spec.rollout_id, provider, model, data_root)
     status, failure = classify(out, call_results=outcomes, wall_sec=wall_time,
@@ -242,7 +231,7 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
     requests = [request_view(provider.api, json.loads((proxy / f"{entry['seq']}.request.json").read_text()))
                 for entry in entries if (proxy / f"{entry['seq']}.request.json").is_file()]
     versions = {"case_version": case.version, "profile_version": config["version"],
-                "pi_version": (result.get("agent_info") or {}).get("version"),
+                "pi_version": execution.pi_version,
                 "code_commit": _code_commit(),
                 "provider": provider.id, "api": provider.api, "model": model.id, "served_model": served_model,
                 "reasoning_visibility": model.reasoning_visibility,
@@ -252,7 +241,11 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
              if spec.endpoint.capture_store_path else None)
     capture = ({"session_id": spec.endpoint.api_key, "base_url": provider.base_url,
                 "store_path": store} if provider.auth_scheme == "session" else None)
-    record = EpisodeRecord(episode_id, status, failure, submission, admission, calls_path.relative_to(data_root), usage, versions, capture, interrupted)
+    record = EpisodeRecord(
+        episode_id, status, failure, submission, admission, calls_path.relative_to(data_root),
+        usage, versions, capture, interrupted,
+        {"runner": execution.runner, "environment": execution.environment},
+    )
     data = asdict(record)
     if failure_detail is not None:
         data["failure_detail"] = failure_detail

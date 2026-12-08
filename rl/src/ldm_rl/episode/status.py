@@ -35,12 +35,19 @@ def classify(episode_dir: Path, *, call_results: dict | None = None,
         if all((submission_dir / item["file"]).is_file() for item in files):
             return "ok", None
 
-    results = list((episode_dir / "harbor").glob("*/*/result.json"))
-    if len(results) != 1:
-        return "infra_failure", "env_error"
-    result = json.loads(results[0].read_text())
-    exception = result.get("exception_info") or {}
-    exception_type = exception.get("exception_type", "")
+    exec_path = episode_dir / "raw/exec.json"
+    if exec_path.is_file():
+        data = json.loads(exec_path.read_text())
+        exception_type = data.get("exception_type") or ""
+        finished = bool(data.get("finished"))
+    else:
+        results = list((episode_dir / "harbor").glob("*/*/result.json"))
+        if len(results) != 1:
+            return "infra_failure", "env_error"
+        result = json.loads(results[0].read_text())
+        exception = result.get("exception_info") or {}
+        exception_type = exception.get("exception_type") or ""
+        finished = bool((result.get("agent_execution") or {}).get("finished_at"))
     if exception_type and exception_type != "AgentTimeoutError" and not exception_type.startswith("Verifier"):
         return "infra_failure", "env_error"
 
@@ -88,6 +95,6 @@ def classify(episode_dir: Path, *, call_results: dict | None = None,
     attempts = submission_dir / "attempts"
     if attempts.is_dir() and any(attempts.iterdir()):
         return "policy_failure", "rejected"
-    if not exception_type and (result.get("agent_execution") or {}).get("finished_at"):
+    if not exception_type and finished:
         return "policy_failure", "no_submission"
     return "infra_failure", "unknown"
