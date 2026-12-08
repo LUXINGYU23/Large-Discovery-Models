@@ -57,6 +57,27 @@ def _abspath(path: Path | str) -> Path:
     return Path(os.path.abspath(os.path.expanduser(os.fspath(path))))
 
 
+def _realpath(path: Path | str) -> Path:
+    return Path(os.path.realpath(os.fspath(_abspath(path))))
+
+
+def _is_path_under(norm: str, base: str) -> bool:
+    return norm == base or (base != "/" and norm.startswith(base + "/"))
+
+
+def _is_within_dir(path: Path, directory: Path) -> bool:
+    try:
+        _abspath(path).relative_to(_abspath(directory))
+        return True
+    except ValueError:
+        pass
+    try:
+        _realpath(path).relative_to(_realpath(directory))
+        return True
+    except ValueError:
+        return False
+
+
 def _default_repo_root() -> Path:
     candidate = _abspath(Path(os.path.abspath(__file__)).parents[2])
     if (candidate / "harnesses" / "pi").is_dir():
@@ -99,19 +120,25 @@ def _normalize_optional_source(value: Any) -> Any:
     return value
 
 
+def _try_parse_json_mapping(text: str) -> dict[str, Any] | None:
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _load_config_source(source: Any) -> HarnessRuntimeConfig:
     if isinstance(source, (HarnessRuntimeConfig, Mapping, Path)):
         return load_runtime_config(source)
     if isinstance(source, str):
         stripped = source.strip()
-        if stripped.startswith(("{", "[")):
-            try:
-                parsed = json.loads(stripped)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"invalid inline runtime config JSON: {exc}") from exc
-            if not isinstance(parsed, Mapping):
-                raise ValueError("inline runtime config JSON must be a mapping")
-            return load_runtime_config(parsed)
+        parsed_mapping = _try_parse_json_mapping(stripped)
+        if parsed_mapping is not None:
+            return load_runtime_config(parsed_mapping)
         return load_runtime_config(Path(stripped))
     raise ValueError(f"unsupported runtime config source: {type(source).__name__}")
 
@@ -189,6 +216,14 @@ class _MountPathMapper:
         if not raw_path.startswith("/"):
             return raw_path
         norm = posixpath.normpath(raw_path)
+        for container_file, host_file in self._file_mounts.items():
+            host_str = str(host_file)
+            if norm == host_str and norm != container_file:
+                return raw_path
+        for container_dir, host_dir in self._dir_mounts:
+            host_str = str(host_dir)
+            if _is_path_under(norm, host_str) and not _is_path_under(container_dir, host_str):
+                return raw_path
         if norm in self._file_mounts:
             return str(self._file_mounts[norm])
         for container_dir, host_dir in self._dir_mounts:
@@ -335,7 +370,7 @@ class ProcessSidecarTransport:
         node: str = "node",
     ) -> None:
         self.harness_dir = _expand_harness_dir(harness_dir)
-        self.node = str(node)
+        self.node = os.path.expanduser(str(node))
 
     def command(
         self,
@@ -386,18 +421,23 @@ class ProcessSidecarTransport:
         diagnostics_sha256: str | None = None,
         draft_execution_enabled: bool = True,
         extra_env: Mapping[str, str] | None = None,
+        tools: Sequence[str] | None = None,
     ) -> HarnessMcpServer:
-        host_root = _abspath(artifact_root)
+        # policy-mcp.ts checks realpath(child) against LDM_POLICY_ROOT / LDM_POLICY_WORKSPACE,
+        # so normalize the policy root and diagnostics path with realpath for symlinked runs.
+        host_root = _realpath(artifact_root)
         if diagnostics_host_path is not None:
-            diagnostics_path: str | None = str(_abspath(diagnostics_host_path))
+            diagnostics_path: str | None = str(_realpath(diagnostics_host_path))
+        elif diagnostics_container_path is not None:
+            diagnostics_path = str(_realpath(diagnostics_container_path))
         else:
-            diagnostics_path = diagnostics_container_path
+            diagnostics_path = None
         merged_env = {
             **(dict(extra_env) if extra_env else {}),
             "LDM_POLICY_RUNNER": str(self.harness_dir / "policy_runner.py"),
             "LDM_POLICY_PYTHON": sys.executable,
         }
-        return _build_policy_mcp_server(
+        base_server = _build_policy_mcp_server(
             str(host_root),
             profile_id,
             diagnostics_path=diagnostics_path,
@@ -406,6 +446,27 @@ class ProcessSidecarTransport:
             script_path=str(self.harness_dir / "dist" / "policy-mcp.js"),
             extra_env=merged_env,
             node_bin=self.node,
+        )
+        effective_tools = tuple(tools) if tools is not None else base_server.tools
+        logical_fields: dict[str, Any] = {
+            "server_id": "ldm_policy",
+            "transport": "stdio",
+            "tools": list(effective_tools),
+            "profile_id": profile_id,
+            "draft_execution_enabled": draft_execution_enabled,
+        }
+        if diagnostics_sha256 is not None:
+            logical_fields["diagnostics_sha256"] = diagnostics_sha256
+        if extra_env:
+            logical_fields["extra_env_keys"] = sorted(extra_env.keys())
+        return HarnessMcpServer(
+            server_id=base_server.server_id,
+            transport=base_server.transport,
+            tools=effective_tools,
+            config_sha256=canonical_sha256(logical_fields),
+            command=base_server.command,
+            args=base_server.args,
+            env=base_server.env,
         )
 
     def remap_mcp_server(
@@ -429,22 +490,24 @@ class ProcessSidecarTransport:
             )
 
         assert server.command is not None
-        new_command = self.node if server.command == "node" else mapper.map_path(server.command)
+        expanded_cmd = os.path.expanduser(server.command)
+        is_node = server.command in {"node", self.node} or expanded_cmd == self.node
+        new_command = self.node if is_node else mapper.map_path(server.command)
         resolve_hook = str(self.harness_dir / "dist" / "sidecar-resolve.js")
 
         orig_args = server.args
-        if (
-            server.command in {"node", self.node}
-            and orig_args
-            and orig_args[0] != "--import"
-        ):
-            first_raw = orig_args[0]
-            first_norm = posixpath.normpath(first_raw)
-            first_remapped = mapper.map_path(first_raw)
+        has_resolve_hook = any(
+            orig_args[i] == "--import"
+            and i + 1 < len(orig_args)
+            and _abspath(orig_args[i + 1]) == _abspath(resolve_hook)
+            for i in range(len(orig_args))
+        )
+        if is_node and orig_args and not has_resolve_hook and not orig_args[0].startswith("-"):
+            first_remapped = mapper.map_path(orig_args[0])
             if (
-                first_norm.startswith("/app/")
-                and first_norm.endswith(".mjs")
-                and first_remapped != first_raw
+                first_remapped.endswith(".mjs")
+                and Path(first_remapped).is_absolute()
+                and not _is_within_dir(Path(first_remapped), self.harness_dir)
             ):
                 new_args = (
                     "--import",
@@ -478,20 +541,12 @@ class ProcessSidecarTransport:
         ):
             return server
 
-        new_sha = canonical_sha256({
-            "base_config_sha256": server.config_sha256,
-            "server_id": server.server_id,
-            "transport": server.transport,
-            "tools": list(server.tools),
-            "command": new_command,
-            "args": list(new_args),
-            "env": {name: value.to_dict() for name, value in new_env},
-        })
+        # Keep the logical config_sha256 invariant across snapshot/venv/host path moves.
         return HarnessMcpServer(
             server_id=server.server_id,
             transport=server.transport,
             tools=server.tools,
-            config_sha256=new_sha,
+            config_sha256=server.config_sha256,
             command=new_command,
             args=new_args,
             env=new_env,
@@ -543,6 +598,7 @@ class ProcessSidecarTransport:
             diagnostics_sha256=diag_sha if resolved_diag_host is not None else None,
             draft_execution_enabled=draft_execution_enabled,
             extra_env=extra_env or None,
+            tools=server.tools,
         )
 
 
@@ -561,6 +617,13 @@ def _parse_node_version(raw: str) -> tuple[int, int, int] | None:
     return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
 
 
+def _resolve_which(binary: str, env: Mapping[str, str]) -> str | None:
+    expanded = os.path.expanduser(binary)
+    if "PATH" in env:
+        return shutil.which(expanded, path=env["PATH"])
+    return shutil.which(expanded)
+
+
 class HarnessRuntime:
     """Unified factory for Pi sidecars, remote tool hosts, policy executors, and preflight."""
 
@@ -570,9 +633,11 @@ class HarnessRuntime:
         *,
         transport: SidecarTransport | None = None,
         provider: SandboxProvider | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self.config = config
         self._injected_provider = provider
+        self._env: dict[str, str] | None = dict(env) if env is not None else None
         if transport is not None:
             self.transport: SidecarTransport = transport
         elif config.sidecar.transport == "process":
@@ -623,7 +688,14 @@ class HarnessRuntime:
                     f"harness_sidecar_transport must be 'docker' or 'process', got {cli_transport!r}"
                 )
             config = replace(config, sidecar=replace(config.sidecar, transport=cli_transport))
-        return cls(config)
+
+        cli_image = _normalize_optional_source(
+            _extract_arg(args, "harness_sidecar_image", "harness-sidecar-image")
+        )
+        if cli_image is not None:
+            config = replace(config, sidecar=replace(config.sidecar, image=str(cli_image)))
+
+        return cls(config, env=env)
 
     @property
     def is_remote_sandbox(self) -> bool:
@@ -669,9 +741,14 @@ class HarnessRuntime:
         if self._injected_provider is not None:
             return self._injected_provider
         ledger_path = self._resolve_ledger_path(base_dir)
+        cfg = self.config
+        if ledger_path is None and cfg.sandbox.ledger:
+            # Template ledger (e.g. "{run_dir}/sandbox_ledger.jsonl") cannot be expanded without
+            # base_dir; skip ledger wrapping instead of raising on the template placeholder.
+            cfg = replace(cfg, sandbox=replace(cfg.sandbox, ledger=""))
         return build_provider(
-            self.config.sandbox.provider,
-            self.config,
+            cfg.sandbox.provider,
+            cfg,
             ledger_path=ledger_path,
             owner=owner,
         )
@@ -679,14 +756,14 @@ class HarnessRuntime:
     def _transport_for_client(
         self,
         *,
-        sidecar_image: str,
+        sidecar_image: str | None,
         docker_host: str,
         container_user: str | None,
     ) -> SidecarTransport:
         if isinstance(self.transport, DockerSidecarTransport):
             effective_image = (
                 sidecar_image
-                if sidecar_image != _DEFAULT_SIDECAR_IMAGE
+                if sidecar_image is not None and sidecar_image.strip()
                 else self.transport.image
             )
             effective_docker_host = docker_host or self.transport.docker_host
@@ -774,7 +851,7 @@ class HarnessRuntime:
         named_secrets: Mapping[str, str] | None = None,
         response_timeout_seconds: float = 2100.0,
         cache_root: Path | None = None,
-        sidecar_image: str = _DEFAULT_SIDECAR_IMAGE,
+        sidecar_image: str | None = None,
         docker_host: str = "",
         container_user: str | None = None,
         sandbox_mounts: Mapping[str, Path] | Sequence[tuple[str, Path]] = (),
@@ -902,15 +979,24 @@ class HarnessRuntime:
             return docker_executor_cls(image, docker_host, container_user)
         return docker_executor_cls(image, docker_host, container_user, effective_timeout)
 
-    def check_dependencies(self, task: str) -> list[DependencyCheck]:
+    def check_dependencies(
+        self,
+        task: str,
+        env: Mapping[str, str] | None = None,
+    ) -> list[DependencyCheck]:
+        effective_env = (
+            dict(env)
+            if env is not None
+            else (dict(self._env) if self._env is not None else dict(os.environ))
+        )
         checks: list[DependencyCheck] = []
         checked_docker = False
 
         if self.config.sidecar.transport == "process":
-            checks.extend(self._check_process_sidecar_dependencies(task))
+            checks.extend(self._check_process_sidecar_dependencies(task, effective_env))
         else:
             checked_docker = True
-            docker_bin = shutil.which("docker")
+            docker_bin = _resolve_which("docker", effective_env)
             if docker_bin:
                 checks.append(
                     ok(task, "harness_docker", "Docker CLI is available.", docker_bin)
@@ -948,7 +1034,7 @@ class HarnessRuntime:
             provider_type = provider_cfg.get("type")
             if provider_type == "delta_cli":
                 cli_bin = str(provider_cfg.get("cli_bin", "delta-cli"))
-                resolved_cli = shutil.which(os.path.expanduser(cli_bin))
+                resolved_cli = _resolve_which(cli_bin, effective_env)
                 if resolved_cli:
                     checks.append(
                         ok(task, "sandbox_delta_cli", "Delta CLI is available.", resolved_cli)
@@ -964,7 +1050,7 @@ class HarnessRuntime:
             elif provider_type == "docker":
                 checked_docker = True
                 docker_bin_name = str(provider_cfg.get("docker_bin", "docker"))
-                resolved_docker = shutil.which(os.path.expanduser(docker_bin_name))
+                resolved_docker = _resolve_which(docker_bin_name, effective_env)
                 if resolved_docker:
                     checks.append(
                         ok(
@@ -984,7 +1070,7 @@ class HarnessRuntime:
                     )
 
         if self.config.policy_executor.backend == "docker" and not checked_docker:
-            docker_bin = shutil.which("docker")
+            docker_bin = _resolve_which("docker", effective_env)
             if docker_bin:
                 checks.append(
                     ok(
@@ -1005,10 +1091,18 @@ class HarnessRuntime:
 
         return checks
 
-    def _check_process_sidecar_dependencies(self, task: str) -> list[DependencyCheck]:
+    def _check_process_sidecar_dependencies(
+        self,
+        task: str,
+        effective_env: Mapping[str, str],
+    ) -> list[DependencyCheck]:
         checks: list[DependencyCheck] = []
-        node_bin = self.config.sidecar.node
-        resolved_node = shutil.which(os.path.expanduser(node_bin))
+        node_bin = (
+            self.transport.node
+            if isinstance(self.transport, ProcessSidecarTransport)
+            else os.path.expanduser(self.config.sidecar.node)
+        )
+        resolved_node = _resolve_which(node_bin, effective_env)
         if not resolved_node:
             checks.append(
                 fail(
@@ -1018,6 +1112,11 @@ class HarnessRuntime:
                 )
             )
         else:
+            subproc_env = (
+                dict(effective_env)
+                if "PATH" in effective_env
+                else {**os.environ, **effective_env}
+            )
             try:
                 proc = subprocess.run(
                     [resolved_node, "--version"],
@@ -1025,6 +1124,7 @@ class HarnessRuntime:
                     text=True,
                     timeout=10,
                     check=False,
+                    env=subproc_env,
                 )
             except (OSError, subprocess.TimeoutExpired) as exc:
                 checks.append(
