@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from ldm_rl.sandbox.base import (
 )
 from ldm_rl.sandbox.config import Execution, map_image, resolve_profile
 from ldm_rl.sandbox.delta import DeltaCliSandbox
-from ldm_rl.sandbox.layout import agent_command
+from ldm_rl.sandbox.layout import agent_command, capture_env
 from ldm_rl.sandbox.ledger import append, reap
 from ldm_rl.sandbox.transfer import platform_exclude_dirs
 
@@ -163,11 +164,29 @@ def test_layout_commands(monkeypatch, tmp_path, user, readonly):
         assert "useradd" in script
 
 
+
+def test_capture_env_excludes_transient_shell_variables():
+    environment = {"SHLVL": "4", "PWD": "/workspace", "OLDPWD": "/tmp", "_": "/bin/bash",
+                   "PATH": "/usr/bin", "HOME": "/home/agent", "KEEP": "value"}
+    provider = SimpleNamespace(exec=lambda *a, **kw: ExecResult(
+        0, json.dumps(environment).encode(), b"", False, 0))
+    assert capture_env(provider, "sid", {"user": "root"}) == {
+        "PATH": "/usr/bin", "HOME": "/home/agent", "KEEP": "value"}
+
 def test_agent_environment_replaced():
     command = agent_command({"user": "root"}, "printf '%s' \"${FOO-unset}:${BAR-unset}\"", cwd="/", env={"FOO": "yes"})
     env = dict(os.environ, BAR="inherited")
     result = subprocess.run(["bash", "-c", command], capture_output=True, env=env, check=True)
     assert result.stdout == b"yes:unset"
+
+
+def test_agent_command_does_not_run_after_cd_failure(tmp_path):
+    marker = tmp_path / "executed"
+    command = agent_command({"user": "root"}, f"unset SHLVL; touch {shlex.quote(str(marker))}",
+                            cwd=str(tmp_path / "missing"), env=None)
+    result = subprocess.run(["bash", "-c", command], capture_output=True, check=False)
+    assert result.returncode != 0
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("setting", [{"egress": "gateway_only"}, {"hide_platform_dirs": True}])

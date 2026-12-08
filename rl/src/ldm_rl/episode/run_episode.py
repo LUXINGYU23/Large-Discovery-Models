@@ -99,8 +99,13 @@ def _tool_time(agent_dir):
 
 
 def _code_commit():
-    result = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
-    return result.stdout.strip() or os.environ.get("LDMRL_CODE_COMMIT")
+    if commit := os.environ.get("LDM_RL_COMMIT") or os.environ.get("LDMRL_CODE_COMMIT"):
+        return commit
+    try:
+        result = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False)
+    except FileNotFoundError:
+        return None
+    return result.stdout.strip() or None
 
 
 def _call_rows(proxy, episode_id, rollout_id, provider, model, data_root):

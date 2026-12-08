@@ -13,3 +13,9 @@
 **What changes when I switch teachers?** Add and verify the provider/model configuration, create a new campaign/run, and keep its visibility and provenance with its exported data. Do not reuse a run identifier to silently change configuration. Filter training batches as described in the [contract](data/contracts.md). Provider results are in the [matrix](providers/matrix.md).
 
 **Has this been load tested?** No high-concurrency soak result is available yet. Single-host integration results are not a capacity claim.
+
+**Can I run without Docker or KVM on the controller?** A sandbox backend can run
+TTS tools, episodes and scoring in task sandboxes, with the TTS sidecar as a
+controller process. See the [cloud runbook](runbook/cloud.md) and
+[sandbox configuration](config/sandbox.md) for image, runtime and network
+requirements.

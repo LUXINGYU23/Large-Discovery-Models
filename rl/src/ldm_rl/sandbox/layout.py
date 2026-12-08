@@ -63,7 +63,7 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
 
 
 def agent_command(layout, script, *, cwd, env):
-    command = f"cd {shlex.quote(cwd)} && {script}"
+    command = f"cd {shlex.quote(cwd)} && {{ {script}\n}}"
     if env is not None:
         assignments = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
         command = f"env -i {assignments} bash -c {shlex.quote(command)}"
@@ -78,7 +78,10 @@ def agent_command(layout, script, *, cwd, env):
 def capture_env(p, sid, layout):
     script = "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'"
     result = _run(p, sid, agent_command(layout, script, cwd="/workspace", env=None))
-    return json.loads(result.stdout)
+    env = json.loads(result.stdout)
+    for name in ("SHLVL", "PWD", "OLDPWD", "_"):
+        env.pop(name, None)
+    return env
 
 
 class TaskLayout:

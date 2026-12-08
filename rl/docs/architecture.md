@@ -22,3 +22,9 @@ An episode is planned against a snapshot and a provider/model. The scheduler lea
 A TTS campaign runs a persistent main research session and forks leaf sessions from its history. In each round the sidecar sends provider requests through a gateway route; it records the raw exchanges while the gateway records their index and attempts. After leaf evaluation and round checkpointing, exports derive nodes, calls, leaves and rounds; eligible round starts become snapshots for episode sampling.
 
 The protocol-native gateway keeps provider-specific paths and response bytes intact while centralizing authentication, request limits, retries and recording. It does not translate APIs or parse token usage. Normalization replays recorded response bytes through the pinned Pi parser, keeping output interpretation aligned with the harness; request views are protocol-specific. Raw campaign and episode records, checkpoints, group plans and evaluator receipts are authoritative. Calls, exports, indexes, queues and collected rewards are derived; preserve their sources when rebuilding. See [layout](data/layout.md), [gateway records](data/gateway-records.md), and [training contract](data/contracts.md).
+
+Cloud deployments can route campaign tools, episodes and scoring through a
+sandbox backend, or combine local and sandbox backends. TTS route B runs the
+sidecar on the controller and its tools in task sandboxes while retaining the
+research tree on the controller. See the [cloud runbook](runbook/cloud.md) and
+[sandbox configuration](config/sandbox.md) for topology and isolation limits.
