@@ -766,9 +766,9 @@ def test_cloud_sandbox_e2e_nucleobench_1plus3_compiled_policy_and_fault_recovery
             assert isinstance(policy_controller.executor, SandboxPolicyExecutor)
 
             # Build real PolicyRoundInput for NucleoBench
-            from tasks.nucleobench.core.hamming_gp import NucleoSequenceEncoder
+            from tasks.nucleobench.core.hamming_gp import NucleotideHammingEncoder
 
-            seq_encoder = NucleoSequenceEncoder(MOCK_CONTEXT)
+            seq_encoder = NucleotideHammingEncoder(MOCK_CONTEXT)
             hist_vec = seq_encoder.encode(initial_obs.candidate)
             bo_history = (
                 BOObservation(
@@ -1434,9 +1434,9 @@ def test_docker_sandbox_e2e_real_pi_sidecar_nucleobench_1plus3_compiled_policy(
             )
             assert isinstance(policy_controller.executor, SandboxPolicyExecutor)
 
-            from tasks.nucleobench.core.hamming_gp import NucleoSequenceEncoder
+            from tasks.nucleobench.core.hamming_gp import NucleotideHammingEncoder
 
-            seq_encoder = NucleoSequenceEncoder(MOCK_CONTEXT)
+            seq_encoder = NucleotideHammingEncoder(MOCK_CONTEXT)
             hist_vec = seq_encoder.encode(initial_obs.candidate)
             bo_history = (
                 BOObservation(

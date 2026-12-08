@@ -64,7 +64,7 @@ from tasks.nucleobench.core.candidate import (  # noqa: E402
 )
 from tasks.nucleobench.core.hamming_gp import (  # noqa: E402
     HammingGPUCBConfig,
-    NucleoSequenceEncoder,
+    NucleotideHammingEncoder,
 )
 from tasks.nucleobench.core.mock import MOCK_CONTEXT, build_mock_task_spec  # noqa: E402
 from tasks.nucleobench.core.oracles.official import PreparedCase  # noqa: E402
@@ -1034,7 +1034,7 @@ def run_smoke(
             admitted = [domain.admit(proposal) for proposal in expanded.proposals]
             write_measured_history(run_dir / "harness", (initial_obs,), MOCK_CONTEXT)
 
-            seq_encoder = NucleoSequenceEncoder(MOCK_CONTEXT)
+            seq_encoder = NucleotideHammingEncoder(MOCK_CONTEXT)
             hist_vec = seq_encoder.encode(initial_obs.candidate)
             bo_history = (
                 BOObservation(
