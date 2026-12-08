@@ -16,6 +16,8 @@ from ldm_tts.harness.policy_execution import (
     PolicyExecutionError,
     PolicyExecutionResult,
     PolicyExecutor,
+    PolicyInfraError,
+    SandboxPolicyExecutor,
 )
 from ldm_tts.harness.protocol import (
     HARNESS_LEGACY_PROTOCOL_VERSION,
@@ -49,6 +51,14 @@ from ldm_tts.harness.protocol import (
     parse_tool_call_budgets,
     profile_set_sha256,
 )
+from ldm_tts.harness.runtime import (
+    DockerSidecarTransport,
+    HarnessRuntime,
+    ProcessSidecarTransport,
+    SidecarTransport,
+    add_runtime_cli_args,
+)
+from ldm_tts.harness.tool_host import RemoteToolHost
 
 __all__ = [
     "HARNESS_LEGACY_PROTOCOL_VERSION",
@@ -58,6 +68,7 @@ __all__ = [
     "TOOL_EXEC_OPS",
     "CompiledOptimizationPolicy",
     "DockerPolicyExecutor",
+    "DockerSidecarTransport",
     "HarnessArtifactRule",
     "HarnessClient",
     "HarnessError",
@@ -69,6 +80,7 @@ __all__ = [
     "HarnessPoolConfig",
     "HarnessProfile",
     "HarnessProviderAuthorizationRequest",
+    "HarnessRuntime",
     "HarnessSubmissionContract",
     "HarnessSubmissionError",
     "HarnessSubmissionRequest",
@@ -84,10 +96,16 @@ __all__ = [
     "PolicyExecutionError",
     "PolicyExecutionResult",
     "PolicyExecutor",
+    "PolicyInfraError",
     "PolicyResearchController",
     "PolicyRoundInput",
+    "ProcessSidecarTransport",
+    "RemoteToolHost",
     "ResolvedHarnessMcpConfig",
+    "SandboxPolicyExecutor",
+    "SidecarTransport",
     "ToolHandler",
+    "add_runtime_cli_args",
     "canonical_sha256",
     "directory_sha256",
     "file_sha256",
