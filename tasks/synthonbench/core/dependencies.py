@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import importlib.util
 from pathlib import Path
 from typing import Any
 
+from ldm_tts.harness import HarnessRuntime
 from ldm_tts.registration.dependencies import (
     DependencyCheck,
     arg_value,
@@ -40,7 +42,29 @@ def check_task_dependencies(plan: dict[str, Any], *, include_optional: bool = Tr
         checks.append(ok(task, "proposal provider", "Pure BO does not use a model endpoint."))
     else:
         checks.extend(_provider_checks(task, args, env))
+    checks.extend(_harness_runtime_checks(task, args, env))
     return checks
+
+
+def _harness_runtime_checks(
+    task: str,
+    args: Mapping[str, Any],
+    env: Mapping[str, str],
+) -> list[DependencyCheck]:
+    search_method = arg_value(dict(args), "search-method", default="ldm_harness_compiled")
+    if search_method not in PERSISTENT_HARNESS_METHODS:
+        return []
+    try:
+        runtime = HarnessRuntime.from_args(args, env=env)
+    except ValueError as exc:
+        return [fail(task, "harness runtime config", str(exc))]
+    if (
+        not runtime.is_remote_sandbox
+        and runtime.config.sidecar.transport == "docker"
+        and runtime.config.policy_executor.backend == "docker"
+    ):
+        return []
+    return runtime.check_dependencies(task)
 
 
 def _package_check(task: str, module: str) -> DependencyCheck:

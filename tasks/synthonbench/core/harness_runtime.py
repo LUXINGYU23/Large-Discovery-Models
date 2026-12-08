@@ -13,10 +13,10 @@ from tasks.synthonbench.core.policy_features import SynthonPolicyFeatureEncoder
 from ldm_tts.engine.run_store import CampaignRuntime
 from ldm_tts.harness import (
     HarnessClient, HarnessLimits, HarnessNetworkPolicy, DockerPolicyExecutor, PolicyResearchController,
-    parse_tool_call_budgets, policy_submission_contract,
+    HarnessRuntime, parse_tool_call_budgets, policy_submission_contract,
 )
-from ldm_tts.harness.container import pi_sidecar_command, resolve_container_user
-from ldm_tts.harness.pi import PiHarnessConfig, policy_mcp_server
+from ldm_tts.harness.container import resolve_container_user
+from ldm_tts.harness.pi import PiHarnessConfig
 from ldm_tts.harness.protocol import file_sha256
 from ldm_tts.harness.ucb_diagnostics import DIAGNOSTICS_PATH
 from tasks.synthonbench.core.constants import FORBIDDEN_QUERY_PATTERNS, TASK_ID
@@ -36,6 +36,7 @@ def create_client(
     args, runtime: CampaignRuntime, provider, benchmark, mcp, *, policy: bool = False,
     artifact_root=None, profiles=None, contract=None, fork_sources=None,
 ) -> HarnessClient:
+    runtime_cfg = HarnessRuntime.from_args(args)
     artifact_root = Path(artifact_root or runtime.run_dir / ("policy_harness" if policy else "harness")).resolve()
     harness_resources = (TASK_ROOT / "resources" / "harness").resolve()
     artifact_root.mkdir(parents=True, exist_ok=True)
@@ -82,8 +83,10 @@ def create_client(
         )
         mcp_servers = (
             *mcp.servers,
-            policy_mcp_server(
-                diagnostics_path="/task_runtime/ucb_diagnostics.py",
+            runtime_cfg.transport.policy_mcp_server(
+                artifact_root,
+                diagnostics_host_path=DIAGNOSTICS_PATH,
+                diagnostics_container_path="/task_runtime/ucb_diagnostics.py",
                 diagnostics_sha256=file_sha256(DIAGNOSTICS_PATH),
             ),
         )
@@ -125,23 +128,23 @@ def create_client(
         ),
         context7_enabled=args.harness_context7,
     )
-    return HarnessClient(
-        pi_sidecar_command(
-            artifact_root,
-            args.harness_sidecar_image,
-            cache_root=args.harness_cache_dir,
-            docker_host=args.harness_docker_host,
-            container_user=args.harness_container_user,
-            environment={
-                "LDM_SYNTHON_SPACE_CATALOG": "/artifacts/synthon_space.json",
-                "LDM_SYNTHONBENCH_HISTORY": history_path,
-            },
-            mounts=tuple(mounts),
-        ),
-        api_key=provider.api_key,
+    return runtime_cfg.build_client(
+        task_id=TASK_ID,
+        artifact_root=artifact_root,
         config=config,
+        api_key=provider.api_key,
+        mounts=tuple(mounts),
+        environment={
+            "LDM_SYNTHON_SPACE_CATALOG": "/artifacts/synthon_space.json",
+            "LDM_SYNTHONBENCH_HISTORY": history_path,
+        },
         named_secrets=mcp.named_secrets,
         response_timeout_seconds=args.harness_response_timeout,
+        cache_root=args.harness_cache_dir,
+        sidecar_image=args.harness_sidecar_image,
+        docker_host=args.harness_docker_host or "",
+        container_user=args.harness_container_user,
+        client_cls=HarnessClient,
     )
 
 
@@ -162,18 +165,36 @@ def candidates_per_profile(args) -> int:
 
 
 def open_proposals(args, runtime, provider, benchmark, mcp, *, stack: ExitStack):
+    runtime_cfg = HarnessRuntime.from_args(args)
     harness_client = create_client(args, runtime, provider, benchmark, mcp)
     stack.callback(harness_client.close)
     coordinator = branch_client = None
     if args._research_strategy.requires_main:
         root = runtime.run_dir / "harness"
-        branch_client = lambda root, sources: create_client(
-            args, runtime, provider, benchmark, mcp, artifact_root=root, fork_sources=sources)
+        main_root = root / "main"
+        def branch_client(branch_root, sources):
+            return create_client(
+                args,
+                runtime,
+                provider,
+                benchmark,
+                mcp,
+                artifact_root=branch_root,
+                fork_sources=sources,
+            )
         coordinator = ResearchCoordinator(
             root, args._research_strategy, harness_client.config.profiles,
-            lambda: create_client(args, runtime, provider, benchmark, mcp, artifact_root=root / "main",
-                profiles=main_research_profile(root / "main", harness_client.config.profiles[0]),
-                contract=research_contract()), account=runtime.consume_many)
+            lambda: create_client(
+                args, runtime, provider, benchmark, mcp, artifact_root=main_root,
+                profiles=main_research_profile(
+                    main_root,
+                    harness_client.config.profiles[0],
+                    container_root=runtime_cfg.transport.sidecar_path(main_root, "/artifacts"),
+                ),
+                contract=research_contract(),
+            ),
+            account=runtime.consume_many,
+        )
     else:
         harness_client.start()
     return harness_client, coordinator, branch_client
@@ -183,6 +204,7 @@ def open_policy(args, runtime, provider, benchmark, mcp, harness_client, *, stac
     policy_controller = None
     policy_adapter = None
     if args.search_method == COMPILED_POLICY_METHOD:
+        runtime_cfg = HarnessRuntime.from_args(args)
         policy_adapter = SynthonOptimizationPolicyAdapter(
             SynthonPolicyFeatureEncoder(
                 benchmark.task.space,
@@ -211,18 +233,22 @@ def open_policy(args, runtime, provider, benchmark, mcp, harness_client, *, stac
         policy_client = create_client(args, runtime, provider, benchmark, mcp, policy=True)
         stack.callback(policy_client.close)
         policy_client.start()
+        policy_root = (runtime.run_dir / "policy_harness").resolve()
         policy_controller = PolicyResearchController(
             client=policy_client,
             adapter=policy_adapter,
-            executor=DockerPolicyExecutor(
+            executor=runtime_cfg.build_policy_executor(
+                task_id=TASK_ID,
                 image=args.harness_sidecar_image,
                 docker_host=args.harness_docker_host or "",
                 container_user=resolve_container_user(
                     args.harness_container_user,
                     args.harness_docker_host,
                 ),
+                ledger_root=policy_root,
+                docker_executor_cls=DockerPolicyExecutor,
             ),
-            root=(runtime.run_dir / "policy_harness").resolve(),
+            root=policy_root,
             account=runtime.consume_many,
             recovery_budget=lambda: 2.0 * args.harness_wall_time_seconds,
         )
