@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from ldm_tts.harness.research_strategy import configure_research_strategy
+from ldm_tts.harness.runtime import HarnessRuntime, add_runtime_cli_args
 from ldm_tts.transport.openai import WIRE_APIS, REASONING_LEVELS, generation_body
 from .metrics import ORACLES, WIDTH_ONE
 
@@ -81,9 +82,9 @@ def parse_args(argv=None):
     p.add_argument("--acquisition-eta", type=float, default=1.0)
     p.add_argument("--acquisition-z-clip", type=float, default=5.0)
     p.add_argument("--harness-sessions", type=int, default=4)
-    p.add_argument("--harness-sidecar-image", default="ldm-pi-harness:latest")
+    p.add_argument("--harness-sidecar-image", default=None)
     p.add_argument("--harness-docker-host", default="")
-    p.add_argument("--harness-container-user", default="auto")
+    p.add_argument("--harness-container-user", default=None)
     p.add_argument("--harness-cache-dir", type=Path)
     p.add_argument("--harness-thinking", choices=("off", "minimal", "low", "medium", "high", "xhigh", "max"))
     p.add_argument("--harness-wall-time-seconds", type=int, default=1800)
@@ -112,7 +113,21 @@ def parse_args(argv=None):
     p.add_argument("--resume-from", type=Path)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--harness-research-strategy-config", type=Path)
+    add_runtime_cli_args(p)
     args = p.parse_args(argv)
+    if args.harness_sidecar_image is None or args.harness_container_user is None:
+        try:
+            runtime_cfg = HarnessRuntime.from_args(args).config
+        except ValueError as exc:
+            p.error(str(exc))
+        if args.harness_sidecar_image is None:
+            args.harness_sidecar_image = runtime_cfg.sidecar.image
+        if args.harness_container_user is None:
+            args.harness_container_user = (
+                runtime_cfg.sidecar.container_user
+                if runtime_cfg.sidecar.container_user is not None
+                else "auto"
+            )
     if args.search_method == "auto":
         args.search_method = "baseline" if args.proposal_mode == "baseline" else "ldm"
     if args.proposal_mode == "callable":

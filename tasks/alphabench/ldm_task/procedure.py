@@ -2,13 +2,65 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from ldm_tts.contracts import (AcquisitionSpec, CandidateDomainSpec, LDMTaskSpec, ObjectiveSpec,
     ProposalSearchSpec, ReservoirExpansionSpec, ReservoirSpec, ResponseSpaceSpec, SurrogateSpaceSpec)
+from ldm_tts.harness.runtime import (
+    RUNTIME_CONFIG_ENV,
+    YAML_SANDBOX_ENV,
+    HarnessRuntime,
+    add_runtime_cli_args,
+)
 from tasks.alphabench.core.protocol import LDM_METHODS, METHODS, PROFILES, T3Protocol
 from tasks.alphabench.core.selection import FactorEncoder, FactorSelector
 from tasks.alphabench.core.workflow import run
+
+DEFAULT_SIDECAR_IMAGE = "ldm-pi-t3:local"
+
+
+def _active_runtime_config_source(args) -> Path | str | None:
+    cli_source = getattr(args, "harness_runtime_config", None)
+    if cli_source is not None:
+        if isinstance(cli_source, str):
+            return cli_source.strip() or None
+        return cli_source
+    for key in (YAML_SANDBOX_ENV, RUNTIME_CONFIG_ENV):
+        raw = (os.environ.get(key) or "").strip()
+        if raw:
+            return raw
+    return None
+
+
+def _config_specifies_sidecar_image(args) -> bool:
+    source = _active_runtime_config_source(args)
+    if source is None:
+        return False
+    if isinstance(source, str):
+        stripped = source.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                data = json.loads(stripped)
+            except json.JSONDecodeError:
+                return False
+            return isinstance(data, dict) and isinstance(data.get("sidecar"), dict) and data["sidecar"].get("image") is not None
+        path = Path(stripped).expanduser()
+    else:
+        path = Path(source).expanduser()
+    if not path.is_file():
+        return False
+    suffix = path.suffix.lower()
+    text = path.read_text(encoding="utf-8")
+    if suffix == ".json":
+        data = json.loads(text)
+    elif suffix in {".yaml", ".yml"}:
+        import yaml
+
+        data = yaml.safe_load(text)
+    else:
+        return False
+    return isinstance(data, dict) and isinstance(data.get("sidecar"), dict) and data["sidecar"].get("image") is not None
 
 
 def parse_args(argv=None):
@@ -28,10 +80,21 @@ def parse_args(argv=None):
         parser.add_argument("--" + name, type=Path)
     parser.add_argument("--oracle-url")
     parser.add_argument("--api-key-file", type=Path)
-    parser.add_argument("--harness-sidecar-image", default="ldm-pi-t3:local")
+    parser.add_argument("--harness-sidecar-image", default=None)
     parser.add_argument("--harness-research-strategy-config", type=Path)
     parser.add_argument("--harness-surrogate-query", action="store_true")
-    return parser.parse_args(argv)
+    add_runtime_cli_args(parser)
+    args = parser.parse_args(argv)
+    if args.harness_sidecar_image is None:
+        try:
+            runtime = HarnessRuntime.from_args(args)
+        except ValueError as exc:
+            parser.error(str(exc))
+        if _config_specifies_sidecar_image(args):
+            args.harness_sidecar_image = runtime.config.sidecar.image
+        else:
+            args.harness_sidecar_image = DEFAULT_SIDECAR_IMAGE
+    return args
 
 
 def resolve_protocol(args):

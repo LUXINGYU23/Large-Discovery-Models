@@ -17,7 +17,6 @@ from ldm_tts.harness import (
     PolicyResearchController,
     PolicyRoundInput,
 )
-from ldm_tts.harness.container import resolve_container_user
 from tasks.atomworld.core.data import write_json
 from tasks.atomworld.core.proposals import extract_cif, public_validation
 
@@ -147,13 +146,13 @@ def select_public_answer(expander, sample_index, round_index, sample, answers, h
         for i, answer in enumerate(answers)
     ]]})
     if sample_index not in expander.controllers:
+        from tasks.atomworld.core.harness_runtime import build_policy_executor
+
         args = expander.args
-        executor = expander.policy_executor or DockerPolicyExecutor(
-            image=args.policy_runner_image,
-            docker_host=args.harness_docker_host,
-            container_user=resolve_container_user(
-                args.harness_container_user, args.harness_docker_host
-            ),
+        executor = expander.policy_executor or build_policy_executor(
+            args,
+            ledger_root=root,
+            docker_executor_cls=DockerPolicyExecutor,
         )
         expander.controllers[sample_index] = PolicyResearchController(
             client=client,

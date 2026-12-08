@@ -1,5 +1,6 @@
 """Bind the AlphaBench research tools and persistent Pi sessions to a campaign."""
 
+import hashlib
 import os
 import tempfile
 from dataclasses import replace
@@ -11,9 +12,9 @@ from ldm_tts.harness import HarnessError
 
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import (HarnessClient, HarnessLimits, HarnessMcpServer, HarnessMcpValue,
-    HarnessNetworkPolicy, HarnessProfile, DockerPolicyExecutor, PolicyResearchController,
+    HarnessNetworkPolicy, HarnessProfile, HarnessRuntime, DockerPolicyExecutor, PolicyResearchController,
     canonical_sha256, directory_sha256, file_sha256, policy_submission_contract)
-from ldm_tts.harness.container import pi_sidecar_command, resolve_container_user
+from ldm_tts.harness.container import resolve_container_user
 from ldm_tts.harness.pi import PiHarnessConfig, load_pi_guest_runtime, policy_mcp_server
 from ldm_tts.harness.research_runtime import ResearchCoordinator, main_research_profile, research_contract
 from ldm_tts.harness.research_strategy import load_research_strategy
@@ -29,12 +30,25 @@ def runtime_root():
     return Path(os.environ.get("ALPHABENCH_RUNTIME_ROOT") or tempfile.gettempdir()).expanduser().resolve()
 
 
-def build_harness(protocol, gateway, collection, *, api_key, sidecar_image):
+def build_harness(protocol, gateway, collection, *, api_key, sidecar_image, harness_runtime=None):
+    harness_runtime = harness_runtime or HarnessRuntime.from_args(None)
     runtime = gateway.runtime
     artifact_root = runtime.run_dir / "harness"
     artifact_root.mkdir(parents=True, exist_ok=True)
     query = protocol.harness_surrogate_query
-    tools = HarnessToolService(protocol, gateway, runtime_root() / "sockets", surrogate_query=query)
+    use_process = harness_runtime.transport.kind == "process"
+    stable_socket_id = (
+        hashlib.sha256(str(runtime.run_dir.resolve()).encode("utf-8")).hexdigest()[:16]
+        if use_process
+        else None
+    )
+    tools = HarnessToolService(
+        protocol,
+        gateway,
+        runtime_root() / "sockets",
+        surrogate_query=query,
+        stable_socket_id=stable_socket_id,
+    )
     try:
         names = TOOL_NAMES + (("query_surrogate",) if query else ())
         source = RESOURCE_ROOT / "tools" / "t3-mcp.mjs"
@@ -66,14 +80,26 @@ def build_harness(protocol, gateway, collection, *, api_key, sidecar_image):
             network_policy=HarnessNetworkPolicy(allowed_hosts=("offline.invalid",)),
             force_first_tool_call=False,
             provider_request_body={"reasoning": {"effort": protocol.reasoning_effort}, "store": False})
+        socket_mount = (
+            (tools.socket_path, "/t3-host/host.sock", False)
+            if use_process
+            else (tools.socket_dir, "/t3-host", False)
+        )
+
         def create(root, *, profiles=profiles, contract=config.submission_contract, sources=None):
             root.mkdir(parents=True, exist_ok=True)
-            command = pi_sidecar_command(root, sidecar_image, cache_root=runtime_root() / "cache",
-                mounts=((RESOURCE_ROOT, "/resources", True),
-                        (source, "/app/t3-mcp.mjs", True), (tools.socket_dir, "/t3-host", False)))
-            return HarnessClient(command, api_key=api_key,
+            return harness_runtime.build_client(
+                task_id="alphabench",
+                artifact_root=root,
                 config=replace(config, profiles=profiles, submission_contract=contract, fork_sources=sources or {}),
-                response_timeout_seconds=protocol.request_timeout + 1800)
+                api_key=api_key,
+                mounts=((RESOURCE_ROOT, "/resources", True), (source, "/app/t3-mcp.mjs", True), socket_mount),
+                response_timeout_seconds=protocol.request_timeout + 1800,
+                cache_root=runtime_root() / "cache",
+                sidecar_image=sidecar_image,
+                client_cls=HarnessClient,
+            )
+
         client = create(artifact_root)
         expander = HarnessExpander(client, protocol, gateway, artifact_root, tools=tools, collection=collection)
         strategy = load_research_strategy(protocol.research_strategy_config)
@@ -84,9 +110,17 @@ def build_harness(protocol, gateway, collection, *, api_key, sidecar_image):
                     artifact_root / "main/usage" / f"{turn.turn_id}.json",
                     {"turn_id": turn.turn_id, "sidecar_usage": usage, **accounting}))
 
+            main_root = artifact_root / "main"
             expander.coordinator = ResearchCoordinator(artifact_root, strategy, profiles,
-                lambda: create(artifact_root / "main", profiles=main_research_profile(artifact_root / "main", profiles[0]),
-                               contract=research_contract()),
+                lambda: create(
+                    main_root,
+                    profiles=main_research_profile(
+                        main_root,
+                        profiles[0],
+                        container_root=harness_runtime.transport.sidecar_path(main_root, "/artifacts"),
+                    ),
+                    contract=research_contract(),
+                ),
                 before_main=lambda turn: expander.meter.reserve_main(turn.turn_id),
                 after_main=record_main_usage,
                 provider_authorizer=expander.meter.authorize)
@@ -97,7 +131,8 @@ def build_harness(protocol, gateway, collection, *, api_key, sidecar_image):
         raise
 
 
-def build_policy_harness(protocol, gateway, adapter, meter, *, api_key, sidecar_image):
+def build_policy_harness(protocol, gateway, adapter, meter, *, api_key, sidecar_image, harness_runtime=None):
+    harness_runtime = harness_runtime or HarnessRuntime.from_args(None)
     artifact_root = gateway.runtime.run_dir / "policy_harness"
     artifact_root.mkdir(parents=True, exist_ok=True)
     profile_source = RESOURCE_ROOT / "profiles" / "policy_architect" / "AGENTS.md"
@@ -122,9 +157,17 @@ def build_policy_harness(protocol, gateway, adapter, meter, *, api_key, sidecar_
         network_policy=HarnessNetworkPolicy(allowed_hosts=("offline.invalid",)),
         force_first_tool_call=False,
         provider_request_body={"reasoning": {"effort": protocol.reasoning_effort}, "store": False})
-    client = HarnessClient(pi_sidecar_command(artifact_root, sidecar_image,
-        cache_root=runtime_root() / "cache", mounts=((RESOURCE_ROOT, "/resources", True),)),
-        api_key=api_key, config=config, response_timeout_seconds=protocol.request_timeout + 1800)
+    client = harness_runtime.build_client(
+        task_id="alphabench",
+        artifact_root=artifact_root,
+        config=config,
+        api_key=api_key,
+        mounts=((RESOURCE_ROOT, "/resources", True),),
+        response_timeout_seconds=protocol.request_timeout + 1800,
+        cache_root=runtime_root() / "cache",
+        sidecar_image=sidecar_image,
+        client_cls=HarnessClient,
+    )
 
     def authorize(request):
         try:
@@ -132,16 +175,29 @@ def build_policy_harness(protocol, gateway, adapter, meter, *, api_key, sidecar_
         except ValueError as exc:
             raise EvaluationPaused("policy provider authorization identity mismatch", status="paused_provider") from exc
 
+    effective_docker_host = harness_runtime.config.sidecar.docker_host
+    effective_container_user = resolve_container_user(
+        harness_runtime.config.sidecar.container_user,
+        effective_docker_host,
+    )
+    executor = harness_runtime.build_policy_executor(
+        task_id="alphabench",
+        image=sidecar_image,
+        docker_host=effective_docker_host,
+        container_user=effective_container_user,
+        ledger_root=artifact_root,
+        docker_executor_cls=DockerPolicyExecutor,
+    )
     controller = PolicyResearchController(client=client, adapter=adapter,
-        executor=DockerPolicyExecutor(image=sidecar_image, container_user=resolve_container_user(None)),
+        executor=executor,
         root=artifact_root, account=None, recovery_budget=lambda: 3600.0,
         provider_authorizer=authorize)
     return client, controller
 
 
-def open_proposals(protocol, gateway, collection, *, api_key, sidecar_image, stack: ExitStack):
+def open_proposals(protocol, gateway, collection, *, api_key, sidecar_image, stack: ExitStack, harness_runtime=None):
     client, tools, expander = build_harness(protocol, gateway, collection,
-        api_key=api_key, sidecar_image=sidecar_image)
+        api_key=api_key, sidecar_image=sidecar_image, harness_runtime=harness_runtime)
     stack.callback(tools.close)
     stack.callback(client.close)
     try:
@@ -152,9 +208,9 @@ def open_proposals(protocol, gateway, collection, *, api_key, sidecar_image, sta
     return expander
 
 
-def open_policy(protocol, gateway, selector, meter, *, api_key, sidecar_image, stack: ExitStack):
+def open_policy(protocol, gateway, selector, meter, *, api_key, sidecar_image, stack: ExitStack, harness_runtime=None):
     client, controller = build_policy_harness(protocol, gateway, selector.adapter, meter,
-        api_key=api_key, sidecar_image=sidecar_image)
+        api_key=api_key, sidecar_image=sidecar_image, harness_runtime=harness_runtime)
     stack.callback(client.close)
     try:
         client.start()

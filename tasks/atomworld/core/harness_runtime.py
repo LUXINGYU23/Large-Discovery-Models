@@ -6,9 +6,10 @@ import json
 import os
 from pathlib import Path
 
-from ldm_tts.harness import (HarnessClient, HarnessLimits, HarnessNetworkPolicy,
-    HarnessToolExtension, file_sha256, parse_tool_call_budgets)
-from ldm_tts.harness.container import pi_sidecar_command
+from ldm_tts.harness import (DockerPolicyExecutor, HarnessClient, HarnessLimits,
+    HarnessNetworkPolicy, HarnessRuntime, HarnessToolExtension, file_sha256,
+    parse_tool_call_budgets)
+from ldm_tts.harness.container import resolve_container_user
 from ldm_tts.harness.mcp import load_harness_mcp_config
 from ldm_tts.harness.pi import PiHarnessConfig, load_pi_guest_runtime, policy_mcp_server
 from ldm_tts.harness.ucb_diagnostics import DIAGNOSTICS_PATH
@@ -73,55 +74,91 @@ def create_client(args, root, sample, *, campaign_id, policy=False, profiles=Non
     mounts = [(RESOURCE_ROOT, "/resources", True)]
     if policy and args.search_method == "ldm_harness_compiled":
         mounts.append((DIAGNOSTICS_PATH, "/task_runtime/ucb_diagnostics.py", True))
-    return HarnessClient(
-        pi_sidecar_command(
-            root, args.harness_sidecar_image, cache_root=args.harness_cache_dir,
-            docker_host=args.harness_docker_host, container_user=args.harness_container_user,
-            environment={"LDM_ATOMWORLD_PUBLIC_ROOT": "/artifacts"},
-            mounts=mounts,
+    harness_runtime = HarnessRuntime.from_args(args)
+    use_process = harness_runtime.transport.kind == "process"
+    environment = {"LDM_ATOMWORLD_PUBLIC_ROOT": "/artifacts"}
+    if use_process:
+        environment["LDM_ATOMWORLD_SCHEMA_PATH"] = "/resources/image/atomworld_tools/schema.py"
+    tool_script = "public_context_process.mjs" if use_process else "public_context.mjs"
+    config = PiHarnessConfig(
+        artifact_root=Path("/artifacts"),
+        profiles=profiles,
+        fork_sources=fork_sources or {},
+        campaign_id=campaign_id,
+        task_id="atomworld",
+        case_id=sample["sample_id"],
+        seed=args.campaign_index,
+        submission_contract=contract,
+        base_url=args.llm_url,
+        model=args.llm_model_name,
+        guest_runtime=load_pi_guest_runtime("atomworld", RESOURCE_ROOT / "image"),
+        tool_extensions=(
+            HarnessToolExtension(
+                Path(f"/resources/tools/{tool_script}"),
+                file_sha256(RESOURCE_ROOT / "tools" / tool_script),
+                TOOL_NAMES,
+            ),
         ),
+        mcp_servers=servers,
+        thinking=args.harness_thinking,
+        provider_request_body={
+            "temperature": args.llm_temperature, "max_output_tokens": args.llm_max_tokens,
+            **generation_body(wire_api=args.llm_wire_api, reasoning=args.llm_reasoning,
+                              extra_body=json.loads(args.llm_extra_body_json)),
+        },
+        limits=HarnessLimits(
+            wall_time_seconds=args.harness_wall_time_seconds,
+            tool_call_budgets=parse_tool_call_budgets(
+                args.harness_tool_budget, excluded_tools=(contract.tool_name,)
+            ),
+        ),
+        network_policy=HarnessNetworkPolicy(
+            forbidden_query_patterns=(
+                r"atomworld",
+                r"target_cif",
+                r"private\.jsonl",
+                r"benchmark.*answers?",
+            )
+        ),
+    )
+    return harness_runtime.build_client(
+        task_id="atomworld",
+        artifact_root=root,
+        config=config,
         api_key=provider_api_key(),
+        mounts=mounts,
+        environment=environment,
         named_secrets=mcp.named_secrets,
         response_timeout_seconds=args.harness_response_timeout,
-        config=PiHarnessConfig(
-            artifact_root=Path("/artifacts"),
-            profiles=profiles,
-            fork_sources=fork_sources or {},
-            campaign_id=campaign_id,
-            task_id="atomworld",
-            case_id=sample["sample_id"],
-            seed=args.campaign_index,
-            submission_contract=contract,
-            base_url=args.llm_url,
-            model=args.llm_model_name,
-            guest_runtime=load_pi_guest_runtime("atomworld", RESOURCE_ROOT / "image"),
-            tool_extensions=(
-                HarnessToolExtension(
-                    Path("/resources/tools/public_context.mjs"),
-                    file_sha256(RESOURCE_ROOT / "tools/public_context.mjs"),
-                    TOOL_NAMES,
-                ),
-            ),
-            mcp_servers=servers,
-            thinking=args.harness_thinking,
-            provider_request_body={
-                "temperature": args.llm_temperature, "max_output_tokens": args.llm_max_tokens,
-                **generation_body(wire_api=args.llm_wire_api, reasoning=args.llm_reasoning,
-                                  extra_body=json.loads(args.llm_extra_body_json)),
-            },
-            limits=HarnessLimits(
-                wall_time_seconds=args.harness_wall_time_seconds,
-                tool_call_budgets=parse_tool_call_budgets(
-                    args.harness_tool_budget, excluded_tools=(contract.tool_name,)
-                ),
-            ),
-            network_policy=HarnessNetworkPolicy(
-                forbidden_query_patterns=(
-                    r"atomworld",
-                    r"target_cif",
-                    r"private\.jsonl",
-                    r"benchmark.*answers?",
-                )
-            ),
-        ),
+        cache_root=args.harness_cache_dir,
+        sidecar_image=args.harness_sidecar_image,
+        docker_host=args.harness_docker_host,
+        container_user=args.harness_container_user,
+        client_cls=HarnessClient,
+    )
+
+
+def build_policy_executor(
+    args,
+    *,
+    ledger_root: Path | None = None,
+    docker_executor_cls: type[DockerPolicyExecutor] = DockerPolicyExecutor,
+):
+    harness_runtime = HarnessRuntime.from_args(args)
+    effective_docker_host = (
+        args.harness_docker_host or harness_runtime.config.sidecar.docker_host
+    )
+    effective_container_user = resolve_container_user(
+        args.harness_container_user
+        if args.harness_container_user is not None
+        else harness_runtime.config.sidecar.container_user,
+        effective_docker_host,
+    )
+    return harness_runtime.build_policy_executor(
+        task_id="atomworld",
+        image=args.policy_runner_image,
+        docker_host=effective_docker_host,
+        container_user=effective_container_user,
+        ledger_root=ledger_root,
+        docker_executor_cls=docker_executor_cls,
     )
