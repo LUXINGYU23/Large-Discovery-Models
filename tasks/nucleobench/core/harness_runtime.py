@@ -13,12 +13,12 @@ from ldm_tts.engine.run_store import CampaignRuntime
 from ldm_tts.engine.expansion import ReservoirExpander
 from ldm_tts.harness import (
     DockerPolicyExecutor, HarnessClient, HarnessLimits, HarnessNetworkPolicy, HarnessProfile,
-    PolicyResearchController,
+    HarnessRuntime, PolicyResearchController,
     HarnessSubmissionContract, parse_tool_call_budgets, policy_submission_contract,
 )
-from ldm_tts.harness.container import pi_sidecar_command, resolve_container_user
+from ldm_tts.harness.container import resolve_container_user
 from ldm_tts.harness.research_runtime import research_contract, main_research_profile
-from ldm_tts.harness.pi import PiForkSource, PiHarnessConfig, policy_mcp_server
+from ldm_tts.harness.pi import PiForkSource, PiHarnessConfig
 from ldm_tts.harness.protocol import file_sha256
 from ldm_tts.harness.ucb_diagnostics import DIAGNOSTICS_PATH
 from tasks.nucleobench.core.constants import (
@@ -59,12 +59,20 @@ def open_proposals(
 ) -> ReservoirExpander:
     profiles = proposal_profiles(args)
     if args._research_strategy.requires_main:
+        runtime_cfg = HarnessRuntime.from_args(args)
+        main_root = runtime.run_dir / "harness/main"
         (runtime.run_dir / "harness" / MEASURED_HISTORY_FILE).parent.mkdir(parents=True, exist_ok=True)
         return ForkedResearchExpander(
             root=runtime.run_dir / "harness",
             main_client=lambda: create_client(
-                args, runtime, provider, prepared, main_research_profile(runtime.run_dir / "harness/main", profiles[0]), mcp,
-                artifact_root=runtime.run_dir / "harness/main", contract=research_contract(),
+                args, runtime, provider, prepared,
+                main_research_profile(
+                    main_root,
+                    profiles[0],
+                    container_root=runtime_cfg.transport.sidecar_path(main_root, "/artifacts"),
+                ),
+                mcp,
+                artifact_root=main_root, contract=research_contract(),
             ),
             branch_client=lambda root, source: create_client(
                 args, runtime, provider, prepared, profiles, mcp,
@@ -121,17 +129,22 @@ def open_policy(
         benchmark_clock=benchmark_clock,
         measured_history_path=runtime.run_dir / "harness" / MEASURED_HISTORY_FILE,
     )
+    runtime_cfg = HarnessRuntime.from_args(args)
     client = stack.enter_context(create_client(
         args, runtime, provider, prepared, policy_harness_profile(), mcp, policy=True,
     ))
+    policy_root = (runtime.run_dir / "policy_harness").resolve()
     controller = PolicyResearchController(
         client=client, adapter=adapter,
-        executor=DockerPolicyExecutor(
+        executor=runtime_cfg.build_policy_executor(
+            task_id=TASK_ID,
             image=args.harness_sidecar_image,
             docker_host=args.harness_docker_host or "",
             container_user=resolve_container_user(args.harness_container_user, args.harness_docker_host),
+            ledger_root=policy_root,
+            docker_executor_cls=DockerPolicyExecutor,
         ),
-        root=(runtime.run_dir / "policy_harness").resolve(),
+        root=policy_root,
         account=runtime.consume_many,
         recovery_budget=lambda: (
             float(benchmark_clock.snapshot()["remaining_seconds"])
@@ -154,6 +167,7 @@ def create_client(
     contract: HarnessSubmissionContract | None = None,
     fork_sources: dict[str, PiForkSource] | None = None,
 ) -> HarnessClient:
+    runtime_cfg = HarnessRuntime.from_args(args)
     artifact_root = (artifact_root or runtime.run_dir / ("policy_harness" if policy else "harness")).resolve()
     resource_root = (TASK_ROOT / "resources" / "harness").resolve()
     artifact_root.mkdir(parents=True, exist_ok=True)
@@ -187,29 +201,19 @@ def create_client(
             ("resources/verification_record.json", "verification_record.json"),
         ):
             mounts.append(((TASK_ROOT / source).resolve(), f"/public/{destination}", True))
-        mcp_servers = (*mcp_servers, policy_mcp_server(
-            diagnostics_path="/task_runtime/ucb_diagnostics.py",
+        mcp_servers = (*mcp_servers, runtime_cfg.transport.policy_mcp_server(
+            artifact_root,
+            diagnostics_host_path=DIAGNOSTICS_PATH,
+            diagnostics_container_path="/task_runtime/ucb_diagnostics.py",
             diagnostics_sha256=file_sha256(DIAGNOSTICS_PATH),
         ))
     else:
         submission_contract = contract or harness_submission_contract(args.harness_candidates_per_session)
         history_path = "/artifacts/measured_history/observations.json"
         (artifact_root / MEASURED_HISTORY_FILE).parent.mkdir(parents=True, exist_ok=True)
-    return HarnessClient(
-        pi_sidecar_command(
-            artifact_root,
-            args.harness_sidecar_image,
-            cache_root=args.harness_cache_dir,
-            docker_host=args.harness_docker_host,
-            container_user=args.harness_container_user,
-            environment={
-                "LDM_NUCLEOBENCH_CONTEXT": "/artifacts/sequence_context.json",
-                "LDM_NUCLEOBENCH_HISTORY": history_path,
-                **query_environment,
-            },
-            mounts=mounts,
-        ),
-        api_key=provider.api_key,
+    return runtime_cfg.build_client(
+        task_id=TASK_ID,
+        artifact_root=artifact_root,
         config=PiHarnessConfig(
             artifact_root=Path("/artifacts"),
             base_url=provider.base_url,
@@ -239,8 +243,20 @@ def create_client(
             ),
             context7_enabled=args.harness_context7,
         ),
+        api_key=provider.api_key,
+        mounts=mounts,
+        environment={
+            "LDM_NUCLEOBENCH_CONTEXT": "/artifacts/sequence_context.json",
+            "LDM_NUCLEOBENCH_HISTORY": history_path,
+            **query_environment,
+        },
         named_secrets=mcp.named_secrets,
         response_timeout_seconds=args.harness_response_timeout,
+        cache_root=args.harness_cache_dir,
+        sidecar_image=args.harness_sidecar_image,
+        docker_host=args.harness_docker_host or "",
+        container_user=args.harness_container_user,
+        client_cls=HarnessClient,
     )
 
 

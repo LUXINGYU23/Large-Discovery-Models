@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from ldm_tts.harness import HarnessRuntime
 from ldm_tts.registration.dependencies import (
     DependencyCheck,
+    arg_value,
     fail,
     ok,
     plan_check_context,
@@ -17,7 +20,11 @@ from ldm_tts.registration.experiment import (
     load_experiment_contract,
 )
 from tasks.nucleobench.core.cases import CaseCatalogError, load_case_catalog
-from tasks.nucleobench.core.constants import TASK_ID, UPSTREAM_PACKAGE_VERSION
+from tasks.nucleobench.core.constants import (
+    PERSISTENT_HARNESS_METHODS,
+    TASK_ID,
+    UPSTREAM_PACKAGE_VERSION,
+)
 
 TASK_ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,7 +35,7 @@ def check_task_dependencies(
     """Verify the tracked contract and the pinned runtime required by real runs."""
 
     del include_optional
-    task, _args, _env, _cwd, mode = plan_check_context(plan)
+    task, args, env, _cwd, mode = plan_check_context(plan)
     task = task or TASK_ID
     try:
         load_case_catalog()
@@ -59,7 +66,29 @@ def check_task_dependencies(
                 f"expected={UPSTREAM_PACKAGE_VERSION} actual={installed}",
             )
         )
+    checks.extend(_harness_runtime_checks(task, args, env))
     return checks
+
+
+def _harness_runtime_checks(
+    task: str,
+    args: Mapping[str, Any],
+    env: Mapping[str, str],
+) -> list[DependencyCheck]:
+    search_method = arg_value(dict(args), "search-method", default="ldm_harness_compiled")
+    if search_method not in PERSISTENT_HARNESS_METHODS:
+        return []
+    try:
+        runtime = HarnessRuntime.from_args(args, env=env)
+    except ValueError as exc:
+        return [fail(task, "harness runtime config", str(exc))]
+    if (
+        not runtime.is_remote_sandbox
+        and runtime.config.sidecar.transport == "docker"
+        and runtime.config.policy_executor.backend == "docker"
+    ):
+        return []
+    return runtime.check_dependencies(task)
 
 
 __all__ = ["check_task_dependencies"]
