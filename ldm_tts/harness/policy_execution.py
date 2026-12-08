@@ -308,7 +308,7 @@ class SandboxPolicyExecutor:
             else _default_runner_script().resolve()
         )
         if not runner.is_file():
-            raise FileNotFoundError(f"Policy runner script does not exist: {runner}")
+            raise PolicyInfraError(f"Policy runner script does not exist: {runner}")
         output.mkdir(parents=True, exist_ok=True)
         _clean_output_files(output)
 
@@ -340,7 +340,7 @@ class SandboxPolicyExecutor:
                     remote_artifact,
                     runner_script_cmd,
                 )
-            except (SandboxError, OSError) as exc:
+            except (SandboxError, OSError, subprocess.TimeoutExpired) as exc:
                 _clean_output_files(output)
                 if (
                     (isinstance(exc, SandboxCreateError) and not exc.retryable)

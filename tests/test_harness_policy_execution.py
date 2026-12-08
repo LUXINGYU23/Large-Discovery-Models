@@ -26,6 +26,7 @@ from ldm_tts.sandbox.base import (
     SandboxTransferError,
     SandboxUnknownState,
 )
+from ldm_tts.sandbox.docker import DockerSandbox
 from ldm_tts.sandbox.fake import FakeSandboxProvider
 
 VALID_POLICY_SOURCE = """POLICY_API_VERSION = 1
@@ -398,7 +399,7 @@ def test_sandbox_policy_executor_validates_config_and_prechecks(tmp_path: Path) 
             _default_layout(),
             runner_script=tmp_path / "no_runner.py",
         )
-        with pytest.raises(FileNotFoundError, match="runner script"):
+        with pytest.raises(PolicyInfraError, match="runner script"):
             missing_runner.execute(artifact, round_input, output)
         assert provider.created_specs == []
     finally:
@@ -600,7 +601,7 @@ def test_sandbox_policy_executor_non_retryable_create_error_fails_fast(tmp_path:
 
 @pytest.mark.parametrize(
     "failure_kind",
-    ["create_retryable", "exec_gone", "exec_none_rc", "read_transfer", "read_oserror"],
+    ["create_retryable", "create_timeout", "exec_gone", "exec_none_rc", "read_transfer", "read_oserror"],
 )
 def test_sandbox_policy_executor_exhausts_infra_retries_with_fresh_keys_and_zero_leaks(
     tmp_path: Path,
@@ -610,6 +611,8 @@ def test_sandbox_policy_executor_exhausts_infra_retries_with_fresh_keys_and_zero
     provider = FakeSandboxProvider()
     if failure_kind == "create_retryable":
         provider.create_error = SandboxCreateError("transient outage", retryable=True)
+    elif failure_kind == "create_timeout":
+        provider.create_error = subprocess.TimeoutExpired(["docker", "run"], 30)
     elif failure_kind == "exec_gone":
         provider.on_exec = lambda sid, cmd, t, c: (
             (_ for _ in ()).throw(SandboxGone("evicted")) if "policy_runner.py execute" in cmd else None
@@ -631,12 +634,62 @@ def test_sandbox_policy_executor_exhausts_infra_retries_with_fresh_keys_and_zero
         keys = [spec.key for spec in provider.created_specs]
         assert len(set(keys)) == 3
         assert provider.sandboxes == {}
-        if failure_kind != "create_retryable":
+        if failure_kind not in ("create_retryable", "create_timeout"):
             assert len(provider.killed) == 3
         assert not (output / "result.json").exists()
         assert not (output / "arrays.npz").exists()
     finally:
         provider.close()
+
+
+def test_sandbox_policy_executor_retries_docker_create_timeout_with_fresh_keys(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    artifact, round_input, output = _inputs(tmp_path, source=VALID_POLICY_SOURCE)
+    provider = DockerSandbox()
+    run_calls: list[tuple[object, ...]] = []
+    rm_calls: list[tuple[object, ...]] = []
+
+    def fake_run(*args: object, **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if args and args[0] == "run":
+            run_calls.append(args)
+            raise subprocess.TimeoutExpired(["docker", *(str(a) for a in args)], kwargs.get("timeout", 1))
+        rm_calls.append(args)
+        return subprocess.CompletedProcess(["docker", *(str(a) for a in args)], 0, b"", b"")
+
+    monkeypatch.setattr(provider, "_run", fake_run)
+    executor = SandboxPolicyExecutor(provider, _default_spec(), _default_layout(), max_infra_retries=2)
+    with pytest.raises(PolicyInfraError, match="timed out"):
+        executor.execute(artifact, round_input, output)
+    assert len(run_calls) == 3
+    assert len(rm_calls) == 3
+    names = [call[call.index("--name") + 1] for call in run_calls]
+    assert len(set(names)) == 3
+    assert [call[2] for call in rm_calls] == names
+
+    # Also verify transient create timeout recovers cleanly on retry with fresh idempotency keys.
+    fake_provider = FakeSandboxProvider()
+    attempts = 0
+
+    def flaky_timeout(_spec: SandboxSpec) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise subprocess.TimeoutExpired(["docker", "run"], 10)
+        return None
+
+    fake_provider.on_create = flaky_timeout
+    try:
+        recovering = SandboxPolicyExecutor(fake_provider, _default_spec(), _default_layout(), max_infra_retries=2)
+        res = recovering.execute(artifact, round_input, output)
+        assert res.stage == "explore"
+        assert len(fake_provider.created_specs) == 2
+        assert len({spec.key for spec in fake_provider.created_specs}) == 2
+        assert fake_provider.sandboxes == {}
+        assert len(fake_provider.killed) == 1
+    finally:
+        fake_provider.close()
 
 
 def test_sandbox_policy_executor_retries_transfer_error_and_recovers(tmp_path: Path) -> None:
