@@ -45,16 +45,19 @@ def bind_schedule(args, run_dir, samples, manifest, config, *, proposal_samples,
         } if ldm_mode else None,
     }
     if harness_mode:
-        from ldm_tts.harness import canonical_sha256
+        from ldm_tts.harness import HarnessRuntime, canonical_sha256
 
+        use_process = HarnessRuntime.from_args(args).transport.kind == "process"
         resource_root = TASK_ROOT / "resources/harness"
-        immutable["harness_resources_sha256"] = canonical_sha256(
-            {
-                str(path.relative_to(resource_root)): sha256_file(path)
-                for path in sorted(resource_root.rglob("*"))
-                if path.is_file() and "__pycache__" not in path.parts
-            }
-        )
+        resource_files = {}
+        for path in sorted(resource_root.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            rel = str(path.relative_to(resource_root))
+            if not use_process and rel == "tools/public_context_process.mjs":
+                continue
+            resource_files[rel] = sha256_file(path)
+        immutable["harness_resources_sha256"] = canonical_sha256(resource_files)
         immutable["harness_settings"] = {
             key: value
             for key, value in config.items()

@@ -47,7 +47,7 @@ export default function publicContextTools(pi) {
         parameters: empty,
         async execute() {
             return result({ public_geometry_module: "atomworld_tools",
-                instruction_source: readFileSync(process.env.LDM_ATOMWORLD_SCHEMA_PATH || "/resources/image/atomworld_tools/schema.py", "utf8"),
+                instruction_source: readFileSync("/resources/image/atomworld_tools/schema.py", "utf8"),
                 execution: "from atomworld_tools import execute_operations; output = execute_operations(public_input_cif, operations)",
                 feedback: "Geometry and syntax only; no target comparison is available." });
         },
