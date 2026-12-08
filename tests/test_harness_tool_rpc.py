@@ -146,7 +146,7 @@ def validate_turn(common: dict, item: dict) -> None:
 
 send({"type": "ready", "protocolVersion": PROTOCOL_VERSION})
 
-report: dict = {"events": []}
+report: dict = {"events": [], "deepseek_in_env_at_startup": "DEEPSEEK_API_KEY" in os.environ}
 
 while True:
     frame = recv()
@@ -157,6 +157,7 @@ while True:
         "campaignId": frame["campaignId"],
     }
     if ftype == "bootstrap_secret":
+        report["named_secrets"] = frame["namedSecrets"]
         send({"type": "secret_bootstrapped", **common})
     elif ftype == "initialize":
         profiles = [p["profileId"] for p in frame["profiles"]]
@@ -318,6 +319,17 @@ while True:
                 "profileId": item["profileId"],
                 "turnId": item["turnId"],
                 "op": "open",
+                "args": {},
+            })
+            time.sleep(30)
+        elif MODE == "bad_op":
+            send({
+                "type": "tool_exec_request",
+                **common,
+                "toolRequestId": "bad-op-1",
+                "profileId": item["profileId"],
+                "turnId": item["turnId"],
+                "op": "unsupported_op",
                 "args": {},
             })
             time.sleep(30)
@@ -889,6 +901,238 @@ def test_remote_infra_error_raises_harness_infra_error_and_runs_on_close(
     }
 
 
+def test_exit_cleanup_error_does_not_mask_infra_error_or_turn_usage(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from ldm_tts.harness.research_runtime import (
+        ResearchCoordinator,
+        main_research_profile,
+        research_contract,
+    )
+    from ldm_tts.harness.research_strategy import ResearchStrategy
+    from ldm_tts.harness.research_tree import LatestMainForks
+
+    script = _write_sidecar(tmp_path)
+    log_dir = tmp_path / "logs_exit_mask"
+    log_dir.mkdir()
+    monkeypatch.setenv("RPC_TEST_MODE", "infra_error")
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_dir))
+
+    cleanup_calls = 0
+
+    def failing_on_close() -> None:
+        nonlocal cleanup_calls
+        cleanup_calls += 1
+        raise RuntimeError("sandbox destroy failed")
+
+    # 1. Direct context manager: HarnessInfraError and turn_usage propagate intact
+    with (
+        pytest.raises(HarnessInfraError, match="remote sandbox open failed") as caught,
+        HarnessClient(
+            (sys.executable, "-u", str(script)),
+            api_key="fixture-key",
+            config=_remote_config(tmp_path),
+            response_timeout_seconds=10,
+            tool_handler=lambda _: {},
+            on_close=failing_on_close,
+        ) as client,
+    ):
+        client.run_turn(
+            (_turn(),),
+            submission_validator=lambda _: HarnessSubmissionValidation(),
+        )
+    assert cleanup_calls == 1
+    assert caught.value.turn_usage["a"] == {
+        "providerCalls": 2,
+        "toolCalls": {"bash": 1},
+        "artifactBytes": 64,
+        "validationSubmissions": 0,
+    }
+
+    # 2. ResearchCoordinator.prepare() still records exact turn_usage even when on_close raises
+    main_root = tmp_path / "coord" / "main"
+    template = HarnessProfile("branch_a", Path("/resources/AGENTS.md"), agents_sha256="a" * 64)
+    main_profiles = main_research_profile(main_root, template)
+    main_cfg = PiHarnessConfig(
+        artifact_root=main_root,
+        base_url="https://provider.example/v1",
+        model="test-model",
+        profiles=main_profiles,
+        campaign_id="campaign-coord",
+        task_id="fixture",
+        case_id="case-1",
+        seed=0,
+        submission_contract=research_contract(),
+        context7_enabled=False,
+        alignment={"builtinTools": ["read", "bash", "edit", "write"]},
+        tool_backend="remote",
+    )
+    accounted: list[tuple[dict[str, object], str | None]] = []
+
+    def record_account(counts: dict[str, object], *, usage_key: str | None = None) -> None:
+        accounted.append((dict(counts), usage_key))
+
+    coordinator = ResearchCoordinator(
+        tmp_path / "coord",
+        ResearchStrategy(LatestMainForks()),
+        (template,),
+        lambda: HarnessClient(
+            (sys.executable, "-u", str(script)),
+            api_key="fixture-key",
+            config=main_cfg,
+            response_timeout_seconds=10,
+            tool_handler=lambda _: {},
+            on_close=failing_on_close,
+        ),
+        account=record_account,
+    )
+    with pytest.raises(HarnessInfraError, match="remote sandbox open failed"):
+        coordinator.prepare(1, [], (), message={"objective": {"name": "score"}})
+
+    usage_entry = next(counts for counts, key in accounted if key == "main:main_round_0001")
+    assert usage_entry == {
+        "llm_requests": 2,
+        "harness_validation_submissions": 0,
+        "harness_artifact_bytes": 64,
+        "harness_tool_calls": 1,
+    }
+
+    # 3. Normal exit (no active exception) still propagates on_close failure
+    monkeypatch.setenv("RPC_TEST_MODE", "basic")
+    with (
+        pytest.raises(RuntimeError, match="sandbox destroy failed"),
+        HarnessClient(
+            (sys.executable, "-u", str(script)),
+            api_key="fixture-key",
+            config=_remote_config(tmp_path),
+            response_timeout_seconds=10,
+            tool_handler=lambda _: {},
+            on_close=failing_on_close,
+        ),
+    ):
+        pass
+
+
+def test_tool_exec_request_dispatched_while_submission_validator_blocks(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    script = _write_sidecar(tmp_path)
+    log_dir = tmp_path / "logs_nonblocking"
+    log_dir.mkdir()
+    monkeypatch.setenv("RPC_TEST_MODE", "interleaved")
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_dir))
+
+    sync_started = threading.Event()
+    sync_observed_inside_validator = False
+
+    def handle_tool(req: HarnessToolRequest) -> dict:
+        if req.op == "sync":
+            sync_started.set()
+        return {"handled": req.op}
+
+    def blocking_validator(_req) -> HarnessSubmissionValidation:
+        nonlocal sync_observed_inside_validator
+        # Sidecar emits submission_validation_requested then immediately emits tool_exec_request(sync).
+        # Because _read_stdout dispatches tool_exec_request directly, sync runs without waiting here.
+        sync_observed_inside_validator = sync_started.wait(timeout=2.0)
+        return HarnessSubmissionValidation("accept")
+
+    with HarnessClient(
+        (sys.executable, "-u", str(script)),
+        api_key="fixture-key",
+        config=_remote_config(tmp_path),
+        response_timeout_seconds=10,
+        tool_handler=handle_tool,
+    ) as client:
+        results = client.run_turn(
+            (_turn(),),
+            submission_validator=blocking_validator,
+            provider_authorizer=lambda _: True,
+        )
+
+    assert sync_observed_inside_validator is True
+    assert results[0].submission_status == "accepted"
+
+
+def test_malformed_tool_exec_request_falls_through_and_terminates_sidecar(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    script = _write_sidecar(tmp_path)
+    log_dir = tmp_path / "logs_bad_op"
+    log_dir.mkdir()
+    monkeypatch.setenv("RPC_TEST_MODE", "bad_op")
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_dir))
+
+    with HarnessClient(
+        (sys.executable, "-u", str(script)),
+        api_key="fixture-key",
+        config=_remote_config(tmp_path),
+        response_timeout_seconds=5,
+        tool_handler=lambda _: {},
+    ) as client:
+        proc = client._process
+        assert proc is not None
+        with pytest.raises(HarnessError, match="unsupported op"):
+            client.run_turn((_turn(),), submission_validator=lambda _: HarnessSubmissionValidation())
+        assert proc.poll() is not None
+
+
+def test_sidecar_subprocess_never_inherits_deepseek_api_key_even_when_search_disabled(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    script = _write_sidecar(tmp_path)
+    monkeypatch.setenv("RPC_TEST_MODE", "basic")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "search-only-secret")
+
+    # 1. remote + alignment.builtinTools: bootstrap_secrets() is {} AND env must strip DEEPSEEK_API_KEY
+    log_disabled = tmp_path / "logs_env_disabled"
+    log_disabled.mkdir()
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_disabled))
+    with HarnessClient(
+        (sys.executable, "-u", str(script)),
+        api_key="distinct-llm-key",
+        config=_remote_config(tmp_path),
+        response_timeout_seconds=10,
+        tool_handler=lambda _: {},
+    ) as client:
+        client.run_turn((_turn(),), submission_validator=lambda _: HarnessSubmissionValidation())
+    report_disabled = json.loads((log_disabled / "gen1_report.json").read_text())
+    assert report_disabled["deepseek_in_env_at_startup"] is False
+    assert report_disabled["named_secrets"] == {}
+
+    # 2. remote + web enabled: env strips DEEPSEEK_API_KEY at startup, then bootstrap_secret injects it
+    log_enabled = tmp_path / "logs_env_enabled"
+    log_enabled.mkdir()
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_enabled))
+    remote_web_cfg = PiHarnessConfig(
+        artifact_root=tmp_path,
+        base_url="https://provider.example/v1",
+        model="test-model",
+        profiles=(HarnessProfile("a", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign-web",
+        task_id="fixture",
+        case_id="case-1",
+        seed=0,
+        submission_contract=_contract(),
+        tool_backend="remote",
+    )
+    with HarnessClient(
+        (sys.executable, "-u", str(script)),
+        api_key="distinct-llm-key",
+        config=remote_web_cfg,
+        response_timeout_seconds=10,
+        tool_handler=lambda _: {},
+    ) as client:
+        client.run_turn((_turn(),), submission_validator=lambda _: HarnessSubmissionValidation())
+    report_enabled = json.loads((log_enabled / "gen1_report.json").read_text())
+    assert report_enabled["deepseek_in_env_at_startup"] is False
+    assert report_enabled["named_secrets"] == {"DEEPSEEK_API_KEY": "search-only-secret"}
+
+
 def test_cancel_sets_in_flight_event_and_is_idempotent(tmp_path: Path, monkeypatch) -> None:
     script = _write_sidecar(tmp_path)
     log_dir = tmp_path / "logs"
@@ -1029,7 +1273,6 @@ def test_pi_harness_config_golden_default_remote_validation_and_bootstrap_secret
         "profiles": [profile.to_dict()],
         "limits": HarnessLimits().to_dict(),
         "baseUrl": "https://provider.example/v1",
-        "api": "openai-responses",
         "wireApi": "responses",
         "model": "test-model",
         "thinking": "off",
@@ -1041,6 +1284,7 @@ def test_pi_harness_config_golden_default_remote_validation_and_bootstrap_secret
     }
     assert payload == expected_default
     assert list(payload.keys()) == list(expected_default.keys())
+    assert "api" not in payload
     assert "toolBackend" not in payload
     assert "remoteEnvironment" not in payload
 
@@ -1389,3 +1633,46 @@ def test_generic_pool_config_supports_0_3_0_sidecar(tmp_path: Path, monkeypatch)
     recorded_init = json.loads(init_record.read_text(encoding="utf-8"))
     assert recorded_init["protocolVersion"] == "0.3.0"
     assert "api" not in recorded_init
+
+
+def test_pi_harness_config_preserves_legacy_positional_argument_order(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    script = _write_sidecar(tmp_path)
+    log_dir = tmp_path / "logs_positional"
+    log_dir.mkdir()
+    monkeypatch.setenv("RPC_TEST_MODE", "basic")
+    monkeypatch.setenv("RPC_TEST_VERSION", "0.3.0")
+    monkeypatch.setenv("RPC_TEST_LOG_DIR", str(log_dir))
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture-secret")
+
+    cfg = PiHarnessConfig(
+        "https://provider.example/v1",
+        "test-model",
+        TEST_GUEST_RUNTIME,
+        (),
+        (),
+        "high",
+        artifact_root=tmp_path,
+        profiles=(HarnessProfile("a", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign-pos",
+        task_id="fixture",
+        case_id="case-1",
+        seed=0,
+        submission_contract=_contract(),
+    )
+    assert cfg.thinking == "high"
+    assert cfg.api == "openai-responses"
+    assert cfg.tool_backend == "gondolin"
+    assert "api" not in cfg.initialize_payload()
+    assert cfg.initialize_payload()["thinking"] == "high"
+
+    with HarnessClient(
+        (sys.executable, "-u", str(script)),
+        api_key="fixture-key",
+        config=cfg,
+        response_timeout_seconds=10,
+    ) as client:
+        results = client.run_turn((_turn(),), submission_validator=lambda _: HarnessSubmissionValidation())
+    assert results[0].submission_status == "accepted"

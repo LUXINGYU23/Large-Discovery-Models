@@ -679,8 +679,9 @@ def test_pi_provider_configuration_payload(tmp_path: Path) -> None:
         submission_contract=_candidate_contract(),
         guest_runtime=TEST_GUEST_RUNTIME,
     )
-    assert config.initialize_payload()["api"] == "openai-responses"
-    assert config.initialize_payload()["wireApi"] == "responses"
+    default_payload = config.initialize_payload()
+    assert "api" not in default_payload
+    assert default_payload["wireApi"] == "responses"
     model = {"contextWindow": 200000, "maxTokens": 8192}
     payload = replace(
         config,
@@ -854,26 +855,39 @@ def test_client_on_close_invoked_on_normal_error_and_retry(tmp_path: Path, monke
     client.close()
     assert closed_count == 1
 
-    # Also called when __enter__ fails during start()
+    # Handshake failure in __enter__ must not close/clear credentials, so retry on same instance works
     monkeypatch.setenv("HARNESS_TEST_RELEASE", "0.2.0")
-    fail_closed = 0
+    retry_closed = 0
 
-    def on_fail_close() -> None:
-        nonlocal fail_closed
-        fail_closed += 1
+    def on_retry_close() -> None:
+        nonlocal retry_closed
+        retry_closed += 1
 
-    with (
-        pytest.raises(HarnessError, match="protocol version mismatch"),
-        HarnessClient(
-            (sys.executable, "-u", str(fixture)),
-            api_key="fixture",
-            config=config,
-            response_timeout_seconds=5,
-            on_close=on_fail_close,
-        ),
-    ):
+    reusable = HarnessClient(
+        (sys.executable, "-u", str(fixture)),
+        api_key="fixture",
+        config=config,
+        response_timeout_seconds=5,
+        on_close=on_retry_close,
+    )
+    with pytest.raises(HarnessError, match="protocol version mismatch"), reusable:
         pass
-    assert fail_closed == 1
+    assert retry_closed == 0
+
+    monkeypatch.setenv("HARNESS_TEST_RELEASE", "0.3.0")
+    turn = HarnessTurn(
+        profile_id="research",
+        turn_id="turn-retry-ok",
+        round_index=0,
+        history_from_seq=0,
+        history_to_seq=0,
+        history_digest="c" * 64,
+        message="research",
+    )
+    with reusable:
+        results = reusable.run_turn((turn,), submission_validator=lambda _: HarnessSubmissionValidation())
+    assert results[0].submission_status == "accepted"
+    assert retry_closed == 1
 
     # If on_close raises on first close(), subsequent close() retries it
     monkeypatch.delenv("HARNESS_TEST_RELEASE")
