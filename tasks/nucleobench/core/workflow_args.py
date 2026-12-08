@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Any
 
 from ldm_tts.contracts import LDMTaskSpec
-from ldm_tts.harness import POLICY_CAPABILITIES, parse_tool_call_budgets
+from ldm_tts.harness import (
+    POLICY_CAPABILITIES,
+    HarnessRuntime,
+    add_runtime_cli_args,
+    parse_tool_call_budgets,
+)
 from ldm_tts.harness.container import resolve_container_user
 from ldm_tts.harness.pi import DEFAULT_NETWORK_TOOL_BUDGETS
 from ldm_tts.harness.research_strategy import configure_research_strategy
@@ -100,7 +105,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--llm-temperature", type=float, default=0.7)
     parser.add_argument("--llm-extra-body-json", default="{}")
     parser.add_argument("--api-key-file", type=Path)
-    parser.add_argument("--harness-sidecar-image", default="ldm-pi-harness:latest")
+    parser.add_argument("--harness-sidecar-image", default=None)
+    add_runtime_cli_args(parser)
     parser.add_argument("--harness-candidates-per-session", type=int)
     parser.add_argument("--harness-unique-candidates", action="store_true")
     parser.add_argument(
@@ -151,6 +157,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _apply_derived_args(args: argparse.Namespace) -> None:
+    runtime_cfg = HarnessRuntime.from_args(args)
+    if args.harness_sidecar_image is None:
+        args.harness_sidecar_image = runtime_cfg.config.sidecar.image
     strategy = configure_research_strategy(
         args, enabled=args.search_method in PARALLEL_HARNESS_METHODS and not args.mock,
         measurement_supported=True,
@@ -194,7 +203,13 @@ def _apply_derived_args(args: argparse.Namespace) -> None:
         args.search_method in PERSISTENT_HARNESS_METHODS
         and args.harness_container_user is None
     ):
-        container_user = resolve_container_user(None, args.harness_docker_host)
+        effective_docker_host = (
+            args.harness_docker_host or runtime_cfg.config.sidecar.docker_host
+        )
+        container_user = resolve_container_user(
+            runtime_cfg.config.sidecar.container_user,
+            effective_docker_host,
+        )
         if container_user:
             args.harness_container_user = container_user
     args.initialization_evaluations = 1

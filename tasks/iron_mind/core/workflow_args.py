@@ -12,6 +12,8 @@ from ldm_tts.harness.research_strategy import configure_research_strategy
 from ldm_tts.harness.pi import DEFAULT_NETWORK_TOOL_BUDGETS
 from ldm_tts.harness import (
     POLICY_CAPABILITIES,
+    HarnessRuntime,
+    add_runtime_cli_args,
     parse_tool_call_budgets,
 )
 from tasks.iron_mind.core.harness import HARNESS_PROFILE_IDS
@@ -76,7 +78,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=tuple(sorted(PROMPT_POLICIES)),
         default=DEFAULT_PROMPT_POLICY,
     )
-    parser.add_argument("--harness-sidecar-image", default="ldm-pi-harness:latest")
+    parser.add_argument("--harness-sidecar-image", default=None)
+    add_runtime_cli_args(parser)
     parser.add_argument("--harness-candidates-per-session", type=int, default=16)
     parser.add_argument(
         "--harness-thinking",
@@ -123,8 +126,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         args.proposal_mode = "none" if args.search_method in PERSISTENT_HARNESS_METHODS else "callable"
     try:
         configure_research_strategy(args, enabled=args.search_method in PARALLEL_HARNESS_METHODS)
+        runtime_cfg = HarnessRuntime.from_args(args)
     except ValueError as exc:
         parser.error(str(exc))
+    if args.harness_sidecar_image is None:
+        args.harness_sidecar_image = runtime_cfg.config.sidecar.image
     if args.harness_tool_budget is None:
         args.harness_tool_budget = [
             value for value in DEFAULT_NETWORK_TOOL_BUDGETS
