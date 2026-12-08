@@ -54,8 +54,6 @@ class PiHarnessConfig(HarnessPoolConfig):
     guest_runtime: PiGuestRuntime | None = None
     tool_extensions: tuple[HarnessToolExtension, ...] = ()
     mcp_servers: tuple[HarnessMcpServer, ...] = ()
-    api: str = "openai-responses"
-    pi_model: dict[str, Any] | None = None
     thinking: str = "off"
     network_policy: HarnessNetworkPolicy = field(default_factory=HarnessNetworkPolicy)
     context7_enabled: bool = True
@@ -63,6 +61,8 @@ class PiHarnessConfig(HarnessPoolConfig):
     force_first_tool_call: bool = True
     sol_pi: dict[str, Any] | None = None
     fork_sources: dict[str, PiForkSource] = field(default_factory=dict)
+    api: str = "openai-responses"
+    pi_model: dict[str, Any] | None = None
     alignment: dict[str, Any] | None = None
     tool_backend: str = "gondolin"
     remote_environment: dict[str, Any] | None = None
@@ -152,8 +152,7 @@ class PiHarnessConfig(HarnessPoolConfig):
         payload: dict[str, Any] = {
             **super().initialize_payload(),
             "baseUrl": self.base_url,
-            "api": self.api,
-            **({"wireApi": "responses"} if self.api == "openai-responses" else {}),
+            **({"wireApi": "responses"} if self.api == "openai-responses" else {"api": self.api}),
             **({"piModel": self.pi_model} if self.pi_model is not None else {}),
             "model": self.model,
             "thinking": self.thinking,
