@@ -168,3 +168,50 @@ def test_factory_and_adapter_infra(monkeypatch):
                           "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
                           "strat": 1, "mix_depth": 1, "weather": 0})
     assert raised.value is failure
+
+
+def test_upload_failure_retries_and_cleans_up(monkeypatch, tmp_path):
+    provider = FakeSandboxProvider()
+    source = tmp_path / "input"
+    source.mkdir()
+    failure = SandboxTransferError("upload failed")
+
+    def fail(*args):
+        raise failure
+
+    monkeypatch.setattr(scorer_module, "put_tree", fail)
+    with pytest.raises(ScorerInfraError) as raised:
+        runner(provider).run("logical", [(source, "/in", True)], ["cmd"], 1, {})
+    assert raised.value.__cause__ is failure
+    assert provider.killed == ["1", "2", "3"]
+
+
+def test_adapter_passes_environment_and_records_descriptor(monkeypatch):
+    from ldm_tts.contracts import EvaluationResult
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    calls = []
+
+    class Runner:
+        def run(self, *args):
+            calls.append(args)
+            return 0
+
+        def descriptor(self, image):
+            return {"runner": "custom", "image": image}
+
+    adapter = CaseAdapter(case, Runner())
+    assert adapter._docker([], ["command"], case.scorer["timeout_sec"] + 10) == 0
+    image, mounts, command, seconds, env = calls[0]
+    assert image == case.images["scorer"] and mounts == [] and command == ["command"]
+    assert seconds == case.scorer["timeout_sec"]
+    assert all(env[name] == "4" for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                                               "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS",
+                                               "TORCH_NUM_THREADS"))
+    monkeypatch.setattr(adapter_module, "score", lambda sandbox, candidate:
+                        EvaluationResult(candidate.candidate_id, "succeeded", metrics={"objective": 1.0}))
+    public, private = adapter.evaluate({"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
+                                        "penetration": 1, "surface_share": 0, "mix": 1,
+                                        "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0})
+    assert public == {"status": "succeeded", "reason": None, "metrics": {"objective": 1.0}}
+    assert private["scorer"] == {"runner": "custom", "image": case.images["scorer"]}
