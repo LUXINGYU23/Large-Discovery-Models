@@ -826,3 +826,184 @@ test("host-tool file bridge pre-pulls workspace files, syncs put_resource, pushe
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("dirtyRemoteArtifacts persists across failed sync and same-SID open, and clears on new SID, write_file, release, or close", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-remote-dirty-sid-"));
+	const hostWorkspace = join(root, "sessions", "research_01", "workspace");
+	const turnRoot = join(root, "sessions", "research_01", "turns", "turn-1");
+	await mkdir(hostWorkspace, { recursive: true });
+	try {
+		const sandbox = new FakeRemoteSandbox();
+		let nextOpenSid = "sb-same-1";
+		let failOpen = false;
+		let failSync = false;
+		const controller = new RemoteToolController(
+			"research_01",
+			hostWorkspace,
+			"sessions/research_01/workspace",
+			async (req, signal) => {
+				if (req.op === "open") {
+					sandbox.calls.push(req);
+					if (failOpen) {
+						throw buildToolExecError({ code: "EIO", syscall: "open", path: "/workspace", message: "transient open error" });
+					}
+					return { sandboxId: nextOpenSid };
+				}
+				if (req.op === "sync" && failSync) {
+					sandbox.calls.push(req);
+					throw buildToolExecError({ code: "EIO", syscall: "sync", path: "/workspace", message: "transient sync error" });
+				}
+				return sandbox.handle(req, signal);
+			},
+			[],
+			undefined,
+			undefined,
+			"submit_candidates",
+		);
+		const { tools, hooks } = registerRemoteExtension(controller);
+		const onResult = hooks.get("tool_result");
+		if (!onResult) assert.fail("expected tool_result hook");
+
+		await controller.open("turn-1");
+		sandbox.files.set("/workspace/candidates.json", Buffer.from('{"candidates":["old"]}', "utf8"));
+		await writeFile(join(hostWorkspace, "candidates.json"), '{"candidates":["new"]}', "utf8");
+
+		// Inject write_file failure during compile_candidate_panel post-push.
+		sandbox.failWritePaths.add("/workspace/candidates.json");
+		const pushErr = await onResult({
+			type: "tool_result",
+			toolCallId: "compile-dirty",
+			toolName: "compile_candidate_panel",
+			input: { designs_path: "designs.json" },
+			content: [{ type: "text", text: '{"artifact_path":"candidates.json"}' }],
+			details: { artifact_path: "candidates.json" },
+			isError: false,
+		});
+		assert.equal(pushErr?.isError, true);
+
+		const expectStaleRejection = async (attempt: number) => {
+			await assert.rejects(
+				snapshotSubmissionArtifacts(
+					[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+					hostWorkspace,
+					root,
+					turnRoot,
+					attempt,
+					{ candidates_path: "candidates.json" },
+					controller.artifactFs(),
+					controller.workspaceRoot(),
+				),
+				(error: Error) => {
+					const detail = JSON.parse(error.message.slice(error.message.indexOf("{")));
+					assert.equal(detail.code, "stale_remote_artifact");
+					return true;
+				},
+			);
+		};
+
+		await expectStaleRejection(1);
+
+		// Failed sync MUST NOT clear dirtyRemoteArtifacts.
+		failSync = true;
+		await assert.rejects(controller.sync("turn-1"), /transient sync error/);
+		failSync = false;
+
+		// Failed open followed by re-attaching to the SAME sandboxId MUST retain dirtyRemoteArtifacts.
+		failOpen = true;
+		await assert.rejects(controller.open("turn-1", "sb-same-1"), /transient open error/);
+		failOpen = false;
+		await controller.open("turn-1", "sb-same-1");
+		await expectStaleRejection(2);
+
+		// A successful write_file to the dirty path clears only that dirty marker.
+		sandbox.failWritePaths.delete("/workspace/candidates.json");
+		await tools.get("write").execute("w-repair", { path: "candidates.json", content: '{"candidates":["repaired"]}' });
+		const repaired = await snapshotSubmissionArtifacts(
+			[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+			hostWorkspace,
+			root,
+			turnRoot,
+			3,
+			{ candidates_path: "candidates.json" },
+			controller.artifactFs(),
+			controller.workspaceRoot(),
+		);
+		assert.equal(await readFile(join(root, repaired[0]!.snapshotPath), "utf8"), '{"candidates":["repaired"]}');
+
+		// Re-dirty on sb-same-1, then switch to a NEW sandboxId -> dirty marker clears.
+		sandbox.failWritePaths.add("/workspace/candidates.json");
+		await onResult({
+			type: "tool_result",
+			toolCallId: "compile-dirty-2",
+			toolName: "compile_candidate_panel",
+			input: { designs_path: "designs.json" },
+			content: [{ type: "text", text: '{"artifact_path":"candidates.json"}' }],
+			details: { artifact_path: "candidates.json" },
+			isError: false,
+		});
+		await expectStaleRejection(4);
+		nextOpenSid = "sb-new-2";
+		await controller.open("turn-2");
+		const freshNewSandbox = await snapshotSubmissionArtifacts(
+			[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+			hostWorkspace,
+			root,
+			turnRoot,
+			5,
+			{ candidates_path: "candidates.json" },
+			controller.artifactFs(),
+			controller.workspaceRoot(),
+		);
+		assert.equal(freshNewSandbox.length, 1);
+
+		// Re-dirty on sb-new-2, then release() clears dirty markers; close() also clears dirty markers.
+		await onResult({
+			type: "tool_result",
+			toolCallId: "compile-dirty-3",
+			toolName: "compile_candidate_panel",
+			input: { designs_path: "designs.json" },
+			content: [{ type: "text", text: '{"artifact_path":"candidates.json"}' }],
+			details: { artifact_path: "candidates.json" },
+			isError: false,
+		});
+		await expectStaleRejection(6);
+		await controller.release("turn-2");
+		const afterRelease = await snapshotSubmissionArtifacts(
+			[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+			hostWorkspace,
+			root,
+			turnRoot,
+			7,
+			{ candidates_path: "candidates.json" },
+			controller.artifactFs(),
+			controller.workspaceRoot(),
+		);
+		assert.equal(afterRelease.length, 1);
+
+		await controller.open("turn-3");
+		await onResult({
+			type: "tool_result",
+			toolCallId: "compile-dirty-4",
+			toolName: "compile_candidate_panel",
+			input: { designs_path: "designs.json" },
+			content: [{ type: "text", text: '{"artifact_path":"candidates.json"}' }],
+			details: { artifact_path: "candidates.json" },
+			isError: false,
+		});
+		await expectStaleRejection(8);
+		await controller.close();
+		const afterClose = await snapshotSubmissionArtifacts(
+			[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+			hostWorkspace,
+			root,
+			turnRoot,
+			9,
+			{ candidates_path: "candidates.json" },
+			controller.artifactFs(),
+			controller.workspaceRoot(),
+		);
+		assert.equal(afterClose.length, 1);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
