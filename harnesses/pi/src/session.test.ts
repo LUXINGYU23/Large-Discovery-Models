@@ -598,3 +598,138 @@ test("remote recovery refuses to commit when tool_backend.json is absent but com
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("same-turn retry invalidates prior synced=true and requires matching attemptId before recovery commit", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-retry-attempt-"));
+	try {
+		const turn = {
+			profileId: "research_01",
+			turnId: "turn-retry",
+			roundIndex: 0,
+			historyFromSeq: 0,
+			historyToSeq: 1,
+			historyDigest: "a".repeat(64),
+			inputDigest: "b".repeat(64),
+			message: "start",
+			forbiddenQueryTerms: [],
+		};
+		const turnRoot = join(root, "sessions", "research_01", "turns", "turn-retry");
+		const commitPath = join(root, "turns", "turn-retry", "turn_committed.json");
+		const backendPath = join(turnRoot, "tool_backend.json");
+		const submissionPath = join(turnRoot, "submission.json");
+		const terminal = makeSubmission("turn-retry");
+		let persistSubmission!: (value: unknown) => Promise<void>;
+
+		// Attempt 1: provider hits 503 with no submission; sync succeeds and writes synced=true with attemptId A1.
+		const attempt1 = Object.assign(Object.create(PersistentProfileSession.prototype), {
+			profileRoot: join(root, "sessions", "research_01"),
+			profile: { profileId: "research_01" },
+			historyCursor: 0,
+			config: {
+				artifactRoot: root,
+				toolBackend: "remote",
+				limits: {},
+				alignment: { budgetMessage: false },
+				submissionContract: { toolName: "submit_research" },
+			},
+			session: {
+				messages: [],
+				sessionManager: { getSessionId: () => "session-1", getSessionFile: () => undefined },
+			},
+			history: { begin: async () => {}, assertReady: () => {} },
+			policy: {
+				begin: async () => {},
+				budgetMessage: () => "",
+				snapshot: () => ({ toolCalls: {}, toolBudget: {} }),
+				end: () => ({ toolCalls: {}, toolBudget: {} }),
+			},
+			submissions: {
+				submission: undefined as unknown,
+				begin: async (_p: string, _t: string, _r: string, persist: (value: unknown) => Promise<void>) => {
+					persistSubmission = persist;
+				},
+			},
+			proxy: {
+				beginTurn: async () => {},
+				endTurn: async () => ({ providerCalls: 1, artifactBytes: 10 }),
+				recoveredTurnSummary: async () => ({ providerCalls: 2, artifactBytes: 20 }),
+			},
+			backend: {
+				open: async () => ({ sandbox_id: "sb-1" }),
+				sync: async () => ({ files: 1, bytes: 10, skipped: [] }),
+			},
+			promptWithTimeout: async () => {
+				throw new Error("provider response failed: 503 service unavailable");
+			},
+		});
+
+		await assert.rejects(
+			attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError && error.retryable === true,
+		);
+		const afterAttempt1 = JSON.parse(await readFile(backendPath, "utf8"));
+		assert.equal(afterAttempt1.synced, true);
+		assert.equal(typeof afterAttempt1.attemptId, "string");
+		const attemptId1: string = afterAttempt1.attemptId;
+
+		// Attempt 2: resets tool_backend.json to synced=false with new attemptId A2 BEFORE open(),
+		// writes submission.json (carrying A2), then fails before completing sync.
+		let stateBeforeOpen: Record<string, unknown> | undefined;
+		attempt1.backend = {
+			open: async () => {
+				stateBeforeOpen = JSON.parse(await readFile(backendPath, "utf8"));
+				return { sandbox_id: "sb-2" };
+			},
+			sync: async () => {
+				throw new Error("interrupted during second sync");
+			},
+		};
+		attempt1.promptWithTimeout = async () => {
+			await persistSubmission(terminal);
+			attempt1.submissions.submission = terminal;
+		};
+		await assert.rejects(
+			attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError && error.retryable === false,
+		);
+		assert.equal(stateBeforeOpen?.synced, false);
+		assert.equal(typeof stateBeforeOpen?.attemptId, "string");
+		assert.notEqual(stateBeforeOpen?.attemptId, attemptId1);
+
+		const savedSub = JSON.parse(await readFile(submissionPath, "utf8"));
+		assert.equal(savedSub.attemptId, stateBeforeOpen?.attemptId);
+		await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+
+		// Recovery branch MUST refuse to commit when tool_backend.json has synced=false.
+		await assert.rejects(
+			attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError && !error.retryable,
+		);
+		await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+
+		// Even if stale synced=true from attemptId1 were on disk, attemptId mismatch MUST block recovery commit.
+		await writeFile(backendPath, JSON.stringify(afterAttempt1));
+		await assert.rejects(
+			attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError
+				&& !error.retryable
+				&& error.message.includes("does not match submission attempt"),
+		);
+		await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+		const rewrittenState = JSON.parse(await readFile(backendPath, "utf8"));
+		assert.equal(rewrittenState.synced, false);
+		assert.equal(rewrittenState.attemptId, savedSub.attemptId);
+
+		// Once tool_backend.json matches savedSub.attemptId with synced=true, recovery commits cleanly.
+		await writeFile(backendPath, JSON.stringify({
+			attemptId: savedSub.attemptId,
+			synced: true,
+			sync: { files: 2, bytes: 20, skipped: [] },
+		}));
+		const committed = await attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true);
+		assert.equal(committed.replayed, true);
+		assert.equal(committed.submissionStatus, "accepted");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

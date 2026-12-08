@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -83,9 +84,11 @@ const GUEST_RUNTIME_INSTRUCTIONS = `## Guest runtime
 interface SavedSubmission {
 	submission: TerminalSubmission;
 	toolUsage: ToolUsageSnapshot;
+	attemptId?: string;
 }
 
 interface ToolBackendTurnRecord {
+	attemptId?: string;
 	synced: boolean;
 	sync?: ToolBackendSyncResult;
 	error?: string;
@@ -469,15 +472,24 @@ export class PersistentProfileSession {
 
 		const submissionPath = join(turnRoot, "submission.json");
 		const toolBackendPath = join(turnRoot, "tool_backend.json");
+		const syncRequired = this.config.toolBackend === "remote";
 		const savedSubmission = await optionalJson<SavedSubmission>(submissionPath);
 		if (savedSubmission) {
 			const backendState = await optionalJson<ToolBackendTurnRecord>(toolBackendPath);
-			const syncRequired = this.config.toolBackend === "remote";
-			if (backendState?.synced === false || (syncRequired && backendState?.synced !== true)) {
-				const reason = backendState?.error ?? "workspace sync did not complete before interruption";
-				if (backendState?.synced !== false) {
+			const attemptMismatch = savedSubmission.attemptId !== undefined
+				&& backendState?.attemptId !== savedSubmission.attemptId;
+			if (
+				backendState?.synced === false
+				|| attemptMismatch
+				|| (syncRequired && backendState?.synced !== true)
+			) {
+				const reason = attemptMismatch
+					? `workspace sync record does not match submission attempt ${savedSubmission.attemptId}`
+					: (backendState?.error ?? "workspace sync did not complete before interruption");
+				if (backendState?.synced !== false || attemptMismatch) {
 					await atomicJson(toolBackendPath, {
 						...(backendState ?? {}),
+						...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
 						synced: false,
 						error: reason,
 					});
@@ -502,6 +514,7 @@ export class PersistentProfileSession {
 		}
 		await this.policy.begin(input.forbiddenQueryTerms, join(turnRoot, "tool-budget.json"));
 
+		const attemptId = syncRequired ? randomUUID() : undefined;
 		await this.submissions.begin(
 			this.profile.profileId,
 			input.turnId,
@@ -509,6 +522,7 @@ export class PersistentProfileSession {
 			(value) => atomicJson(submissionPath, {
 				submission: value,
 				toolUsage: this.policy.snapshot(),
+				...(attemptId === undefined ? {} : { attemptId }),
 			} satisfies SavedSubmission),
 			validate,
 		);
@@ -533,6 +547,12 @@ export class PersistentProfileSession {
 		let opened = false;
 		try {
 			await this.history.begin(turnRoot, this.session.sessionManager);
+			if (syncRequired) {
+				await atomicJson(toolBackendPath, {
+					attemptId,
+					synced: false,
+				});
+			}
 			try {
 				openResult = await this.backend?.open(input.turnId);
 				opened = true;
@@ -541,6 +561,7 @@ export class PersistentProfileSession {
 				const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
 				await atomicJson(toolBackendPath, {
 					...(existing ?? {}),
+					...(attemptId === undefined ? {} : { attemptId }),
 					synced: false,
 					error: openError.message,
 				});
@@ -572,9 +593,11 @@ export class PersistentProfileSession {
 					const syncResult = await this.backend.sync();
 					if (syncResult !== undefined) {
 						const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
+						const { error: _previousError, ...prior } = existing ?? {};
 						await atomicJson(toolBackendPath, {
-							...(existing ?? {}),
+							...prior,
 							...(openResult ?? {}),
+							...(attemptId === undefined ? {} : { attemptId }),
 							synced: true,
 							sync: syncResult,
 						});
@@ -582,9 +605,11 @@ export class PersistentProfileSession {
 				} catch (error) {
 					syncError = error instanceof Error ? error : new Error(String(error));
 					const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
+					const { sync: _previousSync, ...prior } = existing ?? {};
 					await atomicJson(toolBackendPath, {
-						...(existing ?? {}),
+						...prior,
 						...(openResult ?? {}),
+						...(attemptId === undefined ? {} : { attemptId }),
 						synced: false,
 						error: syncError.message,
 					});
