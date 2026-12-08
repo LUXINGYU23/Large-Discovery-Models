@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from ldm_rl.providers.config import load_deploy
-from ldm_rl.sandbox.base import SandboxCreateError, SandboxError, SandboxSpec, SandboxUnknownState
+from ldm_rl.sandbox.base import ExecResult, SandboxCreateError, SandboxError, SandboxSpec, SandboxUnknownState
 from ldm_rl.sandbox.config import Execution, map_image, resolve_profile
 from ldm_rl.sandbox.delta import DeltaCliSandbox
 from ldm_rl.sandbox.layout import agent_command
@@ -125,3 +125,36 @@ def test_recorded_provider_lifecycle(tmp_path):
     assert [item["event"] for item in records] == ["create", "kill"]
     assert records[0]["key"] == records[1]["key"] and records[0]["key"]
     assert records[0]["sandbox_id"] == sid
+
+
+@pytest.mark.parametrize("user,readonly", [("root", "bind_mount"), ("agent", "bind_mount"),
+                                         ("root", "permissions"), ("agent", "permissions")])
+def test_layout_commands(monkeypatch, tmp_path, user, readonly):
+    from ldm_rl.sandbox import layout as module
+
+    commands = []
+    provider = SimpleNamespace(
+        exec=lambda sid, command, **kw: (commands.append(command) or ExecResult(0, b"", b"", False, 0)),
+        working_dir=lambda sid: "/workspace/123/sid",
+    )
+    monkeypatch.setattr(module, "put_tree", lambda *a, **kw: None)
+    layout = {"user": user, "readonly": readonly, "egress": "open"}
+    if user == "root" and readonly == "permissions":
+        with pytest.raises(ValueError):
+            module.apply(provider, "sid", layout=layout, workspace_seed=None, inputs=tmp_path)
+        return
+    assert module.apply(provider, "sid", layout=layout, workspace_seed=None, inputs=tmp_path) == layout
+    script = "\n".join(commands)
+    if readonly == "permissions":
+        assert "chmod -R a-w" in script and "/workspace/123" in script and "/workspace/delta_logs" in script
+    else:
+        assert "mount -o remount,bind,ro" in script
+    if user != "root":
+        assert "useradd" in script
+
+
+def test_agent_environment_replaced():
+    command = agent_command({"user": "root"}, "printf '%s' \"${FOO-unset}:${BAR-unset}\"", cwd="/", env={"FOO": "yes"})
+    env = dict(os.environ, BAR="inherited")
+    result = subprocess.run(["bash", "-c", command], capture_output=True, env=env, check=True)
+    assert result.stdout == b"yes:unset"
