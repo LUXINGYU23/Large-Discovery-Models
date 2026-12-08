@@ -64,6 +64,12 @@ def _write_exec(out: Path, execution: EpisodeExecution) -> None:
     path.write_text(json.dumps(asdict(execution), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _profile_skills(profile_cfg: Mapping) -> tuple[str, ...]:
+    if "skills" not in profile_cfg or profile_cfg["skills"] is None:
+        return _DEFAULT_SKILLS
+    return tuple(profile_cfg["skills"])
+
+
 class HarborEpisodeRunner:
     """Execute an episode through Harbor in local Docker."""
 
@@ -86,6 +92,8 @@ class HarborEpisodeRunner:
         data_root = Path(ctx.data_root)
         with _TASK_LOCK:
             task = make_task(snapshot, case, profile, data_root / "tasks", allowed_hosts=[gateway_host])
+        profile_cfg = yaml.safe_load((Path(profile) / "profile.yaml").read_text(encoding="utf-8")) or {}
+        skills = _profile_skills(profile_cfg)
         jobs = out / "harbor"
         jobs.mkdir(exist_ok=True)
         before = set(jobs.iterdir())
@@ -94,6 +102,7 @@ class HarborEpisodeRunner:
             **os.environ,
             "LDM_MODEL_KEY": spec.endpoint.api_key,
             "LDM_PI_MODEL_ENTRY": json.dumps(pi_models_entry(model), ensure_ascii=False),
+            "LDM_PI_SKILLS": json.dumps(list(skills), ensure_ascii=False),
         }
         harbor = subprocess.run(
             [
@@ -184,11 +193,11 @@ class SandboxEpisodeRunner:
         logical_image = case["images"]["agent"] if isinstance(case, Mapping) else case.images["agent"]
         mapped_image = map_image(logical_image, provider_name, ctx.deploy)
         layout = {**dict(sandbox_cfg.get("layout") or {}), **dict(sb_profile.get("layout") or {})}
-        profile_cfg = yaml.safe_load((Path(profile) / "profile.yaml").read_text(encoding="utf-8"))
+        profile_cfg = yaml.safe_load((Path(profile) / "profile.yaml").read_text(encoding="utf-8")) or {}
         wall_limit = int((profile_cfg.get("limits") or {}).get("wall_time_sec", 1800))
         expected_pi = str(profile_cfg.get("pi_version", "0.85.1"))
         nudge_max = str((profile_cfg.get("nudge") or {}).get("max", 2))
-        skills = tuple(profile_cfg["skills"]) if "skills" in profile_cfg else _DEFAULT_SKILLS
+        skills = _profile_skills(profile_cfg)
 
         pi_cfg = dict((sandbox_cfg.get("runtime") or {}).get("pi") or {"mode": "image"})
         pi_mode = pi_cfg.get("mode", "image")
@@ -325,18 +334,25 @@ class SandboxEpisodeRunner:
                 f"{TaskLayout.agent_command(applied_layout, pi_cmd, cwd='/workspace', env=env)} "
                 "< /ldm/run/instruction"
             )
-            exec_result = sb_provider.exec(sid, full_cmd, timeout_sec=wall_limit)
+            try:
+                exec_result = sb_provider.exec(sid, full_cmd, timeout_sec=wall_limit)
+                if not exec_result.timed_out and exec_result.exit_code is None:
+                    raise SandboxUnknownState("sandbox execution returned exit_code=None without timeout")
+            except SandboxUnknownState:
+                try:
+                    get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
+                except Exception:
+                    pass
+                raise
             if exec_result.timed_out:
                 get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
                 exception_type = "AgentTimeoutError"
                 finished = False
-            elif exec_result.exit_code is None:
-                raise SandboxUnknownState("sandbox execution returned exit_code=None without timeout")
             else:
                 get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
                 exception_type = None
                 finished = True
-        except SandboxError as exc:
+        except (SandboxError, FileNotFoundError, OSError) as exc:
             exception_type = "SandboxError"
             finished = False
             failure_detail = {"error": f"{type(exc).__name__}: {exc}"}
@@ -344,7 +360,7 @@ class SandboxEpisodeRunner:
             if sid is not None:
                 try:
                     sb_provider.kill(sid)
-                except SandboxError as exc:
+                except (SandboxError, OSError) as exc:
                     logger.warning("failed to kill sandbox %s: %s", sid, exc)
 
         wall_sec = time.monotonic() - started

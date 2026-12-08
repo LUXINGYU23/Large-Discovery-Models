@@ -9,6 +9,8 @@ from harbor.agents.installed.pi import Pi
 
 from .pi_command import custom_models_json, pi_print_command
 
+_DEFAULT_SKILLS = ("experimental-design", "scientific-critical-thinking", "research-history")
+
 
 class LdmPi(Pi):
     """Use the Pi already baked into the task image."""
@@ -41,7 +43,14 @@ class LdmPi(Pi):
         )
         session_dir = self.environment_logs_dir / self._SESSIONS_DIRECTORY
         output_path = self.environment_logs_dir / self._OUTPUT_FILENAME
-        skills = ("experimental-design", "scientific-critical-thinking", "research-history")
+        raw_skills = os.environ.get("LDM_PI_SKILLS")
+        if raw_skills is not None:
+            parsed = json.loads(raw_skills)
+            if not isinstance(parsed, list) or not all(isinstance(s, str) for s in parsed):
+                raise ValueError("LDM_PI_SKILLS must be a JSON list of skill names")
+            skills = tuple(parsed)
+        else:
+            skills = _DEFAULT_SKILLS
         thinking = self.options.reasoning_effort or "high"
         command = (
             'instruction="$LDM_PI_INSTRUCTION"; unset LDM_PI_INSTRUCTION; '
