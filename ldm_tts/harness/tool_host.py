@@ -7,6 +7,7 @@ import json
 import logging
 import math
 import os
+import posixpath
 import shlex
 import shutil
 import tarfile
@@ -130,9 +131,19 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _normalize_guest_path(guest_path: str) -> str:
+    normalized = posixpath.normpath(guest_path)
+    if normalized.startswith("//"):
+        return "/" + normalized.lstrip("/")
+    return normalized
+
+
 def _workspace_relative_dir(guest_path: str) -> str | None:
-    p = PurePosixPath(guest_path)
-    if p.is_absolute() and len(p.parts) >= 3 and p.parts[1] == "workspace":
+    if not isinstance(guest_path, str) or not guest_path.startswith("/"):
+        return None
+    normalized = _normalize_guest_path(guest_path)
+    p = PurePosixPath(normalized)
+    if len(p.parts) >= 3 and p.parts[1] == "workspace":
         return "/".join(p.parts[2:])
     return None
 
@@ -142,8 +153,12 @@ def _is_host_authoritative(rel: str) -> bool:
 
 
 def _is_under_any(path: str, bases: Sequence[str]) -> bool:
-    cand = PurePosixPath(path)
-    return any(cand == PurePosixPath(base) or PurePosixPath(base) in cand.parents for base in bases)
+    cand = PurePosixPath(_normalize_guest_path(path))
+    for base in bases:
+        base_p = PurePosixPath(_normalize_guest_path(base))
+        if cand == base_p or base_p in cand.parents:
+            return True
+    return False
 
 
 def _remove_path(target: Path) -> None:
@@ -308,10 +323,9 @@ class RemoteToolHost:
         ro_dirs: list[str] = list(_DEFAULT_READ_ONLY_DIRS)
         mounted_targets = list(self.mounts.keys())
         for guest_path in read_only:
-            p = PurePosixPath(guest_path)
-            if not p.is_absolute():
+            if not isinstance(guest_path, str) or not guest_path.startswith("/"):
                 continue
-            normalized = str(p)
+            normalized = _normalize_guest_path(guest_path)
             if normalized in {"/", "/workspace"}:
                 continue
             if _is_under_any(normalized, mounted_targets) or _is_under_any(normalized, ro_dirs):
@@ -341,9 +355,55 @@ class RemoteToolHost:
             "workingDir": session.working_dir,
             "image": session.image,
             "layout": session.layout,
+            "readOnly": list(session.read_only),
             "openedAt": session.opened_at,
             "reseeded": reseeded,
         }
+
+    def _load_persisted_read_only(
+        self,
+        profile_id: str,
+        turn_id: str | None,
+        sandbox_id: str,
+    ) -> tuple[str, ...]:
+        if not turn_id:
+            return ()
+        turn_root = (self.artifact_root / "sessions" / profile_id / "turns" / turn_id).resolve()
+        try:
+            turn_root.relative_to(self.artifact_root)
+        except ValueError:
+            return ()
+        backend_file = turn_root / "tool_backend.json"
+        if backend_file.is_file():
+            try:
+                payload = json.loads(backend_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                payload = None
+            if isinstance(payload, dict):
+                raw_ro = payload.get("readOnly")
+                if isinstance(raw_ro, list):
+                    return tuple(str(item) for item in raw_ro if isinstance(item, str))
+        rpc_log = turn_root / "tool_rpc.jsonl"
+        if rpc_log.is_file():
+            try:
+                lines = rpc_log.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in reversed(lines):
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    isinstance(row, dict)
+                    and row.get("op") == "open"
+                    and row.get("sandbox_id") == sandbox_id
+                    and isinstance(row.get("read_only"), list)
+                ):
+                    return tuple(str(item) for item in row["read_only"] if isinstance(item, str))
+        return ()
 
     def _has_prior_turn_record(self, profile_id: str, turn_id: str | None) -> bool:
         if not turn_id:
@@ -368,15 +428,7 @@ class RemoteToolHost:
             or (turn_root / "attempts").exists()
         )
 
-    def _try_resume_sandbox(
-        self,
-        *,
-        profile_id: str,
-        turn_id: str | None,
-        sandbox_id: str,
-        host_ws: Path,
-        read_only: tuple[str, ...],
-    ) -> _ProfileSandbox | None:
+    def _probe_sandbox_alive(self, sandbox_id: str) -> str | None:
         try:
             working_dir = self.provider.working_dir(sandbox_id)
             probe = self.provider.exec(
@@ -393,6 +445,20 @@ class RemoteToolHost:
                 f"resume probe failed (exit={probe.exit_code})"
             )
             raise HarnessToolError("EIO", "open", "/workspace", detail)
+        return working_dir
+
+    def _try_resume_sandbox(
+        self,
+        *,
+        profile_id: str,
+        turn_id: str | None,
+        sandbox_id: str,
+        host_ws: Path,
+        read_only: tuple[str, ...],
+    ) -> _ProfileSandbox | None:
+        working_dir = self._probe_sandbox_alive(sandbox_id)
+        if working_dir is None:
+            return None
         spec = self.spec_for(profile_id)
         return _ProfileSandbox(
             sandbox_id=sandbox_id,
@@ -435,15 +501,40 @@ class RemoteToolHost:
                     raise HarnessToolError("EIO", "open", "/workspace", "tool host is closed")
                 existing = self._sessions.get(request.profile_id)
 
+            reseeded_from_gone = False
             if existing is not None:
                 if existing.turn_id == request.turn_id:
-                    meta["sandbox_id"] = existing.sandbox_id
-                    return self._open_response(existing, reseeded=False)
-                with self._lock:
-                    self._sessions.pop(request.profile_id, None)
-                    self._created_sids.add(existing.sandbox_id)
-                if self._try_kill(existing.sandbox_id):
+                    alive_wd = self._probe_sandbox_alive(existing.sandbox_id)
+                    if alive_wd is not None:
+                        with self._lock:
+                            if self._closed:
+                                raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
+                        meta["sandbox_id"] = existing.sandbox_id
+                        return self._open_response(existing, reseeded=False)
                     with self._lock:
+                        self._sessions.pop(request.profile_id, None)
+                        self._created_sids.discard(existing.sandbox_id)
+                        closed_after_probe = self._closed
+                    if closed_after_probe:
+                        raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
+                    reseeded_from_gone = True
+                    if resume_sid == existing.sandbox_id:
+                        resume_sid = None
+                else:
+                    try:
+                        self.provider.kill(existing.sandbox_id)
+                    except Exception as exc:
+                        logger.warning(
+                            "failed to kill previous turn sandbox %s: %s",
+                            existing.sandbox_id,
+                            exc,
+                        )
+                        with self._lock:
+                            self._created_sids.add(existing.sandbox_id)
+                        meta["sandbox_id"] = existing.sandbox_id
+                        raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
+                    with self._lock:
+                        self._sessions.pop(request.profile_id, None)
                         self._created_sids.discard(existing.sandbox_id)
 
             if resume_sid is not None:
@@ -456,11 +547,11 @@ class RemoteToolHost:
                 )
                 if resumed is not None:
                     with self._lock:
+                        self._created_sids.add(resume_sid)
                         if self._closed:
                             should_kill = True
                         else:
                             self._sessions[request.profile_id] = resumed
-                            self._created_sids.add(resume_sid)
                             should_kill = False
                     if should_kill:
                         if self._try_kill(resume_sid):
@@ -470,9 +561,10 @@ class RemoteToolHost:
                     meta["sandbox_id"] = resumed.sandbox_id
                     return self._open_response(resumed, reseeded=False)
 
-            reseeded = resume_sid is not None or self._has_prior_turn_record(
-                request.profile_id,
-                request.turn_id,
+            reseeded = (
+                reseeded_from_gone
+                or resume_sid is not None
+                or self._has_prior_turn_record(request.profile_id, request.turn_id)
             )
             spec = self.spec_for(request.profile_id)
             try:
@@ -813,6 +905,14 @@ class RemoteToolHost:
 
             attached_from_resume = False
             if session is not None and (resume_sid is None or resume_sid == session.sandbox_id):
+                if request.turn_id is not None and session.turn_id != request.turn_id:
+                    meta["sandbox_id"] = None
+                    raise HarnessToolError(
+                        "ESTALE",
+                        "sync",
+                        "/workspace",
+                        f"active sandbox belongs to turn {session.turn_id!r}, not {request.turn_id!r}",
+                    )
                 sid = session.sandbox_id
                 working_dir = session.working_dir
                 host_ws = session.host_workspace
@@ -828,16 +928,18 @@ class RemoteToolHost:
                 read_only_raw = request.args.get("readOnly")
                 if isinstance(read_only_raw, list):
                     read_only = tuple(str(item) for item in read_only_raw if isinstance(item, str))
-                elif session is not None:
+                elif session is not None and session.turn_id == request.turn_id:
                     read_only = session.read_only
                 else:
-                    read_only = ()
+                    read_only = self._load_persisted_read_only(request.profile_id, request.turn_id, sid)
                 try:
                     working_dir = self.provider.working_dir(sid)
                 except SandboxGone as exc:
                     raise HarnessToolError("ENOENT", "sync", "/workspace", str(exc)) from exc
                 except (SandboxError, OSError) as exc:
                     raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
+                with self._lock:
+                    self._created_sids.add(sid)
                 attached_from_resume = session is None
             else:
                 raise HarnessToolError(
@@ -849,6 +951,11 @@ class RemoteToolHost:
 
             meta["sandbox_id"] = sid
             excludes: list[str] = ["./inputs", *(f"./{name}" for name in _HOST_AUTHORITATIVE_DIRS)]
+            file_mount_rels: set[str] = set()
+            for guest_path, host_path in self.mounts.items():
+                rel = _workspace_relative_dir(guest_path)
+                if rel is not None and not host_path.is_dir():
+                    file_mount_rels.add(rel)
             placeholder_rels: list[str] = []
             for guest_path in (*self.mounts.keys(), *read_only):
                 rel = _workspace_relative_dir(guest_path)
@@ -856,10 +963,15 @@ class RemoteToolHost:
                     entry = f"./{rel}"
                     if entry not in excludes:
                         excludes.append(entry)
-                    if not _is_host_authoritative(rel) and rel not in placeholder_rels:
+                    if (
+                        not _is_host_authoritative(rel)
+                        and rel not in file_mount_rels
+                        and rel not in placeholder_rels
+                    ):
                         placeholder_rels.append(rel)
             if (
                 "inputs" not in placeholder_rels
+                and "inputs" not in file_mount_rels
                 and (host_ws / "inputs").is_dir()
                 and not (host_ws / "inputs").is_symlink()
             ):
@@ -901,6 +1013,9 @@ class RemoteToolHost:
                             backup.rename(host_ws)
                         raise
             except SandboxGone as exc:
+                if attached_from_resume:
+                    with self._lock:
+                        self._created_sids.discard(sid)
                 raise HarnessToolError("ENOENT", "sync", "/workspace", str(exc)) from exc
             except (SandboxError, OSError, tarfile.TarError) as exc:
                 raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
@@ -944,7 +1059,7 @@ class RemoteToolHost:
                 if session is None:
                     return {"released": False}
                 if target_turn_id is not None and session.turn_id != target_turn_id:
-                    meta["sandbox_id"] = session.sandbox_id
+                    meta["sandbox_id"] = None
                     return {"released": False}
                 self._sessions.pop(request.profile_id, None)
                 self._created_sids.add(session.sandbox_id)
@@ -982,6 +1097,9 @@ class RemoteToolHost:
             record["command"] = request.args.get("command")
         elif request.op == "open":
             record["path"] = request.args.get("workspace")
+            raw_ro = request.args.get("readOnly")
+            if isinstance(raw_ro, list):
+                record["read_only"] = [str(item) for item in raw_ro if isinstance(item, str)]
         elif request.op in {"sync", "release"}:
             record["path"] = "/workspace"
         elif request.op == "put_resource":
