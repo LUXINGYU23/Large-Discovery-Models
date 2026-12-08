@@ -997,14 +997,14 @@ def run_smoke(
         mcp = ResolvedHarnessMcpConfig(servers=(), named_secrets={})
         gp_cfg = HammingGPUCBConfig()
         domain = NucleoBenchCandidateDomain(MOCK_CONTEXT)
+        start_cand = make_start_candidate(MOCK_CONTEXT)
         initial_obs = Observation(
             round_idx=0,
-            candidate=make_start_candidate(MOCK_CONTEXT),
+            candidate=start_cand,
             evaluation=EvaluationResult(
+                candidate_id=start_cand.candidate_id,
                 status="succeeded",
-                metrics={"utility": -1.0},
-                objective_values={"utility": -1.0},
-                scalar_score=-1.0,
+                metrics={"utility": -1.0, "energy": 1.0},
             ),
         )
 

@@ -593,15 +593,15 @@ def _nucleo_e2e_runtime_config(
 
 
 def _seed_initial_observation(domain: NucleoBenchCandidateDomain) -> Observation:
+    del domain
     start_cand = make_start_candidate(MOCK_CONTEXT)
     return Observation(
         round_idx=0,
         candidate=start_cand,
         evaluation=EvaluationResult(
+            candidate_id=start_cand.candidate_id,
             status="succeeded",
-            metrics={"utility": -1.0},
-            objective_values={"utility": -1.0},
-            scalar_score=-1.0,
+            metrics={"utility": -1.0, "energy": 1.0},
         ),
     )
 
@@ -1000,15 +1000,15 @@ def test_local_gondolin_zero_regression_across_runner_and_six_pi_tasks(
     from tasks.reasyn.core.workflow_args import parse_args as reasyn_parse
     from tasks.synthonbench.core.workflow_args import parse_args as synthonbench_parse
 
-    for task_name, parser_fn in (
-        ("nucleobench", nucleo_parse_args),
-        ("iron_mind", iron_mind_parse),
-        ("synthonbench", synthonbench_parse),
-        ("reasyn", reasyn_parse),
-        ("atomworld", atomworld_parse),
-        ("alphabench", alphabench_parse),
+    for task_name, parser_fn, argv in (
+        ("nucleobench", nucleo_parse_args, []),
+        ("iron_mind", iron_mind_parse, []),
+        ("synthonbench", synthonbench_parse, []),
+        ("reasyn", reasyn_parse, []),
+        ("atomworld", atomworld_parse, ["--mock"]),
+        ("alphabench", alphabench_parse, []),
     ):
-        parsed = parser_fn([])
+        parsed = parser_fn(argv)
         assert "harness_runtime_config" not in vars(parsed), task_name
         assert "harness_sidecar_transport" not in vars(parsed), task_name
         rt = HarnessRuntime.from_args(parsed)
@@ -1022,7 +1022,7 @@ def test_local_gondolin_zero_regression_across_runner_and_six_pi_tasks(
     # public_context_process.mjs only under process sidecar transport.
     from tasks.atomworld.core import harness_runtime as atomworld_runtime
 
-    aw_default_args = atomworld_parse(["--llm-url", "http://127.0.0.1:1/v1", "--llm-model-name", "m"])
+    aw_default_args = atomworld_parse(["--mock", "--llm-url", "http://127.0.0.1:1/v1", "--llm-model-name", "m"])
     aw_captured: list[PiHarnessConfig] = []
 
     class _CaptureClient:
@@ -1048,6 +1048,7 @@ def test_local_gondolin_zero_regression_across_runner_and_six_pi_tasks(
     aw_proc_cfg = tmp_path / "aw_proc.json"
     aw_proc_cfg.write_text(json.dumps(aw_proc_dict), encoding="utf-8")
     aw_proc_args = atomworld_parse([
+        "--mock",
         "--llm-url", "http://127.0.0.1:1/v1",
         "--llm-model-name", "m",
         "--harness-runtime-config", str(aw_proc_cfg),
