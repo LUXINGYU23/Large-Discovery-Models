@@ -66,6 +66,19 @@ def test_example_configs_load_cleanly_and_have_no_hardcoded_real_images() -> Non
     assert docker_cfg.sandbox.layout["user"] == "ldmagent"
     assert resolve_image("reasyn", docker_cfg) == "<local-reasyn-image>"
 
+    # MEDIUM-2: removing `caps` from docker.example.yaml automatically falls back to permissions/ldmagent.
+    import yaml
+
+    raw_docker = yaml.safe_load(docker_path.read_text(encoding="utf-8"))
+    raw_docker["sandbox"]["providers"]["local_docker"].pop("caps", None)
+    docker_no_caps = load_runtime_config(raw_docker)
+    assert docker_no_caps.sandbox.layout == {
+        "user": "ldmagent",
+        "readonly": "permissions",
+        "egress": "open",
+        "hide_platform_dirs": False,
+    }
+
     # Both example configs explicitly warn against discovery-bench-*-agent images.
     for path in (delta_path, docker_path):
         text = path.read_text(encoding="utf-8")

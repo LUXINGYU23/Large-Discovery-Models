@@ -86,8 +86,11 @@ def test_layout_apply_generated_commands(
         assert "chown root:root /workspace && chmod 1777 /workspace" in script
         assert "chmod -R a+rX,a-w" in script
         assert "/workspace/123" in script and "/workspace/delta_logs" in script
+        # HIGH-7: writable directories are set BEFORE read-only lock-down.
+        assert script.index("/workspace/out") < script.index("chmod -R a+rX,a-w")
     else:
         assert "mount -o remount,bind,ro" in script
+        assert script.index("/workspace/out") < script.index("mount -o remount,bind,ro")
         if read_only_dirs:
             assert "/ldm/ro/ldm-resources" in script
             assert "chmod 0700 /ldm /ldm/ro" in script
@@ -107,18 +110,20 @@ def test_fake_provider_permissions_layout_and_put_resource(tmp_path: Path) -> No
         (inputs / "state.json").chmod(0o600)
 
         seed = tmp_path / "seed"
-        (seed / ".ldm-resources").mkdir(parents=True)
+        (seed / ".ldm-resources" / "records").mkdir(parents=True)
         (seed / ".ldm-resources" / "history.json").write_text("history", encoding="utf-8")
         (seed / ".ldm-resources" / "history.json").chmod(0o600)
         (seed / "writable").write_text("workspace", encoding="utf-8")
         (seed / "writable").chmod(0o400)
 
+        # HIGH-7: writable="/workspace" must not undo read-only permissions on subtrees.
         applied = TaskLayout.apply(
             provider,
             sid,
             layout={"user": "ldmagent", "readonly": "permissions", "egress": "open"},
             workspace_seed=seed,
             inputs=inputs,
+            writable=("/workspace",),
         )
         ws = provider.sandboxes[sid] / "workspace"
         assert (ws / "inputs" / "state.json").stat().st_mode & 0o777 == 0o444
@@ -129,6 +134,18 @@ def test_fake_provider_permissions_layout_and_put_resource(tmp_path: Path) -> No
         res_file = tmp_path / "new.json"
         res_file.write_text('{"ok": 1}', encoding="utf-8")
         res_file.chmod(0o600)
+        # HIGH-8: targeting an existing directory must fail and not move the file inside.
+        with pytest.raises(SandboxError, match="existing directory"):
+            put_resource(
+                provider,
+                sid,
+                applied,
+                root=".ldm-resources",
+                relative_path="records",
+                source=res_file,
+            )
+        assert list((ws / ".ldm-resources" / "records").iterdir()) == []
+        assert list((provider.sandboxes[sid] / "ldm" / "tmp").iterdir()) == []
         guest = put_resource(
             provider,
             sid,
@@ -177,7 +194,7 @@ def test_fake_provider_bind_mount_layout_and_put_resource(tmp_path: Path) -> Non
     try:
         sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
         seed = tmp_path / "seed"
-        (seed / ".ldm-resources").mkdir(parents=True)
+        (seed / ".ldm-resources" / "records").mkdir(parents=True)
         (seed / ".ldm-resources" / "seed.txt").write_text("seeded", encoding="utf-8")
         applied = apply(
             provider,
@@ -191,6 +208,11 @@ def test_fake_provider_bind_mount_layout_and_put_resource(tmp_path: Path) -> Non
 
         src = tmp_path / "added.json"
         src.write_text('{"k": "v"}', encoding="utf-8")
+        # HIGH-8: bind_mount mode also rejects an existing directory target.
+        with pytest.raises(SandboxError, match="existing directory"):
+            put_resource(provider, sid, applied, root=".ldm-resources", relative_path="records", source=src)
+        assert list((provider.sandboxes[sid] / "ldm" / "ro" / "ldm-resources" / "records").iterdir()) == []
+        assert list((provider.sandboxes[sid] / "ldm" / "tmp").iterdir()) == []
         guest = put_resource(
             provider,
             sid,
@@ -277,6 +299,13 @@ def test_agent_command_and_capture_env(tmp_path: Path) -> None:
     env = dict(os.environ, BAR="inherited")
     res = subprocess.run(["bash", "-c", cmd], capture_output=True, env=env, check=True)
     assert res.stdout == b"yes:unset"
+
+    # HIGH-2: non-root uses setpriv (staying inside setsid process group), never `su`.
+    nr_cmd = agent_command({"user": "ldmagent"}, "echo hi", cwd="/workspace", env=None)
+    assert "setpriv" in nr_cmd and "--init-groups" in nr_cmd and "--inh-caps=-all" in nr_cmd
+    assert "su -s" not in nr_cmd
+    nr_env_cmd = agent_command({"user": "ldmagent"}, "echo hi", cwd="/workspace", env={"K": "V"})
+    assert "setpriv" in nr_env_cmd and "env -i K=V" in nr_env_cmd
 
     marker = tmp_path / "executed"
     bad_cwd_cmd = agent_command(

@@ -24,7 +24,11 @@ from ldm_tts.sandbox.base import (
 from ldm_tts.sandbox.delta import DeltaCliSandbox
 
 
-def _reply(rc: int = 0, data: dict[str, Any] | None = None, error: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+def _reply(
+    rc: int = 0,
+    data: dict[str, Any] | None = None,
+    error: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, Any]]:
     return rc, {"ok": rc == 0, "data": data or {}, "error": error or {}}
 
 
@@ -114,6 +118,77 @@ p.create(SandboxSpec("img", 2, "4Gi", key="key-term"))
     calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
     assert calls[0][0] == "create"
     assert calls[1] == ["kill", "sb-sigterm"]
+
+
+def test_create_main_thread_then_later_sigterm_terminates_process(tmp_path: Path) -> None:
+    """HIGH-3a: after normal main-thread create(), a later SIGTERM must kill sandbox AND exit -15."""
+    log_file = tmp_path / "events.jsonl"
+    script = """import json, os, pathlib, signal, sys
+from ldm_tts.sandbox.base import SandboxSpec
+from ldm_tts.sandbox.delta import DeltaCliSandbox
+
+log_path = pathlib.Path(sys.argv[1])
+p = DeltaCliSandbox()
+def fake_call(args, **kw):
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps([str(x) for x in args]) + "\\n")
+    if args[0] == "create":
+        return 0, {"ok": True, "data": {"sandbox_id": "sb-later"}, "error": {}}
+    if args[0] == "kill":
+        return 0, {"ok": True, "data": {"status": "killed"}, "error": {}}
+    raise AssertionError(f"unexpected call: {args}")
+p._call = fake_call
+sid = p.create(SandboxSpec("img", 2, "4Gi", key="key-later"))
+assert sid == "sb-later"
+os.kill(os.getpid(), signal.SIGTERM)
+sys.exit(0)
+"""
+    proc = subprocess.run([sys.executable, "-c", script, str(log_file)], check=False)
+    assert proc.returncode == -signal.SIGTERM
+    calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    assert calls[0][0] == "create"
+    assert calls[1] == ["kill", "sb-later"]
+
+
+def test_create_worker_thread_inflight_sigterm_waits_and_kills(tmp_path: Path) -> None:
+    """HIGH-3b: SIGTERM on main thread while a worker thread is mid-create must kill the new sandbox."""
+    log_file = tmp_path / "events.jsonl"
+    script = """import json, os, pathlib, signal, sys, threading, time
+from ldm_tts.sandbox.base import SandboxSpec
+from ldm_tts.sandbox.delta import DeltaCliSandbox
+
+log_path = pathlib.Path(sys.argv[1])
+started = threading.Event()
+p = DeltaCliSandbox()
+def fake_call(args, **kw):
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps([str(x) for x in args]) + "\\n")
+    if args[0] == "create":
+        started.set()
+        time.sleep(0.3)
+        return 0, {"ok": True, "data": {"sandbox_id": "sb-worker-inflight"}, "error": {}}
+    if args[0] == "kill":
+        return 0, {"ok": True, "data": {"status": "killed"}, "error": {}}
+    raise AssertionError(f"unexpected call: {args}")
+p._call = fake_call
+
+def worker():
+    try:
+        p.create(SandboxSpec("img", 2, "4Gi", key="key-worker"))
+    except Exception:
+        pass
+
+t = threading.Thread(target=worker)
+t.start()
+assert started.wait(timeout=5)
+os.kill(os.getpid(), signal.SIGTERM)
+t.join(timeout=5)
+"""
+    proc = subprocess.run([sys.executable, "-c", script, str(log_file)], check=False)
+    assert proc.returncode == -signal.SIGTERM
+    calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    assert calls[0][0] == "create"
+    assert ["kill", "sb-worker-inflight"] in calls
 
 
 def test_create_sigint_replays_idempotency_key_and_kills(tmp_path: Path) -> None:
@@ -247,20 +322,23 @@ def test_exec_timeout_tolerates_missing_output_but_propagates_gone_and_unknown(
         (_reply(7, error={"type": "api"}), SandboxError),
     ],
 )
-def test_read_zero_size_unverified_stat_classification(
+def test_read_zero_size_unverified_stat_preserves_existing_target(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     reply: tuple[int, dict[str, Any]],
     exception: type[Exception],
 ) -> None:
+    """HIGH-5: failed/missing read must never delete or overwrite an existing local target."""
     provider = DeltaCliSandbox()
     calls = iter([_reply(data={"size": 0, "digest_verified": False}), reply])
     monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(calls))
     target = tmp_path / "target"
-    target.touch()
+    target.write_bytes(b"prior-result")
     with pytest.raises(exception):
         provider.read("sid", "/path", target)
-    assert target.exists() is (exception is not SandboxTransferError)
+    assert target.read_bytes() == b"prior-result"
+    # No leftover temporary files in target.parent.
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_read_legitimate_empty_file_and_retry_exhaustion(
@@ -271,9 +349,8 @@ def test_read_legitimate_empty_file_and_retry_exhaustion(
     calls = iter([_reply(data={"size": 0, "digest_verified": False}), _reply(data={"size": 0})])
     monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(calls))
     target = tmp_path / "empty.txt"
-    target.write_bytes(b"")
     provider.read("sid", "/empty", target)
-    assert target.exists()
+    assert target.exists() and target.read_bytes() == b""
 
     monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(12, error={"type": "content_integrity_mismatch"}))
     with pytest.raises(SandboxTransferError):
@@ -345,11 +422,8 @@ if mode == "non_obj":
     sys.exit(0)
 if command == "create":
     data = {"sandbox_id": "fake-id"}
-elif command in ("run", "run-bg"):
-    if mode == "cancel":
-        (root / "pid").write_text(str(os.getpid()), encoding="utf-8")
-        time.sleep(60)
-    elif mode == "local_timeout":
+elif command == "run":
+    if mode == "local_timeout":
         time.sleep(5)
     elif mode == "unknown":
         rc, error = 13, {"type": "unknown_execution_state"}
@@ -357,10 +431,40 @@ elif command in ("run", "run-bg"):
         rc, error, data = 8, {"type": "command_failed"}, {"exit_code": 2}
     elif mode == "sync_timeout":
         rc, error, data = 8, {"type": "command_failed"}, {"exit_code": -1}
+    else:
+        data = {"result_summary": {"rc": 23, "out": 4, "err": 0}}
+elif command == "run-bg":
+    if "--wait" not in args:
+        data = {"execution_id": "exec-fake-1"}
     elif mode == "bg_timeout":
         rc, error = 11, {"type": "timeout"}
     else:
         data = {"result_summary": {"rc": 23, "out": 4, "err": 0}}
+elif command == "logs":
+    if "--stream" in args:
+        if mode == "cancel":
+            (root / "pid").write_text(str(os.getpid()), encoding="utf-8")
+            print('data: {"type":"init","execution_id":"exec-fake-1"}', flush=True)
+            time.sleep(60)
+        elif mode == "stream_drop":
+            print('data: {"type":"init","execution_id":"exec-fake-1"}', flush=True)
+            sys.exit(0)
+        elif mode == "stream_timeout":
+            print('data: {"type":"complete","finished":true,"exit_code":-1,"error":"timeout"}', flush=True)
+            sys.exit(0)
+        else:
+            print('data: {"type":"init","execution_id":"exec-fake-1"}', flush=True)
+            print('data: {"type":"stdout","text":"{\\"rc\\": 23, \\"out\\": 4, \\"err\\": 0}\\n"}', flush=True)
+            print('data: {"type":"complete","finished":true,"exit_code":0}', flush=True)
+            sys.exit(0)
+    else:
+        data = {
+            "finished": True,
+            "exit_code": 0,
+            "stdout_tail": '{"rc": 23, "out": 4, "err": 0}\\n',
+        }
+elif command == "cancel":
+    data = {"cancelled": True}
 elif command == "read":
     if mode == "retry":
         count = root / "read_count"
@@ -418,10 +522,17 @@ def test_executable_cli_protocol_and_errors(fake_delta_cli: tuple[DeltaCliSandbo
     provider.read(sid, "/file", target)
     assert target.read_bytes() == b"data" and (root / "read_count").read_text(encoding="utf-8") == "3"
 
+    # HIGH-5: missing file read leaves existing local file untouched.
     provider.env["FAKE_MODE"] = "missing"
     with pytest.raises(SandboxTransferError):
         provider.read(sid, "/missing", target)
-    assert not target.exists()
+    assert target.read_bytes() == b"data"
+
+    # Missing file read with non-existent target creates nothing.
+    fresh_target = root / "fresh_missing"
+    with pytest.raises(SandboxTransferError):
+        provider.read(sid, "/missing", fresh_target)
+    assert not fresh_target.exists()
 
     provider.env["FAKE_MODE"] = "failure"
     with pytest.raises(SandboxError):
@@ -469,13 +580,34 @@ def test_executable_cli_protocol_and_errors(fake_delta_cli: tuple[DeltaCliSandbo
         missing_cli._call(["list"])
 
 
-def test_executable_cli_cancel_terminates_child(fake_delta_cli: tuple[DeltaCliSandbox, Path]) -> None:
+def test_executable_cli_cancellable_exec_streams_polls_and_cancels_remote(
+    fake_delta_cli: tuple[DeltaCliSandbox, Path],
+) -> None:
+    """HIGH-1: exec with cancel event uses run-bg + logs --stream + explicit sandbox cancel."""
     provider, root = fake_delta_cli
+
+    # Pre-set cancel returns immediately without invoking CLI.
     pre = threading.Event()
     pre.set()
     res_pre = provider.exec("fake-id", "echo never", timeout_sec=5, cancel=pre)
     assert res_pre.exit_code is None and not res_pre.timed_out
 
+    # Normal completion with non-None cancel event.
+    provider.env["FAKE_MODE"] = "ok"
+    res_ok = provider.exec("fake-id", "exit 23", timeout_sec=10, cancel=threading.Event())
+    assert (res_ok.exit_code, res_ok.stdout, res_ok.timed_out) == (23, b"data", False)
+
+    # Stream drop falls back to snapshot polling and still succeeds.
+    provider.env["FAKE_MODE"] = "stream_drop"
+    res_poll = provider.exec("fake-id", "exit 23", timeout_sec=10, cancel=threading.Event())
+    assert (res_poll.exit_code, res_poll.stdout, res_poll.timed_out) == (23, b"data", False)
+
+    # Remote timeout in stream complete frame maps to timed_out=True.
+    provider.env["FAKE_MODE"] = "stream_timeout"
+    res_to = provider.exec("fake-id", "sleep 20", timeout_sec=3, cancel=threading.Event())
+    assert res_to.exit_code is None and res_to.timed_out
+
+    # Active cancel terminates local logs process AND issues `sandbox cancel --execution-id`.
     provider.env["FAKE_MODE"] = "cancel"
     cancel = threading.Event()
     results: list[Any] = []
@@ -491,11 +623,17 @@ def test_executable_cli_cancel_terminates_child(fake_delta_cli: tuple[DeltaCliSa
         pid = int((root / "pid").read_text(encoding="utf-8"))
         start = time.monotonic()
         cancel.set()
-        thread.join(timeout=3)
-        assert not thread.is_alive() and time.monotonic() - start < 3
+        thread.join(timeout=5)
+        assert not thread.is_alive() and time.monotonic() - start < 5
         assert results[0].exit_code is None and not results[0].timed_out
         with pytest.raises(ProcessLookupError):
             os.kill(pid, 0)
     finally:
         cancel.set()
-        thread.join(timeout=3)
+        thread.join(timeout=5)
+
+    calls = [json.loads(line) for line in (root / "calls").read_text(encoding="utf-8").splitlines()]
+    assert any(
+        args[1:4] == ["cancel", "fake-id", "--execution-id"] and args[4] == "exec-fake-1"
+        for args in calls
+    )

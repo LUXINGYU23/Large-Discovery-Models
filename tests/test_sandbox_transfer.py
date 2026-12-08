@@ -101,6 +101,43 @@ def test_extraction_io_error_preserves_destination(
         provider.close()
 
 
+def test_extraction_chmod_eio_raises_and_preserves_destination(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIGH-6: tarfile errorlevel=2 ensures chmod/utime EIO is never silently swallowed."""
+    provider = FakeSandboxProvider()
+    try:
+        sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
+        source = tmp_path / "source"
+        source.mkdir()
+        exe = source / "run.sh"
+        exe.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+        exe.chmod(0o755)
+        put_tree(provider, sid, source, "/workspace/tree")
+
+        target = tmp_path / "target"
+        target.mkdir()
+        (target / "old").write_text("keep-me", encoding="utf-8")
+
+        real_chmod = os.chmod
+
+        def fail_chmod(path: Any, mode: int, *args: Any, **kwargs: Any) -> None:
+            if str(path).endswith("run.sh"):
+                raise OSError(errno.EIO, "chmod I/O error")
+            real_chmod(path, mode, *args, **kwargs)
+
+        monkeypatch.setattr(os, "chmod", fail_chmod)
+        with pytest.raises(OSError) as exc:
+            get_tree(provider, sid, "/workspace/tree", target)
+        assert exc.value.errno == errno.EIO
+        assert (target / "old").read_text(encoding="utf-8") == "keep-me"
+        assert not (target / "run.sh").exists()
+        provider.kill(sid)
+    finally:
+        provider.close()
+
+
 def test_fallback_filter_path_for_older_python(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
