@@ -1313,11 +1313,7 @@ def test_docker_sandbox_with_real_pi_sidecar_multi_turn_host_tool_bridge(tmp_pat
     artifact_root.mkdir()
     agents_path = tmp_path / "AGENTS.md"
     agents_path.write_text("# Docker Integration Agent\n", encoding="utf-8")
-
-    # Seed host .web-evidence before turn 1 so we verify preservation across both turns.
     ws_seed = artifact_root / "sessions" / "main_research" / "workspace"
-    (ws_seed / ".web-evidence").mkdir(parents=True)
-    (ws_seed / ".web-evidence" / "prior_web.md").write_text("prior-web-evidence-body", encoding="utf-8")
 
     # Real task extension writing .ldm-resources/research/<digest>.json and compiling /workspace/sub/designs.json.
     ext_path = tmp_path / "task_ext.mjs"
@@ -1565,6 +1561,10 @@ export default function (pi) {
             tool_handler=tool_host,
             on_close=tool_host.close,
         ) as client:
+            # Seed host .web-evidence after initialize so we verify preservation across both turns.
+            (ws_seed / ".web-evidence").mkdir(parents=True, exist_ok=True)
+            (ws_seed / ".web-evidence" / "prior_web.md").write_text("prior-web-evidence-body", encoding="utf-8")
+
             # Round 1
             res1 = client.run_turn(
                 [
