@@ -24,8 +24,11 @@ from .base import (
     SandboxSpec,
     SandboxTransferError,
     SandboxUnknownState,
+    begin_create,
+    end_create,
     install_cleanup,
-    register,
+    is_shutting_down,
+    register_if_active,
     unregister,
 )
 
@@ -37,6 +40,20 @@ _PROXY_ENV_KEYS = (
     "HTTPS_PROXY",
     "ALL_PROXY",
 )
+
+
+def _extract_trailing_summary(text: str) -> dict[str, Any]:
+    for line in reversed(text.splitlines()):
+        stripped = line.strip()
+        if not stripped or not stripped.startswith("{"):
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and "rc" in parsed:
+            return parsed
+    return {}
 
 
 class DeltaCliSandbox:
@@ -101,7 +118,7 @@ class DeltaCliSandbox:
                             if time.monotonic() - start > timeout:
                                 proc.kill()
                                 proc.communicate()
-                                raise SandboxUnknownState("local CLI wait timed out")
+                                raise SandboxUnknownState("local CLI wait timed out") from None
         except subprocess.TimeoutExpired as exc:
             raise SandboxUnknownState("local CLI wait timed out") from exc
         except OSError as exc:
@@ -139,6 +156,8 @@ class DeltaCliSandbox:
         )
 
     def create(self, spec: SandboxSpec) -> str:
+        if not begin_create():
+            raise SandboxCreateError("process is shutting down", retryable=False)
         key = spec.key or uuid.uuid4().hex
         args: list[object] = [
             "create",
@@ -166,62 +185,331 @@ class DeltaCliSandbox:
         is_main = threading.current_thread() is threading.main_thread()
         pending_signal: int | None = None
         previous: dict[int, Any] = {}
-        if is_main:
-
-            def _defer(signum: int, _frame: Any) -> None:
-                nonlocal pending_signal
-                if pending_signal is None:
-                    pending_signal = signum
-
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                prev = signal.getsignal(sig)
-                if prev != signal.SIG_IGN:
-                    previous[sig] = prev
-                    signal.signal(sig, _defer)
-
+        created_sid: str | None = None
+        aborted_shutdown = False
         try:
-            for attempt in range(3):
-                rc: int | None = None
-                result: dict[str, Any] = {}
-                try:
-                    rc, result = self._call(args, timeout=spec.ready_timeout_sec + 60)
-                except SandboxError:
+            if is_main:
+
+                def _defer(signum: int, _frame: Any) -> None:
+                    nonlocal pending_signal
                     if pending_signal is None:
-                        raise
+                        pending_signal = signum
+
+                for sig in (signal.SIGINT, signal.SIGTERM):
+                    prev = signal.getsignal(sig)
+                    if prev != signal.SIG_IGN:
+                        previous[sig] = prev
+                        signal.signal(sig, _defer)
+
+            try:
+                for attempt in range(3):
+                    rc: int | None = None
+                    result: dict[str, Any] = {}
                     try:
                         rc, result = self._call(args, timeout=spec.ready_timeout_sec + 60)
                     except SandboxError:
+                        if pending_signal is None and not is_shutting_down():
+                            raise
+                        try:
+                            rc, result = self._call(args, timeout=spec.ready_timeout_sec + 60)
+                        except SandboxError:
+                            aborted_shutdown = pending_signal is None
+                            break
+                    data = result.get("data") if isinstance(result, dict) else None
+                    sid = data.get("sandbox_id") if isinstance(data, dict) else None
+                    if pending_signal is not None or is_shutting_down():
+                        if sid:
+                            with contextlib.suppress(Exception):
+                                self.kill(str(sid))
+                        aborted_shutdown = pending_signal is None
                         break
-                data = result.get("data") if isinstance(result, dict) else None
-                sid = data.get("sandbox_id") if isinstance(data, dict) else None
-                if pending_signal is not None:
-                    if sid:
-                        with contextlib.suppress(Exception):
-                            self.kill(str(sid))
-                    break
-                if rc == 0 and result.get("ok") and sid:
-                    sid_str = str(sid)
-                    register(self, sid_str)
-                    return sid_str
-                error = result.get("error") or {}
-                serialized = json.dumps(error).upper()
-                retryable = bool((error.get("details") or {}).get("retryable")) or "NOT CACHED" in serialized
-                if "TIER_" in serialized or "SUBACCOUNT_" in serialized:
-                    retryable = False
-                if not retryable or attempt == 2:
-                    raise SandboxCreateError(str(error), retryable=retryable)
-        finally:
-            if is_main:
-                for sig, handler in previous.items():
-                    signal.signal(sig, handler)
+                    if rc == 0 and result.get("ok") and sid:
+                        sid_str = str(sid)
+                        if register_if_active(self, sid_str, install=False):
+                            created_sid = sid_str
+                        else:
+                            with contextlib.suppress(Exception):
+                                self.kill(sid_str)
+                            aborted_shutdown = True
+                        break
+                    error = result.get("error") or {}
+                    serialized = json.dumps(error).upper()
+                    retryable = bool((error.get("details") or {}).get("retryable")) or "NOT CACHED" in serialized
+                    if "TIER_" in serialized or "SUBACCOUNT_" in serialized:
+                        retryable = False
+                    if not retryable or attempt == 2:
+                        raise SandboxCreateError(str(error), retryable=retryable)
+            finally:
+                # Restore original signal handlers BEFORE install_cleanup so _defer is never saved.
+                if is_main:
+                    for sig, handler in previous.items():
+                        signal.signal(sig, handler)
 
-        assert pending_signal is not None
-        signal.raise_signal(pending_signal)
-        raise SandboxCreateError(f"interrupted by signal {pending_signal}")
+            if created_sid is not None and pending_signal is None and not is_shutting_down():
+                install_cleanup()
+                return created_sid
+            if created_sid is not None and pending_signal is None:
+                with contextlib.suppress(Exception):
+                    self.kill(created_sid)
+                aborted_shutdown = True
+        finally:
+            end_create()
+
+        if pending_signal is not None:
+            signal.raise_signal(pending_signal)
+            raise SandboxCreateError(f"interrupted by signal {pending_signal}")
+        if aborted_shutdown:
+            raise SandboxCreateError("process is shutting down", retryable=False)
+        raise SandboxCreateError("sandbox create did not return a sandbox_id")
 
     def working_dir(self, sandbox_id: str) -> str:
         rc, result = self._call(["working-directory", sandbox_id])
         return str(self._check(rc, result)["path"])
+
+    def _cancel_execution(self, sandbox_id: str, execution_id: str) -> None:
+        rc, result = self._call(["cancel", sandbox_id, "--execution-id", execution_id], timeout=30)
+        if rc == 0 and result.get("ok"):
+            return
+        if self._sandbox_missing(result):
+            raise SandboxGone(str(result.get("error") or result))
+        error = result.get("error") or {}
+        if rc == 13 or error.get("type") == "unknown_execution_state":
+            raise SandboxUnknownState(str(error))
+
+    def _stream_execution(
+        self,
+        sandbox_id: str,
+        execution_id: str,
+        *,
+        deadline: float,
+        cancel: threading.Event,
+    ) -> tuple[bool, dict[str, Any] | None, str, int]:
+        """Follow SSE logs until complete, cancel, or stream end.
+
+        Returns (cancelled, complete_frame, streamed_stdout, stream_rc).
+        """
+        argv = [
+            self.cli_bin,
+            "sandbox",
+            "logs",
+            sandbox_id,
+            "--execution-id",
+            execution_id,
+            "--stream",
+        ]
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=self.env,
+            )
+        except OSError as exc:
+            raise SandboxError(f"cannot start sandbox CLI: {exc}") from exc
+
+        complete: dict[str, Any] | None = None
+        stdout_chunks: list[str] = []
+        done = threading.Event()
+
+        def _reader() -> None:
+            nonlocal complete
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    if not line.startswith("data:"):
+                        continue
+                    raw = line[5:].strip()
+                    if not raw:
+                        continue
+                    try:
+                        event = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    kind = event.get("type")
+                    if kind == "stdout" and isinstance(event.get("text"), str):
+                        stdout_chunks.append(event["text"])
+                    elif kind == "complete":
+                        complete = event
+            finally:
+                done.set()
+
+        reader = threading.Thread(target=_reader, daemon=True)
+        reader.start()
+        try:
+            while not done.is_set():
+                if cancel.is_set():
+                    proc.terminate()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=5)
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait()
+                    reader.join(timeout=5)
+                    self._cancel_execution(sandbox_id, execution_id)
+                    return True, None, "".join(stdout_chunks), proc.returncode or 0
+                if time.monotonic() >= deadline:
+                    proc.kill()
+                    proc.wait()
+                    reader.join(timeout=5)
+                    with contextlib.suppress(SandboxError):
+                        self._cancel_execution(sandbox_id, execution_id)
+                    raise SandboxUnknownState("local CLI wait timed out")
+                done.wait(timeout=0.05)
+            stream_rc = proc.wait()
+            reader.join(timeout=5)
+            return False, complete, "".join(stdout_chunks), stream_rc
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+    def _poll_execution(
+        self,
+        sandbox_id: str,
+        execution_id: str,
+        *,
+        deadline: float,
+        cancel: threading.Event,
+    ) -> tuple[bool, dict[str, Any]]:
+        """Reconcile a background execution via snapshot polling after stream drop."""
+        while True:
+            if cancel.is_set():
+                self._cancel_execution(sandbox_id, execution_id)
+                return True, {}
+            if time.monotonic() >= deadline:
+                with contextlib.suppress(SandboxError):
+                    self._cancel_execution(sandbox_id, execution_id)
+                raise SandboxUnknownState("local CLI wait timed out")
+            rc, result = self._call(["logs", sandbox_id, "--execution-id", execution_id], timeout=30)
+            data = self._check(rc, result)
+            if data.get("finished") is True or data.get("running") is False:
+                return False, data
+            if cancel.wait(timeout=0.5):
+                self._cancel_execution(sandbox_id, execution_id)
+                return True, {}
+
+    def _read_exec_outputs(
+        self,
+        sandbox_id: str,
+        path: str,
+        summary: dict[str, Any],
+        *,
+        timed_out: bool,
+    ) -> tuple[bytes, bytes]:
+        outputs: list[bytes] = []
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ("out", "err"):
+                if timed_out or summary.get(name, 0):
+                    target = Path(temp) / name
+                    try:
+                        self.read(sandbox_id, f"{path}/{name}", target)
+                        outputs.append(target.read_bytes())
+                    except (FileNotFoundError, SandboxTransferError):
+                        if not timed_out:
+                            raise
+                        outputs.append(b"")
+                else:
+                    outputs.append(b"")
+        return outputs[0], outputs[1]
+
+    def _exec_cancellable(
+        self,
+        sandbox_id: str,
+        shell: str,
+        path: str,
+        *,
+        timeout_sec: float,
+        cancel: threading.Event,
+        start: float,
+    ) -> ExecResult:
+        if cancel.is_set():
+            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+        submit_args: list[object] = [
+            "run-bg",
+            sandbox_id,
+            "--command",
+            shell,
+            "--timeout",
+            max(1, int(timeout_sec)),
+        ]
+        rc, result = self._call(submit_args, timeout=min(120.0, timeout_sec + 60))
+        submit_data = self._check(rc, result)
+        execution_id = submit_data.get("execution_id")
+        if not isinstance(execution_id, str) or not execution_id:
+            raise SandboxUnknownState("run-bg did not return execution_id")
+
+        if cancel.is_set():
+            self._cancel_execution(sandbox_id, execution_id)
+            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+
+        deadline = start + timeout_sec + 60.0
+        cancelled, complete, streamed_stdout, _stream_rc = self._stream_execution(
+            sandbox_id,
+            execution_id,
+            deadline=deadline,
+            cancel=cancel,
+        )
+        if cancelled:
+            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+
+        if complete is None:
+            cancelled, complete = self._poll_execution(
+                sandbox_id,
+                execution_id,
+                deadline=deadline,
+                cancel=cancel,
+            )
+            if cancelled:
+                return ExecResult(None, b"", b"", False, time.monotonic() - start)
+
+        exit_code = complete.get("exit_code")
+        error_text = str(complete.get("error") or "").lower()
+        status_text = str(complete.get("status") or "").lower()
+        timed_out = (
+            exit_code == -1
+            or status_text == "timeout"
+            or "timeout" in error_text
+            or "timed out" in error_text
+        )
+        if not timed_out and exit_code not in (0, None):
+            raise SandboxError(str(complete.get("error") or f"remote wrapper exited {exit_code}"))
+
+        summary = complete.get("result_summary") or {}
+        if isinstance(summary, str):
+            summary = json.loads(summary)
+        if not isinstance(summary, dict) or "rc" not in summary:
+            candidate_out = streamed_stdout
+            if isinstance(complete.get("stdout"), str) and complete["stdout"]:
+                candidate_out = complete["stdout"]
+            elif isinstance(complete.get("stdout_tail"), str) and complete["stdout_tail"]:
+                candidate_out = complete["stdout_tail"]
+            summary = _extract_trailing_summary(candidate_out)
+
+        if not timed_out and "rc" not in summary:
+            raise SandboxUnknownState("missing command result summary")
+
+        stdout_bytes, stderr_bytes = self._read_exec_outputs(
+            sandbox_id,
+            path,
+            summary,
+            timed_out=timed_out,
+        )
+        return ExecResult(
+            None if timed_out else int(summary["rc"]),
+            stdout_bytes,
+            stderr_bytes,
+            timed_out,
+            time.monotonic() - start,
+        )
 
     def exec(
         self,
@@ -241,6 +529,16 @@ class DeltaCliSandbox:
             f'printf \'{{"rc":%d,"out":%d,"err":%d}}\\n\' "$rc" '
             f'"$(stat -c %s {q}/out)" "$(stat -c %s {q}/err)"'
         )
+        if cancel is not None:
+            return self._exec_cancellable(
+                sandbox_id,
+                shell,
+                path,
+                timeout_sec=timeout_sec,
+                cancel=cancel,
+                start=start,
+            )
+
         args: list[object] = [
             "run" if timeout_sec <= 60 else "run-bg",
             sandbox_id,
@@ -253,9 +551,7 @@ class DeltaCliSandbox:
         ]
         if timeout_sec > 60:
             args += ["--wait", "--cancel-on-timeout"]
-        rc, result = self._call(args, timeout=timeout_sec + 60, cancel=cancel)
-        if rc is None:
-            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+        rc, result = self._call(args, timeout=timeout_sec + 60)
         error = result.get("error") or {}
         data = result.get("data") or {}
         if rc == 13 or error.get("type") == "unknown_execution_state":
@@ -268,24 +564,16 @@ class DeltaCliSandbox:
             summary = json.loads(summary)
         if not timed_out and "rc" not in summary:
             raise SandboxUnknownState("missing command result summary")
-        outputs: list[bytes] = []
-        with tempfile.TemporaryDirectory() as temp:
-            for name in ("out", "err"):
-                if timed_out or summary.get(name, 0):
-                    target = Path(temp) / name
-                    try:
-                        self.read(sandbox_id, f"{path}/{name}", target)
-                        outputs.append(target.read_bytes())
-                    except (FileNotFoundError, SandboxTransferError):
-                        if not timed_out:
-                            raise
-                        outputs.append(b"")
-                else:
-                    outputs.append(b"")
+        stdout_bytes, stderr_bytes = self._read_exec_outputs(
+            sandbox_id,
+            path,
+            summary,
+            timed_out=timed_out,
+        )
         return ExecResult(
             None if timed_out else int(summary["rc"]),
-            outputs[0],
-            outputs[1],
+            stdout_bytes,
+            stderr_bytes,
             timed_out,
             time.monotonic() - start,
         )
@@ -304,25 +592,31 @@ class DeltaCliSandbox:
     def read(self, sandbox_id: str, path: str, target: Path) -> None:
         target = Path(target)
         target.parent.mkdir(parents=True, exist_ok=True)
-        for attempt in range(3):
-            rc, result = self._call(["read", sandbox_id, "--path", path, "--output", target])
-            if rc == 12 and attempt < 2:
-                continue
-            if rc == 12:
-                raise SandboxTransferError(str(result.get("error")))
-            data = self._check(rc, result)
-            if data.get("size") == 0 and not data.get("digest_verified"):
-                stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
-                stat_error = stat_result.get("error") or {}
-                if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
-                    raise SandboxUnknownState(str(stat_error))
-                if self._sandbox_missing(stat_result):
-                    raise SandboxGone(str(stat_error))
-                if stat_rc == 5 and stat_error.get("type") == "not_found":
-                    target.unlink(missing_ok=True)
-                    raise SandboxTransferError(f"remote path not found: {path}")
-                self._check(stat_rc, stat_result)
-            return
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            for attempt in range(3):
+                rc, result = self._call(["read", sandbox_id, "--path", path, "--output", tmp_path])
+                if rc == 12 and attempt < 2:
+                    continue
+                if rc == 12:
+                    raise SandboxTransferError(str(result.get("error")))
+                data = self._check(rc, result)
+                if data.get("size") == 0 and not data.get("digest_verified"):
+                    stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
+                    stat_error = stat_result.get("error") or {}
+                    if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
+                        raise SandboxUnknownState(str(stat_error))
+                    if self._sandbox_missing(stat_result):
+                        raise SandboxGone(str(stat_error))
+                    if stat_rc == 5 and stat_error.get("type") == "not_found":
+                        raise SandboxTransferError(f"remote path not found: {path}")
+                    self._check(stat_rc, stat_result)
+                os.replace(tmp_path, target)
+                return
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
     def upload(self, sandbox_id: str, source_dir: Path, target_dir: str) -> None:
         from .transfer import put_tree

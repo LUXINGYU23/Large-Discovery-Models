@@ -6,6 +6,7 @@ import atexit
 import contextlib
 import signal
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -76,12 +77,53 @@ class SandboxProvider(Protocol):
 
 
 _lock = threading.RLock()
+_cond = threading.Condition(_lock)
 _live: dict[tuple[int, str], tuple[SandboxProvider, str]] = {}
 _installed = False
 _previous: dict[int, Any] = {}
+_shutting_down = False
+_inflight_creates: dict[int, int] = {}
 
 
-def cleanup() -> None:
+def is_shutting_down() -> bool:
+    with _lock:
+        return _shutting_down
+
+
+def begin_create() -> bool:
+    """Record an in-flight create; return False if process shutdown has begun."""
+    tid = threading.get_ident()
+    with _cond:
+        if _shutting_down:
+            return False
+        _inflight_creates[tid] = _inflight_creates.get(tid, 0) + 1
+        return True
+
+
+def end_create() -> None:
+    """Release an in-flight create slot and wake any waiting shutdown cleanup."""
+    tid = threading.get_ident()
+    with _cond:
+        remaining = _inflight_creates.get(tid, 0) - 1
+        if remaining > 0:
+            _inflight_creates[tid] = remaining
+        else:
+            _inflight_creates.pop(tid, None)
+        _cond.notify_all()
+
+
+def register_if_active(provider: SandboxProvider, sid: str, *, install: bool = True) -> bool:
+    """Register a newly created sandbox unless shutdown has already started."""
+    with _cond:
+        if _shutting_down:
+            return False
+        if install:
+            install_cleanup()
+        _live[(id(provider), sid)] = (provider, sid)
+        return True
+
+
+def _drain_live() -> None:
     with _lock:
         entries = list(_live.values())
     for provider, sid in entries:
@@ -90,8 +132,30 @@ def cleanup() -> None:
             unregister(provider, sid)
 
 
+def cleanup(*, shutdown: bool = False, wait_timeout: float = 60.0) -> None:
+    global _shutting_down
+    if shutdown:
+        with _cond:
+            _shutting_down = True
+    _drain_live()
+    if shutdown:
+        cur_tid = threading.get_ident()
+        deadline = time.monotonic() + max(0.0, wait_timeout)
+        with _cond:
+            while any(tid != cur_tid for tid in _inflight_creates):
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                _cond.wait(timeout=remaining)
+        _drain_live()
+
+
+def _atexit_cleanup() -> None:
+    cleanup(shutdown=True)
+
+
 def _signal_handler(signum: int, frame: Any) -> None:
-    cleanup()
+    cleanup(shutdown=True)
     previous = _previous.get(signum)
     if callable(previous):
         previous(signum, frame)
@@ -104,7 +168,7 @@ def install_cleanup() -> None:
     global _installed
     with _lock:
         if not _installed:
-            atexit.register(cleanup)
+            atexit.register(_atexit_cleanup)
             _installed = True
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -125,17 +189,20 @@ def unregister(provider: SandboxProvider, sid: str) -> None:
 
 
 def reset_cleanup() -> None:
-    global _installed
-    with _lock:
+    global _installed, _shutting_down
+    with _cond:
         _live.clear()
+        _shutting_down = False
+        _inflight_creates.clear()
         if threading.current_thread() is threading.main_thread():
             for sig, handler in _previous.items():
                 if signal.getsignal(sig) is _signal_handler:
                     signal.signal(sig, handler)
             _previous.clear()
         if _installed:
-            atexit.unregister(cleanup)
+            atexit.unregister(_atexit_cleanup)
             _installed = False
+        _cond.notify_all()
 
 
 install_cleanup()
@@ -149,9 +216,13 @@ __all__ = [
     "SandboxSpec",
     "SandboxTransferError",
     "SandboxUnknownState",
+    "begin_create",
     "cleanup",
+    "end_create",
     "install_cleanup",
+    "is_shutting_down",
     "register",
+    "register_if_active",
     "reset_cleanup",
     "unregister",
 ]
