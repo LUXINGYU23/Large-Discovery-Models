@@ -96,3 +96,28 @@ def test_pi_sidecar_remote_launch_uses_remote_identity(tmp_path, user):
     assert ("--user" in command) is (user is not None)
     if user is not None:
         assert command[command.index("--user") + 1] == user
+
+
+def test_pi_sidecar_command_without_kvm_omits_device_and_group(tmp_path, monkeypatch) -> None:
+    real_stat = container.os.stat
+    monkeypatch.setattr(container.os, "getuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(container.os, "getgid", lambda: 1002, raising=False)
+    monkeypatch.setattr(
+        container.os,
+        "stat",
+        lambda path, *args, **kwargs: (
+            SimpleNamespace(st_gid=108) if str(path) == "/dev/kvm" else real_stat(path, *args, **kwargs)
+        ),
+    )
+
+    assert container.docker_identity_args("1001:1002", kvm=False) == ("--user", "1001:1002")
+    command = container.pi_sidecar_command(
+        tmp_path / "artifacts",
+        "pi-fixture:1",
+        cache_root=tmp_path / "cache",
+        kvm=False,
+    )
+    assert "--device" not in command
+    assert "/dev/kvm" not in command
+    assert "--group-add" not in command
+    assert command[command.index("--user") + 1] == "1001:1002"
