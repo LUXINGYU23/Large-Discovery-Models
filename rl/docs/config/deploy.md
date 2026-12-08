@@ -48,3 +48,7 @@ On a single Docker host, obtain the bridge gateway address with
 `docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`.
 Set `gateway.listen` to an address reachable from containers (for example
 `0.0.0.0:PORT`) and `gateway.url` to `http://BRIDGE_GATEWAY:PORT`.
+
+Optional sandbox providers, profiles, layouts, image mappings, and execution
+settings are described in [sandbox.md](sandbox.md). Existing deployment files
+need no sandbox keys.
