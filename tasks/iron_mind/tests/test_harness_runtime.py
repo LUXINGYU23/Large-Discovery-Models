@@ -24,7 +24,7 @@ from ldm_tts.harness.container import pi_sidecar_command, resolve_container_user
 from ldm_tts.harness.mcp import ResolvedHarnessMcpConfig
 from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV
 from ldm_tts.harness.ucb_diagnostics import DIAGNOSTICS_PATH
-from ldm_tts.registration.dependencies import has_failures
+from ldm_tts.registration.dependencies import check_plan, has_failures
 from ldm_tts.registration.experiment import load_experiment_contract
 from ldm_tts.sandbox import FakeSandboxProvider
 from tasks.iron_mind.core import dependencies, harness_runtime, workflow
@@ -169,13 +169,19 @@ def test_local_default_zero_regression_and_legacy_resume(
         def close(self) -> None:
             pass
 
-    captured_executors: list[tuple[object, ...]] = []
+    captured_executors: list[dict[str, object]] = []
+
+    def kw_only_executor(*, image: str, docker_host: str, container_user: str) -> SimpleNamespace:
+        record = {
+            "image": image,
+            "docker_host": docker_host,
+            "container_user": container_user,
+        }
+        captured_executors.append(record)
+        return SimpleNamespace(**record)
+
     monkeypatch.setattr(harness_runtime, "HarnessClient", _FakeClient)
-    monkeypatch.setattr(
-        harness_runtime,
-        "DockerPolicyExecutor",
-        lambda *pos: captured_executors.append(pos) or SimpleNamespace(args=pos),
-    )
+    monkeypatch.setattr(harness_runtime, "DockerPolicyExecutor", kw_only_executor)
 
     table = workflow._load_mock_table(workflow._schema_for("buchwald_hartwig"))
     provider = SimpleNamespace(
@@ -210,14 +216,20 @@ def test_local_default_zero_regression_and_legacy_resume(
             stack=stack,
         )
 
-    assert len(captured_executors) == 1
-    assert captured_executors[0] == (
-        "ldm-pi-harness:latest",
-        "",
-        resolve_container_user(args.harness_container_user, args.harness_docker_host),
-    )
+    assert captured_executors == [
+        {
+            "image": "ldm-pi-harness:latest",
+            "docker_host": "",
+            "container_user": resolve_container_user(
+                args.harness_container_user,
+                args.harness_docker_host,
+            ),
+        }
+    ]
     assert controller is not None
-    assert controller.executor.args == captured_executors[0]
+    assert controller.executor.image == "ldm-pi-harness:latest"
+    assert controller.executor.docker_host == ""
+    assert controller.executor.container_user == captured_executors[0]["container_user"]
 
     expected_cmd = pi_sidecar_command(
         (tmp_path / "run" / "harness").resolve(),
@@ -506,3 +518,238 @@ def test_dependencies_backend_aware_without_docker(
     (mock_bin / "delta-cli").unlink()
     failed = {c.name: c.status for c in dependencies.check_task_dependencies(plan)}
     assert failed["sandbox_delta_cli"] == "fail"
+
+
+def test_check_plan_resolves_relative_runtime_config_against_plan_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+    monkeypatch.delenv(YAML_SANDBOX_ENV, raising=False)
+    data_root, _ = _dependency_fixture(tmp_path, monkeypatch)
+
+    repo_root = TASK_ROOT.parents[1]
+    monkeypatch.chdir(repo_root)
+
+    task_cwd = tmp_path / "task_cwd"
+    task_cwd.mkdir()
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    (task_cwd / "runtime.json").write_text(
+        json.dumps(_remote_runtime_config(harness_dir)),
+        encoding="utf-8",
+    )
+
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    for name, body in (
+        ("node", "#!/bin/sh\necho v22.15.0\n"),
+        ("delta-cli", "#!/bin/sh\nexit 0\n"),
+    ):
+        exe = mock_bin / name
+        exe.write_text(body, encoding="utf-8")
+        exe.chmod(stat.S_IRWXU)
+
+    base_env = {
+        "LLM_BASE_URL": "https://example.invalid/v1",
+        "LLM_MODEL_NAME": "test-model",
+        "LLM_API_KEY": "test-key",
+        "PATH": str(mock_bin),
+    }
+    base_argv = ["--data-dir", str(data_root), "--dataset-id", "buchwald_hartwig"]
+
+    for plan in (
+        {
+            "task": "iron_mind",
+            "mode": "real",
+            "cwd": str(task_cwd),
+            "argv": [*base_argv, "--harness-runtime-config", "./runtime.json"],
+            "env_overrides": base_env,
+        },
+        {
+            "task": "iron_mind",
+            "mode": "real",
+            "cwd": str(task_cwd),
+            "argv": [
+                *base_argv,
+                "--harness-runtime-config",
+                "./missing.json",
+                "--harness-runtime-config",
+                "./runtime.json",
+            ],
+            "env_overrides": base_env,
+        },
+        {
+            "task": "iron_mind",
+            "mode": "real",
+            "cwd": str(task_cwd),
+            "argv": base_argv,
+            "env_overrides": {**base_env, RUNTIME_CONFIG_ENV: "./runtime.json"},
+        },
+    ):
+        checks = check_plan(plan)
+        assert not has_failures(checks), checks
+        by_name = {c.name: c.status for c in checks}
+        assert by_name["harness_node"] == "ok"
+        assert by_name["harness_sidecar_bundle"] == "ok"
+        assert by_name["sandbox_delta_cli"] == "ok"
+
+
+def test_open_policy_propagates_yaml_docker_host_and_container_user(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+    monkeypatch.delenv(YAML_SANDBOX_ENV, raising=False)
+
+    class _StubClient:
+        def __init__(self, command: list[str], **kwargs: object) -> None:
+            self.command = command
+            self.kwargs = kwargs
+            self.config = kwargs["config"]
+
+        def start(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(harness_runtime, "HarnessClient", _StubClient)
+    table = workflow._load_mock_table(workflow._schema_for("buchwald_hartwig"))
+    provider = SimpleNamespace(
+        base_url="https://provider.example/v1",
+        model="test-model",
+        api_key="secret-key",
+    )
+
+    cfg_host_only = tmp_path / "host_only.json"
+    cfg_host_only.write_text(
+        json.dumps({
+            "mode": "local_gondolin",
+            "sidecar": {
+                "transport": "docker",
+                "docker_host": "unix:///custom/docker.sock",
+            },
+        }),
+        encoding="utf-8",
+    )
+    args_host = parse_args([
+        "--mock",
+        "--search-method",
+        "ldm_harness_compiled",
+        "--harness-cache-dir",
+        str(tmp_path / "cache"),
+        "--harness-runtime-config",
+        str(cfg_host_only),
+    ])
+    runtime_stub = SimpleNamespace(
+        run_dir=tmp_path / "run_host",
+        run_id="camp-host",
+        consume_many=lambda *_a, **_kw: None,
+    )
+    with ExitStack() as stack:
+        base_client = harness_runtime.create_client(
+            args_host,
+            runtime_stub,
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+        )
+        controller, _adapter = harness_runtime.open_policy(
+            args_host,
+            runtime_stub,
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+            base_client,
+            stack=stack,
+        )
+    assert controller is not None
+    assert "--host" in controller.client.command
+    assert "unix:///custom/docker.sock" in controller.client.command
+    assert controller.executor.docker_host == "unix:///custom/docker.sock"
+    assert controller.executor.container_user == ""
+
+    cfg_user = tmp_path / "host_and_user.json"
+    cfg_user.write_text(
+        json.dumps({
+            "mode": "local_gondolin",
+            "sidecar": {
+                "transport": "docker",
+                "docker_host": "unix:///custom/docker.sock",
+                "container_user": "1234:5678",
+            },
+        }),
+        encoding="utf-8",
+    )
+    args_user = parse_args([
+        "--mock",
+        "--search-method",
+        "ldm_harness_compiled",
+        "--harness-cache-dir",
+        str(tmp_path / "cache"),
+        "--harness-runtime-config",
+        str(cfg_user),
+    ])
+    with ExitStack() as stack:
+        base_client_u = harness_runtime.create_client(
+            args_user,
+            SimpleNamespace(run_dir=tmp_path / "run_user", run_id="camp-user"),
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+        )
+        controller_u, _adapter = harness_runtime.open_policy(
+            args_user,
+            SimpleNamespace(
+                run_dir=tmp_path / "run_user",
+                run_id="camp-user",
+                consume_many=lambda *_a, **_kw: None,
+            ),
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+            base_client_u,
+            stack=stack,
+        )
+    assert controller_u is not None
+    assert controller_u.executor.docker_host == "unix:///custom/docker.sock"
+    assert controller_u.executor.container_user == "1234:5678"
+
+    # CLI flags still override YAML.
+    args_cli = parse_args([
+        "--mock",
+        "--search-method",
+        "ldm_harness_compiled",
+        "--harness-cache-dir",
+        str(tmp_path / "cache"),
+        "--harness-runtime-config",
+        str(cfg_user),
+        "--harness-docker-host",
+        "tcp://cli-daemon:2375",
+        "--harness-container-user",
+        "999:999",
+    ])
+    with ExitStack() as stack:
+        base_client_c = harness_runtime.create_client(
+            args_cli,
+            SimpleNamespace(run_dir=tmp_path / "run_cli", run_id="camp-cli"),
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+        )
+        controller_c, _adapter = harness_runtime.open_policy(
+            args_cli,
+            SimpleNamespace(
+                run_dir=tmp_path / "run_cli",
+                run_id="camp-cli",
+                consume_many=lambda *_a, **_kw: None,
+            ),
+            provider,
+            table,
+            ResolvedHarnessMcpConfig(),
+            base_client_c,
+            stack=stack,
+        )
+    assert controller_c is not None
+    assert controller_c.executor.docker_host == "tcp://cli-daemon:2375"
+    assert controller_c.executor.container_user == "999:999"
