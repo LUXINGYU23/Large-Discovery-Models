@@ -45,9 +45,9 @@ class DockerSandbox:
             return ExecResult(None, b"", b"", False, time.monotonic() - start)
         control = f"/ldm/exec/docker-{uuid.uuid4().hex}"
         self._check(self._run("exec", sandbox_id, "mkdir", "-p", control))
-        script = ("trap 'rm -rf -- \"$1\"' EXIT; "
-                  "printf '%s\\n' \"$$\" > \"$1/pid\"; "
-                  "[ ! -e \"$1/cancelled\" ] || exit 125; bash -c \"$2\"")
+        script = ("printf '%s\\n' \"$$\" > \"$1/pid\"; "
+                  "if [ -e \"$1/cancelled\" ]; then rm -rf -- \"$1\"; exit 125; fi; "
+                  "bash -c \"$2\"")
         cleanup = ("if [ -d \"$1\" ]; then touch \"$1/cancelled\" 2>/dev/null || exit 0; "
                    "if [ -s \"$1/pid\" ]; then read -r pid < \"$1/pid\" || true; "
                    "[ -z \"$pid\" ] || kill -KILL -- \"-$pid\" 2>/dev/null || true; "
@@ -58,6 +58,7 @@ class DockerSandbox:
             while True:
                 try:
                     out, err = proc.communicate(timeout=0.1)
+                    self._check(self._run("exec", sandbox_id, "rm", "-rf", control))
                     return ExecResult(proc.returncode, out, err, False, time.monotonic() - start)
                 except subprocess.TimeoutExpired:
                     cancelled = cancel is not None and cancel.is_set()

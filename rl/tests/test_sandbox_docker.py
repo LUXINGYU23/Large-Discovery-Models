@@ -32,6 +32,8 @@ def test_docker_real(tmp_path):
         assert (tmp_path / "retrieved/file").read_text() == "content"
         result = provider.exec(sid, "sleep 2; touch /workspace/late-timeout", timeout_sec=0.5)
         assert result.timed_out and result.exit_code is None
+        result = provider.exec(sid, "(sleep 2; touch /workspace/late-background) &", timeout_sec=0.5)
+        assert result.timed_out and result.exit_code is None
         cancel = threading.Event()
         results = []
         worker = threading.Thread(target=lambda: results.append(provider.exec(
@@ -51,7 +53,8 @@ def test_docker_real(tmp_path):
             worker.join(timeout=10)
         assert not worker.is_alive() and results[0].exit_code is None and not results[0].timed_out
         time.sleep(2.5)
-        result = provider.exec(sid, "test ! -e /workspace/late-timeout && test ! -e /workspace/late-cancel",
+        result = provider.exec(sid, "test ! -e /workspace/late-timeout && test ! -e /workspace/late-cancel "
+                               "&& test ! -e /workspace/late-background",
                                timeout_sec=5)
         assert result.exit_code == 0
     finally:
