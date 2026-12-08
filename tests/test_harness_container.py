@@ -96,3 +96,75 @@ def test_pi_sidecar_remote_launch_uses_remote_identity(tmp_path, user):
     assert ("--user" in command) is (user is not None)
     if user is not None:
         assert command[command.index("--user") + 1] == user
+
+
+def test_pi_sidecar_command_golden_default_matches_explicit_kvm_true(tmp_path, monkeypatch) -> None:
+    real_stat = container.os.stat
+    monkeypatch.setattr(container.os, "getuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(container.os, "getgid", lambda: 1002, raising=False)
+    monkeypatch.setattr(
+        container.os,
+        "stat",
+        lambda path, *args, **kwargs: (
+            SimpleNamespace(st_gid=108) if str(path) == "/dev/kvm" else real_stat(path, *args, **kwargs)
+        ),
+    )
+    artifacts = tmp_path / "artifacts"
+    cache = tmp_path / "cache"
+    default_cmd = container.pi_sidecar_command(artifacts, "pi-fixture:1", cache_root=cache)
+    explicit_cmd = container.pi_sidecar_command(artifacts, "pi-fixture:1", cache_root=cache, kvm=True)
+    assert default_cmd == explicit_cmd
+    assert default_cmd == [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--user",
+        "1001:1002",
+        "--group-add",
+        "108",
+        "--device",
+        "/dev/kvm",
+        "--env",
+        "GONDOLIN_IMAGE_STORE=/runtime-home/.cache/gondolin/images",
+        "--env",
+        "GONDOLIN_SESSIONS_DIR=/runtime-home/.cache/gondolin/sessions",
+        "--env",
+        "HOME=/runtime-home",
+        "--env",
+        "LDM_HARNESS_CACHE_ROOT=/runtime-home/.cache/gondolin",
+        "--env",
+        "TMPDIR=/runtime-home/.cache/gondolin/runtime-overlays",
+        "--env",
+        "XDG_CACHE_HOME=/runtime-home/.cache",
+        "--mount",
+        f"type=bind,src={artifacts.resolve()},dst=/artifacts",
+        "--mount",
+        f"type=bind,src={cache.resolve()},dst=/runtime-home/.cache/gondolin",
+        "pi-fixture:1",
+    ]
+
+
+def test_pi_sidecar_command_without_kvm_omits_device_group_and_stat(tmp_path, monkeypatch) -> None:
+    real_stat = container.os.stat
+    monkeypatch.setattr(container.os, "getuid", lambda: 1001, raising=False)
+    monkeypatch.setattr(container.os, "getgid", lambda: 1002, raising=False)
+
+    def fail_on_kvm_stat(path, *args, **kwargs):
+        if str(path) == "/dev/kvm":
+            raise AssertionError("/dev/kvm should not be stat'd when kvm=False")
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(container.os, "stat", fail_on_kvm_stat)
+
+    assert container.docker_identity_args("1001:1002", kvm=False) == ("--user", "1001:1002")
+    command = container.pi_sidecar_command(
+        tmp_path / "artifacts",
+        "pi-fixture:1",
+        cache_root=tmp_path / "cache",
+        kvm=False,
+    )
+    assert "--device" not in command
+    assert "/dev/kvm" not in command
+    assert "--group-add" not in command
+    assert command[command.index("--user") + 1] == "1001:1002"
