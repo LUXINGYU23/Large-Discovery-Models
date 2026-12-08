@@ -20,7 +20,10 @@ from ldm_tts.harness.policy_execution import (
     PolicyExecutionError,
     PolicyExecutionResult,
     PolicyInfraError,
+    SandboxPolicyExecutor,
 )
+from ldm_tts.sandbox.base import SandboxSpec
+from ldm_tts.sandbox.fake import FakeSandboxProvider
 from ldm_tts.harness.policy_store import PolicyStore
 from ldm_tts.harness.protocol import (
     HarnessSubmissionError,
@@ -567,10 +570,11 @@ def test_policy_controller_propagates_policy_infra_error_in_validation_without_p
     tmp_path: Path,
     action: str,
 ) -> None:
+    round_two_script = [_replace()] if action == "replace" else [({"action": "keep"}, "")]
     controller, client, executor = _controller(tmp_path, [
         [_replace()],
-        [[_replace()] if action == "replace" else [({"action": "keep"}, "")]][0],
-        [[_replace()] if action == "replace" else [({"action": "keep"}, "")]][0],
+        round_two_script,
+        HarnessError("harness sidecar exited"),
     ])
     charges: list[dict[str, int | float]] = []
     controller.account = charges.append
@@ -602,15 +606,57 @@ def test_policy_controller_propagates_policy_infra_error_in_validation_without_p
     assert (tmp_path / "active_policy.json").read_bytes() == active_before
     assert not (tmp_path / "epochs/epoch_002").exists()
     assert len(charges) == 1
+    assert client.calls == 2
 
-    # Resume cleanly once infra recovers; history cursor remains intact.
-    resumed = controller.resolve(round_two)
+    # HIGH-2: reusing the same controller after a validation-time PolicyInfraError must not
+    # call the terminated sidecar or persist a spurious runtime_fallback.
+    with pytest.raises(PolicyInfraError, match="recreate HarnessClient"):
+        controller.resolve(round_two)
+    assert client.calls == 2
+    assert not (round_dir / "result.json").exists()
+    # Already-persisted earlier rounds remain readable from store.
+    assert controller.resolve(_round(1)).epoch_id == "epoch_001"
+
+    # Recreating client + controller on the same store resumes cleanly with intact history cursor.
+    resumed_controller, resumed_client, _ = _controller(tmp_path, [round_two_script])
+    resumed_controller.account = charges.append
+    resumed = resumed_controller.resolve(round_two)
     assert not resumed.degraded
     assert resumed.metadata["status"] == "accepted"
     assert (round_dir / "result.json").is_file()
-    assert client.turns[-1].history_from_seq == 1
-    assert client.turns[-1].history_to_seq == 2
+    assert resumed_client.turns[-1].history_from_seq == 1
+    assert resumed_client.turns[-1].history_to_seq == 2
     assert len(charges) == 2
+
+
+def test_policy_controller_missing_runner_script_propagates_policy_infra_error(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    try:
+        executor = SandboxPolicyExecutor(
+            provider=provider,
+            spec=SandboxSpec(image="fake:policy", cpu=1, memory="1Gi"),
+            layout={"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False},
+            runner_script=tmp_path / "missing_policy_runner.py",
+        )
+        client = FakeHarnessClient(tmp_path, [[_replace()]])
+        controller = PolicyResearchController(
+            client=client,
+            adapter=FakeAdapter(),
+            executor=executor,
+            root=tmp_path,
+        )
+        with pytest.raises(PolicyInfraError, match="runner script"):
+            controller.resolve(_round(1))
+        assert not (tmp_path / "rounds/round_001/result.json").exists()
+        assert provider.created_specs == []
+
+        # Recreating controller with a working executor resumes round 1 cleanly.
+        recovered_controller, _, _ = _controller(tmp_path, [[_replace()]])
+        recovered = recovered_controller.resolve(_round(1))
+        assert not recovered.degraded
+        assert recovered.epoch_id == "epoch_001"
+    finally:
+        provider.close()
 
 
 def test_policy_controller_propagates_policy_infra_error_in_replayed_apply_and_fallback(
@@ -724,16 +770,64 @@ def test_policy_controller_propagates_policy_infra_error_in_replayed_apply_and_f
 
 
 @pytest.mark.parametrize("usage", [
-    {"providerCalls": 2, "toolCalls": {"bash": 3}, "artifactBytes": 64, "validationSubmissions": 1},
+    {"providerCalls": 3, "toolCalls": {"bash": 2}, "artifactBytes": 64, "validationSubmissions": 1},
     {},
 ])
-def test_policy_controller_propagates_harness_infra_error_without_persisting_and_resumes(
+def test_policy_controller_accounts_failed_usage_when_fallback_hits_policy_infra_error(
+    tmp_path: Path,
+    usage: dict[str, object],
+) -> None:
+    controller, _client, executor = _controller(tmp_path, [
+        [_replace()],
+        HarnessError("provider 502", turn_usage={"policy_architect": usage}),
+        [({"action": "keep"}, "")],
+    ])
+    charges: list[dict[str, int | float]] = []
+    controller.account = charges.append
+    first = controller.resolve(_round(1))
+    assert first.epoch_id == "epoch_001"
+
+    orig_exec = executor.execute
+
+    def fail_on_fallback(artifact_path, input_directory, output_directory):
+        if Path(output_directory).name == "fallback":
+            raise PolicyInfraError("fallback sandbox outage")
+        return orig_exec(artifact_path, input_directory, output_directory)
+
+    executor.execute = fail_on_fallback  # type: ignore[method-assign]
+    with pytest.raises(PolicyInfraError, match="fallback sandbox outage"):
+        controller.resolve(_round(2))
+
+    round_dir = tmp_path / "rounds/round_002"
+    assert not (round_dir / "result.json").exists()
+    assert not (round_dir / "compiled.npz").exists()
+    if usage:
+        assert len(charges) == 2
+        assert charges[1]["policy_provider_requests"] == 3
+        assert charges[1]["policy_tool_calls"] == 2
+        assert charges[1]["policy_validation_submissions"] == 1
+    else:
+        assert len(charges) == 1
+
+    executor.execute = orig_exec  # type: ignore[method-assign]
+    resumed = controller.resolve(_round(2))
+    assert not resumed.degraded
+    assert resumed.epoch_id == first.epoch_id
+    assert (round_dir / "result.json").is_file()
+
+
+@pytest.mark.parametrize("usage", [
+    {"providerCalls": 3, "toolCalls": {"bash": 2}, "artifactBytes": 64, "validationSubmissions": 1},
+    {},
+])
+def test_policy_controller_propagates_harness_infra_error_without_persisting_or_double_accounting(
     tmp_path: Path,
     usage: dict[str, object],
 ) -> None:
     controller, client, _executor = _controller(tmp_path, [
         [_replace()],
-        HarnessInfraError("remote tool open failed", turn_usage={"policy_architect": usage}),
+        HarnessInfraError("remote tool sync failed #1", turn_usage={"policy_architect": usage}),
+        HarnessInfraError("remote tool sync failed #2", turn_usage={"policy_architect": usage}),
         [({"action": "keep"}, "")],
     ])
     charges: list[dict[str, int | float]] = []
@@ -743,8 +837,9 @@ def test_policy_controller_propagates_harness_infra_error_without_persisting_and
     assert first.epoch_id == "epoch_001"
     active_before = (tmp_path / "active_policy.json").read_bytes()
 
-    with pytest.raises(HarnessInfraError, match="remote tool open failed"):
-        controller.resolve(_round(2))
+    for expected_msg in ("remote tool sync failed #1", "remote tool sync failed #2"):
+        with pytest.raises(HarnessInfraError, match=expected_msg):
+            controller.resolve(_round(2))
 
     round_dir = tmp_path / "rounds/round_002"
     manifest = json.loads((round_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -752,13 +847,8 @@ def test_policy_controller_propagates_harness_infra_error_without_persisting_and
     assert not (round_dir / "compiled.npz").exists()
     assert controller.store.load_result(round_dir, manifest["input_sha256"]) is None
     assert (tmp_path / "active_policy.json").read_bytes() == active_before
-    if usage:
-        assert len(charges) == 2
-        assert charges[1]["policy_provider_requests"] == 2
-        assert charges[1]["policy_tool_calls"] == 3
-        assert charges[1]["policy_validation_submissions"] == 1
-    else:
-        assert len(charges) == 1
+    # HIGH-3: repeated uncommitted HarnessInfraError retries must not double-account turns/calls.
+    assert len(charges) == 1
 
     resumed = controller.resolve(_round(2))
     assert not resumed.degraded
@@ -767,6 +857,8 @@ def test_policy_controller_propagates_harness_infra_error_without_persisting_and
     assert (round_dir / "result.json").is_file()
     assert client.turns[-1].history_from_seq == 1
     assert client.turns[-1].history_to_seq == 2
+    assert len(charges) == 2
+    assert sum(cost["policy_harness_turns"] for cost in charges) == 2
 
 
 def test_policy_controller_preserves_retry_semantics_for_policy_execution_error(tmp_path: Path) -> None:

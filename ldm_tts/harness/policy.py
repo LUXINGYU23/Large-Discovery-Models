@@ -64,6 +64,7 @@ class PolicyResearchController:
         self.provider_authorizer = provider_authorizer
         self.contract = adapter.capability_contract()
         self.store = PolicyStore(self.root)
+        self._infra_aborted = False
 
     def resolve(self, round_input: PolicyRoundInput) -> CompiledOptimizationPolicy:
         round_input = self.adapter.with_feedback(
@@ -75,6 +76,11 @@ class PolicyResearchController:
         saved = self.store.load_result(round_directory, input_digest)
         if saved is not None:
             return saved
+        if self._infra_aborted:
+            raise PolicyInfraError(
+                "policy harness sidecar was terminated after a prior infrastructure failure; "
+                "recreate HarnessClient and PolicyResearchController to resume"
+            )
 
         active = self.store.active_policy()
         self.store.activate_round(round_directory, input_digest, self.contract, active)
@@ -132,12 +138,11 @@ class PolicyResearchController:
                     turn=result,
                 )
         except (PolicyInfraError, HarnessInfraError) as exc:
-            if result is not None and not result.replayed:
+            if result is None:
+                if isinstance(exc, PolicyInfraError):
+                    self._infra_aborted = True
+            elif not result.replayed:
                 self._account(result.usage, elapsed)
-            elif isinstance(exc, HarnessError):
-                failed_usage = dict(exc.turn_usage.get(turn.profile_id, {}))
-                if failed_usage:
-                    self._account(failed_usage, time.perf_counter() - started)
             raise
         except (HarnessError, PolicyExecutionError, OSError, ValueError) as exc:
             if result is None:
@@ -154,8 +159,16 @@ class PolicyResearchController:
                     "Inspect the policy Harness trace and retry this campaign round.",
                 ),)
             )
+            try:
+                fallback_policy = self._fallback(round_input, round_directory, active)
+            except PolicyInfraError:
+                if result is None and failed_usage:
+                    self._account(failed_usage, elapsed)
+                elif result is not None and not result.replayed:
+                    self._account(result.usage, elapsed)
+                raise
             policy = _annotate_policy(
-                self._fallback(round_input, round_directory, active),
+                fallback_policy,
                 action="fallback",
                 status="runtime_fallback",
                 submission_digest=result.submission_digest if result is not None else None,
