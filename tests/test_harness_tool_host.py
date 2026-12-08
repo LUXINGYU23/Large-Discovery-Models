@@ -540,12 +540,12 @@ def test_remote_tool_host_validation_errors_and_default_empty_mounts(tmp_path: P
         assert exc.value.code == "EINVAL"
 
         # Default mounts=() with no host inputs/ dir does not spuriously create inputs/ on sync.
-        host(_req("p1", "sync", {}))
+        host(_req("p1", "sync", {}, turn_id=None))
         assert not (ws / "inputs").exists()
         assert (ws / ".web-evidence" / "seed.md").read_text(encoding="utf-8") == "seeded web evidence"
 
         # Omitted turnId in release destroys active session unconditionally.
-        assert host(_req("p1", "release", {})) == {"released": True}
+        assert host(_req("p1", "release", {}, turn_id=None)) == {"released": True}
         assert provider.sandboxes == {}
     finally:
         host.close()
@@ -1276,6 +1276,461 @@ def test_helper_error_branches_map_to_harness_tool_error(tmp_path: Path) -> None
             host(_req("p1", "sync", {}, turn_id="t1"))
         assert exc.value.code == "ENOENT"
         provider.exec_error = None
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_late_old_turn_sync_rejected_as_stale_without_leaking_new_turn_workspace(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01", with_inputs=False)
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        sid_a = host(
+            _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_A")
+        )["sandboxId"]
+        sid_b = host(
+            _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_B")
+        )["sandboxId"]
+        assert sid_b != sid_a
+        host(
+            _req(
+                "research_01",
+                "write_file",
+                {"path": "/workspace/from_b.txt", "dataBase64": _b64("turn-b-marker")},
+                turn_id="turn_B",
+            )
+        )
+
+        # Late sync for turn_A without SID (and even with sid_b) MUST be rejected with ESTALE.
+        for args in ({}, {"resumeSandboxId": sid_b}):
+            with pytest.raises(HarnessToolError) as exc:
+                host(_req("research_01", "sync", args, turn_id="turn_A"))
+            assert exc.value.code == "ESTALE"
+            assert exc.value.syscall == "sync"
+
+        assert not (ws / "from_b.txt").exists()
+        rpc_a = artifact_root / "sessions/research_01/turns/turn_A/tool_rpc.jsonl"
+        sync_rows = [json.loads(line) for line in rpc_a.read_text(encoding="utf-8").splitlines() if '"sync"' in line]
+        assert len(sync_rows) == 2
+        assert all(row["sandbox_id"] is None and row["error"]["code"] == "ESTALE" for row in sync_rows)
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_same_turn_reopen_probes_liveness_and_rebuilds_when_expired(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    _make_workspace(artifact_root, "research_01", with_inputs=False)
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        sid1 = host(
+            _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_01")
+        )["sandboxId"]
+        assert sid1 in provider.sandboxes
+
+        # Transient probe error MUST raise EIO and retain existing session without spawning a duplicate.
+        orig_wd = provider.working_dir
+        provider.working_dir = lambda _sid: (_ for _ in ()).throw(SandboxError("temporary network hiccup"))
+        creates_before = len(provider.created_specs)
+        with pytest.raises(HarnessToolError) as e_trans:
+            host(_req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_01"))
+        assert e_trans.value.code == "EIO"
+        assert len(provider.created_specs) == creates_before
+        assert host._sessions["research_01"].sandbox_id == sid1
+        provider.working_dir = orig_wd
+
+        # Simulate sandbox expiration (SandboxGone) while host process stays alive.
+        provider.kill(sid1)
+        assert sid1 not in provider.sandboxes
+
+        rebuilt = host(
+            _req(
+                "research_01",
+                "open",
+                {"workspace": "sessions/research_01/workspace", "resumeSandboxId": sid1},
+                turn_id="turn_01",
+            )
+        )
+        sid2 = rebuilt["sandboxId"]
+        assert sid2 != sid1
+        assert rebuilt["reseeded"] is True
+        assert sid1 not in host._created_sids
+        assert sid2 in provider.sandboxes
+        ex = host(_req("research_01", "exec", {"command": "echo alive"}, turn_id="turn_01"))
+        assert ex["exitCode"] == 0 and base64.b64decode(ex["outputBase64"]).strip() == b"alive"
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_cross_turn_open_aborts_if_killing_previous_sandbox_fails(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    _make_workspace(artifact_root, "research_01", with_inputs=False)
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        sid_a = host(
+            _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_A")
+        )["sandboxId"]
+
+        orig_kill = provider.kill
+        fail_kill = True
+
+        def flaky_kill(sid: str) -> None:
+            if fail_kill:
+                raise RuntimeError("transient kill error")
+            orig_kill(sid)
+
+        provider.kill = flaky_kill
+        creates_before = len(provider.created_specs)
+        with pytest.raises(HarnessToolError) as exc:
+            host(_req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_B"))
+        assert exc.value.code == "EIO"
+        assert len(provider.created_specs) == creates_before
+        assert list(provider.sandboxes.keys()) == [sid_a]
+        assert host._sessions["research_01"].sandbox_id == sid_a
+        assert sid_a in host._created_sids
+
+        # Once kill recovers, retrying open(turn_B) cleanly destroys sid_a and opens sid_b.
+        fail_kill = False
+        sid_b = host(
+            _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_B")
+        )["sandboxId"]
+        assert sid_b != sid_a
+        assert list(provider.sandboxes.keys()) == [sid_b]
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_recovery_paths_track_sids_for_cleanup_on_transfer_or_close_failure(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    _make_workspace(artifact_root, "research_01", with_inputs=False)
+
+    # Part A: cross-process sync fails during get_tree -> sid MUST be tracked in _created_sids so close() kills it.
+    host1 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    sid1 = host1(
+        _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_01")
+    )["sandboxId"]
+
+    host2 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    orig_read = provider.read
+    provider.read = lambda *_a: (_ for _ in ()).throw(SandboxTransferError("broken pipe"))
+    try:
+        with pytest.raises(HarnessToolError) as exc:
+            host2(_req("research_01", "sync", {"resumeSandboxId": sid1}, turn_id="turn_01"))
+        assert exc.value.code == "EIO"
+        assert sid1 in provider.sandboxes
+        assert sid1 in host2._created_sids
+    finally:
+        provider.read = orig_read
+        host2.close()
+    assert sid1 not in provider.sandboxes
+    host1.close()
+
+    # Part B: cross-process open(resumeSandboxId) closed concurrently during probe + first kill fails ->
+    # sid MUST remain in _created_sids so a subsequent close() retry destroys it.
+    host3 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    sid2 = host3(
+        _req("research_01", "open", {"workspace": "sessions/research_01/workspace"}, turn_id="turn_02")
+    )["sandboxId"]
+
+    host4 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    probe_entered = threading.Event()
+    allow_probe_finish = threading.Event()
+    orig_wd = provider.working_dir
+    orig_kill = provider.kill
+    fail_kills = True
+
+    def slow_wd(sid: str) -> str:
+        if sid == sid2:
+            probe_entered.set()
+            assert allow_probe_finish.wait(timeout=5)
+        return orig_wd(sid)
+
+    def flaky_kill(sid: str) -> None:
+        if sid == sid2 and fail_kills:
+            raise RuntimeError("transient kill failure during close")
+        orig_kill(sid)
+
+    provider.working_dir = slow_wd
+    provider.kill = flaky_kill
+    open_errors: list[BaseException] = []
+
+    def run_resume_open() -> None:
+        try:
+            host4(
+                _req(
+                    "research_01",
+                    "open",
+                    {"workspace": "sessions/research_01/workspace", "resumeSandboxId": sid2},
+                    turn_id="turn_02",
+                )
+            )
+        except BaseException as exc:  # noqa: BLE001
+            open_errors.append(exc)
+
+    t_open = threading.Thread(target=run_resume_open)
+    t_open.start()
+    assert probe_entered.wait(timeout=5)
+
+    t_close = threading.Thread(target=host4.close)
+    t_close.start()
+    time.sleep(0.05)
+    allow_probe_finish.set()
+    t_open.join(timeout=5)
+    t_close.join(timeout=5)
+
+    assert len(open_errors) == 1 and isinstance(open_errors[0], HarnessToolError)
+    assert open_errors[0].code == "EIO"
+    assert sid2 in provider.sandboxes
+    assert sid2 in host4._created_sids
+
+    # Recover provider.kill and retry host4.close() -> sid2 MUST be killed now!
+    fail_kills = False
+    provider.working_dir = orig_wd
+    host4.close()
+    assert sid2 not in provider.sandboxes
+    assert host4._created_sids == set()
+    host3.close()
+    provider.close()
+
+
+def test_cross_process_sync_preserves_readonly_exclusions_from_backend_json_and_rpc_log(
+    tmp_path: Path,
+) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01", with_inputs=False)
+
+    # Part A: sidecar persists openResult (including readOnly) into tool_backend.json.
+    host1 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    open_res = host1(
+        _req(
+            "research_01",
+            "open",
+            {"workspace": "sessions/research_01/workspace", "readOnly": ["/workspace/reference"]},
+            turn_id="turn_01",
+        )
+    )
+    assert open_res["readOnly"] == ["/workspace/reference"]
+    sid1 = open_res["sandboxId"]
+    # Populate reference files inside sandbox (simulating pre-populated readonly mount).
+    ref_dir = provider.sandboxes[sid1] / "workspace" / "reference"
+    ref_dir.chmod(0o755)
+    (ref_dir / "ref_data.txt").write_text("do-not-pull-to-host", encoding="utf-8")
+    host1(
+        _req(
+            "research_01",
+            "write_file",
+            {"path": "/workspace/agent_out.txt", "dataBase64": _b64("keep-me")},
+            turn_id="turn_01",
+        )
+    )
+    turn1_root = artifact_root / "sessions/research_01/turns/turn_01"
+    turn1_root.mkdir(parents=True, exist_ok=True)
+    (turn1_root / "tool_backend.json").write_text(
+        json.dumps({**open_res, "synced": False}),
+        encoding="utf-8",
+    )
+
+    host2 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        host2(_req("research_01", "sync", {"resumeSandboxId": sid1}, turn_id="turn_01"))
+        assert (ws / "agent_out.txt").read_text(encoding="utf-8") == "keep-me"
+        assert (ws / "reference").is_dir()
+        assert not (ws / "reference" / "ref_data.txt").exists()
+        assert host2(_req("research_01", "release", {"turnId": "turn_01"}, turn_id="turn_01")) == {
+            "released": True
+        }
+    finally:
+        host2.close()
+        host1.close()
+
+    # Part B: without tool_backend.json (direct Python host), fallback to tool_rpc.jsonl recovers readOnly.
+    host3 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    sid2 = host3(
+        _req(
+            "research_01",
+            "open",
+            {"workspace": "sessions/research_01/workspace", "readOnly": ["/workspace/ref_rpc"]},
+            turn_id="turn_02",
+        )
+    )["sandboxId"]
+    ref2 = provider.sandboxes[sid2] / "workspace" / "ref_rpc"
+    ref2.chmod(0o755)
+    (ref2 / "secret.txt").write_text("exclude-me", encoding="utf-8")
+
+    host4 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        assert not (artifact_root / "sessions/research_01/turns/turn_02/tool_backend.json").exists()
+        host4(_req("research_01", "sync", {"resumeSandboxId": sid2}, turn_id="turn_02"))
+        assert (ws / "ref_rpc").is_dir()
+        assert not (ws / "ref_rpc" / "secret.txt").exists()
+    finally:
+        host4.close()
+        host3.close()
+        provider.close()
+
+
+def test_single_file_mount_does_not_create_empty_directory_placeholder(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01", with_inputs=False)
+    schema_file = tmp_path / "schema.json"
+    schema_file.write_text('{"type": "object"}', encoding="utf-8")
+
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+        mounts={"/workspace/schema.json": schema_file},
+    )
+    try:
+        # Round 1: open with single-file mount (also listed in readOnly), read file, sync, release.
+        host(
+            _req(
+                "research_01",
+                "open",
+                {
+                    "workspace": "sessions/research_01/workspace",
+                    "readOnly": ["/workspace/schema.json"],
+                },
+                turn_id="turn_01",
+            )
+        )
+        r1 = host(_req("research_01", "read_file", {"path": "/workspace/schema.json"}, turn_id="turn_01"))
+        assert base64.b64decode(r1["dataBase64"]) == b'{"type": "object"}'
+
+        host(_req("research_01", "sync", {}, turn_id="turn_01"))
+        # Host workspace must NOT contain an empty directory named schema.json!
+        assert not (ws / "schema.json").exists()
+        host(_req("research_01", "release", {"turnId": "turn_01"}, turn_id="turn_01"))
+
+        # Round 2: open MUST succeed (not fail with EIO trying to write file over directory).
+        host(
+            _req(
+                "research_01",
+                "open",
+                {
+                    "workspace": "sessions/research_01/workspace",
+                    "readOnly": ["/workspace/schema.json"],
+                },
+                turn_id="turn_02",
+            )
+        )
+        r2 = host(_req("research_01", "read_file", {"path": "/workspace/schema.json"}, turn_id="turn_02"))
+        assert base64.b64decode(r2["dataBase64"]) == b'{"type": "object"}'
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_normalized_readonly_aliases_never_wipe_web_evidence_or_ldm_resources(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01", with_inputs=False)
+    (ws / ".web-evidence" / "keep.md").write_text("precious-evidence", encoding="utf-8")
+    (ws / ".ldm-resources" / "keep.json").write_text('{"keep": true}', encoding="utf-8")
+
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        host(
+            _req(
+                "research_01",
+                "open",
+                {
+                    "workspace": "sessions/research_01/workspace",
+                    "readOnly": [
+                        "/workspace/sub/../.web-evidence",
+                        "/workspace/a/b/../../.ldm-resources",
+                        "/workspace/sub/../.web-evidence/nested",
+                        "//workspace/.web-evidence",
+                        "/workspace/../etc/passwd",
+                    ],
+                },
+                turn_id="turn_01",
+            )
+        )
+        host(_req("research_01", "mkdir", {"path": "/workspace/sub"}, turn_id="turn_01"))
+        host(
+            _req(
+                "research_01",
+                "write_file",
+                {"path": "/workspace/sub/ok.txt", "dataBase64": _b64("ok")},
+                turn_id="turn_01",
+            )
+        )
+        host(_req("research_01", "sync", {}, turn_id="turn_01"))
+
+        assert (ws / "sub" / "ok.txt").read_text(encoding="utf-8") == "ok"
+        assert (ws / ".web-evidence" / "keep.md").read_text(encoding="utf-8") == "precious-evidence"
+        assert (ws / ".ldm-resources" / "keep.json").read_text(encoding="utf-8") == '{"keep": true}'
     finally:
         host.close()
         provider.close()
