@@ -8,9 +8,10 @@ import json
 import os
 import subprocess
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ldm_tts.cli.runner import (
     apply_override,
@@ -297,7 +298,7 @@ def _harness_manifest_provenance(
         len(set(profile_ids)) != len(profile_ids)
     ):
         raise ValueError(f"Harness manifest profile IDs must be non-empty and unique: {path}")
-    return {
+    provenance = {
         "artifact": str(path.relative_to(output_root)),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
         "protocol_version": manifest.get("protocolVersion"),
@@ -318,6 +319,11 @@ def _harness_manifest_provenance(
         "mcp_servers": manifest.get("mcpServers"),
         "tool_call_budgets": limits.get("toolCallBudgets"),
     }
+    if "toolBackend" in manifest:
+        provenance["tool_backend"] = manifest["toolBackend"]
+    if "remoteEnvironment" in manifest:
+        provenance["remote_environment"] = manifest["remoteEnvironment"]
+    return provenance
 
 
 def _proposal_mode(config: dict[str, Any], method: str) -> str:

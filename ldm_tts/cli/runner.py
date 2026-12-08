@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
 import os
@@ -10,9 +11,10 @@ import re
 import shlex
 import sys
 import traceback
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from ldm_tts.registration.experiment import (
     ACTIVE_CONTRACT_PATH_ENV,
@@ -36,6 +38,7 @@ from ldm_tts.repository import resolve_repository_root
 
 
 REPO_ROOT = resolve_repository_root(source_file=Path(__file__))
+YAML_SANDBOX_ENV = "LDM_HARNESS_YAML_SANDBOX"
 ENV_VAR_PATTERN = re.compile(r"\$(?P<brace>\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\})|\$(?P<plain>[A-Za-z_][A-Za-z0-9_]*)")
 SENSITIVE_NAME_SUFFIXES = (
     "api-key",
@@ -170,24 +173,72 @@ def expand_experiments(config: dict[str, Any], config_path: Path) -> list[tuple[
     if not isinstance(entries, list) or not entries:
         raise SystemExit("Suite configs must contain a non-empty experiments list.")
 
+    suite_sandbox = config.get("sandbox")
+    inherited_sandbox = (
+        _prepare_suite_sandbox(suite_sandbox, config_path)
+        if suite_sandbox is not None
+        else None
+    )
+
     expanded: list[tuple[dict[str, Any], Path]] = []
     for entry in entries:
         if isinstance(entry, str):
             child_path = resolve_child_config_path(entry, config_path.parent)
-            expanded.append((load_config(child_path), child_path))
+            child = load_config(child_path)
+            if inherited_sandbox is not None and "sandbox" not in child:
+                child["sandbox"] = copy.deepcopy(inherited_sandbox)
+            expanded.append((child, child_path))
             continue
         if isinstance(entry, dict) and "config" in entry:
             child_path = resolve_child_config_path(str(entry["config"]), config_path.parent)
             child = load_config(child_path)
             for override in entry.get("set", []) or []:
                 apply_override(child, str(override))
+            if "sandbox" in entry and entry["sandbox"] is not None:
+                child["sandbox"] = _prepare_suite_sandbox(entry["sandbox"], config_path)
+            elif inherited_sandbox is not None and "sandbox" not in child:
+                child["sandbox"] = copy.deepcopy(inherited_sandbox)
             expanded.append((child, child_path))
             continue
         if isinstance(entry, dict):
+            if inherited_sandbox is not None and "sandbox" not in entry:
+                entry = {**entry, "sandbox": copy.deepcopy(inherited_sandbox)}
             expanded.append((entry, config_path))
             continue
         raise SystemExit(f"Unsupported suite experiment entry: {entry!r}")
     return expanded
+
+
+def _prepare_suite_sandbox(raw_sandbox: Any, suite_path: Path) -> Any:
+    if isinstance(raw_sandbox, str):
+        text = raw_sandbox.replace("{config_dir}", str(suite_path.parent)).strip()
+        if not text:
+            raise SystemExit("sandbox must be a non-empty config path or object when provided.")
+        if text.startswith(("{", "$")):
+            return text
+        candidate = Path(text).expanduser()
+        if candidate.is_absolute():
+            return os.path.abspath(os.fspath(candidate))
+        normalized = text.replace("\\", "/")
+        if any(
+            normalized == prefix or normalized.startswith(prefix + "/")
+            for prefix in REPOSITORY_RELATIVE_PREFIXES
+        ):
+            return text
+        return os.path.abspath(os.fspath(suite_path.parent / candidate))
+    if isinstance(raw_sandbox, dict):
+        return _replace_config_dir(raw_sandbox, str(suite_path.parent))
+    raise SystemExit("sandbox must be a config path string or object when provided.")
+
+
+def _replace_config_dir(value: Any, config_dir: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{config_dir}", config_dir)
+    if isinstance(value, dict):
+        return {key: _replace_config_dir(item, config_dir) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_config_dir(item, config_dir) for item in value]
+    return copy.deepcopy(value)
 
 
 def resolve_child_config_path(raw: str, base_dir: Path) -> Path:
@@ -231,6 +282,13 @@ def build_plan(config: dict[str, Any], config_path: Path) -> dict[str, Any]:
         )
 
     variables = {**os.environ, **env}
+    if "sandbox" in config and config["sandbox"] is not None:
+        env[YAML_SANDBOX_ENV] = resolve_sandbox_config(
+            config["sandbox"],
+            config_path,
+            context,
+            variables,
+        )
     argv = args_to_cli(config.get("args", {}), context, variables)
     argv.extend(extra_args_to_cli(config.get("extra_args", []), context, variables))
 
@@ -285,6 +343,7 @@ def validate_config_keys(config: dict[str, Any], config_path: Path) -> None:
         "args",
         "extra_args",
         "runner",
+        "sandbox",
         "experiments",
     }
     unknown = sorted(str(key) for key in config if str(key) not in allowed)
@@ -308,6 +367,48 @@ def make_context(config: dict[str, Any], config_path: Path, task: str) -> dict[s
         "algorithm": str(config.get("algorithm", "")),
         "mode": str(config.get("mode", "")),
     }
+
+
+def resolve_sandbox_config(
+    raw_sandbox: Any,
+    config_path: Path,
+    context: dict[str, str],
+    variables: dict[str, str] | None = None,
+) -> str:
+    if isinstance(raw_sandbox, str):
+        expanded = expand_string(raw_sandbox, context, variables).strip()
+        if not expanded:
+            raise SystemExit("sandbox must be a non-empty config path or object when provided.")
+        if expanded.startswith("{"):
+            return expanded
+        candidate = Path(expanded).expanduser()
+        if candidate.is_absolute():
+            return os.path.abspath(os.fspath(candidate))
+        repo_resolved = resolve_repo_relative_reference(expanded)
+        if repo_resolved != expanded:
+            return repo_resolved
+        return os.path.abspath(os.fspath(config_path.parent / candidate))
+    if isinstance(raw_sandbox, dict):
+        expanded_mapping = _expand_nested_config(raw_sandbox, context, variables)
+        return json.dumps(expanded_mapping, separators=(",", ":"), sort_keys=True)
+    raise SystemExit("sandbox must be a config path string or object when provided.")
+
+
+def _expand_nested_config(
+    value: Any,
+    context: dict[str, str],
+    variables: dict[str, str] | None = None,
+) -> Any:
+    if isinstance(value, str):
+        return expand_string(value, context, variables)
+    if isinstance(value, dict):
+        return {
+            str(key): _expand_nested_config(item, context, variables)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_expand_nested_config(item, context, variables) for item in value]
+    return value
 
 
 def resolve_repo_path(raw: str, context: dict[str, str]) -> Path:
