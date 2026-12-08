@@ -66,7 +66,7 @@ class Scheduler:
                         result = future.result()
                     except Exception as exc:
                         result = TaskResult(task.task_id, "failed", {"error": str(exc)})
-                    if task.kind == "close" and result.state == "done" and result.result.get("status") == "pending":
+                    if task.kind in ("close", "campaign") and result.state == "done" and result.result.get("status") == "pending":
                         self.queue.release(task.task_id, self.worker_id,
                                            time.time() + self.config["retry_backoff_sec"])
                     else:

@@ -423,3 +423,24 @@ def test_main_close_injects_configured_runner(tmp_path, monkeypatch, capsys):
     assert cli.main(["close", "--deploy", "deploy.yaml", "--case", "case.yaml", "--run-id", "run",
                      "--snapshot", "case/r0"]) == 0
     assert json.loads(capsys.readouterr().out) == {"status": "complete", "injected": True}
+
+
+def test_sandbox_reap_all_hosts_option(tmp_path, monkeypatch, capsys):
+    import yaml
+
+    from ldm_rl.sandbox import ledger
+    from ldm_rl.scheduler import backend
+
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({"data_root": str(tmp_path), "sandbox": {"providers": {"p": {"type": "fake"}}}}))
+    log = tmp_path / "sandbox/ledger.jsonl"
+    monkeypatch.setenv("OPENSANDBOX_ID", "remote")
+    ledger.append(log, "create", "other", "p", pid=99999999)
+    monkeypatch.setenv("OPENSANDBOX_ID", "local")
+    killed = []
+    monkeypatch.setattr(backend, "build_provider", lambda *args: SimpleNamespace(kill=killed.append))
+    assert cli.main(["sandbox", "reap", "--deploy", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"killed": [], "count": 0}
+    assert cli.main(["sandbox", "reap", "--deploy", str(path), "--all-hosts"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"killed": ["other"], "count": 1}
+    assert killed == ["other"]

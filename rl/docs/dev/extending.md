@@ -8,7 +8,7 @@
 
 Use [testing](testing.md) for unit, replay and integration checks, and document which were actually run.
 
-`sandbox` (also registered as `delta_sandbox`) selects sandbox episode and scorer runners. It defaults to the process sidecar and remote tools; `profile` selects a configured sandbox profile, and `execution` can override the individual runner settings. Configure providers, profiles and image mappings under `sandbox`. For example, a composite backend can keep campaigns local while routing episodes and scoring to a sandbox:
+`sandbox` (also registered as `delta_sandbox`) selects sandbox episode and scorer runners. Its sidecar and tool settings use explicit `execution` values first, then deployment `tts` settings, and otherwise default to process and remote. `profile` selects a configured sandbox profile. Configure providers, profiles and image mappings under `sandbox`. For example, a composite backend can keep campaigns local while routing episodes and scoring to a sandbox:
 
 ```yaml
 scheduler:
@@ -21,4 +21,4 @@ scheduler:
     by_kind: {campaign: local, episode: remote, close: remote}
 ```
 
-Sandbox backend initialization reaps ledger entries owned by dead processes. Infrastructure failures during scheduled scoring are retried with scheduler backoff, up to `scheduler.close_infra_retries` (default 3); completed receipts are retained.
+Sandbox providers record lifecycle events in `data_root/sandbox/ledger.jsonl` by default; set `sandbox.ledger` to a path to override it or to `false` or an empty string to disable recording. Sandbox backend initialization reaps ledger entries owned by dead processes on the same host, plus legacy entries without host information. Infrastructure failures during scheduled scoring and paused campaign evaluations are retried with scheduler backoff, up to `scheduler.close_infra_retries` and `scheduler.campaign_infra_retries` respectively (default 3); completed receipts are retained. Retry counts are local to each backend instance.

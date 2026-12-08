@@ -42,9 +42,10 @@ def open_deployment(path):
     hosts = [urlsplit(gateway_url).hostname]
     if deploy["gateway"].get("local_url"):
         hosts.append(urlsplit(deploy["gateway"]["local_url"]).hostname)
+    existing = (os.environ.get("NO_PROXY", "") + "," + os.environ.get("no_proxy", "")).split(",")
+    merged = ",".join(dict.fromkeys(part.strip() for part in (*existing, *hosts) if part and part.strip()))
     for name in ("NO_PROXY", "no_proxy"):
-        existing = os.environ.get(name, "")
-        os.environ[name] = ",".join(part for part in (existing, *hosts) if part)
+        os.environ[name] = merged
     context = RunContext(root, storage, index, load_providers(Path(deploy["providers"])), gateway_url, deploy)
     return context, queue
 

@@ -49,6 +49,7 @@ class LocalDockerBackend:
     def __init__(self, limits: dict[str, int]):
         self.execution = Execution()
         self.close_infra_failures: dict[str, int] = {}
+        self.campaign_infra_failures: dict[str, int] = {}
         self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0),
                        "close": limits.get("scorer", limits.get("close", 0))}
         self.active = dict.fromkeys(self.limits, 0)
@@ -89,6 +90,8 @@ class LocalDockerBackend:
             record = run_episode(spec, case, resolve_path(payload["profile"]), ctx)
             return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
         if task.kind == "campaign":
+            from ldm_tts.contracts.evaluation import EvaluationPaused
+
             from ldm_rl.tts.campaign import run_tts_campaign
             from ldm_rl.tts.coordinator import MainNoBrief
 
@@ -120,7 +123,18 @@ class LocalDockerBackend:
                 result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
                                           seed=payload.get("seed", 0), resume=checkpoint.exists())
             except MainNoBrief:
+                with self.lock:
+                    self.campaign_infra_failures.pop(task.task_id, None)
                 return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
+            except EvaluationPaused as exc:
+                with self.lock:
+                    count = self.campaign_infra_failures.get(task.task_id, 0) + 1
+                    self.campaign_infra_failures[task.task_id] = count
+                if count <= ctx.deploy["scheduler"].get("campaign_infra_retries", 3):
+                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "paused_evaluation"})
+                return TaskResult(task.task_id, "failed", {"error": str(exc)})
+            with self.lock:
+                self.campaign_infra_failures.pop(task.task_id, None)
             if result.engine.state.next_round < case.campaign["rounds"]:
                 return TaskResult(task.task_id, "failed", {"error": "campaign stopped before completing rounds"})
             return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
@@ -153,11 +167,11 @@ class LocalDockerBackend:
         raise ValueError(f"unknown task kind: {task.kind}")
 
 
-def reap_sandboxes(deploy: dict) -> list[str]:
+def reap_sandboxes(deploy: dict, *, all_hosts: bool = False) -> list[str]:
     config = load_sandbox_config(deploy)
     ledger = config.get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl"
     providers = {name: build_provider(name, deploy) for name in config.get("providers", {})}
-    return reap(ledger, providers)
+    return reap(ledger, providers, all_hosts=all_hosts)
 
 
 class SandboxBackend(LocalDockerBackend):
@@ -171,8 +185,12 @@ class SandboxBackend(LocalDockerBackend):
 def _build_sandbox(cfg: dict, deploy: dict) -> SandboxBackend:
     sandbox_cfg = load_sandbox_config(deploy)
     profile = cfg.get("profile") or sandbox_cfg.get("default_profile")
+    tts = deploy.get("tts", {})
+    sidecar = tts.get("sidecar", {})
+    sidecar_transport = tts.get("sidecar_transport", sidecar.get("transport", "process"))
     execution = Execution(episode="sandbox", scorer="sandbox", tts_sidecar="process",
                           tts_tools="remote", profile=profile)
+    execution = replace(execution, tts_sidecar=sidecar_transport, tts_tools=tts.get("tool_backend", "remote"))
     execution = replace(execution, **cfg.get("execution", {}))
     for key, allowed in {
         "episode": {"harbor", "sandbox"}, "scorer": {"local_docker", "sandbox"},

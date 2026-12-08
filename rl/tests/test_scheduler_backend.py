@@ -316,9 +316,9 @@ def test_sandbox_execution_config_and_composite_routing(tmp_path, monkeypatch, n
     deploy["scheduler"]["backend"] = {"type": name}
     sandbox = build_backend(deploy)
     assert isinstance(sandbox, SandboxBackend)
-    assert sandbox.execution == Execution("sandbox", "sandbox", "process", "remote", "cpu")
+    assert sandbox.execution == Execution("sandbox", "sandbox", "docker", "gondolin", "cpu")
     deploy["scheduler"]["backend"]["execution"] = {"scorer": "local_docker", "tts_sidecar": "docker"}
-    assert build_backend(deploy).execution == Execution("sandbox", "local_docker", "docker", "remote", "cpu")
+    assert build_backend(deploy).execution == Execution("sandbox", "local_docker", "docker", "gondolin", "cpu")
     deploy["scheduler"]["backend"]["execution"] = {"scorer": "invalid"}
     with pytest.raises(ValueError, match="scorer"):
         build_backend(deploy)
@@ -553,3 +553,78 @@ def test_scheduler_releases_close_for_infra_backoff(tmp_path, monkeypatch):
     Scheduler(queue, LocalDockerBackend({"close": 1}), ctx, lambda: {"providers": {}}).run("run")
     assert len(attempts) == 3 and len(releases) == 2
     assert queue.list("run")[0].result["status"] == "complete"
+
+
+@pytest.mark.parametrize("tts,execution,expected", [
+    ({}, {}, ("process", "remote")),
+    ({"sidecar_transport": "docker", "tool_backend": "gondolin"}, {}, ("docker", "gondolin")),
+    ({"sidecar": {"transport": "docker"}, "tool_backend": "gondolin"}, {}, ("docker", "gondolin")),
+    ({"sidecar_transport": "docker", "tool_backend": "gondolin"},
+     {"tts_sidecar": "process", "tts_tools": "remote"}, ("process", "remote")),
+    ({"sidecar_transport": "docker", "tool_backend": "gondolin"},
+     {"tts_sidecar": None, "tts_tools": None}, (None, None)),
+])
+def test_sandbox_tts_execution_precedence(tmp_path, tts, execution, expected):
+    deploy = {"data_root": str(tmp_path), "tts": tts,
+              "scheduler": {"slots": {"campaign": 1}, "backend": {"type": "sandbox", "execution": execution}}}
+    actual = build_backend(deploy).execution
+    assert (actual.tts_sidecar, actual.tts_tools) == expected
+
+
+def test_campaign_pause_released_and_resumed(tmp_path, monkeypatch):
+    from ldm_tts.contracts.evaluation import EvaluationPaused
+
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.scheduler.loop import Scheduler
+    from ldm_rl.storage import LocalStorage
+
+    case = SimpleNamespace(campaign={"rounds": 1})
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: case)
+    attempts = []
+    def campaign(case, teacher, run_dir, ctx, *, seed, resume):
+        attempts.append(resume)
+        if len(attempts) == 1:
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "checkpoint.json").write_text('{"next_round": 0}')
+            raise EvaluationPaused("temporary")
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1)))
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", campaign)
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    task = Task("campaign-run", "campaign", "run", "p", {"case": "case.yaml", "run_dir": str(tmp_path / "run"),
+                                                                "teacher": "p/model"})
+    queue.put([task])
+    releases = []
+    original = queue.release
+    def release(*args, **kwargs):
+        releases.append((args, kwargs))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(queue, "release", release)
+    deploy = {"scheduler": {"duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 5, "retry_backoff_sec": 0}}
+    ctx = RunContext(tmp_path, LocalStorage(tmp_path), None, {"p": SimpleNamespace(limits={})}, "", deploy)
+    Scheduler(queue, LocalDockerBackend({"campaign": 1}), ctx, lambda: {"providers": {}}).run("run")
+    assert attempts == [False, True] and len(releases) == 1
+    assert queue.list("run")[0].result["status"] == "completed"
+
+
+def test_campaign_pause_retry_limit_is_per_task(tmp_path, monkeypatch):
+    from ldm_tts.contracts.evaluation import EvaluationPaused
+
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.storage import LocalStorage
+
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *a, **kw: object())
+    def pause(*args, **kwargs):
+        raise EvaluationPaused("still paused")
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", pause)
+    ctx = RunContext(tmp_path, LocalStorage(tmp_path), None, {}, "", {"scheduler": {"campaign_infra_retries": 2}})
+    backend = LocalDockerBackend({"campaign": 1})
+    def task(name):
+        return Task(name, "campaign", "run", "p", {"case": "case.yaml", "run_dir": str(tmp_path / name),
+                                                       "teacher": "p/model"})
+    first, second = task("first"), task("second")
+    for current in (first, first, second):
+        result = backend.run(current, ctx)
+        assert result.state == "done" and result.result == {"status": "pending", "failure": "paused_evaluation"}
+    result = backend.run(first, ctx)
+    assert result.state == "failed" and result.result == {"error": "still paused"}
+    assert backend.run(second, ctx).state == "done"

@@ -566,6 +566,7 @@ def main(argv=None):
     actions = command.add_subparsers(dest="action", required=True)
     item = actions.add_parser("reap")
     item.add_argument("--deploy", type=Path, required=True)
+    item.add_argument("--all-hosts", action="store_true")
     for name in ("index", "queue", "rewards"):
         command = sub.add_parser(name)
         actions = command.add_subparsers(dest="action", required=True)
@@ -604,7 +605,7 @@ def main(argv=None):
         from ldm_rl.providers import load_deploy
         from ldm_rl.scheduler.backend import reap_sandboxes
 
-        killed = reap_sandboxes(load_deploy(args.deploy))
+        killed = reap_sandboxes(load_deploy(args.deploy), all_hosts=args.all_hosts)
         print(json.dumps({"killed": killed, "count": len(killed)}))
         return 0
     args.ctx, args.queue = open_deployment(args.deploy)
