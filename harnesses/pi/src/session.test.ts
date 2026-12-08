@@ -8,6 +8,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
 import { promptCwdExtension } from "./prompt-cwd.js";
 import { TurnExecutionError, type InitializeFrame, type ToolExecutor } from "./protocol.js";
@@ -1318,7 +1319,7 @@ test("remote PiSessionPool pins content digests without volatile host paths for 
 	const skillText = "---\nname: s1\ndescription: skill one\n---\n# Skill 1\n";
 	const extText = "export default function ext() {}\n";
 
-	const writeSnapshot = async (dir: string, agents = agentsText): Promise<{ agentsPath: string; skillDir: string; extPath: string }> => {
+	const writeSnapshot = async (dir: string, agents = agentsText): Promise<{ dir: string; agentsPath: string; skillDir: string; extPath: string }> => {
 		const skillDir = join(dir, "skills", "s1");
 		await mkdir(skillDir, { recursive: true });
 		const agentsPath = join(dir, "AGENTS.md");
@@ -1326,9 +1327,10 @@ test("remote PiSessionPool pins content digests without volatile host paths for 
 		await writeFile(agentsPath, agents, "utf8");
 		await writeFile(join(skillDir, "SKILL.md"), skillText, "utf8");
 		await writeFile(extPath, extText, "utf8");
-		return { agentsPath, skillDir, extPath };
+		return { dir, agentsPath, skillDir, extPath };
 	};
 
+	const policyMcpPath = fileURLToPath(new URL("./policy-mcp.js", import.meta.url));
 	const contract = {
 		contractId: "research_brief",
 		toolName: "submit_research",
@@ -1342,14 +1344,11 @@ test("remote PiSessionPool pins content digests without volatile host paths for 
 		maxValidationAttempts: null,
 	};
 	const contractJson = JSON.stringify(contract);
-	const dummyExecutor: ToolExecutor = {
-		call: async () => ({}),
-		rejectAll: () => {},
-	};
+	const dummyExecutor: ToolExecutor = async () => ({});
 
 	const makeConfig = async (
-		snap: { agentsPath: string; skillDir: string; extPath: string },
-		opts?: { agentsSha?: string; toolNames?: string[] },
+		snap: { dir: string; agentsPath: string; skillDir: string; extPath: string },
+		opts?: { agentsSha?: string; toolNames?: string[]; mcpConfigSha?: string },
 	): Promise<InitializeFrame> => {
 		const agentsSha256 = opts?.agentsSha ?? sha256(agentsText);
 		const skillSha = await directorySha256(snap.skillDir);
@@ -1389,7 +1388,18 @@ test("remote PiSessionPool pins content digests without volatile host paths for 
 				sha256: extSha,
 				toolNames: opts?.toolNames ?? ["describe_task"],
 			}],
-			mcpServers: [],
+			mcpServers: [{
+				serverId: "policy",
+				transport: "stdio",
+				tools: ["inspect_policy_contract", "validate_policy_draft", "evaluate_policy_draft"],
+				configSha256: opts?.mcpConfigSha ?? "c".repeat(64),
+				command: process.execPath,
+				args: [policyMcpPath, "stdio"],
+				env: {
+					LDM_POLICY_ROOT: { value: snap.dir },
+					LDM_POLICY_WORKSPACE: { value: join(snap.dir, "ws") },
+				},
+			}],
 			networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
 			limits: { wallTimeSeconds: 60, toolCallBudgets: { web_search: 0, web_fetch: 0 } },
 			context7Enabled: false,
@@ -1421,6 +1431,19 @@ test("remote PiSessionPool pins content digests without volatile host paths for 
 			/Harness initialization identity changed/,
 		);
 		await poolWrongTools.close();
+
+		// Modifying MCP configSha256 must fail initialization identity pinning.
+		const poolWrongMcp = new PiSessionPool(
+			await makeConfig(b, { mcpConfigSha: "d".repeat(64) }),
+			"unused-key",
+			{},
+			dummyExecutor,
+		);
+		await assert.rejects(
+			poolWrongMcp.initialize(),
+			/Harness initialization identity changed/,
+		);
+		await poolWrongMcp.close();
 
 		// Modifying AGENTS.md content (even with matching updated sha) must fail identity pinning.
 		const changedAgents = "# Altered agent\n";
