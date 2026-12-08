@@ -1,0 +1,69 @@
+# Example configuration for running LDM harness workloads via local Docker sandboxes
+# (zero KVM required; useful for local regression and container-backed remote tool testing).
+# Copy this file and replace placeholder image names with your locally available images.
+#
+# IMPORTANT: NEVER use `discovery-bench-*-agent` images that bundle built-in platform
+# evaluators/scorers inside the guest filesystem. Always use clean task images without
+# hidden ground-truth evaluators.
+
+mode: remote_sandbox
+
+sidecar:
+  # Use `process` (bare Node >= 24) or `docker` (container sidecar without /dev/kvm).
+  transport: process
+  harness_dir: "{repo_root}/harnesses/pi"
+  node: node
+  image: ldm-pi-harness:latest
+  docker_host: ""
+  container_user: null
+
+sandbox:
+  provider: local_docker
+  profile: task-cpu
+  policy_profile: policy-cpu
+  ledger: "{run_dir}/sandbox_ledger.jsonl"
+  providers:
+    local_docker:
+      type: docker
+      docker_bin: docker
+      docker_host: ""
+      # Grant SYS_ADMIN to enable read-only bind_mount layout; omit caps to fall back
+      # automatically to permissions layout. Both modes use non-root user `ldmagent`.
+      caps:
+        - SYS_ADMIN
+  profiles:
+    task-cpu:
+      cpu: 4
+      memory: 8Gi
+      gpu: 0
+      max_life_min: 90
+      ready_timeout_sec: 600
+    policy-cpu:
+      cpu: 2
+      memory: 4Gi
+      gpu: 0
+      max_life_min: 15
+      ready_timeout_sec: 300
+  # Map logical task names to local Docker images (zero hardcoded real platform images).
+  # Do NOT use `discovery-bench-*-agent` images containing built-in scorers.
+  images:
+    local_docker:
+      default: "<local-cpu-python-image>"
+      policy_runner: "<local-cpu-python-numpy-image>"
+      nucleobench: "<local-nucleobench-image>"
+      iron_mind: "<local-iron-mind-image>"
+      synthonbench: "<local-synthonbench-image>"
+      reasyn: "<local-reasyn-image>"
+      atomworld: "<local-atomworld-image>"
+      alphabench: "<local-alphabench-image>"
+  # Non-root `ldmagent` is required in both bind_mount and permissions layouts so guest
+  # tool processes cannot bypass read-only mounts via /ldm/ro.
+  layout:
+    user: ldmagent
+    readonly: bind_mount
+    egress: open
+    hide_platform_dirs: false
+
+policy_executor:
+  backend: sandbox
+  timeout_seconds: 30

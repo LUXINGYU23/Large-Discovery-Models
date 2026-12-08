@@ -1,0 +1,65 @@
+# Example configuration for running LDM harness workloads on Delta cloud sandboxes.
+# Copy this file outside version control and replace placeholder image names with
+# images registered in your sandbox catalog.
+#
+# IMPORTANT: NEVER use `discovery-bench-*-agent` images that bundle built-in platform
+# evaluators/scorers inside the guest filesystem. Always build and register clean task
+# images that exclude hidden ground-truth evaluators.
+
+mode: remote_sandbox
+
+sidecar:
+  transport: process
+  harness_dir: "{repo_root}/harnesses/pi"
+  node: node
+  image: ldm-pi-harness:latest
+  docker_host: ""
+  container_user: null
+
+sandbox:
+  provider: delta
+  profile: task-cpu
+  policy_profile: policy-cpu
+  ledger: "{run_dir}/sandbox_ledger.jsonl"
+  providers:
+    delta:
+      type: delta_cli
+      cli_bin: delta-cli
+      # Set bypass_proxy: true on hosts with outbound proxies that must connect directly.
+      bypass_proxy: false
+      no_proxy: []
+  profiles:
+    task-cpu:
+      cpu: 4
+      memory: 8Gi
+      gpu: 0
+      max_life_min: 90
+      ready_timeout_sec: 600
+    policy-cpu:
+      cpu: 2
+      memory: 4Gi
+      gpu: 0
+      max_life_min: 15
+      ready_timeout_sec: 300
+  # Map logical task names to registered platform image names (zero hardcoded real images).
+  # Do NOT map tasks to `discovery-bench-*-agent` images containing built-in scorers.
+  images:
+    delta:
+      default: "<platform-cpu-python-image>"
+      policy_runner: "<platform-cpu-python-numpy-image>"
+      nucleobench: "<platform-nucleobench-image>"
+      iron_mind: "<platform-iron-mind-image>"
+      synthonbench: "<platform-synthonbench-image>"
+      reasyn: "<platform-reasyn-image>"
+      atomworld: "<platform-atomworld-image>"
+      alphabench: "<platform-alphabench-image>"
+  # Delta sandboxes do not grant CAP_SYS_ADMIN; keep non-root user + permissions layout.
+  layout:
+    user: ldmagent
+    readonly: permissions
+    egress: open
+    hide_platform_dirs: false
+
+policy_executor:
+  backend: sandbox
+  timeout_seconds: 30
