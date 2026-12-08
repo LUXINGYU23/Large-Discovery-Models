@@ -382,3 +382,139 @@ def test_open_deployment_dynamic_gateway_and_proxy(tmp_path, monkeypatch):
     assert ctx.gateway_url == "http://sandbox-gateway:9000/k/abc%20token"
     import os
     assert os.environ["NO_PROXY"] == os.environ["no_proxy"] == "existing,sandbox-gateway,local-gateway"
+
+
+def test_composite_docker_integration(tmp_path):
+    """Exercise real sandbox episodes, scoring and reward conservation on H20."""
+    import math
+    import os
+    import socket
+    import subprocess
+    import sys
+    import time
+    from dataclasses import asdict
+
+    import yaml
+
+    from ldm_rl import cli
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.cases.config import load_case
+    from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint
+    from ldm_rl.index import SqliteIndex
+    from ldm_rl.profile import PROFILE_DIR
+    from ldm_rl.providers.config import load_providers
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.snapshot.make_snapshot import make_snapshot
+    from ldm_rl.storage import LocalStorage
+
+    if os.environ.get("C7_COMPOSITE_DOCKER") != "1":
+        pytest.skip("explicit H20 Docker regression only")
+
+    def port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return sock.getsockname()[1]
+
+    def ready(number):
+        for _ in range(100):
+            try:
+                with socket.create_connection(("127.0.0.1", number), timeout=0.2):
+                    return
+            except OSError:
+                time.sleep(0.1)
+        raise AssertionError("server did not start")
+
+    def containers():
+        output = subprocess.check_output(["docker", "ps", "-aq", "--filter", "name=^ldmsb-"], text=True)
+        return set(output.splitlines())
+
+    before = containers()
+    root = tmp_path / "data"
+    root.mkdir()
+    host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+    upstream_port, gateway_port = port(), port()
+    gateway_url = f"http://{host}:{gateway_port}"
+    base_candidate = {"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
+                      "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
+                      "strat": 1, "mix_depth": 1, "weather": 0}
+    routes = {}
+    for i in range(4):
+        candidate = {**base_candidate, "model_weights": [1, 1 + i, 1]}
+        routes[f"ep{i}"] = {"turns": [
+            {"function_calls": [{"name": "bash", "arguments": {"command":
+                f"printf '%s' '{json.dumps(candidate)}' > /workspace/candidate.json"}}]},
+            {"function_calls": [{"name": "submit_candidates", "arguments": {"candidates": ["candidate.json"]}}]},
+            {"text": "Done."}], "compaction": {"text": "Summary."}}
+    script = tmp_path / "script.yaml"
+    script.write_text(yaml.safe_dump({"routes": routes}))
+    model = {"context_window": 262144, "max_output_tokens": 32768, "thinking": "high",
+             "reasoning_visibility": "plaintext", "capabilities": {},
+             "pi": {"reasoning": True, "input": ["text"]}}
+    provider_path = tmp_path / "providers.yaml"
+    provider_path.write_text(yaml.safe_dump({"providers": {
+        f"fake{i}": {"api": "openai-responses", "base_url": f"http://127.0.0.1:{upstream_port}/ep{i}",
+                    "auth": {"scheme": "none"}, "models": {"fake": model}} for i in range(4)}}))
+    case_path = Path("src/ldm_rl/cases/dev_d085/case.yaml").resolve()
+    case = load_case(case_path)
+    deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+              "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url,
+                          "state_dir": str(root / "gateway")},
+              "sandbox": {"providers": {"docker": {"type": "docker"}},
+                          "profiles": {"cpu": {"provider": "docker", "cpu": 2, "memory": "4Gi",
+                              "layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open"}}},
+                          "images": {"docker": {case.images["scorer"]: os.environ["C7_SCORER_IMAGE"]}},
+                          "runtime": {"pi": {"mode": "image"}}},
+              "scheduler": {"slots": {"episode": 2, "campaign": 1, "close": 1},
+                            "backend": {"type": "composite", "backends": {
+                                "local": {"type": "local_docker"}, "sandbox": {"type": "sandbox", "profile": "cpu"}},
+                                "by_kind": {"campaign": "local", "episode": "sandbox", "close": "sandbox"}}}}
+    deploy_path = tmp_path / "deploy.yaml"
+    deploy_path.write_text(yaml.safe_dump(deploy))
+    processes = []
+    try:
+        processes.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.testing.fake_upstream", "--api", "openai-responses",
+            "--listen", f"127.0.0.1:{upstream_port}", "--script", str(script)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(upstream_port)
+        processes.append(subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        ready(gateway_port)
+        ctx = RunContext(root, LocalStorage(root), SqliteIndex(root / "index.sqlite"),
+                         load_providers(provider_path), gateway_url, deploy)
+        backend = build_backend(deploy)
+        snapshot = "dev_d085/reg/r0"
+        make_snapshot(CaseAdapter(case), [], 0, case.campaign["rounds"], root / "snapshots" / snapshot, ctx=ctx)
+        for round_index in range(2):
+            for position in range(2):
+                provider = f"fake{2 * round_index + position}"
+                spec = EpisodeSpec("reg", snapshot, ModelEndpoint(provider, "fake", gateway_url),
+                                   42 + position, "g", position)
+                payload = {"case": str(case_path), "profile": str(PROFILE_DIR), "spec": asdict(spec), "m": 2}
+                result = backend.run(Task(f"episode-{round_index}-{position}", "episode", "reg", provider, payload), ctx)
+                assert result.result["status"] == "ok", result
+            payload = {"case": str(case_path), "snapshot": snapshot, "group_id": "g", "m": 2,
+                       "failure_reward": 0, "reward_types": [] if round_index == 0 else
+                       ["qei_single", "qei_marginal", "measured"], "n_mc": 64, "seed": 1}
+            result = backend.run(Task(f"close-{round_index}", "close", "reg", None, payload), ctx)
+            assert result.state == "done" and result.result["status"] == "complete", result
+            group = root / "groups/reg" / snapshot / "g"
+            closed = json.loads((group / "close.json").read_text())
+            assert closed["scorer"]["runner"] == "sandbox" and len(closed["Y_t"]) == 2
+            if round_index == 0:
+                args = SimpleNamespace(data_root=root, from_snapshot=snapshot, run_id="reg", group_id="g", ctx=ctx)
+                advanced = cli.next_snapshot(args, case, CaseAdapter(case))
+                assert advanced["meta"]["gp_available"]
+                snapshot = advanced["snapshot_id"]
+            else:
+                rewards = [json.loads(line) for line in (group / "rewards.jsonl").read_text().splitlines()]
+                assert {row["type"] for row in rewards} == {"qei_single", "qei_marginal", "measured_attribution"}
+                incumbent = json.loads((root / "snapshots" / snapshot / "private/incumbent.json").read_text())["I_t"]
+                expected = math.fsum(max(value - incumbent, 0) for value in closed["Y_t"].values())
+                actual = math.fsum(row["value"] for row in rewards if row["type"] == "measured_attribution")
+                assert math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-12)
+                print(f"C7_CONSERVATION actual={actual} expected={expected} rewards={len(rewards)}", flush=True)
+    finally:
+        for process in reversed(processes):
+            process.terminate()
+            process.wait(timeout=10)
+        assert containers() == before
