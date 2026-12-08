@@ -252,3 +252,41 @@ os.kill(os.getpid(), signal.SIGTERM)
     proc = subprocess.run([sys.executable, "-c", script, str(output)], check=False)
     assert proc.returncode == -signal.SIGTERM
     assert output.read_text() == "worker"
+
+
+def test_permissions_layout_converts_private_file_modes(tmp_path, monkeypatch):
+    import getpass
+
+    from ldm_rl.sandbox.fake import FakeSandboxProvider
+    from ldm_rl.sandbox.layout import apply
+
+    user = getpass.getuser()
+    if user == "root":
+        pytest.skip("requires a non-root test user")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    chown = bin_dir / "chown"
+    chown.write_text("#!/bin/sh\nexit 0\n")
+    chown.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "state.json").write_text("state")
+    (inputs / "state.json").chmod(0o600)
+    seed = tmp_path / "seed"
+    (seed / ".ldm-resources").mkdir(parents=True)
+    (seed / ".ldm-resources/history.json").write_text("history")
+    (seed / ".ldm-resources/history.json").chmod(0o600)
+    (seed / "writable").write_text("workspace")
+    (seed / "writable").chmod(0o400)
+    provider = FakeSandboxProvider()
+    sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
+    try:
+        apply(provider, sid, layout={"user": user, "readonly": "permissions", "egress": "open"},
+              workspace_seed=seed, inputs=inputs)
+        workspace = provider.root / sid / "workspace"
+        assert (workspace / "inputs/state.json").stat().st_mode & 0o777 == 0o444
+        assert (workspace / ".ldm-resources/history.json").stat().st_mode & 0o777 == 0o444
+        assert (workspace / "writable").stat().st_mode & 0o600 == 0o600
+    finally:
+        provider.kill(sid)
