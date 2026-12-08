@@ -5,7 +5,7 @@ Start the single-process gateway with `python -m ldm_rl.gateway --deploy /path/t
 Register a route with `POST /_routes`, for example:
 
 ```json
-{"route":"example","provider":"deepseek","model":"deepseek-v4-flash","record_prefix":"episodes/run/snapshot/group/p0-a0/raw/proxy","record":"full","output_cap":1024,"start_seq":1,"tags":{"run_id":"run","kind":"episode","task_id":"task"}}
+{"route":"example","provider":"deepseek","model":"provider-model","record_prefix":"episodes/run/snapshot/group/p0-a0/raw/proxy","record":"full","output_cap":1024,"start_seq":1,"tags":{"run_id":"run","kind":"episode","task_id":"task"}}
 ```
 
 Use the returned `base_url` as the client's provider base URL. Repeat registration with identical parameters to recover an existing route; changed parameters return 409. `record_prefix` is relative to `data_root`. Set `output_cap` to null for byte-preserving requests, including all student session routes. A session provider must have `retry.max: 0` and forwards the incoming authorization value.

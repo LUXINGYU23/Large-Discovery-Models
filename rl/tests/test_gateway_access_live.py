@@ -18,7 +18,7 @@ def test_deepseek_stream_with_access_token(tmp_path, caplog):
     key_file = Path('/Aidata/shared/xingyulu/ldm-rl/secrets/deepseek_api_key')
     if not key_file.exists():
         pytest.skip('DeepSeek key file unavailable')
-    model = os.environ.get('LDMRL_DEEPSEEK_MODEL', 'deepseek-v4-flash')
+    model = os.environ['LDMRL_DEEPSEEK_MODEL']
     provider = SimpleNamespace(api='openai-completions', base_url='https://api.deepseek.com/v1',
                                auth_scheme='bearer', key_file=key_file, limits={}, retry={'max': 0},
                                output_cap_field='max_tokens',
