@@ -463,7 +463,6 @@ def test_composite_docker_integration(tmp_path):
               "sandbox": {"providers": {"docker": {"type": "docker"}},
                           "profiles": {"cpu": {"provider": "docker", "cpu": 2, "memory": "4Gi",
                               "layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open"}}},
-                          "images": {"docker": {case.images["scorer"]: os.environ["C7_SCORER_IMAGE"]}},
                           "runtime": {"pi": {"mode": "image"}}},
               "scheduler": {"slots": {"episode": 2, "campaign": 1, "close": 1},
                             "backend": {"type": "composite", "backends": {
@@ -501,7 +500,8 @@ def test_composite_docker_integration(tmp_path):
                 receipt_path = group / "close.json"
                 pytest.fail(f"{result}; close={receipt_path.read_text() if receipt_path.exists() else 'missing'}")
             closed = json.loads((group / "close.json").read_text())
-            assert closed["scorer"]["runner"] == "sandbox" and len(closed["Y_t"]) == 2
+            assert closed["scorer"] == {"runner": "sandbox", "image": case.images["scorer"]}
+            assert len(closed["Y_t"]) == 2
             if round_index == 0:
                 args = SimpleNamespace(data_root=root, from_snapshot=snapshot, run_id="reg", group_id="g", ctx=ctx)
                 advanced = cli.next_snapshot(args, case, CaseAdapter(case))
