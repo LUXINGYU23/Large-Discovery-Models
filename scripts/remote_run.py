@@ -268,10 +268,10 @@ def build_ssh_script(
     else:
         raise ValueError("ssh target uv_groups must be a list of non-empty strings")
 
-    nice = target["nice"] if "nice" in target else 10
+    nice = target.get("nice", 10)
     if nice is not None and isinstance(nice, bool):
         raise ValueError("ssh target nice must be an integer or null")
-    cuda_visible = target["cuda_visible_devices"] if "cuda_visible_devices" in target else ""
+    cuda_visible = target.get("cuda_visible_devices", "")
 
     if project_rel == ".":
         env_dir_name = venv_name
@@ -309,7 +309,6 @@ export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
     exec_prefix = f"timeout {timeout}" if nice is None else f"timeout {timeout} nice -n {int(nice)}"
 
     return f"""set -eu
-mkdir -p {q_wt} {q_tmp} {q_cache}
 finish() {{
   rc=$?
   [ -z "${{runtmp:-}}" ] || rm -rf "$runtmp" || echo "WARNING: failed to remove $runtmp" >&2
@@ -317,12 +316,13 @@ finish() {{
   exit "$rc"
 }}
 trap finish EXIT
+echo HEAD={shlex.quote(sha)}
+mkdir -p {q_wt} {q_tmp} {q_cache}
 snapshot=$(mktemp -d {shlex.quote(f"{work_root}/wt/{slot}-{sha[:8]}-XXXXXX")})
 exec 9>"$snapshot/.running"
 flock -s 9
 runtmp=$(mktemp -d {shlex.quote(f"{work_root}/tmp/{slot}-XXXXXX")})
 tar -xf - -C "$snapshot"
-echo HEAD={shlex.quote(sha)}
 # Never remove an active snapshot; keep at least the three newest for this slot.
 (
   cd {q_wt}
@@ -426,10 +426,10 @@ def _run_delta_cli(
     cmd: list[str],
     env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess, dict | None]:
-    kwargs: dict[str, object] = {"capture_output": True, "text": True, "check": False}
+    kwargs: dict[str, object] = {"capture_output": True, "text": True}
     if env is not None:
         kwargs["env"] = env
-    proc = subprocess.run(cmd, **kwargs)
+    proc = subprocess.run(cmd, check=False, **kwargs)
     return proc, _parse_json_envelope(proc.stdout)
 
 
@@ -527,7 +527,7 @@ def build_delta_remote_script(
     """Build the command script executed inside a Delta sandbox."""
     repo_dir = f"{wd}/repo"
     archive_path = f"{wd}/snapshot.tar"
-    raw_subdir = target.get("workdir_subdir") if "workdir_subdir" in target else "."
+    raw_subdir = target.get("workdir_subdir", ".")
     subdir = normalize_project_path(raw_subdir)
     run_dir = repo_dir if subdir == "." else f"{repo_dir}/{subdir}"
 
@@ -607,25 +607,33 @@ def _collect_delta_output(
     data: dict,
     rc: int,
     env: dict[str, str] | None = None,
-) -> tuple[str, str]:
+) -> tuple[str, str, str | None]:
     stdout_tail = data.get("stdout_tail") if isinstance(data.get("stdout_tail"), str) else ""
     stderr_tail = data.get("stderr_tail") if isinstance(data.get("stderr_tail"), str) else ""
     stdout_size = data.get("stdout_size") if isinstance(data.get("stdout_size"), int) else 0
     stderr_size = data.get("stderr_size") if isinstance(data.get("stderr_size"), int) else 0
     log_file = data.get("log_file")
 
-    truncated = (
-        stdout_size > len(stdout_tail.encode("utf-8"))
-        or stderr_size > len(stderr_tail.encode("utf-8"))
-    )
+    stdout_truncated = stdout_size > len(stdout_tail.encode("utf-8"))
+    stderr_truncated = stderr_size > len(stderr_tail.encode("utf-8"))
+    truncated = stdout_truncated or stderr_truncated
+    if truncated and not log_file:
+        return (
+            stdout_tail,
+            stderr_tail,
+            "ERROR: command output was truncated and no log_file was provided to read full output",
+        )
     if log_file and (truncated or rc != 0):
+        read_proc = None
+        read_env = None
+        read_exc: Exception | None = None
         try:
-            _, read_env = _run_delta_cli(
+            read_proc, read_env = _run_delta_cli(
                 [cli_bin, "sandbox", "read", sandbox_id, "--path", str(log_file)],
                 env=env,
             )
-        except Exception:
-            read_env = None
+        except Exception as exc:
+            read_exc = exc
         if isinstance(read_env, dict) and read_env.get("ok") is True:
             read_data = (
                 read_env.get("data") if isinstance(read_env.get("data"), dict) else {}
@@ -644,9 +652,33 @@ def _collect_delta_output(
                         if isinstance(parsed.get("stderr"), str)
                         else stderr_tail
                     )
-                    return out, err
-                return content, stderr_tail
-    return stdout_tail, stderr_tail
+                    if (stdout_truncated and not isinstance(parsed.get("stdout"), str)) or (
+                        stderr_truncated and not isinstance(parsed.get("stderr"), str)
+                    ):
+                        return (
+                            out,
+                            err,
+                            f"ERROR: command output was truncated and full log {log_file} "
+                            "did not contain the truncated stream",
+                        )
+                    return out, err, None
+                return content, stderr_tail, None
+        if truncated:
+            if read_exc is not None:
+                detail = str(read_exc)
+            elif read_proc is not None and not (
+                isinstance(read_env, dict) and read_env.get("ok") is True
+            ):
+                detail = _format_delta_error(f"sandbox read {log_file}", read_proc, read_env)
+            else:
+                detail = "empty or missing log content"
+            return (
+                stdout_tail,
+                stderr_tail,
+                f"ERROR: command output was truncated and reading full log {log_file} failed: "
+                f"{detail}",
+            )
+    return stdout_tail, stderr_tail, None
 
 
 def kill_sandbox(
@@ -897,13 +929,16 @@ def run_delta_sandbox_target(
                 return 0
             print(f"HEAD={sha}", flush=True)
             head_printed = True
-            rc = resolve_delta_exit_code(env, proc.returncode)
+            cmd_rc = resolve_delta_exit_code(env, proc.returncode)
+            rc = cmd_rc
             data = (
                 env.get("data")
                 if isinstance(env, dict) and isinstance(env.get("data"), dict)
                 else {}
             )
-            out_text, err_text = _collect_delta_output(cli_bin, sandbox_id, data, rc, env=cli_env)
+            out_text, err_text, log_error = _collect_delta_output(
+                cli_bin, sandbox_id, data, cmd_rc, env=cli_env
+            )
             if out_text:
                 sys.stdout.write(out_text)
                 if not out_text.endswith("\n"):
@@ -914,12 +949,18 @@ def run_delta_sandbox_target(
                 if not err_text.endswith("\n"):
                     sys.stderr.write("\n")
                 sys.stderr.flush()
+            if log_error:
+                print(log_error, file=sys.stderr)
+                if rc == 0:
+                    rc = 1
             error_type = (
                 env["error"].get("type")
                 if isinstance(env, dict) and isinstance(env.get("error"), dict)
                 else None
             )
-            if rc != 0 and (not err_text or error_type in ("timeout", "unknown_execution_state")):
+            if cmd_rc != 0 and (
+                not err_text or error_type in ("timeout", "unknown_execution_state")
+            ):
                 print(_format_delta_error("sandbox run-bg", proc, env), file=sys.stderr)
             if not _cleanup_sandbox() and rc == 0:
                 rc = 1
@@ -1044,7 +1085,7 @@ def main(argv: list[str] | None = None) -> int:
             text=True,
         ).strip()
     )
-    args.slot = args.slot or worktree.name
+    args.slot = args.slot or re.sub(r"[^A-Za-z0-9_-]", "-", worktree.name)
     if not args.slot or not _SLOT_RE.fullmatch(args.slot):
         parser.error("slot must contain only letters, digits, underscores, or hyphens")
     command = args.command

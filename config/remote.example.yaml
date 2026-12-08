@@ -13,6 +13,7 @@ targets:
     work_root: /path/to/ldm-work
     uv_bin: uv
     python: "3.11"
+    # Use an isolated name; do not share venv_name with other projects.
     venv_name: venv-py311
     # Optional uv dependency groups to install (defaults to ["dev"]):
     # uv_groups: [dev]

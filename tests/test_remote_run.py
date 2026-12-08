@@ -288,6 +288,8 @@ def test_ssh_driver_connection_and_script_construction(tmp_path):
     assert "CUDA_VISIBLE_DEVICES=''" in script_root
     assert "timeout 600 nice -n 10 python -m pytest -q" in script_root
     assert "echo HEAD=0123456789abcdef" in script_root
+    assert script_root.index("echo HEAD=0123456789abcdef") < script_root.index("snapshot=$(mktemp -d")
+    assert script_root.index("echo HEAD=0123456789abcdef") < script_root.index("tar -xf -")
     assert "echo REMOTE_RC=$rc" in script_root
     assert "LDM_RL_COMMIT" not in script_root
     assert "$snapshot/rl" not in script_root
@@ -730,6 +732,65 @@ def test_delta_sandbox_success_and_truncated_log_read(monkeypatch, capsys, tmp_p
     assert not uploaded_tar["path"].exists()
 
 
+@pytest.mark.parametrize(
+    "read_response,expected_err",
+    [
+        (
+            _json_proc({"ok": False, "error": {"type": "network", "message": "read timed out"}}, returncode=6),
+            "read timed out",
+        ),
+        (
+            _json_proc({"ok": True, "data": {}}),
+            "empty or missing log content",
+        ),
+        (
+            lambda: (_ for _ in ()).throw(RuntimeError("cli crash")),
+            "cli crash",
+        ),
+    ],
+)
+def test_delta_sandbox_truncated_log_read_failure_returns_nonzero(
+    monkeypatch, capsys, tmp_path, read_response, expected_err
+):
+    calls, uploaded_tar = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc(
+            {
+                "ok": True,
+                "data": {
+                    "finished": True,
+                    "exit_code": 0,
+                    "stdout_tail": "tail-only\n",
+                    "stdout_size": 100,
+                    "stderr_tail": "",
+                    "stderr_size": 0,
+                    "log_file": "/workspace/u1/sandbox_logs/run.json",
+                },
+            }
+        ),
+        read_response=read_response,
+    )
+
+    rc = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img"},
+        worktree=tmp_path,
+        sha="1122334455667788",
+        args=_make_args(no_venv=True),
+        command=["python3", "-c", "print('ok')"],
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "HEAD=1122334455667788\n" in captured.out
+    assert "tail-only\n" in captured.out
+    assert "REMOTE_RC=0" not in captured.out
+    assert captured.out.endswith("REMOTE_RC=1\n")
+    assert "truncated" in captured.err
+    assert expected_err in captured.err
+    assert any(c[1:3] == ["sandbox", "read"] for c in calls)
+    assert any(c[1:4] == ["sandbox", "kill", "sb-123"] for c in calls)
+    assert not uploaded_tar["path"].exists()
+
+
 def test_delta_sandbox_command_failed_returns_real_exit_code_and_kills(monkeypatch, capsys, tmp_path):
     calls, uploaded_tar = _install_fake_delta_subprocess(
         monkeypatch,
@@ -1132,6 +1193,36 @@ def test_max_life_override(monkeypatch, tmp_path):
     assert targets[0]["max_life"] == 42
     argv = remote_run.build_delta_create_argv(targets[0])
     assert argv[argv.index("--max-life") + 1] == "42"
+
+
+def test_auto_slot_sanitizes_spaces_in_worktree_name(monkeypatch, tmp_path):
+    wt = tmp_path / "run archive.v1"
+    wt.mkdir()
+    monkeypatch.setattr(
+        remote_run,
+        "resolve_target",
+        lambda **kwargs: ("ssh", {"driver": "ssh", "host": "user@box", "work_root": "/work"}),
+    )
+
+    def fake_check_output(cmd, **kwargs):
+        if "rev-parse" in cmd and "--show-toplevel" in cmd:
+            return str(wt)
+        if "rev-parse" in cmd and "HEAD" in cmd:
+            return "0123456789abcdef"
+        return b""
+
+    monkeypatch.setattr(subprocess, "check_output", fake_check_output)
+    seen_slots = []
+    monkeypatch.setattr(
+        remote_run,
+        "run_ssh_target",
+        lambda target_name, target, worktree, sha, args, command: seen_slots.append(args.slot) or 0,
+    )
+    assert remote_run.main(["--worktree", str(wt), "--", "true"]) == 0
+    assert seen_slots == ["run-archive-v1"]
+
+    with pytest.raises(SystemExit):
+        remote_run.main(["--worktree", str(wt), "--slot", "bad slot", "--", "true"])
 
 
 def test_stop_already_gone(monkeypatch):
