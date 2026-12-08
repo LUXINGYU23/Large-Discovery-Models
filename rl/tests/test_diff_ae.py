@@ -285,22 +285,22 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             deploy["data_root"] = str(root)
             deploy["providers"] = str(provider_path)
             gateway_cfg = deploy.setdefault("gateway", {})
-            gateway_cfg["listen"] = f"0.0.0.0:{proxy_port}"
+            expose = gateway_cfg.get("advertise", {}).get("mode") == "sandbox_expose"
+            if not expose and gateway_cfg.get("listen") and gateway_cfg.get("url"):
+                proxy_port = int(gateway_cfg["listen"].rsplit(":", 1)[1])
+            else:
+                gateway_cfg["listen"] = f"0.0.0.0:{proxy_port}"
             gateway_cfg["state_dir"] = str(root / "gateway")
             if gateway_cfg.get("url_file"):
                 gateway_cfg["url_file"] = str(root / "gateway-url")
             if gateway_cfg.get("local_url"):
                 gateway_cfg["local_url"] = f"http://127.0.0.1:{proxy_port}"
-            if gateway_cfg.get("advertise", {}).get("mode") == "sandbox_expose":
+            if expose:
                 gateway_cfg["advertise"]["port"] = proxy_port
             elif not gateway_cfg.get("url"):
                 gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
                                                    "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
                 gateway_cfg["url"] = f"http://{gateway}:{proxy_port}"
-            else:
-                from urllib.parse import urlsplit, urlunsplit
-                url = urlsplit(gateway_cfg["url"])
-                gateway_cfg["url"] = urlunsplit((url.scheme, f"{url.hostname}:{proxy_port}", url.path, "", ""))
         else:
             gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
                                                "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
@@ -405,7 +405,10 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             right_outputs = [output_text(slot) for slot in result_slots(right, api)]
             if scenario == "C":
                 assert len(left_outputs) == len(right_outputs) == 7
-                permissions = deploy.get("sandbox", {}).get("layout", {}).get("readonly") == "permissions"
+                sandbox = deploy.get("sandbox", {})
+                layout = {**sandbox.get("layout", {}),
+                          **sandbox.get("profiles", {}).get(execution.profile, {}).get("layout", {})}
+                permissions = layout.get("readonly") == "permissions"
                 left, right = normalize_probe(left, api, permissions), normalize_probe(right, api, permissions)
             else:
                 for outputs in (left_outputs, right_outputs):
