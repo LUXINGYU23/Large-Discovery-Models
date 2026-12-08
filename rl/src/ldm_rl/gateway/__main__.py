@@ -37,9 +37,11 @@ def main():
         raise ValueError(f'Unknown storage backend: {backend}')
     host, port = deploy['gateway']['listen'].rsplit(':', 1)
     config = deploy['gateway']
-    app = create_app(providers, deploy['data_root'], config['state_dir'], config['url'], storage,
+    mode = (config.get('advertise') or {}).get('mode', 'static')
+    url = config['url'] if mode == 'static' else config.get('url') or config.get('local_url') or ''
+    app = create_app(providers, deploy['data_root'], config['state_dir'], url, storage,
                      access_token_file=config.get('access_token_file'))
-    if config.get('url_file') or config.get('advertise', {}).get('mode', 'static') != 'static':
+    if config.get('url_file') or mode != 'static':
         from .advertise import serve
 
         try:

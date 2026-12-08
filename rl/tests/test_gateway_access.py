@@ -187,3 +187,49 @@ def test_expose_cli_arguments(tmp_path):
     assert (tmp_path / 'args').read_text().splitlines() == [
         'sandbox', 'expose', 'sandbox-id', '--port', '8900',
     ]
+
+
+@pytest.mark.parametrize('local_url', ['http://127.0.0.1:8900', None])
+def test_main_exposes_without_static_url(tmp_path, monkeypatch, local_url):
+    import sys
+
+    from ldm_rl.gateway import __main__, advertise
+    from ldm_rl.providers import config
+
+    token_file = tmp_path / 'token'
+    token_file.write_text('publish-token')
+    url_file = tmp_path / 'out/url'
+    gateway = {'listen': '127.0.0.1:0', 'state_dir': str(tmp_path / 'state'),
+               'url_file': str(url_file), 'access_token_file': str(token_file),
+               'advertise': {'mode': 'sandbox_expose', 'cli_bin': '/fake/delta', 'port': 8900}}
+    if local_url is not None:
+        gateway['local_url'] = local_url
+    deploy = {'data_root': str(tmp_path), 'providers': 'providers.yaml',
+              'storage': {'backend': 'local'}, 'gateway': gateway}
+    monkeypatch.setattr(sys, 'argv', ['gateway', '--deploy', 'deploy.yaml'])
+    monkeypatch.setattr(config, 'load_deploy', lambda path: deploy)
+    monkeypatch.setattr(config, 'load_providers', lambda path: {})
+    monkeypatch.setenv('OPENSANDBOX_ID', 'sandbox-id')
+    calls = []
+
+    def expose(cli, sandbox_id, port):
+        calls.append((cli, sandbox_id, port))
+        return 'http://public/'
+
+    async def run_serve(app, actual_deploy, host, port):
+        assert actual_deploy is deploy
+        assert app['gateway'].url == (local_url or '')
+        ready = asyncio.Event()
+        task = asyncio.create_task(serve(app, actual_deploy, host, port, expose_callback=expose, ready=ready))
+        try:
+            await asyncio.wait_for(ready.wait(), 2)
+            assert calls == [('/fake/delta', 'sandbox-id', 8900)]
+            assert app['gateway'].url == 'http://public'
+            assert url_file.read_text() == 'http://public\n'
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    monkeypatch.setattr(advertise, 'serve', run_serve)
+    __main__.main()
