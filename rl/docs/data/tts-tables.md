@@ -37,3 +37,34 @@ The `snapshots` index table replaces the old append-only `snapshots/index.jsonl`
 export that table from the index when a JSONL index is needed. Snapshot metadata
 and the campaign records are sufficient to rebuild the index. Completed tables
 and snapshots are copied to the configured storage backend at export.
+
+## Remote tool backend records
+
+The four exported tables (`nodes.jsonl`, `calls.jsonl`, `leaves.jsonl`, and
+`rounds.jsonl`) keep the same schema and add no new columns when a campaign runs
+with the remote sandbox tool backend (`tool_backend: remote`) or bare-process
+sidecar (`sidecar.transport: process`). Execution-backend provenance is stored
+alongside the campaign and turn artifacts:
+
+* `run.json` records `tool_backend` (`"gondolin"` or `"remote"`), `sidecar`
+  (`{"transport": "docker", "image": <image_id>}` or
+  `{"transport": "process", "node": <version>, "harness_dir": <path>, "code_commit": <commit>}`),
+  and `sandbox` (`{"provider": ..., "profile": ..., "image": ..., "layout": ...}`
+  in remote mode, or `null` in Gondolin mode). In `process` mode,
+  `sidecar_image` is `null`.
+* `sandbox_env.json` at the campaign root stores the environment captured once
+  from a probe sandbox on initial start (`alignment.guestEnv`) and reused on
+  resume so initialization identity remains stable.
+* `.../sessions/<profile>/turns/<turn_id>/tool_backend.json` records the turn's
+  remote sandbox metadata (`sandbox_id`, `image`, `layout`, `opened_at`,
+  `reseeded`, `synced`, and `sync: {files, bytes, skipped}` or `error`). A turn
+  with `synced: false` is classified as `infra_failure` / `env_error`.
+* `.../sessions/<profile>/turns/<turn_id>/tool_rpc.jsonl` appends one JSON line
+  per remote tool RPC (`t`, `op`, `path` or `command`, `exit_code`, `bytes_in`,
+  `bytes_out`, `duration_sec`, `sandbox_id`, `error`) without duplicating full
+  tool output bodies, which remain in the subsequent provider request artifact.
+
+When resuming a `process`-mode campaign from storage (for example after control
+host migration), restore the campaign directory to the same fixed mount root
+path (or canonical symlink) so both the sidecar initialization manifest and the
+Pi session `cwd` match the original `sessionId` and inherited history.

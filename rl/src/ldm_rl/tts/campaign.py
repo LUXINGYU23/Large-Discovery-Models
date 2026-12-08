@@ -9,19 +9,24 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.request import ProxyHandler, Request, build_opener
 
+import yaml
 from discovery_suite.campaign import candidate_task_spec
 from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
 from ldm_tts.contracts import EvaluationResult
+from ldm_tts.contracts.evaluation import EvaluationPaused
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.optimization.gp import RBFGPSurrogate
 
 from ldm_rl.cases.adapter import CaseAdapter
+from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
 from ldm_rl.normalize import normalize_responses
 from ldm_rl.profile import load_profile
 from ldm_rl.providers.config import resolve
+from ldm_rl.sandbox.config import build_provider, load_sandbox_config, resolve_profile
 from ldm_rl.tts.coordinator import MainNoBrief
 from ldm_rl.tts.expander import TeacherTreeExpander
 from ldm_rl.tts.runtime import TeacherPi
+from ldm_rl.tts.transport import DockerTransport, ProcessTransport
 
 
 def _now():
@@ -61,16 +66,58 @@ class _Selector:
 
 class _Evaluator:
     def __init__(self, adapter, run_dir):
-        self.adapter, self.run_dir = adapter, run_dir
+        self.adapter, self.run_dir = adapter, Path(run_dir)
+
+    def _round_index(self) -> int:
+        budget = json.loads((self.run_dir / "budget.json").read_text(encoding="utf-8"))
+        return int(budget["metadata"]["engine_active_selection"]["round_idx"])
+
+    def evaluation_attempt_usage_key(self, candidate) -> str:
+        return f"r{self._round_index() + 1}:{candidate.canonical_key}"
+
+    def _saved_receipt(self, path: Path, candidate_key: str) -> dict | None:
+        if not path.is_file():
+            return None
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if row.get("candidate_id") == candidate_key:
+                return row
+        return None
+
+    def _public_from_receipt(self, row: dict) -> dict:
+        if isinstance(row.get("public_receipt"), dict):
+            return row["public_receipt"]
+        status = row.get("status", "failed")
+        if status == "succeeded":
+            reason = None
+        elif status == "invalid":
+            reason = "invalid_candidate"
+        elif isinstance(row.get("error"), str) and row["error"].startswith("TimeoutError:"):
+            reason = "timeout"
+        else:
+            reason = "scorer_failed"
+        metric_keys = set(self.adapter.case.public["metric_keys"])
+        metrics = {k: v for k, v in (row.get("metrics") or {}).items() if k in metric_keys}
+        return {"status": status, "reason": reason, "metrics": metrics}
 
     def evaluate(self, candidate):
-        budget = json.loads((self.run_dir / "budget.json").read_text())
-        round_index = budget["metadata"]["engine_active_selection"]["round_idx"]
-        public, private = self.adapter.evaluate(candidate)
+        round_index = self._round_index()
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as out:
-            out.write(json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n")
+        saved = self._saved_receipt(path, candidate.canonical_key)
+        if saved is not None:
+            public = self._public_from_receipt(saved)
+        else:
+            try:
+                public, private = self.adapter.evaluate(candidate)
+            except ScorerInfraError as exc:
+                raise EvaluationPaused(str(exc)) from exc
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as out:
+                out.write(
+                    json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n"
+                )
         status = public["status"]
         if public["reason"] == "timeout":
             status = "timed_out"
@@ -86,39 +133,130 @@ def _gateway(url, method, path, body=None):
         return json.load(response)
 
 
+def _resolve_tts_modes(execution, deploy):
+    tts = deploy.get("tts") or {}
+    sidecar_cfg = tts.get("sidecar") if isinstance(tts.get("sidecar"), dict) else {}
+    tool_backend = (
+        (execution.tts_tools if execution is not None and execution.tts_tools else None)
+        or tts.get("tool_backend")
+        or "gondolin"
+    )
+    sidecar_mode = (
+        (execution.tts_sidecar if execution is not None and execution.tts_sidecar else None)
+        or sidecar_cfg.get("transport")
+        or tts.get("sidecar_transport")
+        or "docker"
+    )
+    if tool_backend not in {"gondolin", "remote"}:
+        raise ValueError(f"unsupported tts tool_backend: {tool_backend!r}")
+    if sidecar_mode not in {"docker", "process"}:
+        raise ValueError(f"unsupported tts sidecar transport: {sidecar_mode!r}")
+    return tool_backend, sidecar_mode, tts, sidecar_cfg
+
+
 def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=False):
     """Run or resume a teacher campaign through its registered gateway route."""
-    run_dir = Path(run_dir).resolve()
-    data_root = Path(ctx.data_root).resolve()
-    prefix = run_dir.relative_to(data_root).as_posix()
+    execution = getattr(ctx, "execution", None)
+    tool_backend, sidecar_mode, tts, sidecar_cfg = _resolve_tts_modes(execution, ctx.deploy)
+    if sidecar_mode == "process":
+        run_dir = Path(os.path.abspath(os.fspath(run_dir)))
+        data_root = Path(os.path.abspath(os.fspath(ctx.data_root)))
+    else:
+        run_dir = Path(run_dir).resolve()
+        data_root = Path(ctx.data_root).resolve()
+    try:
+        prefix = run_dir.relative_to(data_root).as_posix()
+    except ValueError:
+        prefix = run_dir.resolve().relative_to(data_root.resolve()).as_posix()
     run_dir.mkdir(parents=True, exist_ok=True)
     provider, model = resolve(ctx.providers, teacher_ref)
-    profile = load_profile()
-    tts = ctx.deploy["tts"]
-    sidecar = tts["sidecar_image"]
-    image_id = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", sidecar], text=True).strip()
+    commit = _code_commit()
+
+    cpus, guest_memory_mb, sidecar_cpu_overhead, sidecar_memory_overhead_mb = 4, 8192, 1, 1024
+    sidecar_resources = {
+        "cpus": case.campaign["leaves"] * cpus + sidecar_cpu_overhead,
+        "memory_mb": case.campaign["leaves"] * guest_memory_mb + sidecar_memory_overhead_mb,
+        "cpu_overhead": sidecar_cpu_overhead,
+        "memory_overhead_mb": sidecar_memory_overhead_mb,
+    }
+    if sidecar_mode == "docker":
+        sidecar = sidecar_cfg.get("image") or tts["sidecar_image"]
+        image_id = subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", sidecar], text=True
+        ).strip()
+        transport = DockerTransport(
+            sidecar,
+            run_dir,
+            sidecar_resources=sidecar_resources,
+            tool_backend=tool_backend,
+            guest_cache=tts.get("guest_cache"),
+            image_id=image_id,
+        )
+        profile = load_profile()
+    else:
+        sidecar = None
+        image_id = None
+        local_url = (ctx.deploy.get("gateway") or {}).get("local_url")
+        transport = ProcessTransport(
+            run_dir,
+            harness_dir=sidecar_cfg.get("harness_dir") or tts.get("harness_dir"),
+            node=sidecar_cfg.get("node") or tts.get("node") or "node",
+            local_url=local_url,
+            code_commit=commit,
+        )
+        frozen_profile = transport.resources() / "profile.yaml"
+        profile = (
+            yaml.safe_load(frozen_profile.read_text(encoding="utf-8"))
+            if frozen_profile.is_file()
+            else load_profile()
+        )
+    sidecar_identity = transport.identity()
+
+    sandbox_provider = sandbox_profile = sandbox_provider_name = sandbox_profile_name = None
+    if tool_backend == "remote":
+        sandbox_cfg = load_sandbox_config(ctx.deploy)
+        sandbox_profile_name = (
+            (execution.profile if execution is not None and execution.profile else None)
+            or tts.get("sandbox_profile")
+            or sandbox_cfg.get("default_profile")
+        )
+        if not sandbox_profile_name:
+            profiles_map = sandbox_cfg.get("profiles") or {}
+            if len(profiles_map) == 1:
+                sandbox_profile_name = next(iter(profiles_map))
+        if not sandbox_profile_name:
+            raise ValueError("sandbox profile is required when tool_backend is 'remote'")
+        sandbox_profile = resolve_profile(sandbox_profile_name, ctx.deploy)
+        sandbox_provider_name = sandbox_profile["provider"]
+        sandbox_provider = build_provider(sandbox_provider_name, ctx.deploy)
+
     route = f"campaign-{case.case_id}-{run_dir.name}"
     spec = {"route": route, "provider": provider.id, "model": model.id,
             "record_prefix": f"{prefix}/gateway", "record": "index",
             "output_cap": model.max_output_tokens, "start_seq": 1,
             "tags": {"run_id": run_dir.name, "kind": "campaign", "task_id": case.case_id}}
     endpoint = SimpleNamespace(base_url=_gateway(ctx.gateway_url, "POST", "/_routes", spec)["base_url"], model=model.id)
-    adapter = CaseAdapter(case)
+    adapter = CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy))
     metadata_path = run_dir / "run.json"
     if resume:
         metadata = json.loads(metadata_path.read_text())
         metadata.pop("stop_reason", None)
         metadata.pop("stop_round", None)
+        metadata.update(tool_backend=tool_backend, sidecar=sidecar_identity, sidecar_image=image_id)
     else:
         metadata = {
             "case_id": case.case_id, "case_version": case.version, "profile_version": profile["version"],
             "selector": case.bo["selector"], "seed": seed, "sidecar_image": image_id,
-            "guest_image": case.images.get("task_image"), "model": model.id,
-            "provider": provider.id, "api": provider.api, "reasoning_visibility": model.reasoning_visibility,
-            "gateway_route": route, "guest": tts.get("guest_label", "same-source"),
+            "sidecar": sidecar_identity, "tool_backend": tool_backend, "sandbox": None,
+            "guest_image": case.images.get("task_image") if tool_backend == "gondolin" else None,
+            "model": model.id, "provider": provider.id, "api": provider.api,
+            "reasoning_visibility": model.reasoning_visibility,
+            "gateway_route": route,
+            "guest": tts.get("guest_label", "same-source") if tool_backend == "gondolin" else tts.get("guest_label"),
             "base_url": provider.base_url, "rounds": case.campaign["rounds"],
             "n": case.candidate["submit_max"], "k": case.bo["selector"]["k"],
-            "thinking": model.thinking, "context_window": model.context_window, "started_at": _now(), "code_commit": _code_commit(),
+            "thinking": model.thinking, "context_window": model.context_window,
+            "started_at": _now(), "code_commit": commit,
             "threads": {name: os.environ.get(name) for name in
                         ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS")},
         }
@@ -161,9 +299,11 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
         ctx.index.upsert("campaigns", [{"run_id": run_dir.name, **{k: metadata[k] for k in fields if k in metadata}}])
 
     last_round = -1
+
     def hook(runtime):
         nonlocal last_round
         checkpoint = runtime.checkpoint
+
         def save(state):
             nonlocal last_round
             path = checkpoint(state)
@@ -178,11 +318,23 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
     try:
         with TeacherPi(
             case, profile, endpoint, run_dir, provider=provider, model=model, seed=seed,
-            sidecar_image=sidecar, guest_dir=tts["guest_dir"], guest_cache=tts["guest_cache"],
+            sidecar_image=sidecar, guest_dir=tts.get("guest_dir"), guest_cache=tts.get("guest_cache"),
             task_id=tts.get("guest_task_id", "discovery_suite"),
+            transport=transport, tool_backend=tool_backend,
+            sandbox_provider=sandbox_provider, sandbox_profile=sandbox_profile,
+            sandbox_provider_name=sandbox_provider_name, sandbox_profile_name=sandbox_profile_name,
+            deploy=ctx.deploy,
         ) as runtime:
-            metadata.update(sidecar_resources=runtime.sidecar_resources, alignment=runtime.alignment,
-                            guest_image=runtime.guest.image_ref)
+            guest_obj = getattr(runtime, "guest", None)
+            remote_env = getattr(runtime, "remote_environment", None)
+            metadata.update(
+                sidecar_resources=runtime.sidecar_resources,
+                alignment=runtime.alignment,
+                guest_image=guest_obj.image_ref if guest_obj is not None else None,
+                tool_backend=tool_backend,
+                sidecar=sidecar_identity,
+                sandbox=remote_env,
+            )
             atomic_json_write(metadata_path, metadata)
             expander = TeacherTreeExpander(runtime, adapter)
             rounds, n, k = case.campaign["rounds"], case.candidate["submit_max"], case.bo["selector"]["k"]
@@ -198,6 +350,9 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             except MainNoBrief as exc:
                 metadata.update(stop_reason="main_no_brief", stop_round=exc.round_index)
                 state = "stopped_main_no_brief"
+                raise
+            except EvaluationPaused:
+                state = "paused_evaluation"
                 raise
             state = "completed" if result.engine.state.next_round >= rounds else "stopped"
             return result
