@@ -819,6 +819,11 @@ def test_control_cli_validation_and_dispatch(monkeypatch, capsys, tmp_path):
     assert remote_run.main(["--stop", "sb"]) == 0
     assert calls.pop() == ("delta-cli", "sb")
     assert "STOPPED=sb" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:
+        remote_run.main(["--attach", "sb"])
+    assert exc.value.code == 2
+    assert "--attach requires an execution ID" in capsys.readouterr().err
+    assert not calls
     for args in (["--max-life", "0"], ["--detach", "--stop", "sb"],
                  ["--attach", "sb:ex", "--exec-id", "ex"], ["--exec-id", "ex"]):
         with pytest.raises(SystemExit):
@@ -870,6 +875,58 @@ def test_attach_kill_on_finish_and_output_without_newline(monkeypatch, capsys):
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
     calls = []
     monkeypatch.setattr(remote_run, "kill_sandbox", lambda *args: calls.append(args) or False)
-    assert remote_run.attach_delta("delta", "sb", kill_on_finish=True) == 1
+    assert remote_run.attach_delta("delta", "sb", "ex", kill_on_finish=True) == 1
     assert calls == [("delta", "sb")]
     assert capsys.readouterr().out == "partial\nREMOTE_RC=1\n"
+
+
+@pytest.mark.parametrize("event,stream_rc,expected,should_kill", [
+    (None, 0, 13, False),
+    (None, 13, 13, False),
+    ({"type": "complete", "finished": False, "exit_code": 0}, 0, 13, False),
+    ({"type": "complete", "finished": True}, 0, 13, False),
+    ({"type": "complete", "finished": True, "exit_code": False}, 0, 13, False),
+    ({"type": "complete", "finished": True, "exit_code": 0}, 13, 13, False),
+    ({"type": "complete", "finished": True, "exit_code": 0}, 0, 0, True),
+    ({"type": "complete", "finished": True, "exit_code": 7}, 0, 7, True),
+    ({"type": "complete", "finished": True, "exit_code": 13}, 0, 13, True),
+])
+def test_attach_kills_only_confirmed_finished(monkeypatch, event, stream_rc, expected, should_kill):
+    class FakeProcess:
+        stdout = iter(["data: " + json.dumps(event) + "\n"] if event else [])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self):
+            return stream_rc
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
+    calls = []
+    monkeypatch.setattr(remote_run, "kill_sandbox", lambda *args: calls.append(args) or True)
+    assert remote_run.attach_delta("delta", "sb", "ex", kill_on_finish=True) == expected
+    assert calls == ([("delta", "sb")] if should_kill else [])
+
+
+def test_attach_interrupt_never_kills(monkeypatch):
+    class FakeProcess:
+        stdout = iter(['data: {"type":"complete","finished":true,"exit_code":0}\n'])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self):
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
+    calls = []
+    monkeypatch.setattr(remote_run, "kill_sandbox", lambda *args: calls.append(args) or True)
+    with pytest.raises(KeyboardInterrupt):
+        remote_run.attach_delta("delta", "sb", "ex", kill_on_finish=True)
+    assert not calls

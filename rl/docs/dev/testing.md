@@ -61,11 +61,13 @@ rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml
 rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --stop SANDBOX_ID
 ```
 
-`--attach SANDBOX_ID:EXEC_ID` is equivalent; the execution ID may also be omitted.
+`--attach SANDBOX_ID:EXEC_ID` is equivalent; an execution ID is required.
 Attach streams output and reports the confirmed command exit code as `REMOTE_RC`;
 an incomplete stream reports a nonzero result. Attach leaves the sandbox running
-unless `--kill-on-finish` is supplied. Stop destroys it, including when the command
-is still running. These options and `--max-life` apply only to Delta targets.
+unless `--kill-on-finish` is supplied and the stream confirms the command has finished
+with an exit code. An interrupted or incomplete stream leaves it running. Stop destroys
+it, including when the command is still running. These options and `--max-life` apply
+only to Delta targets.
 
 **Capability boundaries**: cloud sandboxes without a Docker daemon or `/dev/kvm`
 are well suited to pure Python unit tests and GPU training or inference runs. Tests

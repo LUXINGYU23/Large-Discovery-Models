@@ -501,52 +501,52 @@ def kill_sandbox(cli_bin, sandbox_id):
     return False
 
 
-def attach_delta(cli_bin, sandbox_id, execution_id=None, kill_on_finish=False):
+def attach_delta(cli_bin, sandbox_id, execution_id, kill_on_finish=False):
     """Follow Delta's SSE log stream and report only a confirmed exit code."""
-    cmd = [cli_bin, 'sandbox', 'logs', sandbox_id]
-    if execution_id:
-        cmd.extend(['--execution-id', execution_id])
-    cmd.append('--stream')
+    if not execution_id:
+        raise ValueError('attach requires an execution ID')
+    cmd = [cli_bin, 'sandbox', 'logs', sandbox_id, '--execution-id', execution_id, '--stream']
     rc = 13
     seen = set()
     complete = None
     stdout_ends_line = True
-    try:
-        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
-            for line in proc.stdout:
-                if not line.startswith('data:'):
-                    continue
-                event = _parse_json_envelope(line[5:])
-                if not event:
-                    continue
-                kind = event.get('type')
-                if kind in ('stdout', 'stderr') and isinstance(event.get('text'), str):
-                    stream = sys.stdout if kind == 'stdout' else sys.stderr
-                    stream.write(event['text'])
-                    stream.flush()
-                    seen.add(kind)
-                    if kind == 'stdout' and event['text']:
-                        stdout_ends_line = event['text'].endswith('\n')
-                elif kind == 'complete':
-                    complete = event
-            stream_rc = proc.wait()
-        if complete is not None:
-            for kind in ('stdout', 'stderr'):
-                content = complete.get(kind)
-                if kind not in seen and isinstance(content, str) and content:
-                    stream = sys.stdout if kind == 'stdout' else sys.stderr
-                    stream.write(content)
-                    stream.flush()
-                    if kind == 'stdout':
-                        stdout_ends_line = content.endswith('\n')
-            rc = resolve_delta_exit_code({'ok': True, 'data': complete}, stream_rc)
-            if stream_rc and rc == 0:
-                rc = stream_rc
-        elif stream_rc:
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
+        for line in proc.stdout:
+            if not line.startswith('data:'):
+                continue
+            event = _parse_json_envelope(line[5:])
+            if not event:
+                continue
+            kind = event.get('type')
+            if kind in ('stdout', 'stderr') and isinstance(event.get('text'), str):
+                stream = sys.stdout if kind == 'stdout' else sys.stderr
+                stream.write(event['text'])
+                stream.flush()
+                seen.add(kind)
+                if kind == 'stdout' and event['text']:
+                    stdout_ends_line = event['text'].endswith('\n')
+            elif kind == 'complete':
+                complete = event
+        stream_rc = proc.wait()
+    if complete is not None:
+        for kind in ('stdout', 'stderr'):
+            content = complete.get(kind)
+            if kind not in seen and isinstance(content, str) and content:
+                stream = sys.stdout if kind == 'stdout' else sys.stderr
+                stream.write(content)
+                stream.flush()
+                if kind == 'stdout':
+                    stdout_ends_line = content.endswith('\n')
+        rc = resolve_delta_exit_code({'ok': True, 'data': complete}, stream_rc)
+        if stream_rc and rc == 0:
             rc = stream_rc
-    finally:
-        if kill_on_finish and not kill_sandbox(cli_bin, sandbox_id) and rc == 0:
-            rc = 1
+    elif stream_rc:
+        rc = stream_rc
+    exit_code = complete.get('exit_code') if complete else None
+    finished = (stream_rc == 0 and complete is not None and complete.get('finished') is True
+                and isinstance(exit_code, int) and not isinstance(exit_code, bool))
+    if kill_on_finish and finished and not kill_sandbox(cli_bin, sandbox_id) and rc == 0:
+        rc = 1
     if not stdout_ends_line:
         print()
     print(f'REMOTE_RC={rc}', flush=True)
@@ -719,7 +719,7 @@ def build_parser():
     parser.add_argument('--max-life', type=int, help='Delta sandbox lifetime in minutes')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--detach', action='store_true', help='start a Delta command in the background')
-    mode.add_argument('--attach', metavar='SANDBOX_ID', help='follow a Delta background command')
+    mode.add_argument('--attach', metavar='SANDBOX_ID[:EXEC_ID]', help='follow a Delta background command')
     mode.add_argument('--stop', metavar='SANDBOX_ID', help='destroy a Delta sandbox')
     parser.add_argument('--exec-id', help='execution ID to use with --attach')
     parser.add_argument('--kill-on-finish', action='store_true', help='destroy the sandbox after --attach')
@@ -761,7 +761,10 @@ def main(argv=None):
         sandbox_id, sep, inline_id = args.attach.partition(':')
         if not sandbox_id or (sep and (not inline_id or args.exec_id)):
             parser.error('use --attach SANDBOX_ID[:EXEC_ID] with at most one execution ID')
-        return attach_delta(cli_bin, sandbox_id, args.exec_id or inline_id or None, args.kill_on_finish)
+        execution_id = args.exec_id or inline_id
+        if not execution_id:
+            parser.error('--attach requires an execution ID via SANDBOX_ID:EXEC_ID or --exec-id EXEC_ID')
+        return attach_delta(cli_bin, sandbox_id, execution_id, args.kill_on_finish)
 
     worktree = Path(subprocess.check_output(
         ['git', '-C', args.worktree, 'rev-parse', '--show-toplevel'], text=True
