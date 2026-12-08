@@ -978,7 +978,31 @@ export class PiSessionPool {
 			? undefined
 			: await resolveGuestRuntime(this.config.taskId, this.config.guestRuntime!);
 		const packages = await runtimePackages();
-		const { requestId: _requestId, artifactRoot: _artifactRoot, ...configuration } = this.config;
+		const { requestId: _requestId, artifactRoot: _artifactRoot, ...rawConfiguration } = this.config;
+		const configuration = remote
+			? {
+				...rawConfiguration,
+				profiles: rawConfiguration.profiles.map((profile) => ({
+					profileId: profile.profileId,
+					agentsSha256: profile.agentsSha256,
+					skillDirSha256: profile.skillDirSha256,
+				})),
+				toolExtensions: rawConfiguration.toolExtensions.map((extension) => ({
+					sha256: extension.sha256,
+					toolNames: extension.toolNames,
+				})),
+				mcpServers: rawConfiguration.mcpServers.map((server) => (
+					server.transport === "stdio"
+						? {
+							serverId: server.serverId,
+							transport: server.transport,
+							tools: server.tools,
+							configSha256: server.configSha256,
+						}
+						: server
+				)),
+			}
+			: rawConfiguration;
 		const identity: Record<string, unknown> = {
 			configuration,
 			...(remote

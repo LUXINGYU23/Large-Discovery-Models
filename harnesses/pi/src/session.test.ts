@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
 import { promptCwdExtension } from "./prompt-cwd.js";
-import { TurnExecutionError } from "./protocol.js";
+import { TurnExecutionError, type InitializeFrame, type ToolExecutor } from "./protocol.js";
+import { canonicalSha256, sha256 } from "./trace.js";
+import { directorySha256 } from "./session-store.js";
 import { HistoryController, HistoryRecoveryError } from "./history.js";
 import { ContextPressureController } from "./context-pressure.js";
 
@@ -1302,6 +1304,147 @@ test("default unaligned turns keep context_length_exceeded retryable while align
 			}, async () => ({ decision: "accept", errors: [] }), async () => true),
 			(error: unknown) => error instanceof TurnExecutionError && error.retryable === false && error.code === undefined,
 		);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("remote PiSessionPool pins content digests without volatile host paths for cross-snapshot resume", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-remote-resume-"));
+	const artifactRoot = join(root, "run");
+	const snapA = join(root, "snapshot-a");
+	const snapB = join(root, "snapshot-b");
+	const agentsText = "# Shared research agent\n";
+	const skillText = "---\nname: s1\ndescription: skill one\n---\n# Skill 1\n";
+	const extText = "export default function ext() {}\n";
+
+	const writeSnapshot = async (dir: string, agents = agentsText): Promise<{ agentsPath: string; skillDir: string; extPath: string }> => {
+		const skillDir = join(dir, "skills", "s1");
+		await mkdir(skillDir, { recursive: true });
+		const agentsPath = join(dir, "AGENTS.md");
+		const extPath = join(dir, "ext.mjs");
+		await writeFile(agentsPath, agents, "utf8");
+		await writeFile(join(skillDir, "SKILL.md"), skillText, "utf8");
+		await writeFile(extPath, extText, "utf8");
+		return { agentsPath, skillDir, extPath };
+	};
+
+	const contract = {
+		contractId: "research_brief",
+		toolName: "submit_research",
+		payloadSchema: {
+			type: "object",
+			properties: { brief: { type: "string" } },
+			required: ["brief"],
+			additionalProperties: false,
+		},
+		artifactRules: [],
+		maxValidationAttempts: null,
+	};
+	const contractJson = JSON.stringify(contract);
+	const dummyExecutor: ToolExecutor = {
+		call: async () => ({}),
+		rejectAll: () => {},
+	};
+
+	const makeConfig = async (
+		snap: { agentsPath: string; skillDir: string; extPath: string },
+		opts?: { agentsSha?: string; toolNames?: string[] },
+	): Promise<InitializeFrame> => {
+		const agentsSha256 = opts?.agentsSha ?? sha256(agentsText);
+		const skillSha = await directorySha256(snap.skillDir);
+		const extSha = sha256(extText);
+		const profileSetSha256 = canonicalSha256([{
+			agentsSha256,
+			profileId: "main_research",
+			skillDirSha256: [skillSha],
+		}]);
+		return {
+			type: "initialize",
+			requestId: "req-init",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-resume",
+			artifactRoot,
+			baseUrl: "http://127.0.0.1:18900",
+			api: "openai-responses",
+			model: "fake-model",
+			thinking: "off",
+			taskId: "nucleobench",
+			caseId: "case-1",
+			seed: 0,
+			submissionContract: contract,
+			submissionContractSha256: sha256(contractJson),
+			toolBackend: "remote",
+			remoteEnvironment: { provider: "delta", profile: "task-cpu", image: "img:v1", layout: { user: "ldmagent" }, transport: "process" },
+			profileSetSha256,
+			profiles: [{
+				profileId: "main_research",
+				agentsPath: snap.agentsPath,
+				agentsSha256,
+				skillDirs: [snap.skillDir],
+				skillDirSha256: [skillSha],
+			}],
+			toolExtensions: [{
+				path: snap.extPath,
+				sha256: extSha,
+				toolNames: opts?.toolNames ?? ["describe_task"],
+			}],
+			mcpServers: [],
+			networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
+			limits: { wallTimeSeconds: 60, toolCallBudgets: { web_search: 0, web_fetch: 0 } },
+			context7Enabled: false,
+		};
+	};
+
+	try {
+		const a = await writeSnapshot(snapA);
+		const b = await writeSnapshot(snapB);
+
+		const poolA = new PiSessionPool(await makeConfig(a), "unused-key", {}, dummyExecutor);
+		await poolA.initialize();
+		await poolA.close();
+
+		// Resume same artifactRoot from snapshot B with identical contents at different absolute paths.
+		const poolB = new PiSessionPool(await makeConfig(b), "unused-key", {}, dummyExecutor);
+		await poolB.initialize();
+		await poolB.close();
+
+		// Modifying toolNames must fail initialization identity pinning.
+		const poolWrongTools = new PiSessionPool(
+			await makeConfig(b, { toolNames: ["different_tool"] }),
+			"unused-key",
+			{},
+			dummyExecutor,
+		);
+		await assert.rejects(
+			poolWrongTools.initialize(),
+			/Harness initialization identity changed/,
+		);
+		await poolWrongTools.close();
+
+		// Modifying AGENTS.md content (even with matching updated sha) must fail identity pinning.
+		const changedAgents = "# Altered agent\n";
+		const c = await writeSnapshot(join(root, "snapshot-c"), changedAgents);
+		const poolAltered = new PiSessionPool(
+			await makeConfig(c, { agentsSha: sha256(changedAgents) }),
+			"unused-key",
+			{},
+			dummyExecutor,
+		);
+		await assert.rejects(
+			poolAltered.initialize(),
+			/Harness initialization identity changed/,
+		);
+		await poolAltered.close();
+
+		// Modifying AGENTS.md on disk without updating agentsSha256 fails digest verification.
+		await writeFile(b.agentsPath, "# Tampered on disk\n", "utf8");
+		const poolTampered = new PiSessionPool(await makeConfig(b), "unused-key", {}, dummyExecutor);
+		await assert.rejects(
+			poolTampered.initialize(),
+			/AGENTS\.md digest mismatch/,
+		);
+		await poolTampered.close();
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
