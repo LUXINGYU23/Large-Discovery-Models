@@ -111,10 +111,15 @@ class DockerSandbox:
         try:
             try:
                 result = self._run(*args, spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec)
-            except BaseException:
+            except BaseException as exc:
                 with contextlib.suppress(Exception):
                     self.kill(name)
                 unregister(self, name)
+                if isinstance(exc, subprocess.TimeoutExpired):
+                    raise SandboxCreateError(
+                        f"docker sandbox create timed out after {spec.ready_timeout_sec}s",
+                        retryable=True,
+                    ) from exc
                 raise
             if result.returncode:
                 # `docker run -d` can leave a container in `created` state when startup fails.
