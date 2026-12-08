@@ -336,7 +336,7 @@ export class RemoteToolController implements ToolBackend {
 
 	private async executeBash(
 		id: string,
-		params: { command: string; timeout?: number | undefined },
+		params: { command: string; timeout?: number },
 		signal: AbortSignal | undefined,
 		onUpdate: ((partialResult: any) => void) | undefined,
 	) {
