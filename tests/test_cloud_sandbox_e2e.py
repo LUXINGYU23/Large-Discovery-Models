@@ -20,6 +20,7 @@ Covers:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -28,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import urllib.request
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -1331,13 +1333,287 @@ def _start_fake_nucleo_responses_server(
     return server, port, observations
 
 
+def _is_docker_not_found(stderr: str, stdout: str = "") -> bool:
+    combined = f"{stderr}\n{stdout}".lower()
+    return "no such object" in combined or "no such container" in combined
+
+
 def _docker_containers_alive(sids: list[str]) -> list[str]:
     alive: list[str] = []
     for sid in sids:
-        proc = subprocess.run(["docker", "inspect", sid], capture_output=True, check=False)
+        proc = subprocess.run(
+            ["docker", "inspect", sid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if proc.returncode == 0:
             alive.append(sid)
+        elif _is_docker_not_found(proc.stderr or "", proc.stdout or ""):
+            continue
+        else:
+            detail = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
+            raise RuntimeError(f"docker inspect failed for {sid}: {detail}")
     return alive
+
+
+def _load_smoke_module() -> Any:
+    smoke_path = REPO_ROOT / "scripts" / "smoke_cloud_sandbox.py"
+    spec = importlib.util.spec_from_file_location("smoke_cloud_sandbox_under_test", smoke_path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_minimal_docker_runtime_cfg(
+    path: Path,
+    *,
+    harness_dir: Path | None = None,
+    ledger: str = "{run_dir}/sandbox_ledger.jsonl",
+) -> Path:
+    payload = {
+        "mode": "remote_sandbox",
+        "sidecar": {
+            "transport": "process",
+            "harness_dir": str(harness_dir or (REPO_ROOT / "harnesses" / "pi")),
+            "node": shutil.which("node") or "node",
+        },
+        "sandbox": {
+            "provider": "local_docker",
+            "profile": "task-cpu",
+            "policy_profile": "policy-cpu",
+            "ledger": ledger,
+            "providers": {"local_docker": {"type": "docker", "docker_bin": "docker"}},
+            "profiles": {
+                "task-cpu": {
+                    "cpu": 2,
+                    "memory": "2Gi",
+                    "gpu": 0,
+                    "max_life_min": 15,
+                    "ready_timeout_sec": 60,
+                },
+                "policy-cpu": {
+                    "cpu": 2,
+                    "memory": "2Gi",
+                    "gpu": 0,
+                    "max_life_min": 15,
+                    "ready_timeout_sec": 60,
+                },
+            },
+            "images": {
+                "local_docker": {
+                    "default": "example-python-numpy:test",
+                    "policy_runner": "example-python-numpy:test",
+                    "nucleobench": "example-python-numpy:test",
+                }
+            },
+            "layout": {
+                "user": "ldmagent",
+                "readonly": "permissions",
+                "egress": "open",
+                "hide_platform_dirs": False,
+            },
+        },
+        "policy_executor": {"backend": "sandbox", "timeout_seconds": 30},
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return path
+
+
+def test_smoke_reused_work_dir_does_not_kill_foreign_ledger_sids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIGH-1 regression: reusing --work-dir must use an isolated ledger and never kill foreign SIDs."""
+    smoke = _load_smoke_module()
+    work_dir = tmp_path / "shared_work_dir"
+    work_dir.mkdir(parents=True)
+    foreign_ledger = work_dir / "sandbox_ledger.jsonl"
+    foreign_record = (
+        json.dumps({"event": "create", "sandbox_id": "foreign-other-run-sid", "provider": "local_docker"})
+        + "\n"
+    )
+    foreign_ledger.write_text(foreign_record, encoding="utf-8")
+
+    cfg_path = _write_minimal_docker_runtime_cfg(tmp_path / "runtime.json")
+    killed_sids: list[str] = []
+
+    class _RecordingProvider:
+        def kill(self, sid: str) -> None:
+            killed_sids.append(sid)
+
+    monkeypatch.setattr(smoke, "build_provider", lambda *_a, **_kw: _RecordingProvider())
+
+    def _boom(*_a: Any, **_kw: Any) -> Any:
+        raise RuntimeError("boom before first sandbox create")
+
+    monkeypatch.setattr(smoke.nucleo_runtime, "open_proposals", _boom)
+
+    with pytest.raises(RuntimeError, match="boom before first sandbox create"):
+        smoke.run_smoke(cfg_path, sidecar_mode="lightweight", work_dir=work_dir)
+
+    assert killed_sids == []
+    assert foreign_ledger.read_text(encoding="utf-8") == foreign_record
+    smoke_subdirs = [p for p in work_dir.iterdir() if p.is_dir() and p.name.startswith("smoke-")]
+    assert len(smoke_subdirs) == 1
+
+
+def test_smoke_leaf_inheritance_verification_rejects_missing_or_wrong_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIGH-3 regression: smoke must verify all 4 leaves read parent .ldm-resources/.web-evidence/research.md."""
+    smoke = _load_smoke_module()
+
+    good_output = (
+        '{"objective": "mock_utility"}|WEB|'
+        f"{smoke._WEB_EVIDENCE_BODY.strip()}|NOTE|{smoke._RESEARCH_NOTE_BODY.strip()}"
+    )
+    all_good = {role: [good_output] for role in smoke._BRANCH_PLACEMENTS_BY_ROLE}
+    smoke._validate_leaf_inherited_outputs(all_good)
+
+    # Missing any single leaf fails.
+    missing_one = dict(all_good)
+    del missing_one["challenge"]
+    with pytest.raises(RuntimeError, match="challenge"):
+        smoke._validate_leaf_inherited_outputs(missing_one)
+
+    # Missing .ldm-resources content fails.
+    bad_res = dict(all_good)
+    bad_res["main"] = [f"|WEB|{smoke._WEB_EVIDENCE_BODY.strip()}|NOTE|{smoke._RESEARCH_NOTE_BODY.strip()}"]
+    with pytest.raises(RuntimeError, match=r"\.ldm-resources"):
+        smoke._validate_leaf_inherited_outputs(bad_res)
+
+    # Missing .web-evidence content (e.g., failed cat on missing file) fails.
+    bad_web = dict(all_good)
+    bad_web["reconsider"] = [
+        '{"objective": "mock_utility"}\ncat: /workspace/.web-evidence/missing.md: No such file or directory'
+    ]
+    with pytest.raises(RuntimeError, match=r"\.web-evidence"):
+        smoke._validate_leaf_inherited_outputs(bad_web)
+
+    # Missing research.md content fails.
+    bad_note = dict(all_good)
+    bad_note["competitive_alternative"] = [
+        f'{{"objective": "mock_utility"}}|WEB|{smoke._WEB_EVIDENCE_BODY.strip()}'
+    ]
+    with pytest.raises(RuntimeError, match="research.md"):
+        smoke._validate_leaf_inherited_outputs(bad_note)
+
+    # End-to-end negative control through run_smoke(..., sidecar_mode="real"):
+    # all 4 leaves fail to read the evidence file yet still emit 4 proposals -> run_smoke MUST fail.
+    fake_harness_dir = tmp_path / "fake_pi"
+    (fake_harness_dir / "dist").mkdir(parents=True)
+    (fake_harness_dir / "dist" / "main.js").write_text("// stub\n", encoding="utf-8")
+    cfg_path = _write_minimal_docker_runtime_cfg(tmp_path / "real_neg.json", harness_dir=fake_harness_dir)
+
+    def _post_responses(url: str, payload: dict[str, Any]) -> None:
+        req = urllib.request.Request(
+            f"{url.rstrip('/')}/responses",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            assert resp.status == 200
+            resp.read()
+
+    def _fake_open_proposals(_args: Any, _rt: Any, provider_settings: Any, *_a: Any, **_kw: Any) -> Any:
+        class _NegExpander:
+            def expand(self, _req: Any) -> Any:
+                # Main turn reads valid exported files.
+                _post_responses(
+                    provider_settings.base_url,
+                    {
+                        "tools": [{"name": "submit_research"}],
+                        "input": [
+                            {"role": "user", "content": "main research"},
+                            {"type": "function_call", "call_id": "c1", "name": "get_task_context"},
+                            {
+                                "type": "function_call_output",
+                                "call_id": "c1",
+                                "output": "/workspace/.ldm-resources/research/" + ("a" * 64) + ".json",
+                            },
+                            {"type": "function_call", "call_id": "c2", "name": "bash"},
+                            {"type": "function_call_output", "call_id": "c2", "output": good_output},
+                        ],
+                    },
+                )
+                # All 4 leaves fail to read the inherited evidence file, yet still return 4 proposals.
+                for idx, role in enumerate(smoke._BRANCH_PLACEMENTS_BY_ROLE):
+                    _post_responses(
+                        provider_settings.base_url,
+                        {
+                            "tools": [{"name": "submit_candidates"}],
+                            "input": [
+                                {"role": "user", "content": json.dumps({"research_branch": {"role": role}})},
+                                {"type": "function_call", "call_id": f"b{idx}", "name": "bash"},
+                                {
+                                    "type": "function_call_output",
+                                    "call_id": f"b{idx}",
+                                    "output": (
+                                        "cat: /workspace/.web-evidence/nonexistent.md: "
+                                        "No such file or directory\nCommand exited with code 1"
+                                    ),
+                                },
+                            ],
+                        },
+                    )
+                return SimpleNamespace(proposals=["p1", "p2", "p3", "p4"])
+
+        return _NegExpander()
+
+    monkeypatch.setattr(smoke.nucleo_runtime, "open_proposals", _fake_open_proposals)
+
+    with pytest.raises(RuntimeError, match=r"did not read inherited \.ldm-resources"):
+        smoke.run_smoke(cfg_path, sidecar_mode="real", skip_fault_resume=True)
+
+
+def test_docker_inspect_only_accepts_explicit_not_found_and_raises_on_daemon_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HIGH-4 regression: docker inspect must raise on daemon/permission errors instead of assuming 0 leaks."""
+    smoke = _load_smoke_module()
+    cfg_path = _write_minimal_docker_runtime_cfg(tmp_path / "docker_inspect.json")
+    cfg = load_runtime_config(cfg_path)
+
+    def _set_inspect(rc: int, stderr: str = "", stdout: str = "") -> None:
+        fake = SimpleNamespace(returncode=rc, stderr=stderr, stdout=stdout)
+        monkeypatch.setattr(smoke.subprocess, "run", lambda *_a, **_kw: fake)
+        monkeypatch.setattr(subprocess, "run", lambda *_a, **_kw: fake)
+
+    # Explicit "No such object" / "No such container" -> removed, zero leaks.
+    for msg in (
+        "Error: No such object: cid-1\n",
+        "Error response from daemon: No such container: cid-1\n",
+    ):
+        _set_inspect(1, stderr=msg)
+        statuses, leaked = smoke._inspect_sid_statuses(cfg, ["cid-1"])
+        assert statuses == {"cid-1": "removed"}
+        assert leaked == []
+        assert _docker_containers_alive(["cid-1"]) == []
+
+    # rc=0 -> container still exists (leaked).
+    _set_inspect(0, stdout='[{"Id":"cid-1"}]')
+    statuses, leaked = smoke._inspect_sid_statuses(cfg, ["cid-1"])
+    assert statuses == {"cid-1": "running"}
+    assert leaked == ["cid-1"]
+    assert _docker_containers_alive(["cid-1"]) == ["cid-1"]
+
+    # Daemon unreachable / permission denied / empty error -> MUST raise, never report 0 leaks.
+    for err in (
+        "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?\n",
+        "permission denied while trying to connect to the Docker daemon socket\n",
+        "",
+    ):
+        _set_inspect(1, stderr=err)
+        with pytest.raises(RuntimeError, match="docker inspect failed"):
+            smoke._inspect_sid_statuses(cfg, ["cid-1"])
+        with pytest.raises(RuntimeError, match="docker inspect failed"):
+            _docker_containers_alive(["cid-1"])
 
 
 def _ledger_created_sids(ledger_path: Path) -> list[str]:

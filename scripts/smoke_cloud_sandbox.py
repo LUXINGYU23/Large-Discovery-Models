@@ -25,6 +25,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
+from collections.abc import Iterable
 from contextlib import ExitStack
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -350,7 +352,8 @@ def execute_single_turn(common: dict, contract_tool: str, item: dict) -> dict:
     elif contract_tool == "submit_candidates":
         verify_cmd = (
             "set -e; "
-            "ls /workspace/.ldm-resources/research/*.json >/dev/null; "
+            "cat /workspace/.ldm-resources/research/*.json; "
+            "printf '|WEB|'; "
             f"cat /workspace/.web-evidence/{WEB_REL}; "
             "printf '|RES|'; "
             "cat /workspace/research.md"
@@ -359,7 +362,11 @@ def execute_single_turn(common: dict, contract_tool: str, item: dict) -> dict:
         if ex.get("exitCode") != 0:
             raise RuntimeError(f"branch {pid} remote verification failed: {ex!r}")
         out_text = base64.b64decode(ex["outputBase64"]).decode("utf-8", errors="replace")
-        if WEB_BODY.strip() not in out_text or RESEARCH_BODY.strip() not in out_text:
+        if (
+            "mock_utility" not in out_text
+            or WEB_BODY.strip() not in out_text
+            or RESEARCH_BODY.strip() not in out_text
+        ):
             raise RuntimeError(f"branch {pid} missing inherited resources: {out_text[:300]!r}")
 
         msg_json = json.loads(item["message"].split("\n\n", 1)[1])
@@ -650,8 +657,22 @@ def _parse_branch_role(text: str) -> str:
     raise RuntimeError(f"could not determine branch role from prompt: {text[:300]!r}")
 
 
+def _extract_tool_output_text(output: Any) -> str:
+    if isinstance(output, str):
+        return output
+    if isinstance(output, list):
+        parts = [
+            part["text"]
+            for part in output
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ]
+        if parts:
+            return "\n".join(parts)
+    return json.dumps(output)
+
+
 def _completed_tool_calls(turn_items: list[dict[str, Any]]) -> list[tuple[str, str]]:
-    """Pair function_call names with their function_call_output text within the current turn."""
+    """Pair function_call names with their decoded function_call_output text within the current turn."""
     call_names: dict[str, str] = {}
     completed: list[tuple[str, str]] = []
     for item in turn_items:
@@ -661,13 +682,78 @@ def _completed_tool_calls(turn_items: list[dict[str, Any]]) -> list[tuple[str, s
             call_names[item["call_id"]] = str(item.get("name", ""))
         elif item.get("type") == "function_call_output" and isinstance(item.get("call_id"), str):
             name = call_names.get(item["call_id"], "")
-            completed.append((name, json.dumps(item.get("output", ""))))
+            completed.append((name, _extract_tool_output_text(item.get("output", ""))))
     return completed
 
 
-def _start_fake_responses_server(main_ws: Path) -> tuple[ThreadingHTTPServer, int]:
+def _branch_verify_command() -> str:
+    return (
+        "set -e; "
+        "ls /workspace/.ldm-resources/research/*.json >/dev/null; "
+        "cat /workspace/.ldm-resources/research/*.json; "
+        f"printf '|WEB|'; cat /workspace/.web-evidence/{_WEB_EVIDENCE_REL}; "
+        "printf '|NOTE|'; cat /workspace/research.md"
+    )
+
+
+def _validate_main_bash_outputs(
+    main_bash_outputs: list[str],
+    *,
+    expected_resource_marker: str = "mock_utility",
+    expected_web_body: str = _WEB_EVIDENCE_BODY.strip(),
+) -> None:
+    if not main_bash_outputs:
+        raise RuntimeError("main research turn missing remote bash verification output")
+    combined = "\n".join(main_bash_outputs)
+    if expected_resource_marker not in combined:
+        raise RuntimeError(
+            f"main research turn did not read exported .ldm-resources content "
+            f"(missing {expected_resource_marker!r}): {combined[:300]!r}"
+        )
+    if expected_web_body not in combined:
+        raise RuntimeError(
+            f"main research turn did not read exported .web-evidence content "
+            f"(missing {expected_web_body!r}): {combined[:300]!r}"
+        )
+
+
+def _validate_leaf_inherited_outputs(
+    leaf_bash_outputs: dict[str, list[str]],
+    *,
+    expected_roles: Iterable[str] = _BRANCH_PLACEMENTS_BY_ROLE.keys(),
+    expected_resource_marker: str = "mock_utility",
+    expected_web_body: str = _WEB_EVIDENCE_BODY.strip(),
+    expected_research_body: str = _RESEARCH_NOTE_BODY.strip(),
+) -> None:
+    for role in expected_roles:
+        outputs = leaf_bash_outputs.get(role) or []
+        if not outputs:
+            raise RuntimeError(f"branch {role!r} missing remote bash inheritance check output")
+        combined = "\n".join(outputs)
+        if expected_resource_marker not in combined:
+            raise RuntimeError(
+                f"branch {role!r} did not read inherited .ldm-resources content "
+                f"(missing {expected_resource_marker!r}): {combined[:300]!r}"
+            )
+        if expected_web_body not in combined:
+            raise RuntimeError(
+                f"branch {role!r} did not read inherited .web-evidence content "
+                f"(missing {expected_web_body!r}): {combined[:300]!r}"
+            )
+        if expected_research_body not in combined:
+            raise RuntimeError(
+                f"branch {role!r} did not read inherited research.md content "
+                f"(missing {expected_research_body!r}): {combined[:300]!r}"
+            )
+
+
+def _start_fake_responses_server(
+    main_ws: Path,
+) -> tuple[ThreadingHTTPServer, int, list[str], dict[str, list[str]]]:
     seq_lock = threading.Lock()
     seq_box = {"n": 0}
+    observed_main_bash: list[str] = []
+    observed_leaf_bash: dict[str, list[str]] = {}
 
     class _Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -713,6 +799,9 @@ def _start_fake_responses_server(main_ws: Path) -> tuple[ThreadingHTTPServer, in
                     )
                     body = _responses_tool_sse(seq, "bash", {"command": cmd})
                 elif "submit_research" not in done_names:
+                    bash_outs = [out for name, out in completed if name == "bash"]
+                    with seq_lock:
+                        observed_main_bash.extend(bash_outs)
                     body = _responses_tool_sse(
                         seq,
                         "submit_research",
@@ -725,15 +814,11 @@ def _start_fake_responses_server(main_ws: Path) -> tuple[ThreadingHTTPServer, in
                 role = _parse_branch_role(user_text)
                 start_pos, base = _BRANCH_PLACEMENTS_BY_ROLE[role]
                 if "bash" not in done_names:
-                    cmd = (
-                        "set -e; "
-                        "ls /workspace/.ldm-resources/research/*.json >/dev/null; "
-                        "cat /workspace/.ldm-resources/research/*.json; "
-                        f"printf '|WEB|'; cat /workspace/.web-evidence/{_WEB_EVIDENCE_REL}; "
-                        "printf '|NOTE|'; cat /workspace/research.md"
-                    )
-                    body = _responses_tool_sse(seq, "bash", {"command": cmd})
+                    body = _responses_tool_sse(seq, "bash", {"command": _branch_verify_command()})
                 elif "write" not in done_names:
+                    bash_outs = [out for name, out in completed if name == "bash"]
+                    with seq_lock:
+                        observed_leaf_bash.setdefault(role, []).extend(bash_outs)
                     designs_payload = {
                         "designs": [
                             {
@@ -794,7 +879,7 @@ def _start_fake_responses_server(main_ws: Path) -> tuple[ThreadingHTTPServer, in
     port = int(server.server_address[1])
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server, port
+    return server, port, observed_main_bash, observed_leaf_bash
 
 
 # ---------------------------------------------------------------------------
@@ -841,6 +926,11 @@ def _delta_cli_env(provider_cfg: dict[str, Any]) -> dict[str, str]:
         merged = ",".join(part for part in (existing, *entries) if part)
         env["no_proxy"] = env["NO_PROXY"] = merged
     return env
+
+
+def _is_docker_not_found(stderr: str, stdout: str = "") -> bool:
+    combined = f"{stderr}\n{stdout}".lower()
+    return "no such object" in combined or "no such container" in combined
 
 
 def _inspect_sid_statuses(
@@ -896,8 +986,11 @@ def _inspect_sid_statuses(
             if proc.returncode == 0:
                 statuses[sid] = "running"
                 leaked.append(sid)
-            else:
+            elif _is_docker_not_found(proc.stderr or "", proc.stdout or ""):
                 statuses[sid] = "removed"
+            else:
+                detail = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
+                raise RuntimeError(f"docker inspect failed for {sid}: {detail}")
     else:
         raise ValueError(f"unsupported sandbox provider type: {provider_type!r}")
     return statuses, leaked
@@ -1014,25 +1107,30 @@ def run_smoke(
         root = work_dir.expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
 
-    ledger_path = root / "sandbox_ledger.jsonl"
-    run_cfg_path = root / "effective_runtime.json"
+    invocation_dir = root / f"smoke-{uuid.uuid4().hex[:12]}"
+    invocation_dir.mkdir(parents=True, exist_ok=False)
+
+    ledger_path = invocation_dir / "sandbox_ledger.jsonl"
+    run_cfg_path = invocation_dir / "effective_runtime.json"
     run_cfg_path.write_text(
         json.dumps(_runtime_config_to_dict(cfg, ledger_path=ledger_path), indent=2),
         encoding="utf-8",
     )
     effective_cfg = load_runtime_config(run_cfg_path)
 
-    run_dir = root / "campaigns" / "mock_dna" / "ldm_harness_compiled" / "seed_0"
+    run_dir = invocation_dir / "campaigns" / "mock_dna" / "ldm_harness_compiled" / "seed_0"
     main_ws = run_dir / "harness" / "main" / "sessions" / "main_research" / "workspace"
 
     server: ThreadingHTTPServer | None = None
+    observed_main_bash: list[str] = []
+    observed_leaf_bash: dict[str, list[str]] = {}
     orig_from_args = HarnessRuntime.from_args
     try:
         if effective_sidecar == "real":
-            server, port = _start_fake_responses_server(main_ws)
+            server, port, observed_main_bash, observed_leaf_bash = _start_fake_responses_server(main_ws)
             base_url = f"http://127.0.0.1:{port}/v1"
         else:
-            sidecar_script = root / "lightweight_sidecar.py"
+            sidecar_script = invocation_dir / "lightweight_sidecar.py"
             sidecar_script.write_text(_LIGHTWEIGHT_SIDECAR_SCRIPT, encoding="utf-8")
             lw_transport = _LightweightSidecarTransport(
                 sidecar_script,
@@ -1051,7 +1149,7 @@ def run_smoke(
             task_spec=build_mock_task_spec(),
             budget_limits={"outer_iterations": 4, "harness_turns": 20, "policy_harness_turns": 10},
         )
-        prepared = PreparedCase(context=MOCK_CONTEXT, model_artifact=root / "mock.bin", model_init_args={})
+        prepared = PreparedCase(context=MOCK_CONTEXT, model_artifact=invocation_dir / "mock.bin", model_init_args={})
         provider_settings = ProviderSettings(base_url=base_url, model="smoke-model", api_key="smoke-key")
         mcp = ResolvedHarnessMcpConfig(servers=(), named_secrets={})
         gp_cfg = HammingGPUCBConfig()
@@ -1088,7 +1186,14 @@ def run_smoke(
             )
             if len(expanded.proposals) != 4:
                 raise RuntimeError(f"expected 4 proposals from 1+3 tree, got {len(expanded.proposals)}")
-            print("[smoke] 1+3 tree completed: 4 proposals compiled via sequence_context.mjs", flush=True)
+            if effective_sidecar == "real":
+                _validate_main_bash_outputs(observed_main_bash)
+                _validate_leaf_inherited_outputs(observed_leaf_bash)
+            print(
+                "[smoke] 1+3 tree completed: 4 proposals compiled via sequence_context.mjs; "
+                "all 4 leaves verified inherited .ldm-resources/.web-evidence/research.md",
+                flush=True,
+            )
 
             admitted = [domain.admit(proposal) for proposal in expanded.proposals]
             write_measured_history(run_dir / "harness", (initial_obs,), MOCK_CONTEXT)
@@ -1188,7 +1293,7 @@ def run_smoke(
         provenance_entry: dict[str, Any] = {}
         pilot_execution._mark_completed(
             provenance_entry,
-            SimpleNamespace(output_root=root, selection_protocol="best_so_far"),
+            SimpleNamespace(output_root=invocation_dir, selection_protocol="best_so_far"),
             SimpleNamespace(run_dir=run_dir, method="ldm_harness_compiled"),
         )
         for pool_name in ("main_research", "proposal_round_0001", "policy"):
@@ -1210,6 +1315,7 @@ def run_smoke(
             "provider_type": provider_type,
             "sidecar_mode": effective_sidecar,
             "proposals": len(expanded.proposals),
+            "leaf_inheritance_verified": True,
             "policy_stage": compiled.stage,
             "policy_alpha": compiled.alpha,
             "policy_eta": compiled.eta,
