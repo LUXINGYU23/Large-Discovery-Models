@@ -323,11 +323,10 @@ class RemoteToolHost:
         ro_dirs: list[str] = list(_DEFAULT_READ_ONLY_DIRS)
         mounted_targets = list(self.mounts.keys())
         for guest_path in read_only:
-            if not isinstance(guest_path, str) or not guest_path.startswith("/"):
+            rel = _workspace_relative_dir(guest_path)
+            if rel is None:
                 continue
-            normalized = _normalize_guest_path(guest_path)
-            if normalized in {"/", "/workspace"}:
-                continue
+            normalized = f"/workspace/{rel}"
             if _is_under_any(normalized, mounted_targets) or _is_under_any(normalized, ro_dirs):
                 continue
             ro_dirs.append(normalized)
