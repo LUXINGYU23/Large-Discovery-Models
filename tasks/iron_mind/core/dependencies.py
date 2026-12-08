@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ldm_tts.harness import HarnessRuntime
 from ldm_tts.registration.dependencies import (
     DependencyCheck,
     arg_value,
@@ -83,7 +84,29 @@ def _real_checks(
         *provider_checks,
         _source_revision_check(task, data_root, contract),
         _frozen_table_check(task, data_root, dataset_id, dataset_contract),
+        *_harness_runtime_checks(task, args, env),
     ]
+
+
+def _harness_runtime_checks(
+    task: str,
+    args: Mapping[str, Any],
+    env: Mapping[str, str],
+) -> list[DependencyCheck]:
+    search_method = arg_value(dict(args), "search-method", default="ldm_harness_compiled")
+    if search_method not in PERSISTENT_HARNESS_METHODS:
+        return []
+    try:
+        runtime = HarnessRuntime.from_args(args, env=env)
+    except ValueError as exc:
+        return [fail(task, "harness runtime config", str(exc))]
+    if (
+        not runtime.is_remote_sandbox
+        and runtime.config.sidecar.transport == "docker"
+        and runtime.config.policy_executor.backend == "docker"
+    ):
+        return []
+    return runtime.check_dependencies(task)
 
 
 def _provider_checks(
