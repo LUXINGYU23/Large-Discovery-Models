@@ -70,10 +70,15 @@ bash scripts/cloud_flow.sh --deploy "$root/deploy.yaml" --case "$root/case/case.
   --teacher fake/fake --student fake/fake --run-id pipeline --m 2 --reward all --through-stage reward
 python -m ldm_rl.cli rewards collect --deploy "$root/deploy.yaml" --run-id pipeline
 python -m ldm_rl.cli index export --deploy "$root/deploy.yaml" --table snapshots --output "$root/snapshots.jsonl"
-python - "$root/data" "$root/snapshots.jsonl" <<'PY'
+python - "$root/data" "$root/snapshots.jsonl" "$root/deploy.yaml" <<'PY'
 import json, math, sys
 from pathlib import Path
-root, index = map(Path, sys.argv[1:])
+from ldm_rl.providers.config import load_deploy
+from ldm_rl.scheduler.backend import CompositeBackend, build_backend
+root, index, deploy_path = map(Path, sys.argv[1:])
+backend = build_backend(load_deploy(deploy_path))
+close_backend = backend.by_kind['close'] if isinstance(backend, CompositeBackend) else backend
+expected_scorer = close_backend.execution.scorer
 run = root / 'campaigns/dev_d085/pipeline'
 assert json.loads((run / 'checkpoint.json').read_text())['state']['next_round'] == 2
 assert json.loads((run / 'run.json').read_text())['tool_backend'] == 'remote'
@@ -91,6 +96,8 @@ for row in snapshots:
         assert record['status'] == 'ok' and record['execution']['runner'] == 'sandbox'
     closed = json.loads((root / 'groups/pipeline' / snapshot / 'g0/close.json').read_text())
     assert closed['status'] == 'complete'
+    assert closed['scorer']['runner'] == expected_scorer
+    assert closed['Y_t']
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
         selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == snapshot]
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)

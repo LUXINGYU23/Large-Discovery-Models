@@ -52,7 +52,11 @@ not only on the initiating host. `cloud_flow.sh` waits for the gateway URL,
 runs the pipeline and stops the gateway and reaps orphaned task sandboxes on
 exit. Reap after an interrupted controller with `python -m ldm_rl.cli sandbox
 reap --deploy /path/to/deploy.yaml`, using the same ledger and provider
-configuration. Check the cloud provider's running-sandbox list as well.
+configuration. If the controller has been destroyed, use a new controller with
+the same ledger and provider configuration and add `--all-hosts` to reap entries
+from the old host, after confirming no other controller shares that ledger.
+Check `delta-cli sandbox list --status running` and reconcile any remaining
+sandboxes with their provider IDs.
 
 ## Pi runtime and troubleshooting
 
