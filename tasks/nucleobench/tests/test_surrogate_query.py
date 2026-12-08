@@ -85,8 +85,9 @@ def test_extension_batch_files_cache_and_snapshot_boundaries(tmp_path):
     if node is None:
         pytest.skip("Node is required for the Pi extension")
     version = subprocess.run([node, "--version"], check=True, capture_output=True, text=True).stdout
-    if int(version.strip().lstrip("v").split(".")[0]) < 24:
-        pytest.skip("The Pi task extension requires Node 24 or newer")
+    parts = [int(part) for part in version.strip().lstrip("v").split(".")[:2]]
+    if tuple(parts) < (22, 15):
+        pytest.skip("The Pi task extension requires Node 22.15 or newer")
     context_path = tmp_path / "context.json"
     write_harness_sequence_context(MOCK_CONTEXT, context_path)
     history_path = tmp_path / "history.json"
