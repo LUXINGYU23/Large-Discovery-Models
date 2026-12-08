@@ -282,6 +282,7 @@ for line in sys.stdin:
                 ws.mkdir(parents=True, exist_ok=True)
                 (ws / ".ldm-resources").mkdir(parents=True, exist_ok=True)
                 (ws / ".web-evidence").mkdir(parents=True, exist_ok=True)
+        submission_contract = json.loads(frame["submissionContractJson"])
         manifest = {
             "protocolVersion": frame["protocolVersion"],
             "campaignId": frame["campaignId"],
@@ -295,7 +296,7 @@ for line in sys.stdin:
             "thinking": frame.get("thinking", "off"),
             "profiles": frame["profiles"],
             "limits": frame["limits"],
-            "submissionContract": frame["submissionContract"],
+            "submissionContract": submission_contract,
             "mcpServers": frame.get("mcpServers", []),
             "toolBackend": frame.get("toolBackend", "gondolin"),
         }
@@ -310,7 +311,7 @@ for line in sys.stdin:
         })
     elif ftype == "run_turn":
         assert _artifact_root is not None
-        contract_tool = _init_frame["submissionContract"]["toolName"]
+        contract_tool = json.loads(_init_frame["submissionContractJson"])["toolName"]
         turns_out = []
         for item in frame["turns"]:
             pid = item["profileId"]
