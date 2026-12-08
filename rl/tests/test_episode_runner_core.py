@@ -776,3 +776,27 @@ def test_custom_profile_fourth_skill_matches_between_harbor_and_sandbox(tmp_path
         "--skill /workspace/.ldm-resources/skills/2/research-history",
         "--skill /workspace/.ldm-resources/skills/3/domain-priors",
     ]
+
+
+@pytest.mark.parametrize("primary,legacy,expected", [
+    ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, None),
+])
+def test_episode_commit_without_git(monkeypatch, primary, legacy, expected):
+    for name, value in (("LDM_RL_COMMIT", primary), ("LDMRL_CODE_COMMIT", legacy)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(run_module.subprocess, "run", missing)
+    assert run_module._code_commit() == expected
+
+
+def test_episode_commit_from_git(monkeypatch):
+    monkeypatch.delenv("LDM_RL_COMMIT", raising=False)
+    monkeypatch.delenv("LDMRL_CODE_COMMIT", raising=False)
+    monkeypatch.setattr(run_module.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="revision\n"))
+    assert run_module._code_commit() == "revision"

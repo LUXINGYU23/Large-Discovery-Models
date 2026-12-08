@@ -873,3 +873,33 @@ def test_process_transport_preserves_symlink_paths_and_frozen_profile(tmp_path):
         assert managed.config.limits.wall_time_seconds == 120
     finally:
         managed.close()
+
+
+@pytest.mark.parametrize("primary,legacy,expected", [
+    ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, "unknown"),
+])
+def test_tts_commits_without_git(monkeypatch, tmp_path, primary, legacy, expected):
+    from ldm_rl.tts import transport
+
+    for name, value in (("LDM_RL_COMMIT", primary), ("LDMRL_CODE_COMMIT", legacy)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert campaign_module._code_commit() == expected
+    assert transport._git_commit(tmp_path) == expected
+
+
+def test_tts_commits_from_git(monkeypatch, tmp_path):
+    from ldm_rl.tts import transport
+
+    monkeypatch.delenv("LDM_RL_COMMIT", raising=False)
+    monkeypatch.delenv("LDMRL_CODE_COMMIT", raising=False)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout="revision\n"))
+    assert campaign_module._code_commit() == "revision"
+    assert transport._git_commit(tmp_path) == "revision"

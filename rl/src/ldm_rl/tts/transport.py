@@ -46,15 +46,18 @@ def _default_harness_dir() -> Path:
 
 
 def _git_commit(directory: Path) -> str:
-    if commit := os.environ.get("LDM_RL_COMMIT"):
+    if commit := os.environ.get("LDM_RL_COMMIT") or os.environ.get("LDMRL_CODE_COMMIT"):
         return commit
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=directory if directory.exists() else Path(__file__).resolve().parent,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=directory if directory.exists() else Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except FileNotFoundError:
+        return "unknown"
     return result.stdout.strip() if result.returncode == 0 else "unknown"
 
 
