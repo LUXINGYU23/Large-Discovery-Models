@@ -15,9 +15,14 @@ import pytest
 
 from ldm_tts.engine.expansion import ExpansionRequest
 from ldm_tts.engine.run_store import CampaignRuntime
-from ldm_tts.harness import HarnessRuntime, RemoteToolHost, SandboxPolicyExecutor
+from ldm_tts.harness import (
+    DockerPolicyExecutor,
+    HarnessRuntime,
+    RemoteToolHost,
+    SandboxPolicyExecutor,
+)
 from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV
-from ldm_tts.registration.dependencies import has_failures
+from ldm_tts.registration.dependencies import check_plan, has_failures
 from ldm_tts.sandbox import FakeSandboxProvider, load_runtime_config
 from tasks.alphabench.core import harness_runtime
 from tasks.alphabench.core.collection import AcceptedActions
@@ -440,3 +445,130 @@ def test_remote_sandbox_check_dependencies_passes_without_docker(
     assert by_name["harness_node"].status == "ok"
     assert by_name["harness_sidecar_bundle"].status == "ok"
     assert by_name["sandbox_delta_cli"].status == "ok"
+
+
+def test_check_plan_resolves_relative_env_and_cli_runtime_config_from_plan_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    plan_cwd = tmp_path / "plan_cwd"
+    plan_cwd.mkdir()
+    (plan_cwd / "runtime.json").write_text(json.dumps(_remote_config(harness_dir)), encoding="utf-8")
+
+    empty_bin = tmp_path / "empty_bin"
+    empty_bin.mkdir()
+    plan_bin = tmp_path / "plan_bin"
+    plan_bin.mkdir()
+    for name, body in (
+        ("node", "#!/bin/sh\necho v24.1.0\n"),
+        ("delta-cli", "#!/bin/sh\nexit 0\n"),
+    ):
+        script = plan_bin / name
+        script.write_text(body, encoding="utf-8")
+        script.chmod(stat.S_IRWXU)
+
+    monkeypatch.chdir(REPO_ROOT)
+    monkeypatch.setenv("PATH", str(empty_bin))
+    monkeypatch.delenv(YAML_SANDBOX_ENV, raising=False)
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+
+    env_checks = check_plan(
+        {
+            "task": "alphabench",
+            "mode": "mock",
+            "argv": ["--mock", "--method", "ldm_harness_compiled"],
+            "cwd": str(plan_cwd),
+            "env_overrides": {
+                "PATH": str(plan_bin),
+                RUNTIME_CONFIG_ENV: "runtime.json",
+            },
+        },
+        include_optional=False,
+    )
+    assert not has_failures(env_checks), env_checks
+    env_by_name = {item.name: item for item in env_checks}
+    assert env_by_name["harness_node"].status == "ok"
+    assert env_by_name["sandbox_delta_cli"].status == "ok"
+
+    cli_checks = check_plan(
+        {
+            "task": "alphabench",
+            "mode": "mock",
+            "argv": [
+                "--mock",
+                "--method",
+                "ldm_harness_compiled",
+                "--harness-runtime-config",
+                "missing.json",
+                "--harness-runtime-config",
+                "runtime.json",
+            ],
+            "cwd": str(plan_cwd),
+            "env_overrides": {"PATH": str(plan_bin)},
+        },
+        include_optional=False,
+    )
+    assert not has_failures(cli_checks), cli_checks
+
+
+def test_policy_harness_inherits_yaml_sidecar_docker_host_and_container_user(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(RUNTIME_CONFIG_ENV, raising=False)
+    monkeypatch.setenv("ALPHABENCH_RUNTIME_ROOT", str(tmp_path / "ab_rt"))
+    protocol = T3Protocol(method="ldm_harness_compiled")
+    runtime = CampaignRuntime.open(tmp_path / "run", task="alphabench", budget_limits={})
+    gateway = OracleGateway(protocol, runtime, mock=True)
+
+    rt_host = HarnessRuntime(
+        load_runtime_config({
+            "mode": "local_gondolin",
+            "sidecar": {"docker_host": "unix:///custom/docker.sock"},
+        })
+    )
+    client_host, controller_host = harness_runtime.build_policy_harness(
+        protocol,
+        gateway,
+        T3PolicyAdapter(protocol),
+        HarnessMeter(runtime, gateway.host),
+        api_key="fixture-key",
+        sidecar_image="ldm-pi-t3:local",
+        harness_runtime=rt_host,
+    )
+    try:
+        assert isinstance(controller_host.executor, DockerPolicyExecutor)
+        assert controller_host.executor.docker_host == "unix:///custom/docker.sock"
+        assert controller_host.executor.container_user == ""
+        assert "--host" in client_host.command
+        assert "unix:///custom/docker.sock" in client_host.command
+    finally:
+        client_host.close()
+
+    rt_user = HarnessRuntime(
+        load_runtime_config({
+            "mode": "local_gondolin",
+            "sidecar": {
+                "docker_host": "unix:///custom/docker.sock",
+                "container_user": "1001:1001",
+            },
+        })
+    )
+    client_user, controller_user = harness_runtime.build_policy_harness(
+        protocol,
+        gateway,
+        T3PolicyAdapter(protocol),
+        HarnessMeter(runtime, gateway.host),
+        api_key="fixture-key",
+        sidecar_image="ldm-pi-t3:local",
+        harness_runtime=rt_user,
+    )
+    try:
+        assert isinstance(controller_user.executor, DockerPolicyExecutor)
+        assert controller_user.executor.docker_host == "unix:///custom/docker.sock"
+        assert controller_user.executor.container_user == "1001:1001"
+        assert "--user" in client_user.command
+        assert "1001:1001" in client_user.command
+    finally:
+        client_user.close()

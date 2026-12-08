@@ -175,10 +175,16 @@ def build_policy_harness(protocol, gateway, adapter, meter, *, api_key, sidecar_
         except ValueError as exc:
             raise EvaluationPaused("policy provider authorization identity mismatch", status="paused_provider") from exc
 
+    effective_docker_host = harness_runtime.config.sidecar.docker_host
+    effective_container_user = resolve_container_user(
+        harness_runtime.config.sidecar.container_user,
+        effective_docker_host,
+    )
     executor = harness_runtime.build_policy_executor(
         task_id="alphabench",
         image=sidecar_image,
-        container_user=resolve_container_user(None),
+        docker_host=effective_docker_host,
+        container_user=effective_container_user,
         ledger_root=artifact_root,
         docker_executor_cls=DockerPolicyExecutor,
     )
