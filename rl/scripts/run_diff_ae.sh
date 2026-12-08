@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 api=openai-responses
-if [[ ${1:-} == --api && $# == 2 ]]; then
-  api=$2
-elif (( $# )); then
-  echo "Usage: $0 [--api API]" >&2
-  exit 2
-fi
+while (( $# )); do
+  case "$1" in
+    --api|--deploy)
+      (( $# >= 2 )) || { echo "Missing value for $1" >&2; exit 2; }
+      if [[ $1 == --api ]]; then api=$2; else export LDM_DIFF_DEPLOY=$2; fi
+      shift 2 ;;
+    *) echo "Usage: $0 [--api API] [--deploy PATH]" >&2; exit 2 ;;
+  esac
+done
 case "$api" in
   openai-responses|openai-completions|anthropic-messages|google-generative-ai) ;;
   *) echo "Unsupported API: $api" >&2; exit 2 ;;

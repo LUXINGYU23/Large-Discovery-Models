@@ -11,7 +11,6 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -20,10 +19,13 @@ from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
 from ldm_rl.episode.run_episode import run_episode
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
+from ldm_rl.gateway.client import resolve_gateway_url
 from ldm_rl.index import SqliteIndex
 from ldm_rl.normalize import normalize_responses, request_view
 from ldm_rl.profile import PROFILE_DIR
-from ldm_rl.providers.config import load_providers
+from ldm_rl.providers.config import load_deploy, load_providers
+from ldm_rl.sandbox.config import Execution
+from ldm_rl.scheduler.backend import RunContext, build_backend
 from ldm_rl.storage import LocalStorage
 from ldm_rl.testing.fake_upstream.server import _compaction
 from ldm_rl.testing.fake_upstream.wire import encode
@@ -55,12 +57,12 @@ def turns(scenario):
     if scenario == "C":
         probe = ("echo $0; echo $BASH_VERSION; a=(one two); echo ${a[1]}; "
                  "env | LC_ALL=C sort | sed -E '/^(HOSTNAME|AI_AGENT|LDM_[^=]*|PI_[^=]*|TERM)=/d; "
-                 "s@^PATH=/tmp/harbor-pi-agent/bin:@PATH=@'; pwd; whoami; id -u; python -V; "
+                 "s@^PATH=/tmp/harbor-pi-agent/bin:@PATH=@'; pwd; echo USER_BEGIN; whoami; echo USER_END; id -u; python -V; "
                  "PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip list --format=freeze; "
                  "python -c 'import numpy, scipy; print(\"imports ok\")'; "
                  "echo LISTING_BEGIN; ls -la /workspace/inputs; echo LISTING_END; "
                  "cat /workspace/inputs/task.md; echo test > /workspace/inputs/denied; "
-                 "nproc; echo MEMORY_BEGIN; free -m; echo MEMORY_END; "
+                 "echo NPROC_BEGIN; nproc; echo NPROC_END; echo MEMORY_BEGIN; free -m 2>&1; echo MEMORY_END; "
                  "for p in /opt/bench/evaluate.py /opt/bench/reference.json; do test -e $p && echo $p=present || echo $p=absent; done")
         return [call("bash", {"command": probe}), call("read", {"path": "/workspace/inputs/state.json"}),
                 call("write", {"path": "edit.txt", "content": "before"}),
@@ -202,7 +204,7 @@ def set_output(slot, text):
     slot[0][slot[1]] = replace(slot[0][slot[1]])
 
 
-def normalize_probe(request, api):
+def normalize_probe(request, api, permissions=False):
     outputs = result_slots(request, api)
     probe = output_text(outputs[0])
     before, listing = probe.split("LISTING_BEGIN\n", 1)
@@ -215,12 +217,15 @@ def normalize_probe(request, api):
             entries.append((fields[-1], int(fields[4])))
     before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
     memory, rest = memory.split("MEMORY_END\n", 1)
-    assert "Mem:" in memory and "Swap:" in memory
+    assert ("Mem:" in memory and "Swap:" in memory) or "free: command not found" in memory
+    print("PROBE_WHOAMI:", before.split("USER_BEGIN\n", 1)[1].split("USER_END\n", 1)[0].strip())
+    print("PROBE_NPROC:", before_memory.split("NPROC_BEGIN\n", 1)[1].split("NPROC_END\n", 1)[0].strip())
     print("PROBE_MEMORY:\n" + memory.rstrip())
     print("PROBE_INPUT_ENTRIES:", sorted(entries))
     set_output(outputs[0], before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest)
     denied = output_text(outputs[4])
-    assert "ERRNO_30" in denied or "EROFS" in denied, denied
+    assert ("ERRNO_30" in denied or "EROFS" in denied or
+            (permissions and ("EACCES" in denied or "Permission denied" in denied))), denied
     print("PROBE_READ_ONLY:", denied)
     set_output(outputs[4], "<read-only filesystem>")
     return request
@@ -263,9 +268,6 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
     proxy = None
     try:
         ready(fake_port)
-        gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
-                                           "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
-        gateway_url = f"http://{gateway}:{proxy_port}"
         provider_path = root / "providers.yaml"
         provider_path.write_text(yaml.safe_dump({"providers": {"fake": {
             "api": api, "base_url": f"http://127.0.0.1:{fake_port}",
@@ -274,20 +276,48 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
                 "reasoning_visibility": "plaintext", "capabilities": {},
                 "pi": {"reasoning": True, "input": ["text"], "compat": {"supportsStrictMode": True}},
             }}}}}))
-        deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
-                  "gateway": {"listen": f"0.0.0.0:{proxy_port}", "url": gateway_url,
-                              "state_dir": str(root / "gateway")},
-                  "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
-                          "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
-                          "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"], "guest_task_id": "dev_d085"}}
+        template = os.environ.get("LDM_DIFF_DEPLOY")
+        if template:
+            deploy = yaml.safe_load(Path(template).read_text())
+            deploy["data_root"] = str(root)
+            deploy["providers"] = str(provider_path)
+            gateway_cfg = deploy.setdefault("gateway", {})
+            gateway_cfg["listen"] = f"0.0.0.0:{proxy_port}"
+            gateway_cfg["state_dir"] = str(root / "gateway")
+            if gateway_cfg.get("url_file"):
+                gateway_cfg["url_file"] = str(root / "gateway-url")
+            if gateway_cfg.get("local_url"):
+                gateway_cfg["local_url"] = f"http://127.0.0.1:{proxy_port}"
+            if gateway_cfg.get("advertise", {}).get("mode") == "sandbox_expose":
+                gateway_cfg["advertise"]["port"] = proxy_port
+            elif not gateway_cfg.get("url"):
+                gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                                   "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+                gateway_cfg["url"] = f"http://{gateway}:{proxy_port}"
+            else:
+                from urllib.parse import urlsplit, urlunsplit
+                url = urlsplit(gateway_cfg["url"])
+                gateway_cfg["url"] = urlunsplit((url.scheme, f"{url.hostname}:{proxy_port}", url.path, "", ""))
+        else:
+            gateway = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                               "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+            deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
+                      "gateway": {"listen": f"0.0.0.0:{proxy_port}", "url": f"http://{gateway}:{proxy_port}",
+                                  "state_dir": str(root / "gateway")},
+                      "tts": {"sidecar_image": os.environ["LDM_TTS_SIDECAR_IMAGE"],
+                              "guest_dir": os.environ["LDM_TTS_GUEST_DIR"],
+                              "guest_cache": os.environ["LDM_TTS_GUEST_CACHE"], "guest_task_id": "dev_d085"}}
+        deploy.setdefault("scheduler", {}).setdefault("slots", {"episode": 2, "campaign": 1, "scorer": 1})
         deploy_path = root / "deploy.yaml"
         deploy_path.write_text(yaml.safe_dump(deploy))
+        deploy = load_deploy(deploy_path)
         proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ready(proxy_port)
-        ctx = SimpleNamespace(data_root=root, providers=load_providers(provider_path), deploy=deploy,
-                              gateway_url=gateway_url, storage=LocalStorage(root),
-                              index=SqliteIndex(root / "index.sqlite"))
+        gateway_url = resolve_gateway_url(deploy, wait_sec=60)
+        execution = build_backend(deploy).execution
+        ctx = RunContext(root, LocalStorage(root), SqliteIndex(root / "index.sqlite"),
+                         load_providers(provider_path), gateway_url, deploy, execution)
         snapshot = root / "snapshots/dev_d085/diff/r0"
         CaseAdapter(case).r0_snapshot(snapshot)
         spec = EpisodeSpec("diff", "dev_d085/diff/r0", ModelEndpoint("fake", "fake", gateway_url),
@@ -302,6 +332,9 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
         record = run_episode(spec, case, PROFILE_DIR, ctx)
+        assert json.loads((episode_dir(root, spec) / "record.json").read_text())["execution"]["runner"] == execution.episode
+        assert json.loads((campaign / "run.json").read_text())["tool_backend"] == (
+            execution.tts_tools or deploy.get("tts", {}).get("tool_backend", "gondolin"))
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
         expected = "policy_failure" if scenario == "E" else "ok"
         assert record.status == expected, (record.status, record.failure)
@@ -309,6 +342,24 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
+        if os.environ.get("LDM_DIFF_EPISODE_ONLY_LC") == "1":
+            assert execution.episode == "sandbox", "LC requires a sandbox episode deployment"
+            local_spec = replace(spec, run_id="diff-local")
+            local_ctx = replace(ctx, execution=Execution())
+            local_record = run_episode(local_spec, case, PROFILE_DIR, local_ctx)
+            assert local_record.status == expected, (local_record.status, local_record.failure)
+            local_requests = requests(episode_dir(root, local_spec) / "raw/proxy", "*.request.json")
+            assert local_requests
+            first = diff_requests(local_requests[0], episode[0], mode="first", api=api)
+            print(f"DIFF LC FIRST {scenario}: {first}")
+            assert first.ok, str(first)
+            if scenario in ("C", "D"):
+                mode = "tool_result" if scenario == "C" else "submission"
+                cross = diff_requests(leaf_turn(local_requests[-1], api), leaf_turn(episode[-1], api),
+                                      mode=mode, api=api)
+                print(f"DIFF LC {scenario}: {cross}")
+            elif scenario == "E":
+                print(f"DIFF LC E: {diff_sessions(local_requests, episode, mode='nudge', api=api)}")
         if scenario == "A":
             for path in (tts[0], episode[0]):
                 assert "Current working directory: /workspace" in path.read_text()
@@ -351,7 +402,8 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             right_outputs = [output_text(slot) for slot in result_slots(right, api)]
             if scenario == "C":
                 assert len(left_outputs) == len(right_outputs) == 7
-                left, right = normalize_probe(left, api), normalize_probe(right, api)
+                permissions = deploy.get("sandbox", {}).get("layout", {}).get("readonly") == "permissions"
+                left, right = normalize_probe(left, api, permissions), normalize_probe(right, api, permissions)
             else:
                 for outputs in (left_outputs, right_outputs):
                     assert len(outputs) == 8
