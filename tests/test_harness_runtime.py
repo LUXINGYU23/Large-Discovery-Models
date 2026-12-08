@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -13,11 +15,13 @@ from unittest.mock import patch
 
 import pytest
 
+from ldm_tts.cli.runner import build_plan
 from ldm_tts.engine.run_store import _validate_resume_snapshot
 from ldm_tts.harness import (
     DockerPolicyExecutor,
     DockerSidecarTransport,
     HarnessClient,
+    HarnessError,
     HarnessLimits,
     HarnessMcpServer,
     HarnessMcpValue,
@@ -32,13 +36,17 @@ from ldm_tts.harness import (
     SidecarTransport,
     add_runtime_cli_args,
     canonical_sha256,
+    directory_sha256,
     file_sha256,
 )
 from ldm_tts.harness.container import pi_sidecar_command
 from ldm_tts.harness.pi import PiGuestRuntime, PiHarnessConfig, policy_mcp_server
 from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV
-from ldm_tts.registration.dependencies import has_failures
+from ldm_tts.registration.dependencies import has_failures, plan_check_context
 from ldm_tts.sandbox import FakeSandboxProvider, LedgerProvider, load_runtime_config
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+REAL_HARNESS_DIR = REPO_ROOT / "harnesses" / "pi"
 
 
 def _remote_config_dict(
@@ -260,10 +268,10 @@ def test_config_priority_cli_gt_yaml_gt_env_gt_default_and_transport_override(tm
     assert rt_map.config.sandbox.images["delta"]["default"] == "cli-image:v1"
     assert rt_map.config.sidecar.transport == "docker"
 
-    # Invalid inline JSON and invalid transport override raise ValueError
-    with pytest.raises(ValueError, match="invalid inline runtime config JSON"):
+    # Invalid runtime config sources and invalid transport override raise ValueError
+    with pytest.raises(ValueError, match="runtime config file not found"):
         HarnessRuntime.from_args(env={YAML_SANDBOX_ENV: "{broken"})
-    with pytest.raises(ValueError, match="must be a mapping"):
+    with pytest.raises(ValueError, match="runtime config file not found"):
         HarnessRuntime.from_args(env={YAML_SANDBOX_ENV: "[1, 2]"})
     with pytest.raises(ValueError, match="unsupported runtime config source"):
         HarnessRuntime.from_args(yaml_sandbox=123)  # type: ignore[arg-type]
@@ -500,7 +508,7 @@ def test_process_sidecar_transport_symlinks_path_pythonpath_policy_and_t3_mcp(
     with pytest.raises(FileNotFoundError, match=r"npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build"):
         broken_transport.command(sym_artifacts, mounts=(), environment={})
 
-    # policy_mcp_server injects LDM_POLICY_RUNNER, LDM_POLICY_PYTHON, host paths, custom node
+    # policy_mcp_server normalizes root/workspace/diagnostics with realpath (H4) and injects runner/python
     pol_mcp = transport.policy_mcp_server(
         sym_artifacts,
         diagnostics_host_path=sym_diag,
@@ -508,11 +516,13 @@ def test_process_sidecar_transport_symlinks_path_pythonpath_policy_and_t3_mcp(
         diagnostics_sha256=diag_sha,
     )
     pol_env = {k: v.value for k, v in pol_mcp.env}
+    real_artifacts_resolved = Path(os.path.realpath(real_artifacts))
+    real_diag_resolved = Path(os.path.realpath(real_diag_dir / "ucb_diagnostics.py"))
     assert pol_mcp.command == "/custom/node"
     assert pol_mcp.args == (str(symlink_harness_dir / "dist" / "policy-mcp.js"), "stdio")
-    assert pol_env["LDM_POLICY_ROOT"] == str(sym_artifacts)
-    assert pol_env["LDM_POLICY_WORKSPACE"] == str(sym_artifacts / "sessions" / "policy_architect" / "workspace")
-    assert pol_env["LDM_POLICY_DIAGNOSTICS"] == str(sym_diag)
+    assert pol_env["LDM_POLICY_ROOT"] == str(real_artifacts_resolved)
+    assert pol_env["LDM_POLICY_WORKSPACE"] == str(real_artifacts_resolved / "sessions" / "policy_architect" / "workspace")
+    assert pol_env["LDM_POLICY_DIAGNOSTICS"] == str(real_diag_resolved)
     assert pol_env["LDM_POLICY_DIAGNOSTICS_SHA256"] == diag_sha
     assert pol_env["LDM_POLICY_RUNNER"] == str(symlink_harness_dir / "policy_runner.py")
     assert pol_env["LDM_POLICY_PYTHON"] == sym_python
@@ -617,7 +627,8 @@ def test_process_sidecar_transport_symlinks_path_pythonpath_policy_and_t3_mcp(
     t3_env = dict(remapped_t3.env)
     assert t3_env["LDM_T3_HOST_SOCKET"].value == str(sym_sockets / "host.sock")
     assert t3_env["API_TOKEN"].secret_name == "mcp.t3.tok"
-    assert remapped_t3.config_sha256 != t3_orig_sha
+    # Logical config_sha256 stays invariant across host snapshot/socket paths (H6).
+    assert remapped_t3.config_sha256 == t3_orig_sha
 
     # Calling remap_config a second time is idempotent (no duplicate --import, same hashes).
     remapped_twice = runtime.remap_config(remapped, artifact_root=sym_artifacts, mounts=mounts)
@@ -755,7 +766,7 @@ def test_check_dependencies_is_backend_aware(tmp_path: Path, monkeypatch: pytest
     )
     rt = HarnessRuntime(cfg)
 
-    def which_no_docker(name: str) -> str | None:
+    def which_no_docker(name: str, **_kwargs: object) -> str | None:
         if name == "docker":
             return None
         if name == "node":
@@ -794,7 +805,7 @@ def test_check_dependencies_is_backend_aware(tmp_path: Path, monkeypatch: pytest
             )
         )
     )
-    monkeypatch.setattr("ldm_tts.harness.runtime.shutil.which", lambda _name: None)
+    monkeypatch.setattr("ldm_tts.harness.runtime.shutil.which", lambda _name, **_kw: None)
     checks_missing = {c.name: c for c in rt_missing.check_dependencies("nucleobench")}
     assert checks_missing["harness_node"].status == "fail"
     assert checks_missing["harness_sidecar_bundle"].status == "fail"
@@ -806,7 +817,7 @@ def test_check_dependencies_is_backend_aware(tmp_path: Path, monkeypatch: pytest
     )
     monkeypatch.setattr(
         "ldm_tts.harness.runtime.shutil.which",
-        lambda name: "/usr/bin/docker" if name == "docker" else None,
+        lambda name, **_kw: "/usr/bin/docker" if name == "docker" else None,
     )
     remote_docker_checks = {c.name: c for c in rt_docker_remote.check_dependencies("reasyn")}
     assert remote_docker_checks["harness_docker"].status == "ok"
@@ -820,7 +831,7 @@ def test_check_dependencies_is_backend_aware(tmp_path: Path, monkeypatch: pytest
     assert local_checks["harness_kvm"].status in {"ok", "warn"}
     assert not has_failures(list(local_checks.values()))
 
-    monkeypatch.setattr("ldm_tts.harness.runtime.shutil.which", lambda _name: None)
+    monkeypatch.setattr("ldm_tts.harness.runtime.shutil.which", lambda _name, **_kw: None)
     local_no_docker = {c.name: c for c in rt_local.check_dependencies("atomworld")}
     assert local_no_docker["harness_docker"].status == "fail"
     assert has_failures(list(local_no_docker.values()))
@@ -918,8 +929,10 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     by_id = {srv.server_id: srv for srv in remapped.mcp_servers}
     pol_env = {k: v.value for k, v in by_id["ldm_policy"].env}
-    assert pol_env["LDM_POLICY_WORKSPACE"] == str(artifact_root / "sessions" / "custom_policy" / "workspace")
-    assert pol_env["LDM_POLICY_DIAGNOSTICS"] == str(diag)
+    real_artifact_root = Path(os.path.realpath(artifact_root))
+    real_diag = Path(os.path.realpath(diag))
+    assert pol_env["LDM_POLICY_WORKSPACE"] == str(real_artifact_root / "sessions" / "custom_policy" / "workspace")
+    assert pol_env["LDM_POLICY_DIAGNOSTICS"] == str(real_diag)
     assert pol_env["EXTRA_PATH"] == str(artifact_root / "extra.json")
     assert by_id["custom_mcp"].command == str(tmp_path / "resources_uncreated" / "bin" / "mcp_srv")
     assert by_id["custom_mcp"].args == (str(artifact_root / "input.json"), "relative/arg")
@@ -956,8 +969,10 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
             )
         )
     )
-    with pytest.raises(ValueError, match="unexpanded placeholders"):
-        unexpanded_rt.build_policy_executor(task_id="nucleobench", image="ignored")
+    # H7: template ledger with ledger_root=None skips ledger wrapping cleanly without raising.
+    no_ledger_exec = unexpanded_rt.build_policy_executor(task_id="nucleobench", image="ignored")
+    assert isinstance(no_ledger_exec, SandboxPolicyExecutor)
+    assert not isinstance(no_ledger_exec.provider, LedgerProvider)
 
     # 3) Local default build_policy_executor constructs real DockerPolicyExecutor
     local_rt = HarnessRuntime.from_args(env={})
@@ -973,7 +988,7 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
     # 4) check_dependencies node errors (OSError, unparseable output), docker sandbox missing, policy_docker ok
     monkeypatch.setattr(
         "ldm_tts.harness.runtime.shutil.which",
-        lambda name: f"/usr/bin/{name}" if name in {"node", "delta-cli", "docker"} else None,
+        lambda name, **_kw: f"/usr/bin/{name}" if name in {"node", "delta-cli", "docker"} else None,
     )
     monkeypatch.setattr(
         "ldm_tts.harness.runtime.subprocess.run",
@@ -996,7 +1011,7 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr("ldm_tts.harness.runtime.subprocess.run", lambda *a, **kw: node_ok)
     monkeypatch.setattr(
         "ldm_tts.harness.runtime.shutil.which",
-        lambda name: "/usr/bin/node" if name == "node" else None,
+        lambda name, **_kw: "/usr/bin/node" if name == "node" else None,
     )
     no_docker_sb = {c.name: c for c in docker_sb_rt.check_dependencies("reasyn")}
     assert no_docker_sb["sandbox_docker"].status == "fail"
@@ -1014,7 +1029,7 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     monkeypatch.setattr(
         "ldm_tts.harness.runtime.shutil.which",
-        lambda name: f"/usr/bin/{name}" if name in {"node", "delta-cli", "docker"} else None,
+        lambda name, **_kw: f"/usr/bin/{name}" if name in {"node", "delta-cli", "docker"} else None,
     )
     hybrid_ok = {c.name: c for c in hybrid_rt.check_dependencies("reasyn")}
     assert hybrid_ok["policy_docker"].status == "ok"
@@ -1026,3 +1041,580 @@ def test_runtime_edge_cases_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyP
     remote_docker_checks = {c.name: c for c in remote_docker_local.check_dependencies("atomworld")}
     assert "harness_kvm" not in remote_docker_checks
     assert remote_docker_checks["harness_docker"].status == "ok"
+
+
+def test_h1_preflight_cli_equals_flag_matches_argparse(tmp_path: Path) -> None:
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    delta_cfg = tmp_path / "delta.json"
+    delta_cfg.write_text(
+        json.dumps(
+            _remote_config_dict(
+                provider_type="delta_cli",
+                transport="process",
+                harness_dir=str(harness_dir),
+            )
+        ),
+        encoding="utf-8",
+    )
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    mock_node = mock_bin / "node"
+    mock_node.write_text("#!/bin/sh\necho v22.15.0\n", encoding="utf-8")
+    mock_node.chmod(0o755)
+    mock_delta = mock_bin / "delta-cli"
+    mock_delta.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    mock_delta.chmod(0o755)
+
+    plan = build_plan(
+        {
+            "name": "h1_equals_flag",
+            "task": "nucleobench",
+            "sandbox": {"mode": "local_gondolin"},
+            "env": {"PATH": str(mock_bin)},
+            "extra_args": [
+                f"--harness-runtime-config={delta_cfg}",
+                "--harness-sidecar-transport=process",
+            ],
+        },
+        tmp_path / "exp.yaml",
+    )
+
+    task, plan_args, plan_env, _cwd, _mode = plan_check_context(plan)
+    assert task == "nucleobench"
+    rt_preflight = HarnessRuntime.from_args(plan_args, env=plan_env)
+
+    parser = argparse.ArgumentParser()
+    add_runtime_cli_args(parser)
+    parsed_args = parser.parse_args(plan["argv"])
+    rt_exec = HarnessRuntime.from_args(parsed_args, env=plan_env)
+
+    assert rt_preflight.config == rt_exec.config
+    assert rt_preflight.is_remote_sandbox
+    assert rt_preflight.config.sidecar.transport == "process"
+    checks = rt_preflight.check_dependencies(task)
+    assert not has_failures(checks)
+    assert {c.name: c.status for c in checks} == {
+        "harness_node": "ok",
+        "harness_sidecar_bundle": "ok",
+        "sandbox_delta_cli": "ok",
+    }
+
+
+def test_h2_preflight_uses_plan_env_path_and_expands_tilde_node(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    empty_host_bin = tmp_path / "empty_host_bin"
+    empty_host_bin.mkdir()
+    monkeypatch.setenv("PATH", str(empty_host_bin))
+
+    plan_bin = tmp_path / "plan_bin"
+    plan_bin.mkdir()
+    for name, body in (
+        ("node", "#!/bin/sh\necho v22.15.1\n"),
+        ("delta-cli", "#!/bin/sh\nexit 0\n"),
+    ):
+        script = plan_bin / name
+        script.write_text(body, encoding="utf-8")
+        script.chmod(stat.S_IRWXU)
+
+    delta_cfg = _remote_config_dict(
+        provider_type="delta_cli",
+        transport="process",
+        harness_dir=str(harness_dir),
+    )
+    # Without plan PATH, preflight fails; with plan PATH, preflight passes using plan PATH.
+    rt_host = HarnessRuntime.from_args(yaml_sandbox=delta_cfg, env={"PATH": str(empty_host_bin)})
+    assert has_failures(rt_host.check_dependencies("nucleobench"))
+
+    rt_plan = HarnessRuntime.from_args(yaml_sandbox=delta_cfg, env={"PATH": str(plan_bin)})
+    plan_checks = rt_plan.check_dependencies("nucleobench")
+    assert not has_failures(plan_checks)
+    by_name = {c.name: c for c in plan_checks}
+    assert by_name["harness_node"].detail == str(plan_bin / "node")
+    assert by_name["sandbox_delta_cli"].detail == str(plan_bin / "delta-cli")
+
+    # sidecar.node with ~/bin/node expands ~ consistently in preflight and launch command.
+    fake_home = tmp_path / "fake_home"
+    (fake_home / "bin").mkdir(parents=True)
+    tilde_node = fake_home / "bin" / "node"
+    tilde_node.write_text("#!/bin/sh\necho v24.2.0\n", encoding="utf-8")
+    tilde_node.chmod(stat.S_IRWXU)
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    tilde_cfg = _remote_config_dict(
+        provider_type="delta_cli",
+        transport="process",
+        harness_dir=str(harness_dir),
+        node="~/bin/node",
+    )
+    rt_tilde = HarnessRuntime.from_args(yaml_sandbox=tilde_cfg, env={"PATH": str(plan_bin)})
+    assert isinstance(rt_tilde.transport, ProcessSidecarTransport)
+    assert rt_tilde.transport.node == str(tilde_node)
+    assert "~" not in rt_tilde.transport.node
+    tilde_checks = rt_tilde.check_dependencies("nucleobench")
+    assert not has_failures(tilde_checks)
+    cmd = rt_tilde.transport.command(tmp_path / "artifacts", mounts=(), environment={})
+    assert cmd[-2] == str(tilde_node)
+    assert "~" not in cmd[-2]
+    pol = rt_tilde.transport.policy_mcp_server(tmp_path / "artifacts")
+    assert pol.command == str(tilde_node)
+
+
+def test_h3_cli_sidecar_image_always_overrides_yaml_including_default_name(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    cfg_dict = _remote_config_dict(provider_type="docker", transport="docker")
+    cfg_dict["sidecar"]["image"] = "review/custom:v1"  # type: ignore[index]
+
+    rt = HarnessRuntime.from_args(argparse.Namespace(), yaml_sandbox=cfg_dict, env={})
+    pi_cfg = _make_pi_config()
+
+    # Unspecified sidecar_image uses YAML sidecar.image.
+    captured_default: dict[str, object] = {}
+    rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=pi_cfg,
+        api_key="k",
+        client_cls=lambda cmd, **kw: captured_default.update(cmd=cmd) or SimpleNamespace(cmd=cmd),  # type: ignore[arg-type]
+    )
+    assert captured_default["cmd"][-1] == "review/custom:v1"  # type: ignore[index]
+
+    # Explicit sidecar_image="ldm-pi-harness:latest" MUST override YAML review/custom:v1.
+    captured_explicit: dict[str, object] = {}
+    rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=pi_cfg,
+        api_key="k",
+        sidecar_image="ldm-pi-harness:latest",
+        client_cls=lambda cmd, **kw: captured_explicit.update(cmd=cmd) or SimpleNamespace(cmd=cmd),  # type: ignore[arg-type]
+    )
+    assert captured_explicit["cmd"][-1] == "ldm-pi-harness:latest"  # type: ignore[index]
+
+    # Explicit --harness-sidecar-image via args in from_args also overrides YAML.
+    rt_cli_img = HarnessRuntime.from_args(
+        argparse.Namespace(harness_sidecar_image="ldm-pi-harness:latest"),
+        yaml_sandbox=cfg_dict,
+        env={},
+    )
+    assert rt_cli_img.config.sidecar.image == "ldm-pi-harness:latest"
+    captured_from_args: dict[str, object] = {}
+    rt_cli_img.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=pi_cfg,
+        api_key="k",
+        client_cls=lambda cmd, **kw: captured_from_args.update(cmd=cmd) or SimpleNamespace(cmd=cmd),  # type: ignore[arg-type]
+    )
+    assert captured_from_args["cmd"][-1] == "ldm-pi-harness:latest"  # type: ignore[index]
+
+
+def test_h4_real_policy_mcp_succeeds_with_symlinked_run_directory(tmp_path: Path) -> None:
+    real_base = tmp_path / "real"
+    link_base = tmp_path / "link"
+    real_base.mkdir()
+    link_base.symlink_to(real_base, target_is_directory=True)
+
+    real_root = real_base / "policy_harness"
+    sym_root = link_base / "policy_harness"
+    workspace = real_root / "sessions" / "policy_architect" / "workspace"
+    round_dir = real_root / "rounds" / "round_001"
+    workspace.mkdir(parents=True)
+    round_dir.mkdir(parents=True)
+    (round_dir / "contract.json").write_text(json.dumps({"feature_names": ["x"]}), encoding="utf-8")
+    (round_dir / "input.json").write_text(json.dumps({"execution_context": {}}), encoding="utf-8")
+    (round_dir / "research_snapshot.json").write_text(json.dumps({"history": []}), encoding="utf-8")
+    (round_dir / "arrays.npz").write_bytes(b"npz-fixture")
+    (real_root / "active_round.json").write_text(
+        json.dumps({
+            "round_index": 1,
+            "round_path": "rounds/round_001",
+            "input_sha256": "a" * 64,
+            "contract_sha256": "b" * 64,
+            "active_policy": None,
+        }),
+        encoding="utf-8",
+    )
+
+    policy_mcp_js = REAL_HARNESS_DIR / "dist" / "policy-mcp.js"
+    node_bin = shutil.which("node")
+    if node_bin is None or not policy_mcp_js.is_file():
+        pytest.skip("real harnesses/pi/dist/policy-mcp.js or node is unavailable")
+
+    transport = ProcessSidecarTransport(harness_dir=REAL_HARNESS_DIR, node=node_bin)
+    server = transport.policy_mcp_server(sym_root)
+    server_env = {**os.environ, **{k: v.value for k, v in server.env if v.value is not None}}
+    assert server_env["LDM_POLICY_ROOT"] == os.path.realpath(real_root)
+    assert server_env["LDM_POLICY_WORKSPACE"] == os.path.realpath(workspace)
+
+    assert server.command is not None
+    proc = subprocess.Popen(
+        [server.command, *server.args],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        env=server_env,
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        init_req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "dc6-h4-test", "version": "1.0.0"},
+            },
+        }
+        proc.stdin.write(json.dumps(init_req) + "\n")
+        proc.stdin.flush()
+        init_resp = json.loads(proc.stdout.readline())
+        assert init_resp["id"] == 1 and "result" in init_resp
+
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}) + "\n")
+        call_req = {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "inspect_policy_contract", "arguments": {}},
+        }
+        proc.stdin.write(json.dumps(call_req) + "\n")
+        proc.stdin.flush()
+        call_resp = json.loads(proc.stdout.readline())
+        assert call_resp["id"] == 2
+        result = call_resp["result"]
+        assert not result.get("isError"), result
+        assert result["structuredContent"]["round_index"] == 1
+        assert (workspace / ".ldm-resources" / "policy" / "round_001" / "contract.json").is_file()
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        proc.wait(timeout=10)
+
+
+def test_h5_t3_mcp_loads_sidecar_resolve_for_both_container_and_host_paths(tmp_path: Path) -> None:
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    script = tmp_path / "external_t3_probe.mjs"
+    script.write_text(
+        'import { McpServer } from "@modelcontextprotocol/server";\n'
+        'import { z } from "zod";\n'
+        'console.log(JSON.stringify({ ok: typeof McpServer === "function" && typeof z.object === "function" }));\n',
+        encoding="utf-8",
+    )
+    sockets = tmp_path / "sockets"
+    sockets.mkdir()
+
+    use_real_node = shutil.which("node") is not None and (REAL_HARNESS_DIR / "dist" / "sidecar-resolve.js").is_file()
+    harness_dir = REAL_HARNESS_DIR if use_real_node else _make_fake_harness_dir(tmp_path)
+    node_bin = shutil.which("node") or "node"
+
+    rt = HarnessRuntime(
+        load_runtime_config(
+            _remote_config_dict(
+                provider_type="delta_cli",
+                transport="process",
+                harness_dir=str(harness_dir),
+                node=node_bin,
+            )
+        )
+    )
+    assert isinstance(rt.transport, ProcessSidecarTransport)
+    mounts = ((script, "/app/t3-mcp.mjs", True), (sockets, "/t3-host", False))
+    resolve_hook = str(harness_dir / "dist" / "sidecar-resolve.js")
+
+    # Both container path (/app/t3-mcp.mjs) and pre-mapped host path (transport.sidecar_path(...))
+    for arg0 in ("/app/t3-mcp.mjs", str(rt.transport.sidecar_path(script, "/app/t3-mcp.mjs"))):
+        t3_srv = HarnessMcpServer(
+            server_id="t3",
+            transport="stdio",
+            tools=("get_contract",),
+            config_sha256="a" * 64,
+            command="node",
+            args=(arg0, "stdio"),
+            env=(("LDM_T3_HOST_SOCKET", HarnessMcpValue(value="/t3-host/host.sock")),),
+        )
+        remapped = rt.remap_config(_make_pi_config(mcp_servers=(t3_srv,)), artifact_root=artifact_root, mounts=mounts)
+        out_srv = remapped.mcp_servers[0]
+        assert out_srv.args == ("--import", resolve_hook, str(script), "stdio")
+        assert dict(out_srv.env)["LDM_T3_HOST_SOCKET"].value == str(sockets / "host.sock")
+        assert out_srv.config_sha256 == "a" * 64
+        # Idempotent on second remap
+        remapped_again = rt.remap_config(remapped, artifact_root=artifact_root, mounts=mounts)
+        assert remapped_again.mcp_servers[0] == out_srv
+
+        if use_real_node:
+            assert out_srv.command is not None
+            proc = subprocess.run(
+                [out_srv.command, *out_srv.args],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert proc.returncode == 0, proc.stderr
+            assert json.loads(proc.stdout.strip()) == {"ok": True}
+
+    if not use_real_node:
+        pytest.skip("real harnesses/pi/dist/sidecar-resolve.js or node is unavailable")
+
+
+def test_h6_idempotent_remapping_under_artifacts_prefix_and_real_cross_snapshot_resume(
+    tmp_path: Path,
+) -> None:
+    # Part 1: artifact_root under /artifacts/run must remap idempotently without doubling run/.
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    rt = HarnessRuntime(
+        load_runtime_config(
+            _remote_config_dict(
+                provider_type="delta_cli",
+                transport="process",
+                harness_dir=str(harness_dir),
+            )
+        )
+    )
+    overlapping_root = Path("/artifacts/run")
+    cfg = _make_pi_config(
+        agents_path=Path("/artifacts/main-research.md"),
+        skill_dirs=(Path("/artifacts/skills/s1"),),
+    )
+    once = rt.remap_config(cfg, artifact_root=overlapping_root, mounts=())
+    twice = rt.remap_config(once, artifact_root=overlapping_root, mounts=())
+    assert once.profiles[0].agents_path == Path("/artifacts/run/main-research.md")
+    assert once.profiles[0].skill_dirs == (Path("/artifacts/run/skills/s1"),)
+    assert twice == once
+
+    # Part 2: policy_mcp_server config_sha256 is invariant across different harness_dir / artifact_root.
+    snap1_dir = _make_fake_harness_dir(tmp_path / "snap1")
+    snap2_dir = _make_fake_harness_dir(tmp_path / "snap2")
+    t1 = ProcessSidecarTransport(harness_dir=snap1_dir, node="/v1/node")
+    t2 = ProcessSidecarTransport(harness_dir=snap2_dir, node="/v2/node")
+    assert t1.policy_mcp_server(tmp_path / "run1").config_sha256 == t2.policy_mcp_server(tmp_path / "run2").config_sha256
+
+    # Part 3: real Node sidecar cross-snapshot resume (H20).
+    main_js = REAL_HARNESS_DIR / "dist" / "main.js"
+    node_bin = shutil.which("node")
+    if node_bin is None or not main_js.is_file():
+        pytest.skip("real harnesses/pi/dist/main.js or node is unavailable")
+
+    artifact_root = tmp_path / "shared_run" / "harness"
+    artifact_root.mkdir(parents=True)
+
+    agents_content = "# Cross-snapshot test agent\n"
+    skill_content = "---\nname: s1\ndescription: skill one\n---\n# Skill 1\n"
+    ext_content = "export default function ext() {}\n"
+
+    def make_snapshot(name: str, *, agents: str = agents_content) -> Path:
+        res = tmp_path / name / "resources"
+        (res / "profiles" / "research").mkdir(parents=True)
+        (res / "skills" / "s1").mkdir(parents=True)
+        (res / "tools").mkdir(parents=True)
+        (res / "profiles" / "research" / "AGENTS.md").write_text(agents, encoding="utf-8")
+        (res / "skills" / "s1" / "SKILL.md").write_text(skill_content, encoding="utf-8")
+        (res / "tools" / "ext.mjs").write_text(ext_content, encoding="utf-8")
+        return res
+
+    snap_a = make_snapshot("snapshot_a")
+    snap_b = make_snapshot("snapshot_b")
+
+    def build_pi_cfg(res: Path, *, tool_names: tuple[str, ...] = ("describe_task",), agents_sha: str | None = None) -> PiHarnessConfig:
+        a_sha = agents_sha or file_sha256(res / "profiles" / "research" / "AGENTS.md")
+        s_sha = directory_sha256(res / "skills" / "s1")
+        e_sha = file_sha256(res / "tools" / "ext.mjs")
+        contract = HarnessSubmissionContract(
+            contract_id="research_brief",
+            tool_name="submit_research",
+            payload_schema={
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"brief": {"type": "string"}},
+                "required": ["brief"],
+            },
+        )
+        return PiHarnessConfig(
+            artifact_root=Path("/artifacts"),
+            profiles=(
+                HarnessProfile(
+                    profile_id="main_research",
+                    agents_path=Path("/resources/profiles/research/AGENTS.md"),
+                    skill_dirs=(Path("/resources/skills/s1"),),
+                    agents_sha256=a_sha,
+                    skill_dir_sha256=(s_sha,),
+                ),
+            ),
+            campaign_id="camp-cross-snap",
+            task_id="nucleobench",
+            case_id="case-resume",
+            seed=0,
+            submission_contract=contract,
+            limits=HarnessLimits(wall_time_seconds=60, tool_call_budgets={"web_search": 0, "web_fetch": 0}),
+            base_url="http://127.0.0.1:18900",
+            model="fake-model",
+            guest_runtime=PiGuestRuntime(
+                image_ref="ldm/nucleobench:aaaaaaaaaaaa",
+                recipe_sha256="a" * 64,
+                rootfs_size="2G",
+                install_policy="session_overlay",
+            ),
+            tool_extensions=(
+                HarnessToolExtension(Path("/resources/tools/ext.mjs"), e_sha, tool_names),
+            ),
+            context7_enabled=False,
+        )
+
+    real_rt = HarnessRuntime(
+        load_runtime_config(
+            _remote_config_dict(
+                provider_type="delta_cli",
+                transport="process",
+                harness_dir=str(REAL_HARNESS_DIR),
+                node=node_bin,
+            )
+        ),
+        provider=FakeSandboxProvider(),
+    )
+
+    with real_rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=build_pi_cfg(snap_a),
+        api_key="unused-placeholder",
+        mounts=((snap_a, "/resources", True),),
+        response_timeout_seconds=30.0,
+    ):
+        assert (artifact_root / "manifest.json").is_file()
+
+    # Restart on the exact same artifact_root from a different snapshot path with identical contents.
+    with real_rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=build_pi_cfg(snap_b),
+        api_key="unused-placeholder",
+        mounts=((snap_b, "/resources", True),),
+        response_timeout_seconds=30.0,
+    ):
+        assert (artifact_root / "manifest.json").is_file()
+
+    # Modifying tool_names must fail identity check.
+    bad_tools_client = real_rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=build_pi_cfg(snap_b, tool_names=("changed_tool",)),
+        api_key="unused-placeholder",
+        mounts=((snap_b, "/resources", True),),
+        response_timeout_seconds=30.0,
+    )
+    with pytest.raises(HarnessError, match="Harness initialization identity changed"):
+        bad_tools_client.start()
+    bad_tools_client.close()
+
+    # Tampering AGENTS.md on disk without updating digest must fail digest check.
+    (snap_b / "profiles" / "research" / "AGENTS.md").write_text("# Tampered\n", encoding="utf-8")
+    tampered_client = real_rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=build_pi_cfg(snap_b, agents_sha=file_sha256(snap_a / "profiles" / "research" / "AGENTS.md")),
+        api_key="unused-placeholder",
+        mounts=((snap_b, "/resources", True),),
+        response_timeout_seconds=30.0,
+    )
+    with pytest.raises(HarnessError, match="AGENTS\\.md digest mismatch"):
+        tampered_client.start()
+    tampered_client.close()
+
+
+def test_h7_example_delta_config_builds_policy_executor_without_ledger_root_and_brace_path(
+    tmp_path: Path,
+) -> None:
+    example = REPO_ROOT / "config" / "sandbox" / "delta.example.yaml"
+    rt = HarnessRuntime.from_args(yaml_sandbox=example, env={})
+    pol_exec = rt.build_policy_executor(task_id="nucleobench", image="ignored")
+    assert isinstance(pol_exec, SandboxPolicyExecutor)
+    assert not isinstance(pol_exec.provider, LedgerProvider)
+
+    # A path starting with {run_dir}/runtime.yaml must be treated as a file path, never JSON.
+    brace_dir = tmp_path / "{run_dir}"
+    brace_dir.mkdir()
+    brace_cfg = brace_dir / "runtime.yaml"
+    brace_cfg.write_text("mode: local_gondolin\n", encoding="utf-8")
+    rt_brace = HarnessRuntime.from_args(yaml_sandbox=str(brace_cfg), env={})
+    assert not rt_brace.is_remote_sandbox
+
+    with pytest.raises(ValueError, match="runtime config file not found"):
+        HarnessRuntime.from_args(yaml_sandbox="{run_dir}/missing_runtime.yaml", env={})
+
+
+def test_h9_remote_docker_skips_gondolin_cache_with_unwritable_home(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    artifact_root = tmp_path / "artifacts"
+    artifact_root.mkdir()
+    monkeypatch.setenv("HOME", "/sys")
+
+    cfg = load_runtime_config(_remote_config_dict(provider_type="docker", transport="docker"))
+    rt = HarnessRuntime(cfg, provider=FakeSandboxProvider())
+    captured: dict[str, object] = {}
+    rt.build_client(
+        task_id="nucleobench",
+        artifact_root=artifact_root,
+        config=_make_pi_config(),
+        api_key="k",
+        client_cls=lambda cmd, **kw: captured.update(cmd=cmd) or SimpleNamespace(cmd=cmd),  # type: ignore[arg-type]
+    )
+    cmd = captured["cmd"]
+    assert isinstance(cmd, list)
+    joined = " ".join(cmd)
+    assert "/dev/kvm" not in joined
+    assert "--group-add" not in cmd
+    assert "/runtime-home/.cache/gondolin" not in joined
+    assert "GONDOLIN_IMAGE_STORE" not in joined
+    assert "GONDOLIN_SESSIONS_DIR" not in joined
+    assert "LDM_HARNESS_CACHE_ROOT" not in joined
+    assert "TMPDIR=/tmp" in cmd
+
+    # Local default with explicit cache_root still mounts Gondolin cache identically to origin/main.
+    cache_dir = tmp_path / "local_cache"
+    local_cmd = pi_sidecar_command(artifact_root, "ldm-pi-harness:latest", cache_root=cache_dir, kvm=True)
+    assert "/dev/kvm" in local_cmd
+    assert f"type=bind,src={cache_dir.resolve()},dst=/runtime-home/.cache/gondolin" in local_cmd
+    assert "GONDOLIN_IMAGE_STORE=/runtime-home/.cache/gondolin/images" in local_cmd
+
+
+def test_m1_remap_policy_mcp_preserves_restricted_tool_subset(tmp_path: Path) -> None:
+    harness_dir = _make_fake_harness_dir(tmp_path)
+    artifact_root = tmp_path / "policy_harness"
+    artifact_root.mkdir()
+    restricted = HarnessMcpServer(
+        server_id="ldm_policy",
+        transport="stdio",
+        tools=("inspect_policy_contract",),
+        config_sha256="a" * 64,
+        command="node",
+        args=("/app/dist/policy-mcp.js", "stdio"),
+        env=(
+            ("LDM_POLICY_ROOT", HarnessMcpValue(value="/artifacts")),
+            ("LDM_POLICY_WORKSPACE", HarnessMcpValue(value="/artifacts/sessions/policy_architect/workspace")),
+        ),
+    )
+    rt = HarnessRuntime(
+        load_runtime_config(
+            _remote_config_dict(
+                provider_type="delta_cli",
+                transport="process",
+                harness_dir=str(harness_dir),
+            )
+        )
+    )
+    remapped = rt.remap_config(
+        _make_pi_config(mcp_servers=(restricted,)),
+        artifact_root=artifact_root,
+        mounts=(),
+    )
+    assert remapped.mcp_servers[0].tools == ("inspect_policy_contract",)
