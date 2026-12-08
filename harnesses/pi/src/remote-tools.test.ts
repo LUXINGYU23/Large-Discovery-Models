@@ -622,9 +622,11 @@ test("host-tool file bridge pre-pulls workspace files, syncs put_resource, pushe
 			"submit_candidates",
 		);
 		const { tools, hooks } = registerRemoteExtension(controller);
-		const onCall = hooks.get("tool_call")!;
-		const onResult = hooks.get("tool_result")!;
-		assert.ok(onCall && onResult);
+		const onCall = hooks.get("tool_call");
+		const onResult = hooks.get("tool_result");
+		assert.equal(typeof onCall, "function");
+		assert.equal(typeof onResult, "function");
+		if (!onCall || !onResult) assert.fail("expected remote bridge hooks");
 
 		await controller.open("turn-1");
 
