@@ -1,0 +1,176 @@
+import asyncio
+import json
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+from aiohttp import ClientSession, web
+from aiohttp.test_utils import TestServer
+from yarl import URL
+
+from ldm_rl.gateway import create_app, read_access_token, resolve_gateway_url, resolve_local_gateway_url
+from ldm_rl.gateway.advertise import serve
+
+
+def provider(url, api='openai-completions', scheme='none'):
+    return SimpleNamespace(api=api, base_url=str(url).rstrip('/'), auth_scheme=scheme,
+                           key_file=None, limits={}, retry={'max': 0}, output_cap_field=None,
+                           models={'m': SimpleNamespace(max_output_tokens=20)})
+
+
+def route():
+    return {'route': 'r1', 'provider': 'p', 'model': 'm', 'record_prefix': 'records',
+            'record': 'full', 'output_cap': None, 'tags': {}}
+
+
+@pytest.mark.parametrize('api,path', [
+    ('openai-completions', '/chat/completions'), ('openai-responses', '/responses'),
+    ('anthropic-messages', '/v1/messages'), ('google-generative-ai', '/models/m:streamGenerateContent'),
+])
+def test_token_native_replay_and_restart(tmp_path, api, path):
+    async def run():
+        seen = []
+        payload = b'{"data":  42}'
+        events = b'data: first\n\ndata: second\n\n'
+        async def upstream(request):
+            seen.append((request.raw_path, await request.read()))
+            return web.Response(body=events, content_type='text/event-stream')
+        upstream_app = web.Application()
+        upstream_app.router.add_route('*', '/{tail:.*}', upstream)
+        token_file = tmp_path / 'token'
+        token_file.write_text('  token-secret  \n')
+        async with TestServer(upstream_app) as up:
+            p = provider(up.make_url('/v1'), api)
+            def app():
+                return create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway/',
+                                  access_token_file=token_file)
+            async with TestServer(app()) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    for method, endpoint in [('post', '/_routes'), ('get', '/_routes/r1'),
+                                             ('delete', '/_routes/r1'), ('get', '/_status'),
+                                             ('get', '/metrics'), ('post', '/r/r1/test')]:
+                        for prefix in ('', '/k/wrong'):
+                            async with client.request(method, base + prefix + endpoint) as response:
+                                assert response.status == 404
+                                assert 'token-secret' not in await response.text()
+                    auth = base + '/k/token-secret'
+                    async with client.post(auth + '/_routes', json=route()) as response:
+                        assert response.status == 201
+                        assert (await response.json())['base_url'] == 'http://gateway/k/token-secret/r/r1'
+                    for endpoint in ('/_routes/r1', '/_status', '/metrics'):
+                        async with client.get(auth + endpoint) as response:
+                            assert response.status == 200
+                            assert 'token-secret' not in await response.text()
+                    url = URL(auth + '/r/r1' + path + '/a%2Fb?x=a%20b&%6bey=credential&z=%2F', encoded=True)
+                    async with client.post(url, data=payload) as response:
+                        assert response.status == 200
+                        assert await response.read() == events
+            async with TestServer(app()) as gw:
+                auth = str(gw.make_url('/')).rstrip('/') + '/k/token-secret'
+                async with ClientSession() as client:
+                    async with client.post(auth + '/_routes', json=route()) as response:
+                        assert response.status == 200
+                    async with client.post(auth + '/r/r1/again', data=payload) as response:
+                        assert await response.read() == events
+                    async with client.delete(auth + '/_routes/r1') as response:
+                        assert response.status == 200
+        assert seen == [('/v1' + path + '/a%2Fb?x=a%20b&z=%2F', payload), ('/v1/again', payload)]
+        assert (tmp_path / 'records/1.request.json').read_bytes() == payload
+        assert (tmp_path / 'records/1.response.bin').read_bytes() == events
+        index = [json.loads(line) for line in (tmp_path / 'records/index.jsonl').read_text().splitlines()]
+        assert [row['path'] for row in index] == [path + '/a%2Fb', '/again']
+        assert [row['seq'] for row in index] == [1, 2]
+        for file in [tmp_path / 'records/index.jsonl', tmp_path / 'state/routes.jsonl']:
+            assert 'token-secret' not in file.read_text()
+    asyncio.run(run())
+
+
+def test_token_session_authorization(tmp_path):
+    async def run():
+        seen = []
+        async def upstream(request):
+            seen.append((request.headers.get('Authorization'), await request.read()))
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/capture', upstream)
+        token = tmp_path / 'token'
+        token.write_text('session-token')
+        async with TestServer(app) as up:
+            gateway = create_app({'p': provider(up.make_url('/'), scheme='session')}, tmp_path,
+                                 tmp_path / 'state', 'http://gateway', access_token_file=token)
+            async with TestServer(gateway) as gw:
+                url = str(gw.make_url('/')).rstrip('/') + '/k/session-token'
+                async with ClientSession() as client:
+                    assert (await client.post(url + '/_routes', json=route())).status == 201
+                    async with client.post(url + '/r/r1/capture', data=b'{  "x":1}',
+                                           headers={'Authorization': 'Bearer session-id'}) as response:
+                        assert await response.read() == b'ok'
+        assert seen == [('Bearer session-id', b'{  "x":1}')]
+    asyncio.run(run())
+
+
+def test_resolvers_and_empty_token(tmp_path):
+    token = tmp_path / 'token'
+    token.write_text(' access-token \n')
+    file = tmp_path / 'gateway-url'
+    deploy = {'gateway': {'url': 'http://fallback/', 'url_file': str(file),
+                          'local_url': 'http://localhost:123/', 'access_token_file': str(token)}}
+    assert read_access_token(deploy) == 'access-token'
+    assert resolve_gateway_url(deploy) == 'http://fallback/k/access-token'
+    assert resolve_local_gateway_url(deploy) == 'http://localhost:123/k/access-token'
+    def write():
+        time.sleep(.1)
+        file.write_text('\nhttp://published/\n')
+    thread = threading.Thread(target=write)
+    thread.start()
+    assert resolve_gateway_url(deploy, wait_sec=2) == 'http://published/k/access-token'
+    thread.join()
+    del deploy['gateway']['local_url']
+    assert resolve_local_gateway_url(deploy) == 'http://published/k/access-token'
+    token.write_text('  \n')
+    with pytest.raises(ValueError, match='empty'):
+        create_app({}, tmp_path, tmp_path / 'state', 'http://gateway', access_token_file=token)
+    with pytest.raises(ValueError, match='empty'):
+        resolve_gateway_url(deploy)
+
+
+def test_publish_after_binding(tmp_path, monkeypatch):
+    async def run():
+        token = tmp_path / 'token'
+        token.write_text('publish-token')
+        url_file = tmp_path / 'out/url'
+        deploy = {'gateway': {'url': 'http://fallback', 'url_file': str(url_file),
+                              'access_token_file': str(token),
+                              'advertise': {'mode': 'sandbox_expose', 'provider': 'cloud', 'port': 8900}},
+                  'sandbox': {'providers': {'cloud': {'cli_bin': '/fake/delta'}}}}
+        monkeypatch.setenv('OPENSANDBOX_ID', 'sandbox-id')
+        app = create_app({}, tmp_path, tmp_path / 'state', 'http://fallback', access_token_file=token)
+        calls = []
+        def expose(cli, sandbox_id, port):
+            calls.append((cli, sandbox_id, port))
+            return 'http://public/'
+        ready = asyncio.Event()
+        task = asyncio.create_task(serve(app, deploy, '127.0.0.1', 0, expose_callback=expose, ready=ready))
+        try:
+            await asyncio.wait_for(ready.wait(), 2)
+            assert calls == [('/fake/delta', 'sandbox-id', 8900)]
+            assert url_file.read_text() == 'http://public\n'
+            assert app['gateway'].url == 'http://public'
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        deploy['gateway']['advertise'] = {'mode': 'static'}
+        ready = asyncio.Event()
+        app = create_app({}, tmp_path, tmp_path / 'state', 'http://fallback', access_token_file=token)
+        task = asyncio.create_task(serve(app, deploy, '127.0.0.1', 0, ready=ready))
+        try:
+            await asyncio.wait_for(ready.wait(), 2)
+            assert url_file.read_text() == 'http://fallback\n'
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+    asyncio.run(run())
