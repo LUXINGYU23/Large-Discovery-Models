@@ -11,6 +11,7 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 import yaml
@@ -25,7 +26,7 @@ from ldm_rl.normalize import normalize_responses, request_view
 from ldm_rl.profile import PROFILE_DIR
 from ldm_rl.providers.config import load_deploy, load_providers
 from ldm_rl.sandbox.config import Execution
-from ldm_rl.scheduler.backend import RunContext, build_backend
+from ldm_rl.scheduler.backend import CompositeBackend, RunContext, build_backend
 from ldm_rl.storage import LocalStorage
 from ldm_rl.testing.fake_upstream.server import _compaction
 from ldm_rl.testing.fake_upstream.wire import encode
@@ -219,13 +220,17 @@ def normalize_probe(request, api, permissions=False):
             entries.append((fields[-1], int(fields[4])))
     before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
     memory, rest = memory.split("MEMORY_END\n", 1)
-    assert ("Mem:" in memory and "Swap:" in memory) or "free: command not found" in memory
+    if "Mem:" in memory and "Swap:" in memory:
+        normalized_memory = "<memory>\n"
+    else:
+        assert "free" in memory and ("not found" in memory or "No such file or directory" in memory)
+        normalized_memory = "<memory:unavailable>\n"
     assert "PROBE_WRITE_FAILED" in before_memory and "PROBE_WRITE_UNEXPECTED" not in before_memory
     print("PROBE_WHOAMI:", before.split("USER_BEGIN\n", 1)[1].split("USER_END\n", 1)[0].strip())
     print("PROBE_NPROC:", before_memory.split("NPROC_BEGIN\n", 1)[1].split("NPROC_END\n", 1)[0].strip())
     print("PROBE_MEMORY:\n" + memory.rstrip())
     print("PROBE_INPUT_ENTRIES:", sorted(entries))
-    set_output(outputs[0], before + repr(sorted(entries)) + before_memory + "<memory>\n" + rest)
+    set_output(outputs[0], before + repr(sorted(entries)) + before_memory + normalized_memory + rest)
     denied = output_text(outputs[4])
     assert ("ERRNO_30" in denied or "EROFS" in denied or
             (permissions and ("EACCES" in denied or "Permission denied" in denied))), denied
@@ -241,7 +246,19 @@ def safe_failure_detail(record, deploy):
         return detail
     token = Path(token_file).read_text().strip()
     serialized = json.dumps(detail, ensure_ascii=False)
-    return serialized.replace(token, "[redacted]") if token else serialized
+    return serialized.replace(quote(token, safe=""), "[redacted]").replace(token, "[redacted]") if token else serialized
+
+
+def first_user_message(path, api):
+    body = json.loads(path.read_bytes())
+    key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
+    users = [item for item in body.get(key, []) if item.get("role") == "user"]
+    assert users, f"missing user message in {path}"
+    return request_view(api, {key: [users[0]]}).last_user
+
+
+def backend_execution(backend, kind):
+    return backend.by_kind[kind].execution if isinstance(backend, CompositeBackend) else backend.execution
 
 
 def leaf_body(request, api):
@@ -328,7 +345,9 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ready(proxy_port)
         gateway_url = resolve_gateway_url(deploy, wait_sec=60)
-        execution = build_backend(deploy).execution
+        backend = build_backend(deploy)
+        execution = backend_execution(backend, "campaign")
+        episode_execution = backend_execution(backend, "episode")
         ctx = RunContext(root, LocalStorage(root), SqliteIndex(root / "index.sqlite"),
                          load_providers(provider_path), gateway_url, deploy, execution)
         snapshot = root / "snapshots/dev_d085/diff/r0"
@@ -344,9 +363,9 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         # Both sides must see byte-identical inputs, including JSON key order.
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
-        record = run_episode(spec, case, PROFILE_DIR, ctx)
+        record = run_episode(spec, case, PROFILE_DIR, replace(ctx, execution=episode_execution))
         record_data = json.loads((episode_dir(root, spec) / "record.json").read_text())
-        assert record_data["execution"]["runner"] == execution.episode
+        assert record_data["execution"]["runner"] == episode_execution.episode
         assert json.loads((campaign / "run.json").read_text())["tool_backend"] == (
             execution.tts_tools or deploy.get("tts", {}).get("tool_backend", "gondolin"))
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
@@ -357,7 +376,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert tts and episode, (tts, episode)
         if os.environ.get("LDM_DIFF_EPISODE_ONLY_LC") == "1":
-            assert execution.episode == "sandbox", "LC requires a sandbox episode deployment"
+            assert episode_execution.episode == "sandbox", "LC requires a sandbox episode deployment"
             local_spec = replace(spec, run_id="diff-local")
             local_ctx = replace(ctx, execution=Execution())
             local_record = run_episode(local_spec, case, PROFILE_DIR, local_ctx)
@@ -367,6 +386,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             first = diff_requests(local_requests[0], episode[0], mode="first", api=api)
             print(f"DIFF LC FIRST {scenario}: {first}")
             assert first.ok, str(first)
+            assert first_user_message(local_requests[0], api) == first_user_message(episode[0], api)
             if scenario in ("C", "D"):
                 mode = "tool_result" if scenario == "C" else "submission"
                 cross = diff_requests(leaf_turn(local_requests[-1], api), leaf_turn(episode[-1], api),
@@ -418,7 +438,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
                 assert len(left_outputs) == len(right_outputs) == 7
                 sandbox = deploy.get("sandbox", {})
                 layout = {**sandbox.get("layout", {}),
-                          **sandbox.get("profiles", {}).get(execution.profile, {}).get("layout", {})}
+                          **sandbox.get("profiles", {}).get(episode_execution.profile, {}).get("layout", {})}
                 permissions = layout.get("readonly") == "permissions"
                 left, right = normalize_probe(left, api, permissions), normalize_probe(right, api, permissions)
             else:
@@ -489,7 +509,7 @@ def test_diff_lc(tmp_path, scenario):
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ready(proxy_port)
         gateway_url = resolve_gateway_url(deploy, wait_sec=60)
-        execution = build_backend(deploy).execution
+        execution = backend_execution(build_backend(deploy), "episode")
         assert execution.episode == ("harbor" if role == "local" else "sandbox")
         ctx = RunContext(root, LocalStorage(root), SqliteIndex(root / "index.sqlite"),
                          load_providers(provider_path), gateway_url, deploy, execution)
@@ -520,6 +540,7 @@ def test_diff_lc(tmp_path, scenario):
             first = diff_requests(local[0], episode[0], mode="first", api=api)
             print(f"LC_FIRST {scenario}: {first}")
             assert first.ok, str(first)
+            assert first_user_message(local[0], api) == first_user_message(episode[0], api)
             if scenario in ("C", "D"):
                 mode = "tool_result" if scenario == "C" else "submission"
                 report = diff_requests(leaf_turn(local[-1], api), leaf_turn(episode[-1], api), mode=mode, api=api)
