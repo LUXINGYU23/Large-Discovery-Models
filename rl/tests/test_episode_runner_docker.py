@@ -216,8 +216,15 @@ def test_harbor_and_sandbox_docker_regression_and_first_request_diff(tmp_path):
 
             assert (sb_dir / "raw/exec.json").is_file()
             # Verify /workspace/inputs was read-only in the second request's tool output.
-            req2_text = (sb_dir / "raw/proxy/2.request.json").read_text()
-            assert "INPUTS_READONLY" in req2_text and "INPUTS_WRITABLE" not in req2_text
+            req2 = json.loads((sb_dir / "raw/proxy/2.request.json").read_text())
+            tool_outputs = [
+                str(item.get("output", ""))
+                for item in req2.get("input", [])
+                if item.get("type") == "function_call_output"
+            ]
+            assert any(
+                "INPUTS_READONLY" in text and "INPUTS_WRITABLE" not in text for text in tool_outputs
+            ), tool_outputs
 
             # 3. First request diff vs Harbor MUST be 0 outside whitelist.
             sb_req1 = sb_dir / "raw/proxy/1.request.json"
