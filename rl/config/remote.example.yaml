@@ -31,7 +31,10 @@ targets:
     cpu: 4
     memory: 8Gi
     gpu: 0
-    max_life: 60
+    # Lifetime in minutes; use a longer value for a detached control sandbox.
+    max_life: 1200
+    # Defaults to OPENSANDBOX_ID; set to null or "" to disable injection.
+    sandbox_id_env: OPENSANDBOX_ID
     ready_timeout: 600
     shared_workspace: false
     workdir_subdir: rl
@@ -52,7 +55,7 @@ targets:
     gpu_type: replace-with-gpu-type
     max_life: 120
     ready_timeout: 600
-    # With shared_workspace: false, the sandbox is destroyed immediately after the
+    # With shared_workspace: false, synchronous runs destroy the sandbox after the
     # command exits. Upload checkpoints or artifacts to external storage before exit,
     # or set shared_workspace: true and write outputs under /workspace/{user_id}.
     shared_workspace: false

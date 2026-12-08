@@ -323,9 +323,13 @@ def _is_sandbox_already_gone(envelope):
     return (
         data.get('already_gone') is True
         or data.get('error_code') == 'sandbox_already_gone'
+        or data.get('error_code') == 'already_gone'
         or error.get('code') == 'sandbox_already_gone'
+        or error.get('code') == 'already_gone'
+        or error.get('type') in ('sandbox_already_gone', 'already_gone')
         or details.get('error_code') == 'sandbox_already_gone'
-        or 'sandbox_already_gone' in str(error.get('message') or '')
+        or details.get('error_code') == 'already_gone'
+        or 'already_gone' in str(error.get('message') or '')
     )
 
 
@@ -365,7 +369,7 @@ def build_delta_create_argv(target, idempotency_key=None):
     return argv
 
 
-def build_delta_remote_script(wd, sha, threads, no_venv, command, target):
+def build_delta_remote_script(wd, sha, threads, no_venv, command, target, sandbox_id=None):
     """Build the command script executed inside a Delta sandbox."""
     repo_dir = f'{wd}/repo'
     archive_path = f'{wd}/snapshot.tar'
@@ -383,6 +387,13 @@ def build_delta_remote_script(wd, sha, threads, no_venv, command, target):
             f'TORCH_NUM_THREADS={threads}'
         ),
     ]
+    id_env = target.get('sandbox_id_env', 'OPENSANDBOX_ID')
+    if id_env is not None and id_env != '' and (
+        not isinstance(id_env, str) or not _ENV_KEY_RE.fullmatch(id_env)
+    ):
+        raise ValueError(f'invalid sandbox_id_env: {id_env!r}')
+    if sandbox_id is not None and id_env:
+        lines.append(f'export {id_env}={shlex.quote(sandbox_id)}')
     env_vars = target.get('env')
     if env_vars is not None:
         if not isinstance(env_vars, dict):
@@ -490,14 +501,65 @@ def kill_sandbox(cli_bin, sandbox_id):
     return False
 
 
+def attach_delta(cli_bin, sandbox_id, execution_id, kill_on_finish=False):
+    """Follow Delta's SSE log stream and report only a confirmed exit code."""
+    if not execution_id:
+        raise ValueError('attach requires an execution ID')
+    cmd = [cli_bin, 'sandbox', 'logs', sandbox_id, '--execution-id', execution_id, '--stream']
+    rc = 13
+    seen = set()
+    complete = None
+    stdout_ends_line = True
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
+        for line in proc.stdout:
+            if not line.startswith('data:'):
+                continue
+            event = _parse_json_envelope(line[5:])
+            if not event:
+                continue
+            kind = event.get('type')
+            if kind in ('stdout', 'stderr') and isinstance(event.get('text'), str):
+                stream = sys.stdout if kind == 'stdout' else sys.stderr
+                stream.write(event['text'])
+                stream.flush()
+                seen.add(kind)
+                if kind == 'stdout' and event['text']:
+                    stdout_ends_line = event['text'].endswith('\n')
+            elif kind == 'complete':
+                complete = event
+        stream_rc = proc.wait()
+    if complete is not None:
+        for kind in ('stdout', 'stderr'):
+            content = complete.get(kind)
+            if kind not in seen and isinstance(content, str) and content:
+                stream = sys.stdout if kind == 'stdout' else sys.stderr
+                stream.write(content)
+                stream.flush()
+                if kind == 'stdout':
+                    stdout_ends_line = content.endswith('\n')
+        rc = resolve_delta_exit_code({'ok': True, 'data': complete}, stream_rc)
+        if stream_rc and rc == 0:
+            rc = stream_rc
+    elif stream_rc:
+        rc = stream_rc
+    exit_code = complete.get('exit_code') if complete else None
+    finished = (stream_rc == 0 and complete is not None and complete.get('finished') is True
+                and isinstance(exit_code, int) and not isinstance(exit_code, bool))
+    if kill_on_finish and finished and not kill_sandbox(cli_bin, sandbox_id) and rc == 0:
+        rc = 1
+    if not stdout_ends_line:
+        print()
+    print(f'REMOTE_RC={rc}', flush=True)
+    return rc
+
+
 def run_delta_sandbox_target(target, worktree, sha, args, command):
     """Execute the committed snapshot inside an ephemeral Delta sandbox."""
     idempotency_key = f'ldmrl-{sha[:8]}-{uuid.uuid4().hex[:16]}'
     create_cmd = build_delta_create_argv(target, idempotency_key=idempotency_key)
     cli_bin = create_cmd[0]
-    if target.get('env') is not None:
-        # Validate env early before creating remote resources.
-        build_delta_remote_script('/workspace', sha, args.threads, args.no_venv, command, target)
+    # Validate environment names before creating remote resources.
+    build_delta_remote_script('/workspace', sha, args.threads, args.no_venv, command, target)
 
     fd, tmp_name = tempfile.mkstemp(prefix=f'ldmrl-{sha[:8]}-', suffix='.tar')
     os.close(fd)
@@ -580,15 +642,26 @@ def run_delta_sandbox_target(target, worktree, sha, args, command):
                 print(_format_delta_error('sandbox write', proc, env), file=sys.stderr)
                 return proc.returncode if proc.returncode != 0 else 1
 
-            remote_script = build_delta_remote_script(wd, sha, args.threads, args.no_venv, command, target)
-            proc, env = _run_delta_cli([
+            remote_script = build_delta_remote_script(
+                wd, sha, args.threads, args.no_venv, command, target, sandbox_id
+            )
+            run_cmd = [
                 cli_bin, 'sandbox', 'run-bg', sandbox_id,
                 '--command', remote_script,
                 '--timeout', str(args.timeout),
-                '--wait',
-                '--cancel-on-timeout',
-                '--format', 'json',
-            ])
+            ]
+            if not getattr(args, 'detach', False):
+                run_cmd.extend(['--wait', '--cancel-on-timeout', '--format', 'json'])
+            proc, env = _run_delta_cli(run_cmd)
+            if getattr(args, 'detach', False):
+                data = env.get('data') if isinstance(env, dict) else None
+                execution_id = data.get('execution_id') if isinstance(data, dict) else None
+                if proc.returncode != 0 or not isinstance(env, dict) or env.get('ok') is not True or not execution_id:
+                    print(_format_delta_error('sandbox run-bg', proc, env), file=sys.stderr)
+                    return proc.returncode or 1
+                print(f'HEAD={sha}\nSANDBOX_ID={sandbox_id}\nEXEC_ID={execution_id}', flush=True)
+                sandbox_cleaned = True
+                return 0
             print(f'HEAD={sha}', flush=True)
             head_printed = True
             rc = resolve_delta_exit_code(env, proc.returncode)
@@ -643,6 +716,13 @@ def build_parser():
     parser.add_argument('--no-venv', action='store_true', help='skip Python environment setup')
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--timeout', type=int, default=5400)
+    parser.add_argument('--max-life', type=int, help='Delta sandbox lifetime in minutes')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--detach', action='store_true', help='start a Delta command in the background')
+    mode.add_argument('--attach', metavar='SANDBOX_ID[:EXEC_ID]', help='follow a Delta background command')
+    mode.add_argument('--stop', metavar='SANDBOX_ID', help='destroy a Delta sandbox')
+    parser.add_argument('--exec-id', help='execution ID to use with --attach')
+    parser.add_argument('--kill-on-finish', action='store_true', help='destroy the sandbox after --attach')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     return parser
 
@@ -650,20 +730,48 @@ def build_parser():
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
-    worktree = Path(subprocess.check_output(
-        ['git', '-C', args.worktree, 'rev-parse', '--show-toplevel'], text=True
-    ).strip())
-    args.slot = args.slot or worktree.name
     if not 1 <= args.threads <= 8 or args.timeout < 1:
         parser.error('threads must be 1..8 and timeout must be positive')
-    if not args.slot or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in args.slot):
-        parser.error('slot must contain only letters, digits, underscores, or hyphens')
+    if args.max_life is not None and args.max_life < 1:
+        parser.error('--max-life must be positive')
+    if args.exec_id and not args.attach:
+        parser.error('--exec-id requires --attach')
+    if args.kill_on_finish and not args.attach:
+        parser.error('--kill-on-finish requires --attach')
+    if (args.attach or args.stop) and args.command:
+        parser.error('--attach and --stop do not accept a command')
 
     try:
         target_name, target = resolve_target(remote=args.remote, config_path=args.remote_config)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
+    driver = target['driver']
+    if driver != 'delta_sandbox' and (args.detach or args.attach or args.stop or args.max_life is not None):
+        parser.error('--detach, --attach, --stop, and --max-life require delta_sandbox')
+    if args.max_life is not None:
+        target['max_life'] = args.max_life
+    cli_bin = os.path.expanduser(str(target.get('cli_bin') or 'delta-cli'))
+    if args.stop:
+        if kill_sandbox(cli_bin, args.stop):
+            print(f'STOPPED={args.stop}')
+            return 0
+        return 1
+    if args.attach:
+        sandbox_id, sep, inline_id = args.attach.partition(':')
+        if not sandbox_id or (sep and (not inline_id or args.exec_id)):
+            parser.error('use --attach SANDBOX_ID[:EXEC_ID] with at most one execution ID')
+        execution_id = args.exec_id or inline_id
+        if not execution_id:
+            parser.error('--attach requires an execution ID via SANDBOX_ID:EXEC_ID or --exec-id EXEC_ID')
+        return attach_delta(cli_bin, sandbox_id, execution_id, args.kill_on_finish)
+
+    worktree = Path(subprocess.check_output(
+        ['git', '-C', args.worktree, 'rev-parse', '--show-toplevel'], text=True
+    ).strip())
+    args.slot = args.slot or worktree.name
+    if not args.slot or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in args.slot):
+        parser.error('slot must contain only letters, digits, underscores, or hyphens')
     command = args.command
     if command and command[0] == '--':
         command = command[1:]
@@ -672,7 +780,6 @@ def main(argv=None):
     if subprocess.check_output(['git', '-C', str(worktree), 'status', '--porcelain']):
         print('WARNING: uncommitted changes are not included; testing HEAD', file=sys.stderr)
 
-    driver = target['driver']
     try:
         if driver == 'ssh':
             return run_ssh_target(target_name, target, worktree, sha, args, command)

@@ -37,7 +37,7 @@ Two drivers are supported:
 - **`delta_sandbox`**: runs the archived `HEAD` snapshot inside an ephemeral cloud
   sandbox through `delta-cli` (`sandbox create`, `working-directory`, `write`,
   `run-bg --wait --cancel-on-timeout --format json`, optional `read` for full logs,
-  and guaranteed `sandbox kill` on normal exit, failure, timeout, or interrupt).
+  and `sandbox kill` on normal exit, failure, timeout, or interrupt in synchronous mode).
   Unknown or incomplete execution states are always reported as non-zero exit codes.
 
 Example invocation against a configured cloud CPU sandbox:
@@ -46,13 +46,37 @@ Example invocation against a configured cloud CPU sandbox:
 rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --no-venv --timeout 300 -- python3 -m pytest -q tests/test_remote_run.py
 ```
 
+For long-lived control sandboxes, set `max_life` in minutes in the target or pass
+`--max-life MINUTES` to override it. The runner exports the sandbox ID as
+`OPENSANDBOX_ID` before applying `env`. Set `sandbox_id_env` to another valid
+environment variable name, or to `null` / `""` to disable injection. An entry
+in `env` with the same name can override or unset it.
+
+Use detached execution to leave a command and sandbox running after the launcher
+exits. Save the printed `SANDBOX_ID` and `EXEC_ID` for reconnection:
+
+```sh
+rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --max-life 1200 --detach --no-venv --timeout 72000 -- bash run-control.sh
+rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --attach SANDBOX_ID --exec-id EXEC_ID
+rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --stop SANDBOX_ID
+```
+
+`--attach SANDBOX_ID:EXEC_ID` is equivalent; an execution ID is required.
+Attach streams output and reports the confirmed command exit code as `REMOTE_RC`;
+an incomplete stream reports a nonzero result. Attach leaves the sandbox running
+unless `--kill-on-finish` is supplied and the stream confirms the command has finished
+with an exit code. An interrupted or incomplete stream leaves it running. Stop destroys
+it, including when the command is still running. These options and `--max-life` apply
+only to Delta targets.
+
 **Capability boundaries**: cloud sandboxes without a Docker daemon or `/dev/kvm`
 are well suited to pure Python unit tests and GPU training or inference runs. Tests
 that require Harbor containers (Docker daemon) or Gondolin/TTS guests (`/dev/kvm`)
 must continue to run on SSH hosts that provide Docker and KVM.
 
-**Artifact persistence**: with `shared_workspace: false`, a Delta sandbox is
-destroyed immediately when the command finishes and its local filesystem is lost.
+**Artifact persistence**: with `shared_workspace: false`, a synchronous Delta run
+destroys the sandbox when the command finishes and its local filesystem is lost.
+Detached sandboxes retain their local filesystem until stopped or expired.
 For runs that produce checkpoints or other artifacts to keep, upload them to
 external storage before the command exits, or set `shared_workspace: true` and
 write outputs under `/workspace/{user_id}`.
