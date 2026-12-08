@@ -6,6 +6,7 @@ import test from "node:test";
 import {
 	MAX_RPC_PAYLOAD_BYTES,
 	RemoteToolController,
+	TRUNCATED_HEAD_NOTICE,
 	ToolExecBroker,
 	buildToolExecError,
 	enforceExecOutputLimit,
@@ -435,4 +436,115 @@ test("32 MiB frame limit enforces EFBIG on read_file/write_file and tail retenti
 		opts.write!.operations!.writeFile("/workspace/huge.bin", oversized.toString("latin1")),
 		(error: NodeJS.ErrnoException) => error.code === "EFBIG",
 	);
+});
+
+test("exec >32 MiB and truncatedHead=true prepend truncation notice without misleading full-output claim", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-remote-trunc-"));
+	const hostWorkspace = join(root, "workspace");
+	const customTmp = join(root, "host-tmp");
+	await mkdir(hostWorkspace, { recursive: true });
+	await mkdir(customTmp, { recursive: true });
+	const previousTmpdir = process.env.TMPDIR;
+	process.env.TMPDIR = customTmp;
+	try {
+		const sandbox = new FakeRemoteSandbox();
+		const controller = new RemoteToolController(
+			"research_01",
+			hostWorkspace,
+			"sessions/research_01/workspace",
+			(req, signal) => sandbox.handle(req, signal),
+			[],
+			{ builtinTools: ["read", "bash", "edit", "write"] },
+		);
+		const tools = registerRemoteTools(controller);
+		await controller.open("turn-1");
+
+		// 1) Direct bashOperations with host truncatedHead=true prepends notice.
+		sandbox.execHandler = async () => ({
+			exitCode: 0,
+			outputBase64: Buffer.from("tail-bytes\n").toString("base64"),
+			timedOut: false,
+			truncatedHead: true,
+		});
+		const chunks: Buffer[] = [];
+		const opts = await controller.toolOptions();
+		await opts.bash!.operations!.exec("big", "/workspace", {
+			onData: (chunk) => chunks.push(chunk),
+		});
+		assert.equal(Buffer.concat(chunks).toString("utf8"), `${TRUNCATED_HEAD_NOTICE}tail-bytes\n`);
+
+		// 2) Full bash tool with >32 MiB output relocates within 32 MiB cap and marks both saved file and inline output.
+		const oversized = Buffer.alloc(MAX_RPC_PAYLOAD_BYTES + 64, 0x78);
+		oversized.write("\ntail-marker\n", oversized.length - 13, "utf8");
+		sandbox.execHandler = async () => ({
+			exitCode: 0,
+			outputBase64: oversized.toString("base64"),
+			timedOut: false,
+		});
+		const result = await tools.get("bash").execute("b-32m", { command: "huge" });
+		const remotePath: string = result.details?.fullOutputPath;
+		assert.match(remotePath, /^\/tmp\/pi-bash-[0-9a-f]{16}\.log$/);
+		const saved = sandbox.files.get(remotePath);
+		assert(saved, "relocated file should exist in remote sandbox");
+		assert(saved.length <= MAX_RPC_PAYLOAD_BYTES, `saved file ${saved.length} must fit within 32 MiB`);
+		assert(saved.subarray(0, TRUNCATED_HEAD_NOTICE.length).toString("utf8") === TRUNCATED_HEAD_NOTICE);
+		assert(result.content[0].text.includes(TRUNCATED_HEAD_NOTICE.trim()), result.content[0].text);
+		assert.deepEqual(await readdir(customTmp), []);
+	} finally {
+		if (previousTmpdir === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = previousTmpdir;
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("relocateOverflowFile failure preserves original RPC error without secondary ENOENT", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-remote-relocate-err-"));
+	const hostWorkspace = join(root, "workspace");
+	const customTmp = join(root, "host-tmp");
+	await mkdir(hostWorkspace, { recursive: true });
+	await mkdir(customTmp, { recursive: true });
+	const previousTmpdir = process.env.TMPDIR;
+	process.env.TMPDIR = customTmp;
+	try {
+		const payload = Buffer.from("a".repeat(64 * 1024), "utf8");
+		let writeAttempts = 0;
+		const controller = new RemoteToolController(
+			"research_01",
+			hostWorkspace,
+			"sessions/research_01/workspace",
+			async (req) => {
+				if (req.op === "open") return {};
+				if (req.op === "exec") {
+					return { exitCode: 0, outputBase64: payload.toString("base64"), timedOut: false };
+				}
+				if (req.op === "write_file") {
+					writeAttempts += 1;
+					throw buildToolExecError({
+						code: "ENOSPC",
+						syscall: "write",
+						path: String(req.args.path),
+						message: "no space left on device",
+					});
+				}
+				return {};
+			},
+			[],
+			{ builtinTools: ["read", "bash", "edit", "write"] },
+		);
+		const tools = registerRemoteTools(controller);
+		await controller.open("turn-1");
+
+		await assert.rejects(
+			tools.get("bash").execute("b-enospc", { command: "big" }),
+			(error: NodeJS.ErrnoException) => error.code === "ENOSPC"
+				&& error.message.includes("no space left on device")
+				&& !error.message.includes("ENOENT"),
+		);
+		assert.equal(writeAttempts, 1, "relocateOverflowFile must not be retried in catch block");
+		assert.deepEqual(await readdir(customTmp), []);
+	} finally {
+		if (previousTmpdir === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = previousTmpdir;
+		await rm(root, { recursive: true, force: true });
+	}
 });

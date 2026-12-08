@@ -29,6 +29,8 @@ import {
 import type { ArtifactFs, ToolBackend, ToolBackendSyncResult } from "./tool-backend.js";
 
 export const MAX_RPC_PAYLOAD_BYTES = 32 * 1024 * 1024;
+export const TRUNCATED_HEAD_NOTICE = "[output exceeded 32 MiB RPC limit; earlier bytes truncated]\n";
+const TRUNCATED_HEAD_NOTICE_BYTES = Buffer.from(TRUNCATED_HEAD_NOTICE, "utf8");
 
 const PI_BASH_TEMP_NAME = /^pi-bash-[0-9a-f]{16}\.log$/;
 
@@ -290,7 +292,7 @@ export class RemoteToolController implements ToolBackend {
 		};
 	}
 
-	private bashOperations(): BashOperations {
+	private bashOperations(onTruncatedHead?: () => void): BashOperations {
 		return {
 			exec: async (command, cwd, { onData, signal, timeout }) => {
 				if (signal?.aborted) throw new Error("aborted");
@@ -306,8 +308,17 @@ export class RemoteToolController implements ToolBackend {
 					throw new Error("remote exec returned invalid outputBase64");
 				}
 				const rawOutput = rawBase64.length > 0 ? Buffer.from(rawBase64, "base64") : Buffer.alloc(0);
-				const { output } = enforceExecOutputLimit(rawOutput);
-				if (output.length > 0) onData(output);
+				const { output, truncatedHead: localTruncatedHead } = enforceExecOutputLimit(rawOutput);
+				const truncatedHead = localTruncatedHead || result.truncatedHead === true;
+				if (truncatedHead) {
+					onTruncatedHead?.();
+					const maxTailBytes = Math.max(0, MAX_RPC_PAYLOAD_BYTES - TRUNCATED_HEAD_NOTICE_BYTES.length);
+					const tail = output.length > maxTailBytes ? output.subarray(output.length - maxTailBytes) : output;
+					onData(TRUNCATED_HEAD_NOTICE_BYTES);
+					if (tail.length > 0) onData(tail);
+				} else if (output.length > 0) {
+					onData(output);
+				}
 				if (signal?.aborted) throw new Error("aborted");
 				if (result.timedOut === true) {
 					throw new Error(`timeout:${timeout ?? "limit"}`);
@@ -341,6 +352,7 @@ export class RemoteToolController implements ToolBackend {
 		onUpdate: ((partialResult: any) => void) | undefined,
 	) {
 		let observedTempPath: string | undefined;
+		let execTruncatedHead = false;
 		const wrappedOnUpdate = (update: any) => {
 			const candidate = update?.details?.fullOutputPath;
 			if (typeof candidate === "string" && isPiBashTempPath(candidate)) {
@@ -359,22 +371,11 @@ export class RemoteToolController implements ToolBackend {
 			onUpdate(update);
 		};
 		const tool = createBashTool(GUEST_WORKSPACE, {
-			operations: this.bashOperations(),
+			operations: this.bashOperations(() => { execTruncatedHead = true; }),
 		});
+		let result: Awaited<ReturnType<typeof tool.execute>>;
 		try {
-			const result = await tool.execute(id, params, signal, wrappedOnUpdate);
-			const detailPath = (result.details as { fullOutputPath?: unknown } | undefined)?.fullOutputPath;
-			const rawPath = observedTempPath ?? (typeof detailPath === "string" ? detailPath : undefined);
-			const hostTmpPath = rawPath && isPiBashTempPath(rawPath) ? rawPath : undefined;
-			if (!hostTmpPath) return result;
-			const remotePath = await this.relocateOverflowFile(hostTmpPath, signal);
-			return {
-				...result,
-				content: rewriteContentPaths(result.content, hostTmpPath, remotePath),
-				details: result.details && typeof result.details === "object"
-					? { ...result.details, fullOutputPath: remotePath }
-					: result.details,
-			};
+			result = await tool.execute(id, params, signal, wrappedOnUpdate);
 		} catch (error) {
 			const err = error instanceof Error ? error : new Error(String(error));
 			const hostTmpPath = observedTempPath ?? extractOverflowTempPath(err.message);
@@ -385,8 +386,32 @@ export class RemoteToolController implements ToolBackend {
 			}
 			const remotePath = await this.relocateOverflowFile(hostTmpPath);
 			err.message = err.message.split(hostTmpPath).join(remotePath);
+			const notice = TRUNCATED_HEAD_NOTICE.trim();
+			if (execTruncatedHead && !err.message.includes(notice)) {
+				err.message += `\n${notice}`;
+			}
 			throw err;
 		}
+		const detailPath = (result.details as { fullOutputPath?: unknown } | undefined)?.fullOutputPath;
+		const rawPath = observedTempPath ?? (typeof detailPath === "string" ? detailPath : undefined);
+		const hostTmpPath = rawPath && isPiBashTempPath(rawPath) ? rawPath : undefined;
+		if (!hostTmpPath) return result;
+		const remotePath = await this.relocateOverflowFile(hostTmpPath, signal);
+		const content = rewriteContentPaths(result.content, hostTmpPath, remotePath);
+		const notice = TRUNCATED_HEAD_NOTICE.trim();
+		if (execTruncatedHead && Array.isArray(content)) {
+			const last = content.at(-1);
+			if (last && last.type === "text" && !last.text.includes(notice)) {
+				content[content.length - 1] = { ...last, text: `${last.text}\n${notice}` };
+			}
+		}
+		return {
+			...result,
+			content,
+			details: result.details && typeof result.details === "object"
+				? { ...result.details, fullOutputPath: remotePath }
+				: result.details,
+		};
 	}
 
 	async toolOptions(): Promise<ToolsOptions> {
