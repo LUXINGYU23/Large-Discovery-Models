@@ -159,7 +159,7 @@ available for recovery resync (`sync` with `resumeSandboxId`). Infrastructure
 failures during `open` or `sync` (including recovery resync) return
 `error.code=infra_error`.
 
-When running external `.mjs` MCP scripts in bare Node >=24 process mode without
+When running external `.mjs` MCP scripts in bare Node >=22.15 process mode without
 adjacent `node_modules`, pass `--import harnesses/pi/dist/sidecar-resolve.js`
 so bare package specifiers (such as `@modelcontextprotocol/server` and `zod`)
 fall back to `harnesses/pi/node_modules`.
