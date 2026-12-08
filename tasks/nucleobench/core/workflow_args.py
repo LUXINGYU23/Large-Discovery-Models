@@ -203,7 +203,13 @@ def _apply_derived_args(args: argparse.Namespace) -> None:
         args.search_method in PERSISTENT_HARNESS_METHODS
         and args.harness_container_user is None
     ):
-        container_user = resolve_container_user(None, args.harness_docker_host)
+        effective_docker_host = (
+            args.harness_docker_host or runtime_cfg.config.sidecar.docker_host
+        )
+        container_user = resolve_container_user(
+            runtime_cfg.config.sidecar.container_user,
+            effective_docker_host,
+        )
         if container_user:
             args.harness_container_user = container_user
     args.initialization_evaluations = 1

@@ -234,19 +234,34 @@ def open_policy(args, runtime, provider, benchmark, mcp, harness_client, *, stac
         stack.callback(policy_client.close)
         policy_client.start()
         policy_root = (runtime.run_dir / "policy_harness").resolve()
+        effective_docker_host = (
+            args.harness_docker_host or runtime_cfg.config.sidecar.docker_host
+        )
+        effective_container_user = resolve_container_user(
+            args.harness_container_user
+            if args.harness_container_user is not None
+            else runtime_cfg.config.sidecar.container_user,
+            effective_docker_host,
+        )
+
+        def _docker_policy_executor(image, docker_host, container_user, *rest):
+            return DockerPolicyExecutor(
+                image=image,
+                docker_host=docker_host,
+                container_user=container_user,
+                **({"timeout_seconds": rest[0]} if rest else {}),
+            )
+
         policy_controller = PolicyResearchController(
             client=policy_client,
             adapter=policy_adapter,
             executor=runtime_cfg.build_policy_executor(
                 task_id=TASK_ID,
                 image=args.harness_sidecar_image,
-                docker_host=args.harness_docker_host or "",
-                container_user=resolve_container_user(
-                    args.harness_container_user,
-                    args.harness_docker_host,
-                ),
+                docker_host=effective_docker_host,
+                container_user=effective_container_user,
                 ledger_root=policy_root,
-                docker_executor_cls=DockerPolicyExecutor,
+                docker_executor_cls=_docker_policy_executor,
             ),
             root=policy_root,
             account=runtime.consume_many,
