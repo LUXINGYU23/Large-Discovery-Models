@@ -234,6 +234,16 @@ def normalize_probe(request, api, permissions=False):
     return request
 
 
+def safe_failure_detail(record, deploy):
+    detail = record.get("failure_detail")
+    token_file = deploy.get("gateway", {}).get("access_token_file")
+    if detail is None or not token_file:
+        return detail
+    token = Path(token_file).read_text().strip()
+    serialized = json.dumps(detail, ensure_ascii=False)
+    return serialized.replace(token, "[redacted]") if token else serialized
+
+
 def leaf_body(request, api):
     request = json.loads(json.dumps(request))
     key = "input" if api == "openai-responses" else "contents" if api == "google-generative-ai" else "messages"
@@ -341,7 +351,7 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             execution.tts_tools or deploy.get("tts", {}).get("tool_backend", "gondolin"))
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
         expected = "policy_failure" if scenario == "E" else "ok"
-        assert record.status == expected, (record.status, record.failure, record_data.get("failure_detail"))
+        assert record.status == expected, (record.status, record.failure, safe_failure_detail(record_data, deploy))
         assert leaves[0]["status"] == expected, leaves[0]
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
@@ -493,7 +503,7 @@ def test_diff_lc(tmp_path, scenario):
         record = run_episode(spec, case, PROFILE_DIR, ctx)
         expected = "policy_failure" if scenario == "E" else "ok"
         record_data = json.loads((episode_dir(root, spec) / "record.json").read_text())
-        assert record.status == expected, (record.status, record.failure, record_data.get("failure_detail"))
+        assert record.status == expected, (record.status, record.failure, safe_failure_detail(record_data, deploy))
         assert record_data["execution"]["runner"] == execution.episode
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert episode
