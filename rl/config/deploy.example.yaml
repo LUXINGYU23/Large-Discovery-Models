@@ -31,3 +31,15 @@ tts:
   guest_label: replace-with-label
 verify:
   real_providers: [deepseek/replace-with-model-id]
+# Optional sandbox settings are documented in rl/docs/config/sandbox.md.
+# sandbox:
+#   providers:
+#     cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}
+#     docker: {type: docker, caps: [SYS_ADMIN]}
+#   profiles:
+#     task-cpu: {provider: cloud, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+#   images: {cloud: {logical-agent-image: platform-image}}
+#   layout: {user: ldmagent, readonly: permissions, egress: open, hide_platform_dirs: false}
+#   runtime: {pi: {mode: image}}
+#   scorer_profile: task-cpu
+#   ledger: "{data_root}/sandbox/ledger.jsonl"
