@@ -63,7 +63,7 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
 
 
 def agent_command(layout, script, *, cwd, env):
-    command = f"cd {shlex.quote(cwd)} && {script}"
+    command = f"cd {shlex.quote(cwd)} && {{ {script}\n}}"
     if env is not None:
         assignments = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
         command = f"env -i {assignments} bash -c {shlex.quote(command)}"

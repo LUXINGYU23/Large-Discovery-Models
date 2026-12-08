@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -177,6 +178,15 @@ def test_agent_environment_replaced():
     env = dict(os.environ, BAR="inherited")
     result = subprocess.run(["bash", "-c", command], capture_output=True, env=env, check=True)
     assert result.stdout == b"yes:unset"
+
+
+def test_agent_command_does_not_run_after_cd_failure(tmp_path):
+    marker = tmp_path / "executed"
+    command = agent_command({"user": "root"}, f"unset SHLVL; touch {shlex.quote(str(marker))}",
+                            cwd=str(tmp_path / "missing"), env=None)
+    result = subprocess.run(["bash", "-c", command], capture_output=True, check=False)
+    assert result.returncode != 0
+    assert not marker.exists()
 
 
 @pytest.mark.parametrize("setting", [{"egress": "gateway_only"}, {"hide_platform_dirs": True}])

@@ -325,7 +325,7 @@ class SandboxEpisodeRunner:
             pi_version = actual_pi
 
             pi_cmd = (
-                "unset SHLVL; mkdir -p /logs/agent/pi/sessions && "
+                "unset SHLVL && mkdir -p /logs/agent/pi/sessions && "
                 + pi_print_command(
                     model.id, model.thinking, skills, "/logs/agent/pi/sessions", "/logs/agent/pi.txt"
                 )
