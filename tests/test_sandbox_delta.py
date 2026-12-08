@@ -454,7 +454,8 @@ elif command == "logs":
             sys.exit(0)
         else:
             print('data: {"type":"init","execution_id":"exec-fake-1"}', flush=True)
-            print('data: {"type":"stdout","text":"{\\"rc\\": 23, \\"out\\": 4, \\"err\\": 0}\\n"}', flush=True)
+            payload = json.dumps({"type": "stdout", "text": json.dumps({"rc": 23, "out": 4, "err": 0}) + "\\n"})
+            print("data: " + payload, flush=True)
             print('data: {"type":"complete","finished":true,"exit_code":0}', flush=True)
             sys.exit(0)
     else:

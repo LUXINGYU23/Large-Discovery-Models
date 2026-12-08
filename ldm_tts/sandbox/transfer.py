@@ -167,6 +167,10 @@ def get_tree(
                     if member.isfile():
                         files += 1
                         size += member.size
+        except tarfile.ExtractError as exc:
+            if isinstance(exc.__cause__, OSError):
+                raise exc.__cause__ from exc
+            raise SandboxTransferError(f"failed to extract {remote_dir}: {exc}") from exc
         except tarfile.TarError as exc:
             raise SandboxTransferError(f"invalid archive from {remote_dir}: {exc}") from exc
         backup = Path(temp) / "previous"
