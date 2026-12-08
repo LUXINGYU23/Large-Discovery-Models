@@ -501,22 +501,9 @@ export class PersistentProfileSession {
 			) {
 				if (syncRequired && !attemptMismatch && this.backend) {
 					const resumeSandboxId = extractSandboxId(backendState);
+					let resyncResult: ToolBackendSyncResult | undefined;
 					try {
-						const syncResult = await this.backend.sync(input.turnId, resumeSandboxId);
-						if (syncResult !== undefined) {
-							const { error: _previousError, ...prior } = backendState ?? {};
-							await atomicJson(toolBackendPath, {
-								...prior,
-								...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
-								...(resumeSandboxId === undefined ? {} : { sandboxId: resumeSandboxId }),
-								synced: true,
-								sync: syncResult,
-							});
-							const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
-							const committed = await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
-							await this.releaseBackend(input.turnId);
-							return committed;
-						}
+						resyncResult = await this.backend.sync(input.turnId, resumeSandboxId);
 					} catch (error) {
 						const resyncError = error instanceof Error ? error : new Error(String(error));
 						const { sync: _previousSync, ...prior } = backendState ?? {};
@@ -543,11 +530,33 @@ export class PersistentProfileSession {
 							"infra_error",
 						);
 					}
+					if (resyncResult !== undefined) {
+						const { error: _previousError, ...prior } = backendState ?? {};
+						await atomicJson(toolBackendPath, {
+							...prior,
+							...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
+							...(resumeSandboxId === undefined ? {} : { sandboxId: resumeSandboxId }),
+							synced: true,
+							sync: resyncResult,
+						});
+						try {
+							const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+							return await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
+						} finally {
+							await this.releaseBackend(input.turnId);
+						}
+					}
 				}
 				const reason = attemptMismatch
 					? `workspace sync record does not match submission attempt ${savedSubmission.attemptId}`
 					: (backendState?.error ?? "workspace sync did not complete before interruption");
-				if (backendState?.synced !== false || attemptMismatch) {
+				if (attemptMismatch) {
+					await atomicJson(toolBackendPath, {
+						...(backendState ?? {}),
+						synced: false,
+						error: reason,
+					});
+				} else if (backendState?.synced !== false) {
 					await atomicJson(toolBackendPath, {
 						...(backendState ?? {}),
 						...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
@@ -571,10 +580,12 @@ export class PersistentProfileSession {
 					attemptMismatch ? undefined : "infra_error",
 				);
 			}
-			const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
-			const committed = await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
-			await this.releaseBackend(input.turnId);
-			return committed;
+			try {
+				const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+				return await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
+			} finally {
+				await this.releaseBackend(input.turnId);
+			}
 		}
 		await this.policy.begin(input.forbiddenQueryTerms, join(turnRoot, "tool-budget.json"));
 
@@ -620,6 +631,7 @@ export class PersistentProfileSession {
 				}
 				await atomicJson(toolBackendPath, {
 					attemptId,
+					...(priorSandboxId === undefined ? {} : { sandboxId: priorSandboxId }),
 					synced: false,
 				});
 			}
@@ -631,6 +643,7 @@ export class PersistentProfileSession {
 				const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
 				await atomicJson(toolBackendPath, {
 					...(existing ?? {}),
+					...(priorSandboxId === undefined ? {} : { sandboxId: priorSandboxId }),
 					...(attemptId === undefined ? {} : { attemptId }),
 					synced: false,
 					error: openError.message,
@@ -719,20 +732,30 @@ export class PersistentProfileSession {
 		}
 		if (failure) {
 			if (synced) await this.releaseBackend(input.turnId);
-			const lastMessage = this.session.messages?.at(-1);
-			const configuredWindow = this.config.piModel?.contextWindow;
-			const contextWindow = typeof configuredWindow === "number" ? configuredWindow
-				: sessionModelSettings(this.config.alignment, this.profile.profileId).contextWindow;
-			const overflow = lastMessage?.role === "assistant" && isContextOverflow(lastMessage, contextWindow);
-			throw new TurnExecutionError(failure.message, turnUsage, !overflow && !(failure instanceof HistoryRecoveryError) && /stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
+			const retryable = this.config.alignment === undefined
+				? !(failure instanceof HistoryRecoveryError)
+					&& /context_length_exceeded|stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|request_timeout|408|429|500|502|503|504)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message)
+				: (() => {
+					const lastMessage = this.session.messages?.at(-1);
+					const configuredWindow = this.config.piModel?.contextWindow;
+					const contextWindow = typeof configuredWindow === "number" ? configuredWindow
+						: sessionModelSettings(this.config.alignment, this.profile.profileId).contextWindow;
+					const overflow = lastMessage?.role === "assistant" && isContextOverflow(lastMessage, contextWindow);
+					return !overflow
+						&& !(failure instanceof HistoryRecoveryError)
+						&& /stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message);
+				})();
+			throw new TurnExecutionError(failure.message, turnUsage, retryable);
 		}
 		if (!submission) {
 			if (synced) await this.releaseBackend(input.turnId);
 			throw new Error("turn ended without a submission");
 		}
-		const committed = await this.commit(input, submission, providerSummary, policySummary);
-		if (synced) await this.releaseBackend(input.turnId);
-		return committed;
+		try {
+			return await this.commit(input, submission, providerSummary, policySummary);
+		} finally {
+			if (synced) await this.releaseBackend(input.turnId);
+		}
 	}
 
 	private async releaseBackend(turnId: string): Promise<void> {

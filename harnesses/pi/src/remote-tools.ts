@@ -66,6 +66,13 @@ function isHostAuthoritativeResource(rel: string): boolean {
 	return RESOURCE_ROOTS.some((root) => rel === root || rel.startsWith(`${root}/`));
 }
 
+function extractRemoteSandboxId(result: Record<string, unknown> | undefined): string | null {
+	if (!result) return null;
+	if (typeof result.sandboxId === "string" && result.sandboxId.length > 0) return result.sandboxId;
+	if (typeof result.sandbox_id === "string" && result.sandbox_id.length > 0) return result.sandbox_id;
+	return null;
+}
+
 export function enforceExecOutputLimit(output: Buffer, maxBytes = MAX_RPC_PAYLOAD_BYTES): {
 	output: Buffer;
 	truncatedHead: boolean;
@@ -232,8 +239,9 @@ function rewriteContentPaths<T>(content: T, fromPath: string, toPath: string): T
 
 export class RemoteToolController implements ToolBackend {
 	private activeTurnId: string | null = null;
+	private activeSandboxId: string | null = null;
 	private readonly overflowPaths = new Set<string>();
-	private readonly invalidatedArtifacts = new Set<string>();
+	private readonly dirtyRemoteArtifacts = new Set<string>();
 	private readonly syncedResources = new Map<string, { size: number; mtimeMs: number }>();
 
 	constructor(
@@ -253,7 +261,7 @@ export class RemoteToolController implements ToolBackend {
 
 	private assertNotInvalidated(remotePath: string): void {
 		const normalized = posix.normalize(remotePath);
-		if (this.invalidatedArtifacts.has(normalized)) {
+		if (this.dirtyRemoteArtifacts.has(normalized)) {
 			throw buildToolExecError({
 				code: "ESTALE",
 				syscall: "stat",
@@ -309,7 +317,7 @@ export class RemoteToolController implements ToolBackend {
 			path: remotePath,
 			dataBase64: buffer.toString("base64"),
 		}, signal);
-		this.invalidatedArtifacts.delete(posix.normalize(remotePath));
+		this.dirtyRemoteArtifacts.delete(posix.normalize(remotePath));
 	}
 
 	private async collectResourceFiles(root: ResourceRoot): Promise<Array<{
@@ -424,7 +432,7 @@ export class RemoteToolController implements ToolBackend {
 			if (isHostAuthoritativeResource(rel)) continue;
 			const hostTarget = resolve(this.hostWorkspace, ...rel.split("/"));
 			const remotePath = posix.join(GUEST_WORKSPACE, rel);
-			if (this.invalidatedArtifacts.has(remotePath)) {
+			if (this.dirtyRemoteArtifacts.has(remotePath)) {
 				return {
 					block: true,
 					reason: `remote artifact ${remotePath} is stale because host-to-sandbox sync failed`,
@@ -494,7 +502,7 @@ export class RemoteToolController implements ToolBackend {
 				}
 				await this.writeRemoteFile(remotePath, data);
 			} catch (error) {
-				this.invalidatedArtifacts.add(remotePath);
+				this.dirtyRemoteArtifacts.add(remotePath);
 				staleRemotePath = remotePath;
 				errors.push(
 					`failed to push compiled artifact to remote sandbox (${remotePath}): ${
@@ -722,19 +730,28 @@ export class RemoteToolController implements ToolBackend {
 	}
 
 	async open(turnId: string, resumeSandboxId?: string): Promise<Record<string, unknown>> {
+		const previousSandboxId = this.activeSandboxId;
 		this.activeTurnId = turnId;
 		this.overflowPaths.clear();
-		this.invalidatedArtifacts.clear();
 		this.syncedResources.clear();
 		if (resumeSandboxId === undefined) {
 			await this.snapshotExistingResources();
 		}
 		try {
-			return await this.rpc("open", {
+			const result = await this.rpc("open", {
 				workspace: this.relativeWorkspace,
 				readOnly: [...this.readOnlyGuestPaths],
 				...(resumeSandboxId === undefined ? {} : { resumeSandboxId }),
 			});
+			const openedSandboxId = extractRemoteSandboxId(result) ?? resumeSandboxId ?? null;
+			const sameSandbox = openedSandboxId !== null
+				&& previousSandboxId !== null
+				&& openedSandboxId === previousSandboxId;
+			if (!sameSandbox) {
+				this.dirtyRemoteArtifacts.clear();
+			}
+			this.activeSandboxId = openedSandboxId;
+			return result;
 		} catch (error) {
 			this.activeTurnId = null;
 			this.syncedResources.clear();
@@ -756,19 +773,21 @@ export class RemoteToolController implements ToolBackend {
 		} finally {
 			this.activeTurnId = null;
 			this.overflowPaths.clear();
-			this.invalidatedArtifacts.clear();
 			this.syncedResources.clear();
 		}
 	}
 
 	async release(turnId?: string): Promise<Record<string, unknown>> {
 		const effectiveTurnId = turnId ?? this.activeTurnId;
-		return await this.executeTool({
+		const result = await this.executeTool({
 			profileId: this.profileId,
 			turnId: effectiveTurnId,
 			op: "release",
 			args: effectiveTurnId ? { turnId: effectiveTurnId } : {},
 		});
+		this.dirtyRemoteArtifacts.clear();
+		this.activeSandboxId = null;
+		return result;
 	}
 
 	artifactFs(): ArtifactFs {
@@ -823,8 +842,9 @@ export class RemoteToolController implements ToolBackend {
 
 	async close(): Promise<void> {
 		this.activeTurnId = null;
+		this.activeSandboxId = null;
 		this.overflowPaths.clear();
-		this.invalidatedArtifacts.clear();
+		this.dirtyRemoteArtifacts.clear();
 		this.syncedResources.clear();
 	}
 }

@@ -36,14 +36,28 @@ export class ContextPressureController {
 				const envelope = this.envelope(pi, ctx);
 				const before = this.meter.measure(event.messages, envelope);
 				let projected = { messages: event.messages, archived: 0 };
+				let stage: "archive" | "remote-sync" = "archive";
 				try {
 					projected = await this.archive.project(event.messages, before.underPressure);
-					if (projected.archived > 0 && this.onArchived) await this.onArchived();
-				} catch {
+					if (projected.archived > 0 && this.onArchived) {
+						stage = "remote-sync";
+						await this.onArchived();
+					}
+				} catch (error) {
 					// Pi swallows context-hook exceptions. Explicitly retain the original
 					// evidence and record the failure instead of silently losing content.
 					projected = { messages: event.messages, archived: 0 };
-					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
+					if (stage === "remote-sync") {
+						const message = error instanceof Error ? error.message : String(error);
+						pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, {
+							phase: "remote-sync-failed",
+							reason: "remote-sync-failed",
+							error: message,
+							retainedOriginals: true,
+						});
+					} else {
+						pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
+					}
 				}
 				const after = this.meter.measure(projected.messages, envelope);
 				pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "request", before, after,
@@ -62,9 +76,13 @@ export class ContextPressureController {
 				const envelope = this.envelope(pi, ctx);
 				const messages = getMessages();
 				const before = this.meter.measure(messages, envelope);
+				let stage: "archive" | "remote-sync" = "archive";
 				try {
 					const projected = await this.archive.project(messages, before.underPressure || event.reason === "overflow");
-					if (projected.archived > 0 && this.onArchived) await this.onArchived();
+					if (projected.archived > 0 && this.onArchived) {
+						stage = "remote-sync";
+						await this.onArchived();
+					}
 					const after = this.meter.measure(projected.messages, envelope);
 					const skipSummary = event.reason === "threshold" && projected.archived > 0 && !after.underPressure;
 					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "before-compaction", reason: event.reason,
@@ -72,15 +90,27 @@ export class ContextPressureController {
 					if (skipSummary) return { cancel: true };
 					// Preserve recall pointers in the native summarizer's input too. Manual
 					// and overflow compaction still run even if our estimate looks smaller.
+					stage = "archive";
 					const sumProjected = await this.archive.project(event.preparation.messagesToSummarize, true);
 					const prefixProjected = await this.archive.project(event.preparation.turnPrefixMessages, true);
 					if ((sumProjected.archived > 0 || prefixProjected.archived > 0) && this.onArchived) {
+						stage = "remote-sync";
 						await this.onArchived();
 					}
 					event.preparation.messagesToSummarize = sumProjected.messages;
 					event.preparation.turnPrefixMessages = prefixProjected.messages;
-				} catch {
-					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
+				} catch (error) {
+					if (stage === "remote-sync") {
+						const message = error instanceof Error ? error.message : String(error);
+						pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, {
+							phase: "remote-sync-failed",
+							reason: "remote-sync-failed",
+							error: message,
+							retainedOriginals: true,
+						});
+					} else {
+						pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
+					}
 				}
 			});
 			pi.on("session_compact", (event) => {
