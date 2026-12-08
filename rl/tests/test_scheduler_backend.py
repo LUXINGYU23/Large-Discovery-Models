@@ -496,8 +496,10 @@ def test_composite_docker_integration(tmp_path):
                        "failure_reward": 0, "reward_types": [] if round_index == 0 else
                        ["qei_single", "qei_marginal", "measured"], "n_mc": 64, "seed": 1}
             result = backend.run(Task(f"close-{round_index}", "close", "reg", None, payload), ctx)
-            assert result.state == "done" and result.result["status"] == "complete", result
             group = root / "groups/reg" / snapshot / "g"
+            if result.state != "done" or result.result["status"] != "complete":
+                receipt_path = group / "close.json"
+                pytest.fail(f"{result}; close={receipt_path.read_text() if receipt_path.exists() else 'missing'}")
             closed = json.loads((group / "close.json").read_text())
             assert closed["scorer"]["runner"] == "sandbox" and len(closed["Y_t"]) == 2
             if round_index == 0:
