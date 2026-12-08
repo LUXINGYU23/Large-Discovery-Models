@@ -1,6 +1,7 @@
 import { createInterface } from "node:readline";
 import { PiSessionPool } from "./session.js";
 import {
+	HARNESS_PROTOCOL_VERSION,
 	ProtocolError,
 	TurnExecutionError,
 	parseFrame,
@@ -10,18 +11,24 @@ import {
 	type SubmissionValidationDecision,
 	type SubmissionValidationRequest,
 	type SubmissionValidationResultFrame,
+	type ToolExecResponseFrame,
 } from "./protocol.js";
-import { SIDECAR_RELEASE_VERSION } from "./release.js";
+import { ToolExecBroker } from "./remote-tools.js";
 import { Redactor } from "./trace.js";
 
 let apiKey: string | undefined;
 let namedSecrets: Record<string, string> | undefined;
 let campaignId: string | undefined;
+let sessionProtocolVersion: string | undefined;
 let pool: PiSessionPool | undefined;
 let redactor = new Redactor([]);
 let closing = false;
 
-type CommandFrame = Exclude<InputFrame, SubmissionValidationResultFrame | ProviderAuthorizationResultFrame>;
+type CommandFrame = Exclude<
+	InputFrame,
+	SubmissionValidationResultFrame | ProviderAuthorizationResultFrame | ToolExecResponseFrame
+>;
+let activeCommandFrame: CommandFrame | undefined;
 
 class SubmissionValidationBroker {
 	private readonly pending = new Map<string, {
@@ -33,7 +40,7 @@ class SubmissionValidationBroker {
 	private nextId = 0;
 
 	request(
-		frame: { requestId: string; campaignId: string },
+		frame: { requestId: string; campaignId: string; protocolVersion: string },
 		request: SubmissionValidationRequest,
 	): Promise<SubmissionValidationDecision> {
 		this.nextId += 1;
@@ -82,7 +89,10 @@ class ProviderAuthorizationBroker {
 	}>();
 	private nextId = 0;
 
-	request(frame: { requestId: string; campaignId: string }, request: ProviderAuthorizationRequest): Promise<boolean> {
+	request(
+		frame: { requestId: string; campaignId: string; protocolVersion: string },
+		request: ProviderAuthorizationRequest,
+	): Promise<boolean> {
 		this.nextId += 1;
 		const authorizationId = `${frame.requestId}-authorization-${this.nextId.toString().padStart(6, "0")}`;
 		const result = new Promise<boolean>((resolve, reject) => {
@@ -121,20 +131,21 @@ class ProviderAuthorizationBroker {
 }
 
 const authorizations = new ProviderAuthorizationBroker();
+const toolExecs = new ToolExecBroker((frame, type, fields) => respondTo(frame, type, fields));
 
 function respond(value: unknown): void {
 	process.stdout.write(`${JSON.stringify(redactor.value(value))}\n`);
 }
 
 function respondTo(
-	frame: { requestId: string; campaignId: string },
+	frame: { requestId: string; campaignId: string; protocolVersion?: string },
 	type: string,
 	fields: Record<string, unknown> = {},
 ): void {
 	respond({
 		type,
 		requestId: frame.requestId,
-		protocolVersion: SIDECAR_RELEASE_VERSION,
+		protocolVersion: frame.protocolVersion ?? sessionProtocolVersion ?? HARNESS_PROTOCOL_VERSION,
 		campaignId: frame.campaignId,
 		...fields,
 	});
@@ -150,6 +161,7 @@ async function close(): Promise<void> {
 	closing = true;
 	validations.rejectAll(new Error("harness sidecar is closing"));
 	authorizations.rejectAll(new Error("harness sidecar is closing"));
+	toolExecs.rejectAll(new Error("harness sidecar is closing"));
 	const activePool = pool;
 	pool = undefined;
 	try {
@@ -158,6 +170,8 @@ async function close(): Promise<void> {
 		apiKey = undefined;
 		namedSecrets = undefined;
 		campaignId = undefined;
+		sessionProtocolVersion = undefined;
+		activeCommandFrame = undefined;
 		redactor = new Redactor([]);
 	}
 }
@@ -169,7 +183,7 @@ process.on("SIGINT", () => {
 	void close().finally(() => process.exit(130));
 });
 
-respond({ type: "ready", protocolVersion: SIDECAR_RELEASE_VERSION });
+respond({ type: "ready", protocolVersion: HARNESS_PROTOCOL_VERSION });
 
 async function handle(frame: CommandFrame): Promise<boolean> {
 	if (frame.type === "bootstrap_secret") {
@@ -177,15 +191,29 @@ async function handle(frame: CommandFrame): Promise<boolean> {
 		apiKey = frame.apiKey;
 		namedSecrets = frame.namedSecrets;
 		campaignId = frame.campaignId;
+		sessionProtocolVersion = frame.protocolVersion;
 		redactor = new Redactor([apiKey, ...Object.values(namedSecrets)]);
 		respondTo(frame, "secret_bootstrapped");
 		return true;
 	}
 	if (frame.campaignId !== campaignId) throw new ProtocolError("invalid_state", "campaignId changed after bootstrap");
+	if (frame.protocolVersion !== sessionProtocolVersion) {
+		throw new ProtocolError("protocol_mismatch", "protocolVersion changed after bootstrap");
+	}
 	if (frame.type === "initialize") {
 		if (!apiKey || !namedSecrets) throw new ProtocolError("invalid_state", "bootstrap_secret must precede initialize");
 		if (pool) throw new ProtocolError("invalid_state", "sidecar is already initialized");
-		pool = new PiSessionPool(frame, apiKey, namedSecrets);
+		pool = new PiSessionPool(
+			frame,
+			apiKey,
+			namedSecrets,
+			(request, signal) => {
+				if (!activeCommandFrame) {
+					return Promise.reject(new ProtocolError("invalid_state", "no active sidecar command for tool execution"));
+				}
+				return toolExecs.request(activeCommandFrame, request, signal);
+			},
+		);
 		try {
 			await pool.initialize();
 		} catch (error) {
@@ -244,10 +272,14 @@ for await (const line of lines) {
 			authorizations.rejectAll(error as Error);
 			continue;
 		}
+		if (requestType === "tool_exec_response" && activeCommand) {
+			toolExecs.rejectAll(error as Error);
+			continue;
+		}
 		respond({
 			type: "error",
 			requestId,
-			protocolVersion: SIDECAR_RELEASE_VERSION,
+			protocolVersion: sessionProtocolVersion ?? HARNESS_PROTOCOL_VERSION,
 			campaignId: requestCampaignId ?? campaignId,
 			error: { code: errorCode(error), message: redactor.text((error as Error).message) },
 		});
@@ -271,6 +303,16 @@ for await (const line of lines) {
 		}
 		continue;
 	}
+	if (frame.type === "tool_exec_response") {
+		try {
+			toolExecs.resolve(frame);
+		} catch (error) {
+			respondTo(frame, "error", {
+				error: { code: errorCode(error), message: redactor.text((error as Error).message) },
+			});
+		}
+		continue;
+	}
 	if (activeCommand) {
 		respondTo(frame, "error", {
 			error: { code: "invalid_state", message: "sidecar is processing another command" },
@@ -278,6 +320,7 @@ for await (const line of lines) {
 		continue;
 	}
 	const operation = (async () => {
+		activeCommandFrame = frame;
 		try {
 			if (!(await handle(frame))) lines.close();
 		} catch (error) {
@@ -288,9 +331,12 @@ for await (const line of lines) {
 			};
 			validations.rejectAll(error as Error);
 			authorizations.rejectAll(error as Error);
+			toolExecs.rejectAll(error as Error);
 			respondTo(frame, "error", {
 				error: failure,
 			});
+		} finally {
+			if (activeCommandFrame === frame) activeCommandFrame = undefined;
 		}
 	})();
 	activeCommand = operation;

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 import type { Message } from "@earendil-works/pi-ai";
 import { convertResponsesMessages } from "@earendil-works/pi-ai/api/openai-responses-shared";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
@@ -341,4 +342,259 @@ test("provider model entry uses supplied settings and preserves identity", () =>
 		id: "claude-test", name: "claude-test", ...piModel,
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	});
+});
+
+function makeSubmission(turnId: string) {
+	const submission = { brief: "done" };
+	const submissionJson = JSON.stringify({ artifacts: [], submission });
+	const submissionDigest = createHash("sha256").update(submissionJson).digest("hex");
+	return {
+		submissionStatus: "accepted" as const,
+		submissionId: `${turnId}-submission-1`,
+		submissionJson,
+		submissionDigest,
+		submission,
+		submittedArtifacts: [],
+		validationErrors: [],
+	};
+}
+
+test("remote turn order runs open -> prompt -> sync -> tool_backend.json -> turn_committed.json and replay sends zero RPCs", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-turn-order-"));
+	try {
+		const events: string[] = [];
+		const commitPath = join(root, "turns", "turn-1", "turn_committed.json");
+		const terminal = makeSubmission("turn-1");
+		const profile = Object.assign(Object.create(PersistentProfileSession.prototype), {
+			profileRoot: join(root, "sessions", "research_01"),
+			profile: { profileId: "research_01" },
+			historyCursor: 0,
+			config: {
+				artifactRoot: root,
+				toolBackend: "remote",
+				limits: {},
+				alignment: { budgetMessage: false },
+				submissionContract: { toolName: "submit_research" },
+			},
+			session: {
+				messages: [],
+				sessionManager: { getSessionId: () => "session-1", getSessionFile: () => undefined },
+			},
+			history: { begin: async () => {}, assertReady: () => {} },
+			policy: { begin: async () => {}, budgetMessage: () => "", end: () => ({ toolCalls: {}, toolBudget: {} }) },
+			submissions: {
+				submission: undefined as unknown,
+				begin: async () => { profile.submissions.submission = undefined; },
+			},
+			proxy: {
+				beginTurn: async () => {},
+				endTurn: async () => ({ providerCalls: 1, artifactBytes: 10 }),
+				recoveredTurnSummary: async () => ({ providerCalls: 1, artifactBytes: 10 }),
+			},
+			backend: {
+				open: async (turnId: string) => {
+					events.push(`open:${turnId}`);
+					return { sandbox_id: "sb-1" };
+				},
+				sync: async () => {
+					events.push("sync");
+					// turn_committed.json must NOT exist yet while sync is running.
+					await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+					return { files: 3, bytes: 128, skipped: [] };
+				},
+			},
+			promptWithTimeout: async () => {
+				events.push("prompt");
+				profile.submissions.submission = terminal;
+			},
+		});
+		const turn = {
+			profileId: "research_01",
+			turnId: "turn-1",
+			roundIndex: 0,
+			historyFromSeq: 0,
+			historyToSeq: 1,
+			historyDigest: "a".repeat(64),
+			inputDigest: "b".repeat(64),
+			message: "start",
+			forbiddenQueryTerms: [],
+		};
+		const committed = await profile.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true);
+		assert.equal(committed.replayed, false);
+		assert.deepEqual(events, ["open:turn-1", "prompt", "sync"]);
+		const backendState = JSON.parse(await readFile(join(root, "sessions/research_01/turns/turn-1/tool_backend.json"), "utf8"));
+		assert.equal(backendState.synced, true);
+		assert.equal(backendState.sandbox_id, "sb-1");
+		assert.deepEqual(backendState.sync, { files: 3, bytes: 128, skipped: [] });
+		const committedDisk = JSON.parse(await readFile(commitPath, "utf8"));
+		assert.equal(committedDisk.turnId, "turn-1");
+
+		// Replay turn must perform zero open/sync/prompt calls.
+		events.length = 0;
+		const replayed = await profile.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true);
+		assert.equal(replayed.replayed, true);
+		assert.deepEqual(events, []);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("failed turn still syncs and sync failure blocks turn_committed.json and recovery commit", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-sync-failure-"));
+	try {
+		const turn = {
+			profileId: "research_01",
+			turnId: "turn-fail",
+			roundIndex: 0,
+			historyFromSeq: 0,
+			historyToSeq: 1,
+			historyDigest: "a".repeat(64),
+			inputDigest: "b".repeat(64),
+			message: "start",
+			forbiddenQueryTerms: [],
+		};
+		const commitPath = join(root, "turns", "turn-fail", "turn_committed.json");
+		const turnRoot = join(root, "sessions", "research_01", "turns", "turn-fail");
+		const terminal = makeSubmission("turn-fail");
+		let persistSubmission!: (value: unknown) => Promise<void>;
+
+		// 1) Prompt succeeds and persists submission.json, then sync() throws.
+		const profile = Object.assign(Object.create(PersistentProfileSession.prototype), {
+			profileRoot: join(root, "sessions", "research_01"),
+			profile: { profileId: "research_01" },
+			historyCursor: 0,
+			config: {
+				artifactRoot: root,
+				toolBackend: "remote",
+				limits: {},
+				alignment: { budgetMessage: false },
+				submissionContract: { toolName: "submit_research" },
+			},
+			session: {
+				messages: [],
+				sessionManager: { getSessionId: () => "session-1", getSessionFile: () => undefined },
+			},
+			history: { begin: async () => {}, assertReady: () => {} },
+			policy: {
+				begin: async () => {},
+				budgetMessage: () => "",
+				snapshot: () => ({ toolCalls: { bash: 1 }, toolBudget: {} }),
+				end: () => ({ toolCalls: { bash: 1 }, toolBudget: {} }),
+			},
+			submissions: {
+				submission: undefined as unknown,
+				begin: async (_p: string, _t: string, _r: string, persist: (value: unknown) => Promise<void>) => {
+					persistSubmission = persist;
+				},
+			},
+			proxy: {
+				beginTurn: async () => {},
+				endTurn: async () => ({ providerCalls: 1, artifactBytes: 20 }),
+				recoveredTurnSummary: async () => ({ providerCalls: 1, artifactBytes: 20 }),
+			},
+			backend: {
+				open: async () => ({ sandbox_id: "sb-gone" }),
+				sync: async () => { throw new Error("sandbox_gone during sync"); },
+			},
+			promptWithTimeout: async () => {
+				await persistSubmission(terminal);
+				profile.submissions.submission = terminal;
+			},
+		});
+
+		await assert.rejects(
+			profile.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError
+				&& error.retryable === false
+				&& error.message.includes("sandbox_gone during sync"),
+		);
+		await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+		const state = JSON.parse(await readFile(join(turnRoot, "tool_backend.json"), "utf8"));
+		assert.equal(state.synced, false);
+		assert.match(state.error, /sandbox_gone during sync/);
+
+		// 2) Recovery call with submission.json present MUST NOT commit the unsynced workspace.
+		await assert.rejects(
+			profile.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError
+				&& error.retryable === false
+				&& error.message.includes("cannot commit recovered submission"),
+		);
+		await assert.rejects(readFile(commitPath), { code: "ENOENT" });
+
+		// 3) Failed model prompt still invokes sync() in finally.
+		let syncedOnFailure = false;
+		const failingTurn = { ...turn, turnId: "turn-model-err" };
+		profile.backend = {
+			open: async () => ({ sandbox_id: "sb-ok" }),
+			sync: async () => { syncedOnFailure = true; return { files: 1, bytes: 5, skipped: [] }; },
+		};
+		profile.promptWithTimeout = async () => { throw new Error("model gave up"); };
+		await assert.rejects(
+			profile.runTurn(failingTurn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			/model gave up/,
+		);
+		assert.equal(syncedOnFailure, true);
+		const failState = JSON.parse(await readFile(join(root, "sessions/research_01/turns/turn-model-err/tool_backend.json"), "utf8"));
+		assert.equal(failState.synced, true);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("remote recovery refuses to commit when tool_backend.json is absent but commits when synced=true", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-recovery-guard-"));
+	try {
+		const turn = {
+			profileId: "research_01",
+			turnId: "turn-crash",
+			roundIndex: 0,
+			historyFromSeq: 0,
+			historyToSeq: 1,
+			historyDigest: "a".repeat(64),
+			inputDigest: "b".repeat(64),
+			message: "start",
+			forbiddenQueryTerms: [],
+		};
+		const turnRoot = join(root, "sessions", "research_01", "turns", "turn-crash");
+		const terminal = makeSubmission("turn-crash");
+		await mkdir(turnRoot, { recursive: true });
+		await writeFile(join(turnRoot, "submission.json"), JSON.stringify({
+			submission: terminal,
+			toolUsage: { toolCalls: {}, toolBudget: {} },
+		}));
+
+		const makeProfile = () => Object.assign(Object.create(PersistentProfileSession.prototype), {
+			profileRoot: join(root, "sessions", "research_01"),
+			profile: { profileId: "research_01" },
+			historyCursor: 0,
+			config: {
+				artifactRoot: root,
+				toolBackend: "remote",
+				limits: {},
+				submissionContract: { toolName: "submit_research" },
+			},
+			session: {
+				messages: [],
+				sessionManager: { getSessionId: () => "session-1", getSessionFile: () => undefined },
+			},
+			proxy: { recoveredTurnSummary: async () => ({ providerCalls: 1, artifactBytes: 0 }) },
+		});
+
+		// Without tool_backend.json, remote recovery refuses to commit and records synced=false.
+		await assert.rejects(
+			makeProfile().runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true),
+			(error: unknown) => error instanceof TurnExecutionError && !error.retryable,
+		);
+		const recorded = JSON.parse(await readFile(join(turnRoot, "tool_backend.json"), "utf8"));
+		assert.equal(recorded.synced, false);
+
+		// When tool_backend.json has synced=true (crash between sync and commit), recovery commits cleanly.
+		await writeFile(join(turnRoot, "tool_backend.json"), JSON.stringify({ synced: true, sync: { files: 1, bytes: 1, skipped: [] } }));
+		const committed = await makeProfile().runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true);
+		assert.equal(committed.replayed, true);
+		assert.equal(committed.submissionStatus, "accepted");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });
