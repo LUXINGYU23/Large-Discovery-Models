@@ -21,7 +21,7 @@ from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxError, SandboxSpec, SandboxUnknownState
 from ldm_rl.sandbox.config import build_provider, load_sandbox_config, map_image, resolve_profile
 from ldm_rl.sandbox.layout import TaskLayout
-from ldm_rl.sandbox.transfer import get_tree
+from ldm_rl.sandbox.transfer import get_tree, put_tree
 
 from .pi_command import custom_models_json, pi_print_command
 
@@ -240,11 +240,16 @@ class SandboxEpisodeRunner:
                     layout=layout,
                     workspace_seed=seed_dir,
                     inputs=task / "environment/inputs",
-                    extra={
-                        "/opt/ldm-agent": task / "environment/ldm-agent",
-                        "/tmp/harbor-pi-agent": pi_agent_dir,
-                    },
-                    writable=("/logs/agent",),
+                    extra={"/opt/ldm-agent": task / "environment/ldm-agent"},
+                    writable=("/logs/agent", "/tmp/harbor-pi-agent"),
+                )
+                put_tree(
+                    sb_provider,
+                    sid,
+                    pi_agent_dir,
+                    "/tmp/harbor-pi-agent",
+                    owner=applied_layout.get("user", "root"),
+                    mode="u+rwX",
                 )
 
             mk_res = sb_provider.exec(sid, "mkdir -p /ldm/run", timeout_sec=60)

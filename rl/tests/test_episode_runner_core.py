@@ -269,6 +269,9 @@ def test_sandbox_runner_uploads_files_and_redirects_stdin_outside_agent_command(
     assert "tmp/harbor-pi-agent/settings.json" in files
     assert "ldm/run/instruction" in files
     assert not any("secret_ref" in f or "private" in f for f in files)
+    # /tmp/harbor-pi-agent must stay writable (Pi writes settings.json.lock and auth.json there)
+    assert not any("remount,bind,ro /tmp/harbor-pi-agent" in cmd for cmd, _ in fake.exec_commands)
+    assert not any("chmod -R a+rX,a-w" in cmd and "/tmp/harbor-pi-agent" in cmd for cmd, _ in fake.exec_commands)
 
     # Instruction stdin redirection is OUTSIDE TaskLayout.agent_command
     pi_cmds = [cmd for cmd, _ in fake.exec_commands if "pi --print --mode json" in cmd]
