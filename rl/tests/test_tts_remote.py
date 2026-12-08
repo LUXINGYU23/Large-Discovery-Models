@@ -84,7 +84,9 @@ class SharedRootFakeSandbox(FakeSandboxProvider):
     def create(self, spec: SandboxSpec) -> str:
         self.created_specs.append(spec)
         if self.on_create is not None:
-            return self.on_create(spec)
+            override = self.on_create(spec)
+            if override is not None:
+                return override
         sid = super().create(spec)
         (self.sandboxes[sid] / "tmp").mkdir(exist_ok=True)
         if self.platform_uid is not None:
@@ -768,12 +770,11 @@ def test_sandbox_create_failure_single_leaf_infra_failure(tmp_path, monkeypatch)
 
         ledger_path = root / "sandbox/ledger.jsonl"
         fake_sb = SharedRootFakeSandbox(tmp_path / "sb_root", tmp_path, platform_uid="u77")
-        orig_create = fake_sb.create
 
         def fail_leaf_4(spec):
             if "research_04" in spec.key:
                 raise SandboxCreateError("injected create failure for research_04", retryable=False)
-            return orig_create(spec)
+            return None
 
         fake_sb.on_create = fail_leaf_4
         tracked = LedgerProvider(fake_sb, "fake", ledger_path, owner="test")
