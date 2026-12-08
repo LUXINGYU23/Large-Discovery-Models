@@ -659,9 +659,30 @@ def test_sandbox_policy_executor_retries_docker_create_timeout_with_fresh_keys(
         return subprocess.CompletedProcess(["docker", *(str(a) for a in args)], 0, b"", b"")
 
     monkeypatch.setattr(provider, "_run", fake_run)
+    # Direct DockerSandbox.create timeout translates to retryable SandboxCreateError after container cleanup.
+    with pytest.raises(SandboxCreateError, match="timed out") as create_exc:
+        provider.create(SandboxSpec("fake:policy", 1, "1Gi", ready_timeout_sec=12))
+    assert create_exc.value.retryable is True
+    assert len(run_calls) == 1 and len(rm_calls) == 1
+    assert rm_calls[0][2] == run_calls[0][run_calls[0].index("--name") + 1]
+    run_calls.clear()
+    rm_calls.clear()
+
+    seen_keys: list[str] = []
+    orig_create = provider.create
+
+    def spy_create(spec: SandboxSpec) -> str:
+        seen_keys.append(spec.key)
+        return orig_create(spec)
+
+    monkeypatch.setattr(provider, "create", spy_create)
     executor = SandboxPolicyExecutor(provider, _default_spec(), _default_layout(), max_infra_retries=2)
-    with pytest.raises(PolicyInfraError, match="timed out"):
+    with pytest.raises(PolicyInfraError, match="timed out") as infra_exc:
         executor.execute(artifact, round_input, output)
+    assert isinstance(infra_exc.value.__cause__, SandboxCreateError)
+    assert infra_exc.value.__cause__.retryable is True
+    assert len(seen_keys) == 3 and len(set(seen_keys)) == 3
+    assert all(key.startswith("policy-") for key in seen_keys)
     assert len(run_calls) == 3
     assert len(rm_calls) == 3
     names = [call[call.index("--name") + 1] for call in run_calls]
