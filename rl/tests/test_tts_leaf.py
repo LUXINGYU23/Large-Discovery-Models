@@ -282,3 +282,24 @@ def test_native_context_overflow_is_policy_failure(tmp_path, api):
     (turn_dir / "provider_index.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
     result = classify_leaf(root, "leaf_a", "turn_a", None)
     assert (result.status, result.failure) == ("policy_failure", "context_overflow")
+
+
+def test_tool_backend_sync_failure_overrides_attempts_and_missing_provider(tmp_path):
+    provider(tmp_path, calls=[(200, SUCCESS)])
+    (turn_root(tmp_path) / "attempts" / "0001").mkdir(parents=True)
+    write_json(turn_root(tmp_path) / "tool_backend.json", {"synced": False, "error": "sync failed"})
+    result = classify_leaf(tmp_path, "leaf_a", "turn_a", None)
+    assert (result.status, result.failure) == ("infra_failure", "env_error")
+    assert result.submission == []
+
+    # When synced is True and attempts exist without a commit, classification remains rejected.
+    write_json(turn_root(tmp_path) / "tool_backend.json", {"synced": True, "sync": {"files": 1, "bytes": 10}})
+    rejected = classify_leaf(tmp_path, "leaf_a", "turn_a", None)
+    assert (rejected.status, rejected.failure) == ("policy_failure", "rejected")
+
+
+def test_tool_backend_open_failure_classified_as_env_error(tmp_path):
+    write_json(turn_root(tmp_path) / "tool_backend.json", {"synced": False, "error": "sandbox create failed"})
+    result = classify_leaf(tmp_path, "leaf_a", "turn_a", "tool backend open failed")
+    assert (result.status, result.failure) == ("infra_failure", "env_error")
+    assert result.submission == []
