@@ -95,6 +95,13 @@ def test_permissions_layout_reads_private_files(tmp_path):
         result = provider.exec(sid, agent_command(layout, "echo updated > /workspace/writable",
                                                    cwd="/workspace", env=None), timeout_sec=10)
         assert result.exit_code == 0
+        for directory in ("inputs", ".ldm-resources"):
+            command = f"mv /workspace/{directory} /workspace/{directory}.moved"
+            result = provider.exec(sid, agent_command(layout, command, cwd="/workspace", env=None), timeout_sec=10)
+            assert result.exit_code != 0 and b"not permitted" in result.stderr.lower()
+        result = provider.exec(sid, agent_command(layout, "touch /workspace/new && rm /workspace/new",
+                                                   cwd="/workspace", env=None), timeout_sec=10)
+        assert result.exit_code == 0
     finally:
         provider.kill(sid)
     result = subprocess.run(["docker", "ps", "-q", "--no-trunc", "--filter", f"id={sid}"],
