@@ -10,8 +10,10 @@ to platform image names. `sandbox.scorer_profile` names a profile and
 `sandbox.ledger` is the lifecycle JSONL path.
 
 `sandbox.layout` selects `user`, `readonly` (`permissions` or `bind_mount`),
-`egress` (`open`), and `hide_platform_dirs`. Permissions mode requires a non-root
-user. Delta does not provide the capabilities required for bind mounts or network
+`egress` and `hide_platform_dirs`. Currently only `egress: open` and
+`hide_platform_dirs: false` are supported; `gateway_only` and hiding platform
+directories raise `ValueError`. These fields are retained for future implementations.
+Permissions mode requires a non-root user. Delta does not provide the capabilities required for bind mounts or network
 filtering. `sandbox.runtime.pi` selects `mode: image`, `bundle` with a bundle
 path, or `bootstrap` with a command; bundles must use gzip, not xz.
 

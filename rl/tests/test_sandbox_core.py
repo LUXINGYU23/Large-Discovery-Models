@@ -158,3 +158,11 @@ def test_agent_environment_replaced():
     env = dict(os.environ, BAR="inherited")
     result = subprocess.run(["bash", "-c", command], capture_output=True, env=env, check=True)
     assert result.stdout == b"yes:unset"
+
+
+@pytest.mark.parametrize("setting", [{"egress": "gateway_only"}, {"hide_platform_dirs": True}])
+def test_unsupported_layout_rejected(tmp_path, setting):
+    from ldm_rl.sandbox.layout import apply
+
+    with pytest.raises(ValueError):
+        apply(None, "sid", layout=setting, workspace_seed=None, inputs=tmp_path)

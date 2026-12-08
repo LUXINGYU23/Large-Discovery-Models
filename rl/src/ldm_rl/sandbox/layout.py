@@ -25,6 +25,8 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
         raise ValueError("permissions mode requires a non-root user")
     if layout.get("egress", "open") != "open":
         raise ValueError("gateway_only egress is not supported by this layout")
+    if layout.get("hide_platform_dirs", False):
+        raise ValueError("hide_platform_dirs is not supported by this layout")
     _run(p, sid, "mkdir -p /ldm /workspace /workspace/inputs /workspace/.ldm-resources")
     if workspace_seed is not None:
         put_tree(p, sid, workspace_seed, "/workspace")
