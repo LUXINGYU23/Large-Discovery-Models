@@ -118,6 +118,10 @@ def classify_leaf(round_root: Path, profile_id: str, turn_id: str, harness_error
             profile_id, turn_id, "ok", None, resumed, read_submission(round_root, profile_id, turn_id)
         )
 
+    tool_backend = _json(turn_root / "tool_backend.json", {})
+    if isinstance(tool_backend, dict) and tool_backend.get("synced") is False:
+        return LeafResult(profile_id, turn_id, "infra_failure", "env_error", resumed, [])
+
     events = _jsonl(turn_root / "provider_index.jsonl")
     # The campaign run metadata identifies the native Pi adapter for each exchange.
     run = _json(round_root.parents[2] / "run.json", {})
