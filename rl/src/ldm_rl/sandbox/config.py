@@ -1,6 +1,7 @@
 """Sandbox deployment configuration."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from .delta import DeltaCliSandbox
 from .docker import DockerSandbox
@@ -30,6 +31,8 @@ def build_provider(name, deploy):
     else:
         raise ValueError(f"unknown sandbox provider type: {kind}")
     ledger = load_sandbox_config(deploy).get("ledger")
+    if ledger is None and deploy.get("data_root"):
+        ledger = str(Path(deploy["data_root"]) / "sandbox/ledger.jsonl")
     if ledger:
         from .ledger import LedgerProvider
         provider = LedgerProvider(provider, name, ledger)

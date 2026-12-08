@@ -79,7 +79,7 @@ def test_scheduler_executes_retry_and_skips_prompt_overflow(tmp_path, monkeypatc
 
 
 def test_campaign_terminal_stop_is_not_restarted(tmp_path, monkeypatch):
-    from ldm_rl.scheduler.backend import LocalDockerBackend
+    from ldm_rl.scheduler.backend import LocalDockerBackend, RunContext
 
     run_dir = tmp_path / "campaigns" / "case" / "run"
     run_dir.mkdir(parents=True)
@@ -90,8 +90,8 @@ def test_campaign_terminal_stop_is_not_restarted(tmp_path, monkeypatch):
     from ldm_rl.storage import LocalStorage
 
     result = LocalDockerBackend({"campaign": 1}).run(
-        task, SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path),
-                              index=SqliteQueue(tmp_path / "index.sqlite").index))
+        task, RunContext(tmp_path, LocalStorage(tmp_path), SqliteQueue(tmp_path / "index.sqlite").index,
+                         {}, "", {"scheduler": {}}))
     assert result.state == "done"
     assert result.result["status"] == "stopped_main_no_brief"
 
@@ -127,8 +127,8 @@ def test_deployment_bypasses_proxy_for_gateway(tmp_path, monkeypatch):
     monkeypatch.setenv("LDMRL_CODE_COMMIT", "stale-commit")
     ctx, _ = open_deployment(deploy)
     assert ctx.gateway_url == "http://172.30.0.1:8900"
-    assert os.environ["NO_PROXY"] == "example.org,172.30.0.1"
-    assert os.environ["no_proxy"] == "localhost,172.30.0.1"
+    assert os.environ["NO_PROXY"] == "example.org,localhost,172.30.0.1"
+    assert os.environ["no_proxy"] == "example.org,localhost,172.30.0.1"
     assert os.environ["LDMRL_CODE_COMMIT"] == "commit-id"
 
 
@@ -148,15 +148,15 @@ def test_provider_budget_accounts_for_leaves_and_gateway_backpressure(tmp_path):
 
 def test_scheduled_close_consumes_one_scorer_slot(tmp_path, monkeypatch):
     from ldm_rl import cli
-    from ldm_rl.scheduler.backend import LocalDockerBackend
+    from ldm_rl.scheduler.backend import LocalDockerBackend, RunContext
 
     seen = []
     monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: object())
-    monkeypatch.setattr("ldm_rl.cases.adapter.CaseAdapter", lambda case: None)
+    monkeypatch.setattr("ldm_rl.cases.adapter.CaseAdapter", lambda case, scorer: None)
     monkeypatch.setattr(cli, "close", lambda args, *rest: seen.append(args.scorer_parallel) or {"status": "complete"})
     monkeypatch.setattr(cli, "reward", lambda *args: None)
     task = Task("close:run/s/g", "close", "run", None,
                 {"case": "case.yaml", "scorer_parallel": 4, "reward_types": ["measured"]})
-    result = LocalDockerBackend({"scorer": 2}).run(task, SimpleNamespace(data_root=tmp_path))
+    result = LocalDockerBackend({"scorer": 2}).run(task, RunContext(tmp_path, None, None, {}, "", {"scheduler": {}}))
     assert result.state == "done"
     assert seen == [1]

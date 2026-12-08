@@ -155,6 +155,7 @@ def test_layout_commands(monkeypatch, tmp_path, user, readonly):
     script = "\n".join(commands)
     if readonly == "permissions":
         assert "chmod -R u+rwX /workspace" in script and "chmod -R a+rX,a-w" in script
+        assert "chown root:root /workspace && chmod 1777 /workspace" in script
         assert "/workspace/123" in script and "/workspace/delta_logs" in script
     else:
         assert "mount -o remount,bind,ro" in script
@@ -288,6 +289,52 @@ def test_permissions_layout_converts_private_file_modes(tmp_path, monkeypatch):
         assert (workspace / "inputs/state.json").stat().st_mode & 0o777 == 0o444
         assert (workspace / ".ldm-resources/history.json").stat().st_mode & 0o777 == 0o444
         assert (workspace / "writable").stat().st_mode & 0o600 == 0o600
+        assert (workspace.stat().st_mode & 0o7777) == 0o1777
     finally:
         subprocess.run(["chmod", "-R", "u+w", str(provider.root / sid)], check=True)
         provider.kill(sid)
+
+
+@pytest.mark.parametrize("configured,wrapped", [(None, True), (False, False), ("", False), ("custom", True)])
+def test_build_provider_ledger_defaults_and_opt_out(tmp_path, monkeypatch, configured, wrapped):
+    from ldm_rl.sandbox import config
+    from ldm_rl.sandbox.fake import FakeSandboxProvider
+    from ldm_rl.sandbox.ledger import LedgerProvider
+
+    monkeypatch.setattr(config, "DockerSandbox", lambda **kwargs: FakeSandboxProvider())
+    sandbox = {"providers": {"p": {"type": "docker"}}}
+    if configured is not None:
+        sandbox["ledger"] = str(tmp_path / configured) if configured else configured
+    deploy = {"data_root": str(tmp_path), "sandbox": sandbox}
+    provider = config.build_provider("p", deploy)
+    assert isinstance(provider, LedgerProvider) is wrapped
+    if wrapped:
+        path = Path(provider.ledger)
+        assert path == (tmp_path / configured if configured else tmp_path / "sandbox/ledger.jsonl")
+        sid = provider.create(SandboxSpec("image", 1, "1Gi"))
+        records = [json.loads(line) for line in path.read_text().splitlines()]
+        assert records[0]["event"] == "create" and records[0]["sandbox_id"] == sid
+        provider.kill(sid)
+    assert not isinstance(config.build_provider("p", {"sandbox": {"providers": {"p": {"type": "docker"}}}}),
+                          LedgerProvider)
+
+
+def test_reap_is_host_scoped_and_legacy_compatible(tmp_path, monkeypatch):
+    import socket
+
+    ledger = tmp_path / "ledger"
+    monkeypatch.setattr(socket, "gethostname", lambda: "machine-a")
+    monkeypatch.delenv("OPENSANDBOX_ID", raising=False)
+    append(ledger, "create", "local", "p", pid=99999999)
+    monkeypatch.setenv("OPENSANDBOX_ID", "container-b")
+    append(ledger, "create", "remote", "p", pid=99999999)
+    monkeypatch.setenv("OPENSANDBOX_ID", "container-a")
+    append(ledger, "create", "container-local", "p", pid=99999999)
+    with ledger.open("a") as stream:
+        stream.write(json.dumps({"event": "create", "sandbox_id": "legacy", "provider": "p", "pid": 99999999}) + "\n")
+    killed = []
+    providers = {"p": SimpleNamespace(kill=killed.append)}
+    assert reap(ledger, providers) == ["container-local", "legacy"]
+    assert reap(ledger, providers, all_hosts=True) == ["local", "remote"]
+    assert killed == ["container-local", "legacy", "local", "remote"]
+    assert json.loads(ledger.read_text().splitlines()[0])["host"] == "machine-a"
