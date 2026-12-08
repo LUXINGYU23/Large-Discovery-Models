@@ -139,7 +139,7 @@ test("remote tools route read/write/edit/bash/submission over RPC without touchi
 
 		// Bash writes a file inside remote sandbox.
 		const bashRes = await tools.get("bash").execute("b1", { command: "echo created > /workspace/from_bash.txt && echo ok" });
-		assert.equal(bashRes.content[0].text, "ok");
+		assert.equal(bashRes.content[0].text, "ok\n");
 		const execCall = sandbox.calls.find((c) => c.op === "exec");
 		assert.deepEqual(execCall?.args, {
 			command: "echo created > /workspace/from_bash.txt && echo ok",
@@ -226,7 +226,11 @@ test("remote tools route read/write/edit/bash/submission over RPC without touchi
 test("bash >60 KiB overflow relocates temp file to remote /tmp and deletes local copy (success and non-zero exit)", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-remote-overflow-"));
 	const hostWorkspace = join(root, "workspace");
+	const customTmp = join(root, "host-tmp");
 	await mkdir(hostWorkspace, { recursive: true });
+	await mkdir(customTmp, { recursive: true });
+	const previousTmpdir = process.env.TMPDIR;
+	process.env.TMPDIR = customTmp;
 	try {
 		const sandbox = new FakeRemoteSandbox();
 		const controller = new RemoteToolController(
@@ -255,9 +259,11 @@ test("bash >60 KiB overflow relocates temp file to remote /tmp and deletes local
 		const remotePath: string = result.details?.fullOutputPath;
 		assert.match(remotePath, /^\/tmp\/pi-bash-[0-9a-f]{16}\.log$/);
 		assert(result.content[0].text.includes(`Full output: ${remotePath}]`), result.content[0].text);
+		assert(!result.content[0].text.includes(customTmp), "host TMPDIR path must be rewritten");
 		assert.deepEqual(sandbox.files.get(remotePath), payload);
 		// Local temp file must have been removed.
-		await assert.rejects(lstat(join(tmpdir(), remotePath.slice("/tmp/".length))), { code: "ENOENT" });
+		await assert.rejects(lstat(join(customTmp, remotePath.slice("/tmp/".length))), { code: "ENOENT" });
+		assert.deepEqual(await readdir(customTmp), []);
 		// Model can also read the relocated overflow file via the read tool, while arbitrary /tmp files stay blocked.
 		const readBack = await tools.get("read").execute("r-overflow", { path: remotePath, offset: 1, limit: 2 });
 		assert(readBack.content[0].text.startsWith("line-0000-"));
@@ -279,10 +285,14 @@ test("bash >60 KiB overflow relocates temp file to remote /tmp and deletes local
 		);
 		const match = errMessage.match(/Full output: (\/tmp\/pi-bash-[0-9a-f]{16}\.log)\]/);
 		assert(match, `expected remote /tmp overflow path in error message: ${errMessage}`);
+		assert(!errMessage.includes(customTmp), "host TMPDIR path must be rewritten in error message");
 		const errRemotePath = match[1]!;
 		assert.deepEqual(sandbox.files.get(errRemotePath), payload);
-		await assert.rejects(lstat(join(tmpdir(), errRemotePath.slice("/tmp/".length))), { code: "ENOENT" });
+		await assert.rejects(lstat(join(customTmp, errRemotePath.slice("/tmp/".length))), { code: "ENOENT" });
+		assert.deepEqual(await readdir(customTmp), []);
 	} finally {
+		if (previousTmpdir === undefined) delete process.env.TMPDIR;
+		else process.env.TMPDIR = previousTmpdir;
 		await rm(root, { recursive: true, force: true });
 	}
 });
