@@ -46,6 +46,9 @@ for line in sys.stdin:
             else {"type": "secret_bootstrapped", **common}
         )
     elif frame["type"] == "initialize":
+        record_init = os.environ.get("HARNESS_TEST_RECORD_INIT")
+        if record_init:
+            Path(record_init).write_text(json.dumps(frame, sort_keys=True), encoding="utf-8")
         profiles = [item["profileId"] for item in frame["profiles"]]
         store = Path(frame["artifactRoot"]) / "fake_committed.json"
         if store.exists():
@@ -55,7 +58,11 @@ for line in sys.stdin:
         turn_requests += 1
         failure = os.environ.get("HARNESS_TEST_TURN_FAILURE")
         if failure:
-            error = {"message": "provider 502"}
+            error: dict[str, object] = {
+                "message": "remote sandbox open failed" if failure == "infra_error" else "provider 502",
+            }
+            if failure == "infra_error":
+                error["code"] = "infra_error"
             if failure != "unknown":
                 error["turnUsage"] = [{
                     "profileId": item["profileId"],

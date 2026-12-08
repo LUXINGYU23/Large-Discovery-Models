@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from ldm_tts.harness.pi import PiForkSource, PiGuestRuntime, PiHarnessConfig
-from ldm_tts.harness.protocol import HARNESS_PROTOCOL_VERSION
 from ldm_tts.harness import (
     HarnessClient,
-    HarnessPoolConfig,
     HarnessError,
+    HarnessInfraError,
+    HarnessMcpValue,
+    HarnessPoolConfig,
     HarnessProfile,
     HarnessProviderAuthorizationRequest,
     HarnessSubmissionContract,
@@ -26,6 +26,13 @@ from ldm_tts.harness import (
     file_sha256,
     parse_tool_call_budgets,
 )
+from ldm_tts.harness.pi import (
+    PiForkSource,
+    PiGuestRuntime,
+    PiHarnessConfig,
+    policy_mcp_server,
+)
+from ldm_tts.harness.protocol import HARNESS_PROTOCOL_VERSION
 
 
 TEST_GUEST_RUNTIME = PiGuestRuntime(
@@ -309,7 +316,7 @@ def test_provider_authorization_checks_turn_identity_before_reply(tmp_path, monk
         assert requests[0].provider_request_id == "turn-1-provider-1"
 
 
-@pytest.mark.parametrize("version", ["0.2.0", "0.4.0", "invalid"])
+@pytest.mark.parametrize("version", ["0.2.0", "0.6.0", "invalid"])
 def test_protocol_mismatch_rejected_before_sending_secrets(tmp_path, monkeypatch, version):
     monkeypatch.setenv("HARNESS_TEST_RELEASE", version)
     config = HarnessPoolConfig(
@@ -639,3 +646,271 @@ def test_maximum_validation_attempts_rejects_the_turn(tmp_path: Path) -> None:
     assert attempts == [1, 2, 3]
     assert result[0].submission_status == "rejected"
     assert result[0].validation_errors == (error,)
+
+
+def test_pi_config_transmits_guest_task_id(tmp_path: Path) -> None:
+    config = PiHarnessConfig(
+        artifact_root=tmp_path,
+        base_url="https://provider.example/v1",
+        model="test",
+        profiles=(HarnessProfile("research", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign",
+        task_id="dev_d085",
+        case_id="case",
+        seed=0,
+        submission_contract=_candidate_contract(),
+        guest_runtime=TEST_GUEST_RUNTIME,
+        alignment={"guestResources": {"cpus": 4, "memoryMb": 8192}},
+    )
+    assert config.initialize_payload()["taskId"] == "dev_d085"
+    assert config.initialize_payload()["alignment"]["guestResources"] == {"cpus": 4, "memoryMb": 8192}
+
+
+def test_pi_provider_configuration_payload(tmp_path: Path) -> None:
+    config = PiHarnessConfig(
+        artifact_root=tmp_path,
+        base_url="https://provider.example",
+        model="test",
+        profiles=(HarnessProfile("research", Path("/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign",
+        task_id="fixture",
+        case_id="case",
+        seed=0,
+        submission_contract=_candidate_contract(),
+        guest_runtime=TEST_GUEST_RUNTIME,
+    )
+    default_payload = config.initialize_payload()
+    assert "api" not in default_payload
+    assert default_payload["wireApi"] == "responses"
+    model = {"contextWindow": 200000, "maxTokens": 8192}
+    payload = replace(
+        config,
+        api="anthropic-messages",
+        pi_model=model,
+        alignment={"gateway": True},
+    ).initialize_payload()
+    assert payload["api"] == "anthropic-messages"
+    assert payload["piModel"] == model
+    assert payload["alignment"]["gateway"] is True
+    assert "wireApi" not in payload
+    with pytest.raises(ValueError, match="harness api is required"):
+        replace(config, api="   ")
+    with pytest.raises(ValueError, match="requires openai-responses"):
+        replace(config, api="anthropic-messages", provider_request_body={"temperature": 0})
+
+
+def test_policy_mcp_server_golden_default_and_parameterization() -> None:
+    default = policy_mcp_server()
+    expected_fields = {
+        "server_id": "ldm_policy",
+        "transport": "stdio",
+        "tools": ["inspect_policy_contract", "validate_policy_draft", "evaluate_policy_draft"],
+        "command": "node",
+        "args": ["/app/dist/policy-mcp.js", "stdio"],
+        "env": {
+            "LDM_POLICY_ROOT": "/artifacts",
+            "LDM_POLICY_WORKSPACE": "/artifacts/sessions/policy_architect/workspace",
+        },
+    }
+    assert default.command == "node"
+    assert default.args == ("/app/dist/policy-mcp.js", "stdio")
+    assert default.env == (
+        ("LDM_POLICY_ROOT", HarnessMcpValue(value="/artifacts")),
+        ("LDM_POLICY_WORKSPACE", HarnessMcpValue(value="/artifacts/sessions/policy_architect/workspace")),
+    )
+    assert default.config_sha256 == canonical_sha256(expected_fields)
+
+    custom = policy_mcp_server(
+        "/host/runs/r1/policy_harness",
+        "policy_architect",
+        script_path="/host/harnesses/pi/dist/policy-mcp.js",
+        node_bin="/usr/local/bin/node",
+        extra_args=("--import", "/host/harnesses/pi/dist/sidecar-resolve.js"),
+        extra_env={
+            "LDM_POLICY_RUNNER": "/host/harnesses/pi/policy_runner.py",
+            "LDM_POLICY_PYTHON": "/host/venv/bin/python",
+        },
+    )
+    assert custom.command == "/usr/local/bin/node"
+    assert custom.args == (
+        "--import",
+        "/host/harnesses/pi/dist/sidecar-resolve.js",
+        "/host/harnesses/pi/dist/policy-mcp.js",
+        "stdio",
+    )
+    custom_env = {name: val.value for name, val in custom.env}
+    assert custom_env == {
+        "LDM_POLICY_PYTHON": "/host/venv/bin/python",
+        "LDM_POLICY_ROOT": "/host/runs/r1/policy_harness",
+        "LDM_POLICY_RUNNER": "/host/harnesses/pi/policy_runner.py",
+        "LDM_POLICY_WORKSPACE": "/host/runs/r1/policy_harness/sessions/policy_architect/workspace",
+    }
+    assert custom.config_sha256 != default.config_sha256
+
+    with pytest.raises(ValueError, match="node_bin"):
+        policy_mcp_server(node_bin="   ")
+    with pytest.raises(ValueError, match="script_path"):
+        policy_mcp_server(script_path="relative/policy-mcp.js")
+    with pytest.raises(ValueError, match="extra_env"):
+        policy_mcp_server(extra_env={"": "bad"})
+    with pytest.raises(ValueError, match="extra_env"):
+        policy_mcp_server(extra_env={"LDM_POLICY_PYTHON": None})  # type: ignore[dict-item]
+
+
+def test_main_research_profile_default_and_custom_container_root(tmp_path: Path) -> None:
+    from ldm_tts.harness.research_runtime import main_research_profile
+
+    template = HarnessProfile("template", Path("/resources/AGENTS.md"), agents_sha256="a" * 64)
+    default_profile, = main_research_profile(tmp_path / "main", template)
+    assert default_profile.profile_id == "main_research"
+    assert default_profile.agents_path == Path("/artifacts/main-research.md")
+    assert default_profile.agents_sha256 == file_sha256(tmp_path / "main" / "main-research.md")
+
+    host_root = tmp_path / "host_main"
+    host_profile, = main_research_profile(host_root, template, container_root=str(host_root))
+    assert host_profile.agents_path == host_root / "main-research.md"
+    assert host_profile.agents_sha256 == default_profile.agents_sha256
+
+
+def test_infra_error_maps_to_harness_infra_error_without_retry(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("HARNESS_TEST_TURN_FAILURE", "infra_error")
+    config = HarnessPoolConfig(
+        artifact_root=tmp_path,
+        profiles=(HarnessProfile("research", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign",
+        task_id="fixture",
+        case_id="case",
+        seed=0,
+        submission_contract=_candidate_contract(),
+    )
+    turn = HarnessTurn(
+        profile_id="research",
+        turn_id="turn-1",
+        round_index=1,
+        history_from_seq=0,
+        history_to_seq=1,
+        history_digest="c" * 64,
+        message="research",
+    )
+    calls: list[int] = []
+    with HarnessClient(
+        (sys.executable, "-u", str(Path(__file__).parent / "fixtures/fake_harness_sidecar.py")),
+        api_key="fixture",
+        config=config,
+        response_timeout_seconds=5,
+    ) as client:
+        orig_request = client._request
+
+        def counted_request(*args, **kwargs):
+            if args and args[0] == "run_turn":
+                calls.append(1)
+            return orig_request(*args, **kwargs)
+
+        monkeypatch.setattr(client, "_request", counted_request)
+        with pytest.raises(HarnessInfraError, match="remote sandbox open failed") as caught:
+            client.run_turn(
+                (turn,),
+                submission_validator=lambda _: HarnessSubmissionValidation(),
+                recovery_timeout_seconds=10,
+            )
+
+    assert isinstance(caught.value, HarnessError)
+    assert caught.value.retryable is False
+    assert calls == [1]
+    assert caught.value.turn_usage["research"] == {
+        "providerCalls": 3,
+        "toolCalls": {"bash": 2},
+        "artifactBytes": 120,
+        "validationSubmissions": 0,
+    }
+
+
+def test_client_on_close_invoked_on_normal_error_and_retry(tmp_path: Path, monkeypatch) -> None:
+    fixture = Path(__file__).parent / "fixtures/fake_harness_sidecar.py"
+    config = HarnessPoolConfig(
+        artifact_root=tmp_path,
+        profiles=(HarnessProfile("research", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),
+        campaign_id="campaign",
+        task_id="fixture",
+        case_id="case",
+        seed=0,
+        submission_contract=_candidate_contract(),
+    )
+
+    closed_count = 0
+
+    def on_close() -> None:
+        nonlocal closed_count
+        closed_count += 1
+
+    with HarnessClient(
+        (sys.executable, "-u", str(fixture)),
+        api_key="fixture",
+        config=config,
+        response_timeout_seconds=5,
+        on_close=on_close,
+    ) as client:
+        assert closed_count == 0
+    assert closed_count == 1
+    client.close()
+    assert closed_count == 1
+
+    # Handshake failure in __enter__ must not close/clear credentials, so retry on same instance works
+    monkeypatch.setenv("HARNESS_TEST_RELEASE", "0.2.0")
+    retry_closed = 0
+
+    def on_retry_close() -> None:
+        nonlocal retry_closed
+        retry_closed += 1
+
+    reusable = HarnessClient(
+        (sys.executable, "-u", str(fixture)),
+        api_key="fixture",
+        config=config,
+        response_timeout_seconds=5,
+        on_close=on_retry_close,
+    )
+    with pytest.raises(HarnessError, match="protocol version mismatch"), reusable:
+        pass
+    assert retry_closed == 0
+
+    monkeypatch.setenv("HARNESS_TEST_RELEASE", "0.3.0")
+    turn = HarnessTurn(
+        profile_id="research",
+        turn_id="turn-retry-ok",
+        round_index=0,
+        history_from_seq=0,
+        history_to_seq=0,
+        history_digest="c" * 64,
+        message="research",
+    )
+    with reusable:
+        results = reusable.run_turn((turn,), submission_validator=lambda _: HarnessSubmissionValidation())
+    assert results[0].submission_status == "accepted"
+    assert retry_closed == 1
+
+    # If on_close raises on first close(), subsequent close() retries it
+    monkeypatch.delenv("HARNESS_TEST_RELEASE")
+    attempts = 0
+
+    def flaky_close() -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("transient sandbox kill error")
+
+    retry_client = HarnessClient(
+        (sys.executable, "-u", str(fixture)),
+        api_key="fixture",
+        config=config,
+        response_timeout_seconds=5,
+        on_close=flaky_close,
+    )
+    retry_client.start()
+    with pytest.raises(RuntimeError, match="transient sandbox kill error"):
+        retry_client.close()
+    assert attempts == 1
+    retry_client.close()
+    assert attempts == 2
+    retry_client.close()
+    assert attempts == 2

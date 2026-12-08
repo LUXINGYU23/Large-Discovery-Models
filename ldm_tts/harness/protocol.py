@@ -6,12 +6,29 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-HARNESS_PROTOCOL_VERSION = "0.3.0"
+HARNESS_PROTOCOL_VERSION = "0.5.0"
+HARNESS_LEGACY_PROTOCOL_VERSION = "0.4.0"
+HARNESS_LEGACY_PROTOCOL_VERSIONS = ("0.4.0", "0.3.0")
+
+TOOL_EXEC_OPS = (
+    "open",
+    "exec",
+    "read_file",
+    "write_file",
+    "mkdir",
+    "access",
+    "stat",
+    "put_resource",
+    "sync",
+    "release",
+    "cancel",
+)
 
 _SHA256_PATTERN = re.compile(r"[a-f0-9]{64}")
 
@@ -21,6 +38,10 @@ class HarnessError(RuntimeError):
         super().__init__(message)
         self.turn_usage = {profile: dict(usage) for profile, usage in (turn_usage or {}).items()}
         self.retryable = retryable
+
+
+class HarnessInfraError(HarnessError):
+    """Infrastructure-level sidecar failure (e.g., remote tool backend open/sync)."""
 
 
 def canonical_sha256(value: Any) -> str:
@@ -577,9 +598,52 @@ class HarnessSubmissionValidation:
         }
 
 
+class HarnessToolError(Exception):
+    """In-band tool execution error mapped to a tool_exec_response error frame."""
+
+    def __init__(
+        self,
+        code: str,
+        syscall: str = "",
+        path: str = "",
+        message: str = "",
+    ) -> None:
+        self.code = str(code)
+        self.syscall = str(syscall)
+        self.path = str(path)
+        self.message = str(message)
+        detail = self.message or f"{self.code}: {self.syscall} {self.path}".strip()
+        super().__init__(detail)
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "syscall": self.syscall,
+            "path": self.path,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True)
+class HarnessToolRequest:
+    profile_id: str
+    turn_id: str | None
+    op: str
+    args: dict[str, Any]
+    cancelled: threading.Event
+
+
+ToolHandler = Callable[[HarnessToolRequest], dict[str, Any]]
+
+
 __all__ = [
-    "HarnessError",
+    "HARNESS_LEGACY_PROTOCOL_VERSION",
+    "HARNESS_LEGACY_PROTOCOL_VERSIONS",
+    "HARNESS_PROTOCOL_VERSION",
+    "TOOL_EXEC_OPS",
     "HarnessArtifactRule",
+    "HarnessError",
+    "HarnessInfraError",
     "HarnessLimits",
     "HarnessMcpServer",
     "HarnessMcpValue",
@@ -591,9 +655,12 @@ __all__ = [
     "HarnessSubmissionRequest",
     "HarnessSubmissionValidation",
     "HarnessSubmittedArtifact",
+    "HarnessToolError",
     "HarnessToolExtension",
+    "HarnessToolRequest",
     "HarnessTurn",
     "HarnessTurnResult",
+    "ToolHandler",
     "canonical_sha256",
     "directory_sha256",
     "file_sha256",
