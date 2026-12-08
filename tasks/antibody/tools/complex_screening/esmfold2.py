@@ -1,4 +1,4 @@
-"""Local official ESMFold2 inference. Auxiliary confidence, without MSA submission."""
+"""Local official ESMFold2 inference. Auxiliary confidence with optional local target-only MSA."""
 import argparse
 import hashlib
 import importlib.metadata
@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 
 
-def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200):
+def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200, target_chain=None, target_msa=None):
     source, output, model_dir = map(lambda x: Path(x).absolute(), (input_path, output, model_dir))
     cases = json.loads(source.read_text())
     if not isinstance(cases, list) or len(cases) != 1:
@@ -31,6 +31,22 @@ def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200):
     for name in ('config.json','model.safetensors.index.json','ccd.pkl'):
         if not (model_dir/name).is_file():
             raise FileNotFoundError(model_dir/name)
+    if (target_chain is None) != (target_msa is None):
+        raise ValueError('Provide --target-chain and --target-msa together')
+    msa = None
+    msa_record = 'none'
+    if target_msa is not None:
+        target_msa = Path(target_msa).absolute()
+        chain_sequences = dict(proteins)
+        if target_chain not in chain_sequences or target_msa.suffix != '.a3m':
+            raise ValueError('Provide an existing chain ID and a local .a3m file')
+        from esm.utils.msa import MSA
+
+        msa = MSA.from_a3m(target_msa, remove_insertions=True)
+        if len(msa.entries) < 2 or msa.entries[0].sequence != chain_sequences[target_chain]:
+            raise ValueError('Target MSA must start with the exact construct and include homologs')
+        msa_record = dict(mode='target_only', chain=target_chain, depth=len(msa.entries),
+                          sha256=hashlib.sha256(target_msa.read_bytes()).hexdigest())
     if output.exists() and any(output.iterdir()):
         raise ValueError('Output must be empty')
     if importlib.metadata.version('esm') != '3.5.0':
@@ -39,7 +55,7 @@ def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200):
     (output/'input.json').write_text(json.dumps(cases,indent=2)+'\n')
     os.environ.update(CUDA_VISIBLE_DEVICES=str(gpu), ESMCFOLD_CCD_PATH=str(model_dir/'ccd.pkl'), HF_HUB_OFFLINE='1')
     record=dict(tool='esmfold2',status='running',seed=seed,loops=loops,sampling_steps=steps,
-        samples=1,msa='none',kernel_backend=None,hard_filter_eligible=False,
+        samples=1,msa=msa_record,kernel_backend=None,hard_filter_eligible=False,
         input_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),model_dir=str(model_dir),
         model_index_sha256=hashlib.sha256((model_dir/'model.safetensors.index.json').read_bytes()).hexdigest())
     start=time.monotonic()
@@ -49,7 +65,7 @@ def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200):
         from esm.models.esmfold2 import EsmFold2Model, ESMFold2InputBuilder, ProteinInput, StructurePredictionInput
         model=EsmFold2Model.from_pretrained(str(model_dir),local_files_only=True).to('cuda').eval()
         model.set_kernel_backend(None)
-        spi=StructurePredictionInput(sequences=[ProteinInput(id=i,sequence=s) for i,s in proteins])
+        spi=StructurePredictionInput(sequences=[ProteinInput(id=i,sequence=s,msa=msa if i==target_chain else None) for i,s in proteins])
         with torch.inference_mode():
             result=ESMFold2InputBuilder().fold(model,spi,num_loops=loops,num_sampling_steps=steps,num_diffusion_samples=1,seed=seed)
         (output/'model.cif').write_text(result.complex.to_mmcif())
@@ -73,4 +89,6 @@ if __name__ == '__main__':
     for name in ('input','out','model-dir'): p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--gpu',type=int,required=True); p.add_argument('--seed',type=int,default=19)
     p.add_argument('--loops',type=int,default=20); p.add_argument('--steps',type=int,default=200)
-    a=p.parse_args();print(json.dumps(predict(a.input,a.out,a.model_dir,a.gpu,a.seed,a.loops,a.steps),indent=2))
+    p.add_argument('--target-chain'); p.add_argument('--target-msa', type=Path)
+    a=p.parse_args();print(json.dumps(predict(a.input,a.out,a.model_dir,a.gpu,a.seed,a.loops,a.steps,
+                                               a.target_chain,a.target_msa),indent=2))

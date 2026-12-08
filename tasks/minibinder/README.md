@@ -219,3 +219,154 @@ The feedback contracts and CRO column parsers are reused by the Hub. The old
 regression/reproduction; they are not the Hub execution or handoff path.
 `reconcile-cro` is a legacy fixed 3-by-32 reproduction command, not a prerequisite
 for Hub export. See [feedback/README.md](feedback/README.md).
+
+Select a round, assay or status to filter the live table. Open a pending sample to enter a receipt. The browser updates progress every five seconds and distinguishes stored receipts from observations ingested by LDM. Dry oracle results appear with their own source.
+
+Use the current-round CSV or JSON template to get the pending IDs. Complete the outcome and measurement fields, then paste the text or upload the file. The preview resolves each `sample_id` or `experiment_id` within the current session. When both are present, they must agree. Click confirm to submit the acceptable rows. The server rechecks each row at submission and reports saved, duplicate or rejected. Correct rejected rows and preview again. The same typed measurements and receipt rules apply to browser, CLI and `curl` submissions.
+
+Run `python3 -m unittest -v tasks.minibinder.tests.test_live_dashboard` to check dashboard HTTPS authentication, manual submission, CSV preview and commit, ID mismatches and restart persistence.
+
+### Stop or resume a session
+
+The runner owns the live dashboard. Stop a foreground runner with `Ctrl+C` in its launch terminal. Closing the browser leaves the session running.
+
+For a background session, find the process listening on its H20 dashboard port, then verify that the process is for your run directory before sending `SIGTERM`.
+
+```bash
+DASHBOARD_PORT=52306
+ss -ltnp "sport = :$DASHBOARD_PORT"
+read -rp 'Runner PID: ' RUNNER_PID
+ps -p "$RUNNER_PID" -o pid,args
+```
+
+Once the command line shows the intended run directory, stop the verified process and check that the listener is gone.
+
+```bash
+if [[ "$RUNNER_PID" =~ ^[1-9][0-9]*$ ]]; then kill -TERM "$RUNNER_PID"; fi
+ss -ltnp "sport = :$DASHBOARD_PORT"
+```
+
+Stopping the runner closes the dashboard and the LDM session. With `args.embedded=true`, it also stops the embedded lab and Experiment Service listeners. A separately started `python3 -m tasks.minibinder serve` process has its own lifecycle. Stop it in its own launch terminal or send `SIGTERM` to that service's verified PID when you want to close those listeners too.
+
+Keep the run directory to retain saved receipts and observation history. Restart with the same campaign ID, run directory and task arguments to resume. To resume LDM without a live dashboard, omit `args.dashboard-port` from the runner command.
+
+### Offline structure scoring
+
+The [Changjiang Cup](https://aiprotein.sjtu.edu.cn/) describes ESMFold2 with
+one seed, one sample, no templates and target-only MSA, followed by ipSAE. Keep the event's
+prediction and scoring settings with each run. Supply explicit cutoffs from the
+relevant protocol. The example below uses exploratory cutoffs.
+
+Run from the repository root with a pinned copy of
+[DunbrackLab ipSAE](https://github.com/DunbrackLab/IPSAE) that supports your
+predictor:
+
+```sh
+python -m tasks.minibinder.core.structure_scoring \\
+  --model boltz2 --model-version YOUR_MODEL_VERSION \\
+  --structure model.cif --pae pae_model.npz --plddt plddt_model.npz --ipsae-script /path/to/ipsae.py \\
+  --binder-chain B --target-chain A --pae-cutoff 10 --distance-cutoff 15
+```
+
+Select the chain IDs from the actual model. Score each pose separately.
+Use native Boltz2 NPZ and CIF/PDB, AF3 full confidence JSON and CIF, or
+AF2 JSON and PDB. For ESMFold2, prefer the native run directory shown below. Explicit inputs
+can also use matched AF2-format JSON/PDB or the existing ESMFold2 converter’s
+JSON paired with the original mmCIF. The branch's Boltz2 predictor entry point
+is `tasks/antibody/tools/complex_screening/boltz.py`.
+
+The report includes both directional ipSAE values, the upstream pair
+maximum, LIS, pDockQ, pDockQ2 and per-chain Cα contact residue counts. Input hashes identify the exact artifacts
+and scoring script. Compare model ranks on the same candidate panel and
+retain the individual model reports. The scores describe structural
+confidence and interface geometry. Experimental affinity is reported
+separately by the assay workflow.
+
+### Structure prediction followed by protein–protein affinity
+
+Run the existing native predictor for one candidate–target complex, then pass
+its successful run directory to the scorer. ESMFold2 uses the existing native
+PAE converter with residue-order checks. Boltz2 reads all poses from its run
+manifest and scores each pose individually.
+
+```sh
+python -m tasks.antibody.tools.complex_screening.esmfold2 \\
+  --input complex.json --out esm-run --model-dir /path/to/esmfold2 --gpu 0
+
+python -m tasks.minibinder.core.structure_scoring \\
+  --model esmfold2 --model-version YOUR_MODEL_VERSION --prediction-run esm-run \\
+  --binder-chain B --target-chain A --pae-cutoff 10 --distance-cutoff 15 \\
+  --ipsae-script /path/to/ipsae.py \\
+  --prodigy /path/to/prodigy --prodigy-version 2.5.1 --temperature-c 25
+```
+
+For Boltz2, use the existing `complex_screening.boltz` predictor and pass its
+output directory with `--model boltz2`. For AlphaFold2/3, use the explicit
+`--structure` and `--pae` arguments with the same PRODIGY flags.
+
+[PRODIGY](https://github.com/haddocking/prodigy) is installed separately as
+`prodigy-prot`. Its output provides per-pose predicted ΔG in kcal/mol and
+predicted Kd in mol/L at the supplied temperature. Use identical chain pairs
+and temperatures across the panel and preserve the relation between poses,
+candidates and assay conditions. Treat these estimates as a computational
+baseline and compare them with Carterra measurements before using them for
+affinity decisions. Boltz2's own affinity head is specific to protein–small
+molecule complexes.
+
+### Target-only MSA and independent structure predictors
+
+The competition screenshot specifies ESMFold2 with one seed, one sample, no
+templates and MSA on the target only. To run that input policy, add the
+following flags to the ESMFold2 command above:
+
+```sh
+--target-chain A --target-msa /path/to/target.a3m
+```
+
+Use a local A3M with the exact target construct in its first row. The runner
+records its depth, chain ID and SHA-256. Keep the A3M, its database provenance
+and all scoring settings with the run. Use the same target alignment and
+query-only binder for cross-model comparisons. An exploratory homolog
+alignment should be identified separately from any organizer-provided MSA.
+
+For official AlphaFold 3, generate a native job with
+`python -m tasks.minibinder.core.af3_input`, using `--name`, `--target`,
+`--binder`, `--seed` and optional `--target-msa`. This emits one seed, disables
+templates and paired MSA, and keeps the binder query-only. Run AlphaFold 3
+with `--num_diffusion_samples=1` when matching the one-sample protocol. Score its
+native mmCIF and full confidence JSON with `--model af3`.
+
+For Protenix, use its native atom-confidence JSON with `--model protenix`
+and pass the matching mmCIF. The scorer checks token-to-atom alignment through
+the existing Protenix converter before calculating the same metrics.
+
+When an experimental complex is available, add
+`--dockq /path/to/DockQ --reference reference.pdb --reference-target-chain A
+--reference-binder-chain D` for reference-based validation. The result
+records the fixed chain mapping and reference hash, DockQ, interface RMSD,
+ligand RMSD, native and non-native contact fractions, F1 and clashes.
+
+### Cross-seed and cross-model pose agreement
+
+For one candidate and target construct, pass a JSON array of objects with
+`name`, `structure`, `target_chain`, and `binder_chain` to
+`python -m tasks.minibinder.core.pose_agreement /path/to/poses.json`.
+Relative structure paths resolve beside the manifest. Use one observed
+target and binder sequence across all structures. The output reports
+pairwise binder Cα RMSD after target alignment and Cα contact Jaccard.
+An absent Jaccard value indicates that neither pose has a contact at
+the chosen cutoff. Use geometry agreement alongside the individual ipSAE
+reports. A reproducible pose can still disagree with experimental structure.
+
+### Optional campaign feature export
+
+Run `python -m tasks.minibinder.core.export_features` with `--panel`,
+`--scores`, `--metric ipTM` or `--metric ipSAE`, and `--source`. The panel
+uses the campaign candidate JSON format with explicit IDs. The score CSV
+contains `candidate_id` and the selected score column for a single target
+construct, predictor version and inference protocol. Record these in
+`--source`. Save stdout and pass it as `args.features` with a model config.
+Rows without a score leave that sequence's compute feature missing. The
+exporter rejects duplicate IDs, duplicate canonical sequences and score IDs
+outside the panel. Treat compute scores as optional model features while the
+target-specific assay validation is pending.
