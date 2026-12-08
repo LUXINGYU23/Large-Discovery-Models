@@ -166,6 +166,7 @@ def test_tool_time_counts_overlapping_tool_calls_once(tmp_path):
 
 
 def test_code_commit_from_archive_environment(monkeypatch):
+    monkeypatch.delenv("LDM_RL_COMMIT", raising=False)
     monkeypatch.setattr(run_module.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=""))
     monkeypatch.setenv("LDMRL_CODE_COMMIT", "commit-from-runner")
     assert run_module._code_commit() == "commit-from-runner"
