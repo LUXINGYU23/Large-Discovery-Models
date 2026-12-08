@@ -347,7 +347,8 @@ def test_remote_sandbox_check_dependencies_passes_without_docker(
         script.chmod(stat.S_IRWXU)
 
     monkeypatch.setenv("PATH", str(empty_bin))
-    monkeypatch.setattr("tasks.atomworld.ldm_task.dependencies.shutil.which", lambda _name: None)
+    assert shutil.which("docker") is None
+    assert shutil.which("docker", path=str(plan_bin)) is None
 
     checks = check_dependencies(
         {
