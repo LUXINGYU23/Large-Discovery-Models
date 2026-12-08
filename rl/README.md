@@ -1,6 +1,6 @@
 # LDM reinforcement learning infrastructure
 
-This framework collects teacher search trajectories, samples episodes, and computes group rewards for training. It uses the LDM task implementations and Pi harness in this repository. It is designed for industrial production, independently of any particular model provider: deployments start on one machine, with storage, index, queue and execution interfaces intended to support future multi-machine workers and higher concurrency. Cross-machine workers are not implemented and the system has not yet been load tested.
+This framework collects teacher search trajectories, samples episodes, and computes group rewards for training. It uses the LDM task implementations and Pi harness in this repository. It is designed for industrial production, independently of any particular model provider: deployments run either locally (Docker and Gondolin) or against cloud task sandboxes (remote TTS tools, sandbox episodes, and sandbox scoring via `SandboxProvider`), with storage, index, queue and execution interfaces built for multi-machine scale. Multi-machine worker fleets and high-concurrency loads have not yet been load tested.
 
 ## Start with a fake model
 
@@ -21,5 +21,6 @@ The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and 
 ## Where to go next
 
 - [Documentation by task](docs/index.md), including configuration, operations and data contracts.
+- [Cloud runbook](docs/runbook/cloud.md) and [sandbox configuration](docs/config/sandbox.md) for cloud sandboxes, remote TTS tools, `scripts/smoke_cloud.sh` and `scripts/cloud_flow.sh`.
 - [Architecture](docs/architecture.md), [reward design](docs/rewards.md) and [training data contract](docs/data/contracts.md).
 - `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` contain verification and operational tools.

@@ -13,10 +13,11 @@ text is left intact. Choose an absolute data root accessible to the host.
 | `database.url` | SQLite URL (the example uses a database under data root) or PostgreSQL URL. |
 | `database.password_file` | PostgreSQL password file path, when needed. |
 | `gateway.listen` | Host and port on which the gateway listens. |
-| `gateway.url` | Gateway URL reachable from episode and sidecar containers. |
+| `gateway.url` | Gateway URL reachable from episode and sidecar containers (optional when using dynamic `gateway.advertise` + `url_file`). |
+| `gateway.url_file`, `access_token_file`, `advertise` | Dynamic gateway URL publication and path-token protection for cloud sandboxes; see [gateway.md](../runbook/gateway.md) and [sandbox.md](sandbox.md). |
 | `gateway.state_dir` | Local gateway route event directory. |
 | `scheduler.slots` | Default `episode`, `campaign` and `scorer` sandbox limits. |
-| `scheduler.backend` | Execution backend configuration (defaults to `{type: local_docker}`). Supports `local_docker`, `composite`, or any registered backend type. |
+| `scheduler.backend` | Execution backend configuration (defaults to `{type: local_docker}`). Supports `local_docker`, `sandbox` (alias `delta_sandbox`), `composite`, or any registered backend type. |
 | `scheduler.duty_cycle` | Average in-flight requests per episode; provider admission uses max inflight / duty cycle. |
 | `scheduler.lease_sec`, `heartbeat_sec` | Task lease duration and renewal interval in seconds. |
 | `scheduler.retry_backoff_sec` | Delay before resampling an infrastructure failure. |
