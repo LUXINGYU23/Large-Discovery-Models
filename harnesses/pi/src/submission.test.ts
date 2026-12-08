@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
 	SubmissionController,
@@ -213,6 +213,185 @@ test("rejected artifacts can be edited and resubmitted across partial-turn recov
 		const secondReport = JSON.parse(await readFile(join(turnRoot, "attempts/0002/validation.json"), "utf8"));
 		assert.equal(firstReport.decision, "retry");
 		assert.notEqual(firstReport.submissionDigest, secondReport.submissionDigest);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("shared candidate structure cases against sidecar snapshots", {
+	skip: !process.env.LDM_RL_STRUCTURE_CHECK_CASES && "set LDM_RL_STRUCTURE_CHECK_CASES to the shared fixture",
+}, async (context) => {
+	type StructureCase = {
+		name: string;
+		layout: { path: string; content?: string; directory?: boolean; symlink?: string }[];
+		candidates: string[];
+		contract: { n: number; suffixes: string[]; max_bytes: number };
+		expected: { error?: string; files?: string[] };
+	};
+	const cases = JSON.parse(await readFile(process.env.LDM_RL_STRUCTURE_CHECK_CASES!, "utf8")) as StructureCase[];
+	for (const item of cases) {
+		await context.test(item.name, {
+			todo: item.expected.error === "invalid_candidate_count"
+				? "snapshotSubmissionArtifacts does not check candidate count" : false,
+		}, async () => {
+			const { root, workspace, turnRoot } = await fixture();
+			try {
+				await writeFile(join(root, "outside.json"), "{}");
+				for (const entry of item.layout) {
+					const target = join(workspace, entry.path);
+					await mkdir(dirname(target), { recursive: true });
+					if (entry.directory) await mkdir(target);
+					else if (entry.symlink) await symlink(join(root, "outside.json"), target);
+					else await writeFile(target, entry.content ?? "");
+				}
+				const rules = item.candidates.map((_candidate, index) => ({
+					pathPointer: `/candidates/${index}`, allowedSuffixes: item.contract.suffixes,
+					maxBytes: item.contract.max_bytes,
+				}));
+				const result = snapshotSubmissionArtifacts(rules, workspace, root, turnRoot, 1,
+					{ candidates: item.candidates });
+				if (item.expected.error) {
+					await assert.rejects(result, (error: Error) => {
+						assert.equal(JSON.parse(error.message.slice(error.message.indexOf("{"))).code, item.expected.error);
+						return true;
+					});
+				} else {
+					const artifacts = await result;
+					assert.deepEqual(artifacts.map((artifact) => artifact.relativePath), item.expected.files);
+					for (const artifact of artifacts) {
+						assert.deepEqual(await readFile(join(root, artifact.snapshotPath)),
+							await readFile(join(workspace, artifact.relativePath)));
+					}
+				}
+			} finally { await rm(root, { recursive: true, force: true }); }
+		});
+	}
+});
+
+test("snapshotSubmissionArtifacts validates all structure cases through remote ArtifactFs with /workspace root", async () => {
+	type CaseEntry = {
+		name: string;
+		files?: Record<string, string>;
+		dirs?: string[];
+		symlinks?: Record<string, string>;
+		candidates: string[];
+		maxBytes?: number;
+		expectedError?: string;
+		expectedFiles?: string[];
+	};
+	const cases: CaseEntry[] = [
+		{ name: "normal order", files: { "/workspace/nested/a.json": "a", "/workspace/b.json": "bb" }, candidates: ["b.json", "nested/a.json"], expectedFiles: ["b.json", "nested/a.json"] },
+		{ name: "duplicates", files: { "/workspace/a.json": "{}" }, candidates: ["a.json", "a.json"], expectedFiles: ["a.json", "a.json"] },
+		{ name: "outside absolute", files: { "/workspace/a.json": "{}" }, candidates: ["/tmp/a.json"], expectedError: "unsafe_artifact_path" },
+		{ name: "parent component", candidates: ["../a.json"], expectedError: "unsafe_artifact_path" },
+		{ name: "wrong suffix", files: { "/workspace/a.txt": "{}" }, candidates: ["a.txt"], expectedError: "invalid_artifact_suffix" },
+		{ name: "missing", candidates: ["missing.json"], expectedError: "artifact_not_found" },
+		{ name: "directory", dirs: ["/workspace/dir.json"], candidates: ["dir.json"], expectedError: "artifact_not_file" },
+		{ name: "too large", files: { "/workspace/a.json": "12345" }, candidates: ["a.json"], maxBytes: 4, expectedError: "artifact_too_large" },
+		{ name: "symlink escape", symlinks: { "/workspace/link.json": "/etc/outside.json" }, candidates: ["link.json"], expectedError: "artifact_symlink_escape" },
+	];
+
+	for (const item of cases) {
+		const root = await mkdtemp(join(tmpdir(), "ldm-remote-sub-"));
+		// Deliberately use a non-existent host workspace path to prove zero bare node:fs reads occur.
+		const absentHostWorkspace = join(root, "absent-host-workspace");
+		const turnRoot = join(root, "turns", "turn-1");
+		const files = new Map<string, Buffer>(
+			Object.entries(item.files ?? {}).map(([k, v]) => [k, Buffer.from(v, "utf8")]),
+		);
+		const dirs = new Set<string>(["/workspace", ...(item.dirs ?? [])]);
+		const symlinks = new Map<string, string>(Object.entries(item.symlinks ?? {}));
+		const remoteFs = {
+			realpath: async (target: string) => {
+				if (symlinks.has(target)) return symlinks.get(target)!;
+				if (files.has(target) || dirs.has(target)) return target;
+				const err = new Error(`ENOENT: no such file or directory, stat '${target}'`) as NodeJS.ErrnoException;
+				err.code = "ENOENT";
+				throw err;
+			},
+			stat: async (target: string) => {
+				if (files.has(target)) return { isFile: () => true, size: files.get(target)!.length };
+				if (dirs.has(target)) return { isFile: () => false, size: 0 };
+				const err = new Error(`ENOENT: no such file or directory, stat '${target}'`) as NodeJS.ErrnoException;
+				err.code = "ENOENT";
+				throw err;
+			},
+			readFile: async (target: string) => {
+				const body = files.get(target);
+				if (!body) {
+					const err = new Error(`ENOENT: no such file or directory, open '${target}'`) as NodeJS.ErrnoException;
+					err.code = "ENOENT";
+					throw err;
+				}
+				return body;
+			},
+		};
+		try {
+			const rules = item.candidates.map((_c, index) => ({
+				pathPointer: `/candidates/${index}`,
+				allowedSuffixes: [".json"],
+				maxBytes: item.maxBytes ?? 64,
+			}));
+			const promise = snapshotSubmissionArtifacts(
+				rules,
+				absentHostWorkspace,
+				root,
+				turnRoot,
+				1,
+				{ candidates: item.candidates },
+				remoteFs,
+				"/workspace",
+			);
+			if (item.expectedError) {
+				await assert.rejects(promise, (error: Error) => {
+					const detail = JSON.parse(error.message.slice(error.message.indexOf("{")));
+					assert.equal(detail.code, item.expectedError, item.name);
+					return true;
+				});
+			} else {
+				const artifacts = await promise;
+				assert.deepEqual(artifacts.map((a) => a.relativePath), item.expectedFiles, item.name);
+				for (const artifact of artifacts) {
+					const expected = files.get(`/workspace/${artifact.relativePath}`)!;
+					assert.deepEqual(await readFile(join(root, artifact.snapshotPath)), expected);
+				}
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+});
+
+test("snapshotSubmissionArtifacts rejects ESTALE artifacts with stale_remote_artifact", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-remote-stale-"));
+	try {
+		const staleError = Object.assign(
+			new Error("ESTALE: remote artifact /workspace/candidates.json is stale"),
+			{ code: "ESTALE" },
+		);
+		const staleFs = {
+			realpath: async () => { throw staleError; },
+			stat: async () => { throw staleError; },
+			readFile: async () => { throw staleError; },
+		};
+		await assert.rejects(
+			snapshotSubmissionArtifacts(
+				[{ pathPointer: "/candidates_path", allowedSuffixes: [".json"], maxBytes: 1024 }],
+				join(root, "absent"),
+				root,
+				join(root, "turns", "turn-1"),
+				1,
+				{ candidates_path: "candidates.json" },
+				staleFs,
+				"/workspace",
+			),
+			(error: Error) => {
+				const detail = JSON.parse(error.message.slice(error.message.indexOf("{")));
+				assert.equal(detail.code, "stale_remote_artifact");
+				assert.match(detail.message, /stale/);
+				return true;
+			},
+		);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

@@ -1,7 +1,29 @@
 import { sha256 } from "./trace.js";
 import { SIDECAR_RELEASE_VERSION } from "./release.js";
 
+export const HARNESS_PROTOCOL_VERSION = SIDECAR_RELEASE_VERSION;
+export const LEGACY_PROTOCOL_VERSION = "0.4.0";
+export const LEGACY_PROTOCOL_VERSIONS = ["0.4.0", "0.3.0"] as const;
+const SUPPORTED_PROTOCOL_VERSIONS = new Set<string>([HARNESS_PROTOCOL_VERSION, ...LEGACY_PROTOCOL_VERSIONS]);
+
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export type ToolBackendKind = "gondolin" | "remote";
+export const TOOL_EXEC_OPS = [
+	"open",
+	"exec",
+	"read_file",
+	"write_file",
+	"mkdir",
+	"access",
+	"stat",
+	"put_resource",
+	"sync",
+	"release",
+	"cancel",
+] as const;
+export type ToolExecOp = (typeof TOOL_EXEC_OPS)[number];
+
+const REMOTE_BUILTIN_TOOLS = new Set<string>(["read", "bash", "edit", "write"]);
 
 interface CommonFrame {
 	type: string;
@@ -91,23 +113,45 @@ export interface ForkSource {
 	historyCursor: number;
 }
 
+export interface AlignmentConfig {
+	gateway?: boolean;
+	contextWindow?: number;
+	builtinTools?: Array<"read" | "bash" | "edit" | "write">;
+	appendSystemPrompt?: string;
+	agentsGuestPath?: string;
+	promptCwd?: string;
+	shell?: string[];
+	guestEnv?: Record<string, string>;
+	guestResources?: { cpus: number; memoryMb: number };
+	readOnlyMounts?: Record<string, string>;
+	budgetMessage?: boolean;
+	nativeHistory?: boolean;
+	maxContinuations?: number;
+	continuationText?: string;
+}
+
 export interface InitializeFrame extends CommonFrame {
 	type: "initialize";
 	artifactRoot: string;
 	baseUrl: string;
-	wireApi: "responses";
+	api?: string;
+	wireApi?: "responses";
+	piModel?: Record<string, unknown>;
 	model: string;
 	thinking: ThinkingLevel;
 	providerRequestBody?: Record<string, unknown>;
 	forceFirstToolCall?: boolean;
 	solPi?: Record<string, unknown>;
 	forkSources?: Record<string, ForkSource>;
+	alignment?: AlignmentConfig;
 	taskId: string;
 	caseId: string;
 	seed: number;
 	submissionContract: HarnessSubmissionContractConfig;
 	submissionContractSha256: string;
-	guestRuntime: GuestRuntimeConfig;
+	toolBackend?: ToolBackendKind;
+	guestRuntime?: GuestRuntimeConfig;
+	remoteEnvironment?: Record<string, unknown>;
 	profileSetSha256: string;
 	profiles: HarnessProfileConfig[];
 	toolExtensions: HarnessToolExtensionConfig[];
@@ -193,6 +237,42 @@ export type SubmissionValidator = (
 	request: SubmissionValidationRequest,
 ) => Promise<SubmissionValidationDecision>;
 
+export interface ToolExecError {
+	code: string;
+	syscall: string;
+	path: string;
+	message: string;
+}
+
+export interface ToolExecRequest {
+	profileId: string;
+	turnId: string | null;
+	op: ToolExecOp;
+	args: Record<string, unknown>;
+}
+
+export interface ToolExecRequestFrame extends CommonFrame {
+	type: "tool_exec_request";
+	toolRequestId: string;
+	profileId: string;
+	turnId: string | null;
+	op: ToolExecOp;
+	args: Record<string, unknown>;
+}
+
+export type ToolExecResponseFrame = CommonFrame & {
+	type: "tool_exec_response";
+	toolRequestId: string;
+} & (
+	| { ok: true; result: Record<string, unknown> }
+	| { ok: false; error: ToolExecError }
+);
+
+export type ToolExecutor = (
+	request: ToolExecRequest,
+	signal?: AbortSignal,
+) => Promise<Record<string, unknown>>;
+
 export interface CloseFrame extends CommonFrame {
 	type: "close";
 }
@@ -203,15 +283,21 @@ export type InputFrame =
 	| RunTurnFrame
 	| SubmissionValidationResultFrame
 	| ProviderAuthorizationResultFrame
+	| ToolExecResponseFrame
 	| CloseFrame;
 
+export type TurnExecutionErrorCode = "turn_error" | "recoverable_turn_error" | "infra_error";
+
 export class TurnExecutionError extends Error {
+	readonly code?: TurnExecutionErrorCode;
+
 	constructor(message: string, readonly turnUsage: Array<{
 		profileId: string;
 		turnId: string;
 		usage: { providerCalls: number; toolCalls: Record<string, number>; artifactBytes: number };
-	}>, readonly retryable = false) {
+	}>, readonly retryable = false, code?: TurnExecutionErrorCode) {
 		super(message);
+		if (code !== undefined) this.code = code;
 	}
 }
 
@@ -510,13 +596,13 @@ function parseMcpServers(value: unknown): McpServerConfig[] {
 }
 
 function common(data: Record<string, unknown>): Omit<CommonFrame, "type"> & { type: string } {
-	if (data.protocolVersion !== SIDECAR_RELEASE_VERSION) {
-		throw new ProtocolError("protocol_mismatch", `expected protocol ${SIDECAR_RELEASE_VERSION}`);
+	if (typeof data.protocolVersion !== "string" || !SUPPORTED_PROTOCOL_VERSIONS.has(data.protocolVersion)) {
+		throw new ProtocolError("protocol_mismatch", `expected protocol ${HARNESS_PROTOCOL_VERSION}`);
 	}
 	return {
 		type: string(data.type, "type"),
 		requestId: string(data.requestId, "requestId"),
-		protocolVersion: SIDECAR_RELEASE_VERSION,
+		protocolVersion: data.protocolVersion,
 		campaignId: string(data.campaignId, "campaignId"),
 	};
 }
@@ -612,6 +698,53 @@ export function parseFrame(line: string): InputFrame {
 			authorized: data.authorized,
 		};
 	}
+	if (identity.type === "tool_exec_response") {
+		if (identity.protocolVersion !== HARNESS_PROTOCOL_VERSION) {
+			throw new ProtocolError("protocol_mismatch", `tool_exec_response requires protocol ${HARNESS_PROTOCOL_VERSION}`);
+		}
+		if (typeof data.ok !== "boolean") {
+			throw new ProtocolError("invalid_frame", "ok must be a boolean");
+		}
+		const toolRequestId = string(data.toolRequestId, "toolRequestId");
+		if (data.ok) {
+			exactKeys(data, [
+				"type", "requestId", "protocolVersion", "campaignId", "toolRequestId", "ok", "result",
+			], "frame");
+			return {
+				...identity,
+				type: "tool_exec_response",
+				toolRequestId,
+				ok: true,
+				result: record(data.result, "result"),
+			};
+		}
+		exactKeys(data, [
+			"type", "requestId", "protocolVersion", "campaignId", "toolRequestId", "ok", "error",
+		], "frame");
+		const error = record(data.error, "error");
+		exactKeys(error, ["code", "syscall", "path", "message"], "error");
+		if (typeof error.syscall !== "string") {
+			throw new ProtocolError("invalid_frame", "error.syscall must be a string");
+		}
+		if (typeof error.path !== "string") {
+			throw new ProtocolError("invalid_frame", "error.path must be a string");
+		}
+		if (typeof error.message !== "string") {
+			throw new ProtocolError("invalid_frame", "error.message must be a string");
+		}
+		return {
+			...identity,
+			type: "tool_exec_response",
+			toolRequestId,
+			ok: false,
+			error: {
+				code: string(error.code, "error.code"),
+				syscall: error.syscall,
+				path: error.path,
+				message: error.message,
+			},
+		};
+	}
 	if (identity.type === "run_turn") {
 		exactKeys(data, ["type", "requestId", "protocolVersion", "campaignId", "turns"], "frame");
 		if (!Array.isArray(data.turns) || data.turns.length === 0) {
@@ -654,14 +787,32 @@ export function parseFrame(line: string): InputFrame {
 		throw new ProtocolError("unknown_frame", `unknown frame type: ${identity.type}`);
 	}
 
+	const explicitToolBackend = data.toolBackend === undefined
+		? undefined
+		: string(data.toolBackend, "toolBackend");
+	if (explicitToolBackend !== undefined && explicitToolBackend !== "gondolin" && explicitToolBackend !== "remote") {
+		throw new ProtocolError("invalid_frame", `unsupported toolBackend: ${explicitToolBackend}`);
+	}
+	const effectiveToolBackend: ToolBackendKind = explicitToolBackend ?? "gondolin";
+	if (identity.protocolVersion !== HARNESS_PROTOCOL_VERSION && effectiveToolBackend === "remote") {
+		throw new ProtocolError("protocol_mismatch", `remote toolBackend requires protocol ${HARNESS_PROTOCOL_VERSION}`);
+	}
+
 	exactKeys(data, [
-		"type", "requestId", "protocolVersion", "campaignId", "artifactRoot", "baseUrl", "wireApi",
+		"type", "requestId", "protocolVersion", "campaignId", "artifactRoot", "baseUrl",
+		...(data.api === undefined ? [] : ["api"]),
+		...(data.wireApi === undefined ? [] : ["wireApi"]),
+		...(data.piModel === undefined ? [] : ["piModel"]),
 		"model", "thinking", "taskId", "caseId", "seed", "submissionContractJson", "submissionContractSha256", "profileSetSha256",
-		"guestRuntime", "profiles", "toolExtensions", "mcpServers", "networkPolicy", "limits", "context7Enabled",
+		...(explicitToolBackend === undefined ? [] : ["toolBackend"]),
+		...(effectiveToolBackend === "gondolin" ? ["guestRuntime"] : []),
+		...(effectiveToolBackend === "remote" && data.remoteEnvironment !== undefined ? ["remoteEnvironment"] : []),
+		"profiles", "toolExtensions", "mcpServers", "networkPolicy", "limits", "context7Enabled",
 		...(data.providerRequestBody === undefined ? [] : ["providerRequestBody"]),
 		...(data.forceFirstToolCall === undefined ? [] : ["forceFirstToolCall"]),
 		...(data.solPi === undefined ? [] : ["solPi"]),
 		...(data.forkSources === undefined ? [] : ["forkSources"]),
+		...(data.alignment === undefined ? [] : ["alignment"]),
 	], "frame");
 	const submissionContractJson = string(data.submissionContractJson, "submissionContractJson");
 	const submissionContractSha256 = digest(data.submissionContractSha256, "submissionContractSha256");
@@ -678,7 +829,10 @@ export function parseFrame(line: string): InputFrame {
 		parsedSubmissionContract,
 		"submissionContractJson",
 	);
-	const guestRuntime = parseGuestRuntime(data.guestRuntime);
+	const guestRuntime = effectiveToolBackend === "gondolin" ? parseGuestRuntime(data.guestRuntime) : undefined;
+	const remoteEnvironment = effectiveToolBackend === "remote" && data.remoteEnvironment !== undefined
+		? record(data.remoteEnvironment, "remoteEnvironment")
+		: undefined;
 	const policy = record(data.networkPolicy, "networkPolicy");
 	exactKeys(policy, ["allowedHosts", "deniedHosts", "forbiddenQueryPatterns"], "networkPolicy");
 	const limits = record(data.limits, "limits");
@@ -699,7 +853,11 @@ export function parseFrame(line: string): InputFrame {
 	const thinking = string(data.thinking, "thinking") as ThinkingLevel;
 	const thinkingLevels: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 	if (!thinkingLevels.includes(thinking)) throw new ProtocolError("invalid_frame", `invalid thinking level: ${thinking}`);
-	if (data.wireApi !== "responses") throw new ProtocolError("invalid_frame", "wireApi must be responses");
+	if (data.wireApi !== undefined && data.wireApi !== "responses") throw new ProtocolError("invalid_frame", "wireApi must be responses");
+	const api = data.api === undefined ? (data.wireApi === "responses" ? "openai-responses" : undefined) : string(data.api, "api");
+	if (!api) throw new ProtocolError("invalid_frame", "api or wireApi is required");
+	if (data.wireApi !== undefined && api !== "openai-responses") throw new ProtocolError("invalid_frame", "api and wireApi disagree");
+	if (data.providerRequestBody !== undefined && api !== "openai-responses") throw new ProtocolError("invalid_frame", "providerRequestBody requires openai-responses");
 	if (typeof data.context7Enabled !== "boolean") {
 		throw new ProtocolError("invalid_frame", "context7Enabled must be boolean");
 	}
@@ -725,10 +883,32 @@ export function parseFrame(line: string): InputFrame {
 		}
 	}
 	const solPi = data.solPi === undefined ? undefined : record(data.solPi, "solPi");
+	const alignment = data.alignment === undefined ? undefined : record(data.alignment, "alignment") as AlignmentConfig;
+	if (alignment?.gateway !== undefined && typeof alignment.gateway !== "boolean") throw new ProtocolError("invalid_frame", "alignment.gateway must be boolean");
 	const toolExtensions = parseToolExtensions(data.toolExtensions);
 	const mcpServers = parseMcpServers(data.mcpServers);
+	if (effectiveToolBackend === "remote") {
+		if (solPi !== undefined) {
+			throw new ProtocolError("invalid_frame", "remote toolBackend does not support solPi");
+		}
+		if (alignment?.builtinTools !== undefined) {
+			if (
+				!Array.isArray(alignment.builtinTools)
+				|| alignment.builtinTools.some((tool) => typeof tool !== "string" || !REMOTE_BUILTIN_TOOLS.has(tool))
+				|| new Set(alignment.builtinTools).size !== alignment.builtinTools.length
+			) {
+				throw new ProtocolError("invalid_frame", "remote toolBackend alignment.builtinTools must be a unique subset of read, bash, edit, write");
+			}
+		}
+	}
+	const baseTools = effectiveToolBackend === "remote"
+		? (alignment?.builtinTools ?? ["read", "write", "bash", "web_search", "web_fetch"])
+		: [
+			"read", "write", "bash", "web_search", "web_fetch",
+			...(alignment?.builtinTools?.includes("edit") ? ["edit"] : []),
+		];
 	const availableTools = new Set([
-		"read", "write", "bash", "web_search", "web_fetch",
+		...baseTools,
 		...toolExtensions.flatMap((extension) => extension.toolNames),
 		...mcpServers.flatMap((server) => server.tools.map((tool) => `mcp__${server.serverId}__${tool}`)),
 		...(data.context7Enabled ? ["resolve-library-id", "query-docs"] : []),
@@ -752,19 +932,24 @@ export function parseFrame(line: string): InputFrame {
 		type: "initialize",
 		artifactRoot: string(data.artifactRoot, "artifactRoot"),
 		baseUrl: string(data.baseUrl, "baseUrl"),
-		wireApi: "responses",
+		api,
+		...(data.wireApi === undefined ? {} : { wireApi: "responses" as const }),
+		...(data.piModel === undefined ? {} : { piModel: record(data.piModel, "piModel") }),
 		model: string(data.model, "model"),
 		thinking,
 		...(data.providerRequestBody === undefined ? {} : { providerRequestBody: record(data.providerRequestBody, "providerRequestBody") }),
 		...(data.forceFirstToolCall === undefined ? {} : { forceFirstToolCall: data.forceFirstToolCall }),
 		...(solPi === undefined ? {} : { solPi }),
 		...(forkSources === undefined ? {} : { forkSources }),
+		...(alignment === undefined ? {} : { alignment }),
 		taskId: string(data.taskId, "taskId"),
 		caseId: string(data.caseId, "caseId"),
 		seed: nonnegativeInteger(data.seed, "seed"),
 		submissionContract,
 		submissionContractSha256,
-		guestRuntime,
+		...(explicitToolBackend === undefined ? {} : { toolBackend: explicitToolBackend }),
+		...(guestRuntime === undefined ? {} : { guestRuntime }),
+		...(remoteEnvironment === undefined ? {} : { remoteEnvironment }),
 		profileSetSha256: digest(data.profileSetSha256, "profileSetSha256"),
 		profiles,
 		toolExtensions,

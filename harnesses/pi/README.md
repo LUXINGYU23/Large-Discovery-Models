@@ -101,10 +101,83 @@ sent once through the bootstrap frame and are not placed in container arguments,
 environment variables, manifests, or session files. Do not invoke the sidecar
 manually for normal experiments.
 
-The sidecar declares its package SemVer at startup; the client binds every
-subsequent JSONL request and response to that release and one campaign. The
-Python client requires protocol 0.3.0 at startup, before sending credentials
-or initialization. Rebuild stale sidecar images; other versions are rejected.
+The sidecar declares its package SemVer (`0.5.0`) at startup; the client binds
+every subsequent JSONL request and response to that release and one campaign.
+Protocol `0.5.0` adds an optional remote tool backend while remaining
+backward-compatible with `0.4.0` and `0.3.0` frames when `toolBackend` is
+omitted or `"gondolin"`. Rebuild stale sidecar images when enabling remote tool
+execution (`Dockerfile.pinned` provides a reproducible lockfile-pinned image
+build without fetching floating remote commits); unsupported protocol versions
+are rejected.
+
+The `initialize` frame accepts optional `toolBackend` (`"gondolin"` default or
+`"remote"`) and `remoteEnvironment` (an opaque object persisted in
+`manifest.json` and included in the initialization digest when `toolBackend` is
+`"remote"`). When `toolBackend` is `"gondolin"`, `guestRuntime` is required
+and `remoteEnvironment` must be omitted. When `toolBackend` is `"remote"`,
+protocol `0.5.0` is required, `guestRuntime` must be omitted, and `solPi` is
+rejected; both regular mode (`read`/`write`/`bash` + `web_search`/`web_fetch` +
+`context7` + `toolExtensions` + `mcpServers`) and `alignment.builtinTools` mode
+(a unique subset of `read`, `bash`, `edit`, and `write` plus any configured
+extensions/MCP) are supported.
+
+Under `toolBackend: "remote"`, the sidecar delegates tool operations and
+submission artifact reads to the host over bidirectional JSONL frames:
+`tool_exec_request` (sidecar to host, carrying `toolRequestId`, `profileId`,
+`turnId`, `op`, and `args`) and `tool_exec_response` (host to sidecar, carrying
+either `ok: true, result` or `ok: false, error: {code, syscall, path, message}`).
+Supported operations are `open`, `exec`, `read_file`, `write_file`, `mkdir`,
+`access`, `stat`, `put_resource`, `sync`, `release`, and control op `cancel`.
+File transfers and `exec` output are bounded to 32 MiB per frame (`EFBIG` on
+oversize file read/write; tail retention with truncation notice on oversize
+`exec` output). When Pi writes >50 KiB bash output to a local overflow temp
+file on the sidecar host, the sidecar uploads it via `write_file` to
+`/tmp/<basename>` in the remote sandbox, deletes the local temp file, and
+rewrites the reported path to `/tmp/<basename>`.
+
+For host-side extension and MCP tools running inside the sidecar process under
+`toolBackend: "remote"`, `RemoteToolController` bridges workspace files
+deterministically: before host tool calls containing `artifact_path` or
+`designs_path`, it normalizes the workspace path (stripping `/workspace/` and
+rejecting `..` escapes), clears any stale host copy, creates parent directories
+as needed, and pulls the file via `read_file` RPC; after host tool results and
+web-evidence archiving, it scans `<hostWorkspace>/.ldm-resources/` and
+`<hostWorkspace>/.web-evidence/` by `(size, mtimeMs)` and pushes new or updated
+files via `put_resource` RPC. After a successful `compile_candidate_panel` call,
+it pushes the compiled artifact (`details.artifact_path`, default
+`candidates.json`) via `write_file`; if that push fails, the tool result is
+returned as an error (`isError: true`) and the remote artifact path is marked
+stale so `ArtifactFs` / submission rejects stale remote files until a subsequent
+`write_file` succeeds.
+
+Non-replay turns execute `open -> turn -> sync -> turn_committed.json ->
+release`; replay turns emit zero tool RPCs. Turn sync state (including
+`attemptId` and `sandboxId`) is written to `<turn_root>/tool_backend.json`.
+`release` runs best-effort after commit (or after a failed turn whose `sync`
+succeeded) and is skipped whenever `sync` fails so the remote sandbox stays
+available for recovery resync (`sync` with `resumeSandboxId`). Infrastructure
+failures during `open` or `sync` (including recovery resync) return
+`error.code=infra_error`.
+
+When running external `.mjs` MCP scripts in bare Node >=22.15 process mode without
+adjacent `node_modules`, pass `--import harnesses/pi/dist/sidecar-resolve.js`
+so bare package specifiers (such as `@modelcontextprotocol/server` and `zod`)
+fall back to `harnesses/pi/node_modules`.
+
+The `initialize` frame selects the Pi provider with `api` (for example,
+`anthropic-messages`, `google-generative-ai`, `openai-completions`, or
+`openai-responses`). Legacy `wireApi: "responses"` selects `openai-responses`;
+when both fields are present they must agree. Optional `piModel` supplies Pi
+model properties such as `reasoning`, `compat`, `thinkingLevelMap`, `input`,
+`contextWindow`, and `maxTokens`. Its context window takes precedence over
+`alignment.contextWindow`. Without `piModel`, existing model defaults apply.
+`baseUrl` is the provider base URL or the gateway route URL.
+`providerRequestBody` is only supported for Responses. Leave it absent for a
+gateway route; the gateway applies its configured output cap. Set
+`alignment.gateway: true` to attach each recorded request ID as
+`x-ldm-request-id`. Use a placeholder API key when the gateway supplies
+provider credentials. With no request-body overrides the proxy forwards the
+original bytes unchanged.
 Callers supply a hard provider budget through the task-neutral
 `provider_authorizer` callback on `HarnessClient.run_turn`. The proxy sends a
 `provider_authorization_requested` frame containing the profile, turn, unique

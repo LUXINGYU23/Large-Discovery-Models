@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -12,8 +13,11 @@ import {
 	type AgentSession,
 	type Skill,
 } from "@earendil-works/pi-coding-agent";
+import { isContextOverflow } from "@earendil-works/pi-ai";
 import { GUEST_RESOURCE_ROOT, GondolinController } from "./gondolin.js";
 import { resolveGuestRuntime, type ResolvedGuestRuntime } from "./guest-image.js";
+import { RemoteToolController } from "./remote-tools.js";
+import type { ToolBackend, ToolBackendSyncResult } from "./tool-backend.js";
 import { DeepSeekWebTools } from "./deepseek-web.js";
 import { McpToolBridge } from "./mcp.js";
 import { PolicyController, type ToolUsageSnapshot } from "./policy.js";
@@ -27,6 +31,7 @@ import type {
 	SubmissionError,
 	SubmittedArtifact,
 	SubmissionValidator,
+	ToolExecutor,
 } from "./protocol.js";
 import { ProviderProxy, type ProviderTurnSummary } from "./provider-proxy.js";
 import type { ProviderAuthorizer } from "./protocol.js";
@@ -42,11 +47,34 @@ import { HistoryController, HistoryRecoveryError, HISTORY_POLICY } from "./histo
 import { ContextPressureController } from "./context-pressure.js";
 import { WEB_EVIDENCE_GUEST } from "./web-evidence.js";
 import { WEB_RUNTIME } from "./web-runtime.js";
+import { promptCwdExtension } from "./prompt-cwd.js";
 
 const APP_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const RESOURCE_DIRECTORY = ".ldm-resources";
 const MODEL_CONTEXT_WINDOW = 262_144;
-const COMPACTION_SETTINGS = HISTORY_POLICY.compaction;
+type Alignment = NonNullable<InitializeFrame["alignment"]> & {
+	contextWindow?: number;
+	compaction?: { enabled?: boolean; reserveTokens?: number; keepRecentTokens?: number };
+};
+
+export function sessionModelEntry(config: Pick<InitializeFrame, "model" | "piModel">, contextWindow: number) {
+	const defaults = {
+		reasoning: true,
+		compat: { supportsStrictMode: true },
+		thinkingLevelMap: { off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+		input: ["text"], contextWindow, maxTokens: 32768,
+	};
+	return { ...(config.piModel ?? defaults), contextWindow: config.piModel?.contextWindow ?? contextWindow, id: config.model, name: config.model,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+}
+
+export function sessionModelSettings(alignment: Alignment | undefined, profileId: string) {
+	return {
+		providerId: alignment ? "ldm-harness" : `ldm-harness-${profileId}`,
+		contextWindow: alignment?.contextWindow ?? MODEL_CONTEXT_WINDOW,
+		compaction: { ...HISTORY_POLICY.compaction, ...alignment?.compaction },
+	};
+}
 const GUEST_RUNTIME_INSTRUCTIONS = `## Guest runtime
 - /workspace is an isolated writable research workspace, not a checkout of the project repository. Do not use git status to inspect the project. Git is available only for cloning public research material when useful.
 - Use the registered read and write tools for files. apply_patch is not available in the guest.
@@ -56,6 +84,24 @@ const GUEST_RUNTIME_INSTRUCTIONS = `## Guest runtime
 interface SavedSubmission {
 	submission: TerminalSubmission;
 	toolUsage: ToolUsageSnapshot;
+	attemptId?: string;
+}
+
+interface ToolBackendTurnRecord {
+	attemptId?: string;
+	sandboxId?: string;
+	sandbox_id?: string;
+	synced: boolean;
+	sync?: ToolBackendSyncResult;
+	error?: string;
+	[key: string]: unknown;
+}
+
+function extractSandboxId(record: Record<string, unknown> | undefined): string | undefined {
+	if (!record) return undefined;
+	if (typeof record.sandboxId === "string" && record.sandboxId.length > 0) return record.sandboxId;
+	if (typeof record.sandbox_id === "string" && record.sandbox_id.length > 0) return record.sandbox_id;
+	return undefined;
 }
 
 export interface CommittedTurn {
@@ -129,19 +175,16 @@ async function runtimePackages(): Promise<Record<string, string>> {
 	};
 }
 
-function sessionTools(
+export function sessionTools(
 	context7Enabled: boolean,
 	taskTools: string[],
 	terminalTool: string,
 	mcpTools: string[] = [],
 	solPi?: Record<string, unknown>,
+	builtinTools?: string[],
 ): string[] {
 	return [
-		"read",
-		"write",
-		"bash",
-		"web_search",
-		"web_fetch",
+		...(builtinTools ?? ["read", "write", "bash", "web_search", "web_fetch"]),
 		...(context7Enabled ? ["resolve-library-id", "query-docs"] : []),
 		...taskTools,
 		...mcpTools,
@@ -163,13 +206,13 @@ export class PersistentProfileSession {
 	private readonly resourceRoot: string;
 	private readonly sessionDirectory: string;
 	private readonly policy: PolicyController;
-	private readonly contextPressure: ContextPressureController;
-	private readonly gondolin: GondolinController;
+	private readonly contextPressure: ContextPressureController | undefined;
+	private readonly backend: ToolBackend;
 	private readonly mcp: McpToolBridge;
 	private readonly submissions: SubmissionController;
 	private session: AgentSession | undefined;
 	private historyCursor = 0;
-	private readonly history = new HistoryController();
+	private readonly history: HistoryController;
 	private agentsSha256 = "";
 	private skillDirSha256: string[] = [];
 
@@ -177,9 +220,10 @@ export class PersistentProfileSession {
 		private readonly profile: HarnessProfileConfig,
 		private readonly config: InitializeFrame,
 		private readonly proxy: ProviderProxy,
-		guestRuntime: ResolvedGuestRuntime,
+		guestRuntime: ResolvedGuestRuntime | undefined,
 		namedSecrets: Readonly<Record<string, string>>,
 		private readonly web: DeepSeekWebTools,
+		toolExecutor?: ToolExecutor,
 	) {
 		this.forkSource = config.forkSources?.[profile.profileId];
 		this.profileRoot = join(config.artifactRoot, "sessions", profile.profileId);
@@ -187,25 +231,59 @@ export class PersistentProfileSession {
 		this.resourceRoot = join(this.workspace, RESOURCE_DIRECTORY);
 		this.sessionDirectory = join(this.profileRoot, "pi-session");
 		// Workspace snapshots must carry the evidence referenced by inherited summaries.
-		this.contextPressure = new ContextPressureController(join(this.workspace, ".web-evidence"), COMPACTION_SETTINGS.reserveTokens);
+		this.history = new HistoryController(config.alignment?.nativeHistory, config.alignment?.maxContinuations);
+		this.contextPressure = config.alignment?.nativeHistory ? undefined
+			: new ContextPressureController(
+				join(this.workspace, ".web-evidence"),
+				sessionModelSettings(config.alignment, profile.profileId).compaction.reserveTokens,
+				(config.toolBackend ?? "gondolin") === "remote"
+					? async () => { await this.backend.syncResources?.([".web-evidence"]); }
+					: undefined,
+			);
 		this.policy = new PolicyController(
 			config.networkPolicy,
 			config.limits.toolCallBudgets,
 		);
-		this.gondolin = new GondolinController(
-			this.workspace,
-			this.resourceRoot,
-			config.networkPolicy,
-			guestRuntime,
-			{ [WEB_EVIDENCE_GUEST]: this.contextPressure.archive.root,
-				...(config.solPi ? { [SOL_PI_GUEST_ARCHIVE]: join(this.sessionDirectory, "sol-pi") } : {}) },
-		);
+		const readOnlyMounts = {
+			...(this.contextPressure ? { [WEB_EVIDENCE_GUEST]: this.contextPressure.archive.root } : {}),
+			...(config.solPi ? { [SOL_PI_GUEST_ARCHIVE]: join(this.sessionDirectory, "sol-pi") } : {}),
+			...config.alignment?.readOnlyMounts,
+		};
+		if ((config.toolBackend ?? "gondolin") === "remote") {
+			if (!toolExecutor) throw new Error("remote toolBackend requires a tool executor");
+			this.backend = new RemoteToolController(
+				profile.profileId,
+				this.workspace,
+				relative(config.artifactRoot, this.workspace).replaceAll("\\", "/"),
+				toolExecutor,
+				Object.keys(readOnlyMounts),
+				config.alignment,
+				config.remoteEnvironment,
+				config.submissionContract.toolName,
+			);
+			this.submissions = new SubmissionController(
+				config,
+				this.workspace,
+				this.backend.artifactFs(),
+				this.backend.workspaceRoot(),
+			);
+		} else {
+			if (!guestRuntime) throw new Error("gondolin toolBackend requires a resolved guest runtime");
+			this.backend = new GondolinController(
+				this.workspace,
+				this.resourceRoot,
+				config.networkPolicy,
+				guestRuntime,
+				readOnlyMounts,
+				config.alignment,
+			);
+			this.submissions = new SubmissionController(config, this.workspace);
+		}
 		this.mcp = new McpToolBridge(
 			config.mcpServers,
 			namedSecrets,
 			`ldm-pi-${config.campaignId}-${profile.profileId}`,
 		);
-		this.submissions = new SubmissionController(config, this.workspace);
 	}
 
 	async initialize(): Promise<void> {
@@ -214,7 +292,10 @@ export class PersistentProfileSession {
 		await mkdir(this.workspace, { recursive: true });
 		await mkdir(this.sessionDirectory, { recursive: true });
 		if (this.config.solPi) await mkdir(join(this.sessionDirectory, "sol-pi"), { recursive: true });
-		await mkdir(this.contextPressure.archive.root, { recursive: true });
+		if (this.contextPressure) await mkdir(this.contextPressure.archive.root, { recursive: true });
+		for (const guest of Object.keys(this.config.alignment?.readOnlyMounts ?? {})) {
+			if (guest.startsWith("/workspace/")) await mkdir(join(this.workspace, posix.relative("/workspace", guest)), { recursive: true });
+		}
 		const agents = await readFile(this.profile.agentsPath, "utf8");
 		this.agentsSha256 = sha256(agents);
 		if (this.agentsSha256 !== this.profile.agentsSha256) {
@@ -231,7 +312,7 @@ export class PersistentProfileSession {
 			}
 		}
 		await this.mcp.initialize();
-		const providerId = `ldm-harness-${this.profile.profileId}`;
+		const { providerId, contextWindow, compaction } = sessionModelSettings(this.config.alignment, this.profile.profileId);
 		const agentDirectory = join(this.profileRoot, "pi-agent");
 		await mkdir(agentDirectory, { recursive: true });
 		const modelsPath = join(agentDirectory, "models.json");
@@ -239,27 +320,9 @@ export class PersistentProfileSession {
 			providers: {
 				[providerId]: {
 					baseUrl: this.proxy.baseUrl(this.profile.profileId),
-					api: "openai-responses",
+					api: this.config.api ?? "openai-responses",
 					apiKey: "sidecar-proxy-token",
-					models: [{
-						id: this.config.model,
-						name: this.config.model,
-						reasoning: true,
-						compat: { supportsStrictMode: true },
-						thinkingLevelMap: {
-							off: "none",
-							minimal: "minimal",
-							low: "low",
-							medium: "medium",
-							high: "high",
-							xhigh: "xhigh",
-							max: "max",
-						},
-						input: ["text"],
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-						contextWindow: MODEL_CONTEXT_WINDOW,
-						maxTokens: 32768,
-					}],
+					models: [sessionModelEntry(this.config, contextWindow)],
 				},
 			},
 		});
@@ -280,7 +343,7 @@ export class PersistentProfileSession {
 		if (!model) throw new Error(`Pi model registration failed for ${providerId}/${this.config.model}`);
 
 		const settings = SettingsManager.inMemory({
-			compaction: COMPACTION_SETTINGS,
+			compaction,
 			retry: { enabled: false },
 		});
 		const extensionPaths: string[] = [];
@@ -290,7 +353,7 @@ export class PersistentProfileSession {
 		extensionPaths.push(...this.config.toolExtensions.map((extension) => extension.path));
 		const solPi = this.config.solPi ? await createSolPiExtension(
 			this.config.solPi, agentDirectory, providerId, this.config.model,
-			() => this.gondolin.toolOptions(), join(this.sessionDirectory, "sol-pi"),
+			() => this.backend.toolOptions(), join(this.sessionDirectory, "sol-pi"),
 		) : undefined;
 		const loader = new DefaultResourceLoader({
 			cwd: this.workspace,
@@ -299,13 +362,14 @@ export class PersistentProfileSession {
 			additionalExtensionPaths: extensionPaths,
 			additionalSkillPaths: skillDirectories,
 			extensionFactories: [
-				this.gondolin.createExtension(!this.config.solPi?.actionFusion),
+				this.backend.createExtension(!this.config.solPi?.actionFusion),
 				this.policy.createExtension(),
 				this.submissions.createExtension(),
 				...(solPi ? [solPi] : []),
-				this.contextPressure.createExtension(() => this.session?.messages ?? []),
+				...(this.contextPressure ? [this.contextPressure.createExtension(() => this.session?.messages ?? [])] : []),
 				// Project evidence or cancel threshold compaction before generating a summary.
 				this.history.createExtension("sidecar-proxy-token"),
+				...(this.config.alignment?.promptCwd === undefined ? [] : [promptCwdExtension(this.config.alignment.promptCwd)]),
 			],
 			noPromptTemplates: true,
 			noThemes: true,
@@ -328,9 +392,9 @@ export class PersistentProfileSession {
 				diagnostics,
 			}),
 			agentsFilesOverride: () => ({
-				agentsFiles: [{ path: posix.join(GUEST_RESOURCE_ROOT, "AGENTS.md"), content: agents }],
+				agentsFiles: [{ path: this.config.alignment?.agentsGuestPath ?? posix.join(GUEST_RESOURCE_ROOT, "AGENTS.md"), content: agents }],
 			}),
-			appendSystemPromptOverride: () => [GUEST_RUNTIME_INSTRUCTIONS],
+			appendSystemPromptOverride: () => [this.config.alignment?.appendSystemPrompt ?? GUEST_RUNTIME_INSTRUCTIONS],
 		});
 		await loader.reload();
 		const extensionErrors = loader.getExtensions().errors;
@@ -348,19 +412,20 @@ export class PersistentProfileSession {
 			resourceLoader: loader,
 			settingsManager: settings,
 			sessionManager: manager,
-			customTools: [...this.web.toolDefinitions(this.config.networkPolicy, () => {
+			customTools: [...(this.config.alignment?.builtinTools ? [] : this.web.toolDefinitions(this.config.networkPolicy, () => {
 				const message = this.session?.messages.findLast((item) => item.role === "user");
 				if (message?.role !== "user") return undefined;
 				const question = typeof message.content === "string" ? message.content
 					: message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				return this.policy.searchContext(question);
-			}), ...this.mcp.toolDefinitions(), this.submissions.tool()],
+			})), ...this.mcp.toolDefinitions(), this.submissions.tool()],
 			tools: sessionTools(
 				this.config.context7Enabled,
 				this.config.toolExtensions.flatMap((extension) => extension.toolNames),
 				this.config.submissionContract.toolName,
 				configuredMcpToolNames(this.config.mcpServers),
 				this.config.solPi,
+				this.config.alignment?.builtinTools,
 			),
 		});
 		this.session = session;
@@ -374,6 +439,11 @@ export class PersistentProfileSession {
 		await mkdir(this.resourceRoot, { recursive: true });
 		const agentsPath = join(this.resourceRoot, "AGENTS.md");
 		await writeFile(agentsPath, agents, "utf8");
+		if (this.config.alignment?.agentsGuestPath) {
+			const target = join(this.workspace, posix.relative("/workspace", this.config.alignment.agentsGuestPath));
+			await mkdir(dirname(target), { recursive: true });
+			await writeFile(target, agents, "utf8");
+		}
 		const skillDirectories: string[] = [];
 		for (const [index, configuredDirectory] of this.profile.skillDirs.entries()) {
 			const source = resolve(configuredDirectory);
@@ -417,13 +487,109 @@ export class PersistentProfileSession {
 		if (!priorInput) await atomicJson(inputPath, input);
 
 		const submissionPath = join(turnRoot, "submission.json");
+		const toolBackendPath = join(turnRoot, "tool_backend.json");
+		const syncRequired = this.config.toolBackend === "remote";
 		const savedSubmission = await optionalJson<SavedSubmission>(submissionPath);
 		if (savedSubmission) {
-			const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
-			return this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
+			const backendState = await optionalJson<ToolBackendTurnRecord>(toolBackendPath);
+			const attemptMismatch = savedSubmission.attemptId !== undefined
+				&& backendState?.attemptId !== savedSubmission.attemptId;
+			if (
+				backendState?.synced === false
+				|| attemptMismatch
+				|| (syncRequired && backendState?.synced !== true)
+			) {
+				if (syncRequired && !attemptMismatch && this.backend) {
+					const resumeSandboxId = extractSandboxId(backendState);
+					let resyncResult: ToolBackendSyncResult | undefined;
+					try {
+						resyncResult = await this.backend.sync(input.turnId, resumeSandboxId);
+					} catch (error) {
+						const resyncError = error instanceof Error ? error : new Error(String(error));
+						const { sync: _previousSync, ...prior } = backendState ?? {};
+						await atomicJson(toolBackendPath, {
+							...prior,
+							...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
+							...(resumeSandboxId === undefined ? {} : { sandboxId: resumeSandboxId }),
+							synced: false,
+							error: resyncError.message,
+						});
+						const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+						throw new TurnExecutionError(
+							`cannot commit recovered submission for ${input.turnId}: ${resyncError.message}`,
+							[{
+								profileId: input.profileId,
+								turnId: input.turnId,
+								usage: {
+									providerCalls: provider.providerCalls,
+									toolCalls: savedSubmission.toolUsage.toolCalls,
+									artifactBytes: provider.artifactBytes,
+								},
+							}],
+							false,
+							"infra_error",
+						);
+					}
+					if (resyncResult !== undefined) {
+						const { error: _previousError, ...prior } = backendState ?? {};
+						await atomicJson(toolBackendPath, {
+							...prior,
+							...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
+							...(resumeSandboxId === undefined ? {} : { sandboxId: resumeSandboxId }),
+							synced: true,
+							sync: resyncResult,
+						});
+						try {
+							const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+							return await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
+						} finally {
+							await this.releaseBackend(input.turnId);
+						}
+					}
+				}
+				const reason = attemptMismatch
+					? `workspace sync record does not match submission attempt ${savedSubmission.attemptId}`
+					: (backendState?.error ?? "workspace sync did not complete before interruption");
+				if (attemptMismatch) {
+					await atomicJson(toolBackendPath, {
+						...(backendState ?? {}),
+						synced: false,
+						error: reason,
+					});
+				} else if (backendState?.synced !== false) {
+					await atomicJson(toolBackendPath, {
+						...(backendState ?? {}),
+						...(savedSubmission.attemptId === undefined ? {} : { attemptId: savedSubmission.attemptId }),
+						synced: false,
+						error: reason,
+					});
+				}
+				const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+				throw new TurnExecutionError(
+					`cannot commit recovered submission for ${input.turnId}: ${reason}`,
+					[{
+						profileId: input.profileId,
+						turnId: input.turnId,
+						usage: {
+							providerCalls: provider.providerCalls,
+							toolCalls: savedSubmission.toolUsage.toolCalls,
+							artifactBytes: provider.artifactBytes,
+						},
+					}],
+					false,
+					attemptMismatch ? undefined : "infra_error",
+				);
+			}
+			try {
+				const provider = await this.proxy.recoveredTurnSummary(turnRoot, input.turnId);
+				return await this.commit(input, savedSubmission.submission, provider, savedSubmission.toolUsage, true);
+			} finally {
+				await this.releaseBackend(input.turnId);
+			}
 		}
 		await this.policy.begin(input.forbiddenQueryTerms, join(turnRoot, "tool-budget.json"));
 
+		const attemptId = syncRequired ? randomUUID() : undefined;
 		await this.submissions.begin(
 			this.profile.profileId,
 			input.turnId,
@@ -431,6 +597,7 @@ export class PersistentProfileSession {
 			(value) => atomicJson(submissionPath, {
 				submission: value,
 				toolUsage: this.policy.snapshot(),
+				...(attemptId === undefined ? {} : { attemptId }),
 			} satisfies SavedSubmission),
 			validate,
 		);
@@ -449,12 +616,53 @@ export class PersistentProfileSession {
 		let providerSummary: ProviderTurnSummary;
 		let policySummary: ToolUsageSnapshot;
 		let failure: Error | undefined;
+		let openError: Error | undefined;
+		let syncError: Error | undefined;
+		let openResult: Record<string, unknown> | undefined;
+		let opened = false;
+		let synced = false;
 		try {
 			await this.history.begin(turnRoot, this.session.sessionManager);
+			let priorSandboxId: string | undefined;
+			if (syncRequired) {
+				const priorBackendState = await optionalJson<ToolBackendTurnRecord>(toolBackendPath);
+				if (priorBackendState?.synced === false) {
+					priorSandboxId = extractSandboxId(priorBackendState);
+				}
+				await atomicJson(toolBackendPath, {
+					attemptId,
+					...(priorSandboxId === undefined ? {} : { sandboxId: priorSandboxId }),
+					synced: false,
+				});
+			}
+			try {
+				openResult = await this.backend?.open(input.turnId, priorSandboxId);
+				opened = true;
+			} catch (error) {
+				openError = error instanceof Error ? error : new Error(String(error));
+				const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
+				await atomicJson(toolBackendPath, {
+					...(existing ?? {}),
+					...(priorSandboxId === undefined ? {} : { sandboxId: priorSandboxId }),
+					...(attemptId === undefined ? {} : { attemptId }),
+					synced: false,
+					error: openError.message,
+				});
+				throw openError;
+			}
+			const openSandboxId = extractSandboxId(openResult);
+			if (syncRequired && openResult !== undefined) {
+				await atomicJson(toolBackendPath, {
+					...openResult,
+					...(openSandboxId === undefined ? {} : { sandboxId: openSandboxId }),
+					...(attemptId === undefined ? {} : { attemptId }),
+					synced: false,
+				});
+			}
 			await this.promptWithTimeout(
 				`${priorInput
 					? `Continue the interrupted turn from your existing research and files. The history and submission contract are unchanged. Your previous submission was not accepted; repair any reported errors and call ${this.config.submissionContract.toolName} with the complete result. Tool budgets have not reset.`
-					: input.message}\n\n${this.policy.budgetMessage()}`,
+					: input.message}${this.config.alignment?.budgetMessage === false ? "" : `\n\n${this.policy.budgetMessage()}`}`,
 				this.config.limits,
 			);
 			submission = this.submissions.submission;
@@ -472,20 +680,95 @@ export class PersistentProfileSession {
 		} finally {
 			providerSummary = await this.proxy.endTurn(this.profile.profileId);
 			policySummary = this.policy.end();
+			if (opened && this.backend) {
+				const sandboxId = extractSandboxId(openResult);
+				try {
+					const syncResult = await this.backend.sync(input.turnId);
+					if (syncResult !== undefined) {
+						synced = true;
+						const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
+						const { error: _previousError, ...prior } = existing ?? {};
+						await atomicJson(toolBackendPath, {
+							...prior,
+							...(openResult ?? {}),
+							...(sandboxId === undefined ? {} : { sandboxId }),
+							...(attemptId === undefined ? {} : { attemptId }),
+							synced: true,
+							sync: syncResult,
+						});
+					}
+				} catch (error) {
+					syncError = error instanceof Error ? error : new Error(String(error));
+					const existing = await optionalJson<Record<string, unknown>>(toolBackendPath);
+					const { sync: _previousSync, ...prior } = existing ?? {};
+					await atomicJson(toolBackendPath, {
+						...prior,
+						...(openResult ?? {}),
+						...(sandboxId === undefined ? {} : { sandboxId }),
+						...(attemptId === undefined ? {} : { attemptId }),
+						synced: false,
+						error: syncError.message,
+					});
+				}
+			}
+		}
+		const turnUsage = [{
+			profileId: input.profileId,
+			turnId: input.turnId,
+			usage: {
+				providerCalls: providerSummary.providerCalls,
+				toolCalls: policySummary.toolCalls,
+				artifactBytes: providerSummary.artifactBytes,
+			},
+		}];
+		if (openError) {
+			throw new TurnExecutionError(`tool backend open failed: ${openError.message}`, turnUsage, false, "infra_error");
+		}
+		if (syncError) {
+			const message = failure
+				? `tool backend sync failed: ${syncError.message} (turn error: ${failure.message})`
+				: `tool backend sync failed: ${syncError.message}`;
+			throw new TurnExecutionError(message, turnUsage, false, "infra_error");
 		}
 		if (failure) {
-			throw new TurnExecutionError(failure.message, [{
-				profileId: input.profileId,
-				turnId: input.turnId,
-				usage: {
-					providerCalls: providerSummary.providerCalls,
-					toolCalls: policySummary.toolCalls,
-					artifactBytes: providerSummary.artifactBytes,
-				},
-			}], !(failure instanceof HistoryRecoveryError) && /context_length_exceeded|stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|request_timeout|408|429|500|502|503|504)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message));
+			if (synced) await this.releaseBackend(input.turnId);
+			const retryable = this.config.alignment === undefined
+				? !(failure instanceof HistoryRecoveryError)
+					&& /context_length_exceeded|stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|request_timeout|408|429|500|502|503|504)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message)
+				: (() => {
+					const lastMessage = this.session.messages?.at(-1);
+					const configuredWindow = this.config.piModel?.contextWindow;
+					const contextWindow = typeof configuredWindow === "number" ? configuredWindow
+						: sessionModelSettings(this.config.alignment, this.profile.profileId).contextWindow;
+					const overflow = lastMessage?.role === "assistant" && isContextOverflow(lastMessage, contextWindow);
+					return !overflow
+						&& !(failure instanceof HistoryRecoveryError)
+						&& /stream_read_error|stream ended before a terminal response event|^provider response failed: terminated$|\b(?:server_error|internal_server_error|overloaded_error|rate_limit_exceeded|rate_limit_error|api_error|RESOURCE_EXHAUSTED|UNAVAILABLE|DEADLINE_EXCEEDED|request_timeout|408|429|500|502|503|504|529)\b|ECONNRESET|ETIMEDOUT|fetch failed/i.test(failure.message);
+				})();
+			throw new TurnExecutionError(failure.message, turnUsage, retryable);
 		}
-		if (!submission) throw new Error("turn ended without a submission");
-		return this.commit(input, submission, providerSummary, policySummary);
+		if (!submission) {
+			if (synced) await this.releaseBackend(input.turnId);
+			throw new Error("turn ended without a submission");
+		}
+		try {
+			return await this.commit(input, submission, providerSummary, policySummary);
+		} finally {
+			if (synced) await this.releaseBackend(input.turnId);
+		}
+	}
+
+	private async releaseBackend(turnId: string): Promise<void> {
+		if (!this.backend?.release) return;
+		try {
+			await this.backend.release(turnId);
+		} catch (error) {
+			process.stderr.write(
+				`[ldm-pi-sidecar] warning: tool backend release failed for ${this.profile.profileId}/${turnId}: ${
+					error instanceof Error ? error.message : String(error)
+				}\n`,
+			);
+		}
 	}
 
 	manifestEntry(): Record<string, unknown> {
@@ -519,7 +802,7 @@ export class PersistentProfileSession {
 			}
 		} finally {
 			try {
-				const snapshot = await this.gondolin.environmentSnapshot();
+				const snapshot = await this.backend?.environmentSnapshot();
 				await atomicJson(join(this.profileRoot, "environment_snapshot.json"), snapshot ?? {
 					status: "guest_not_started",
 				});
@@ -529,7 +812,7 @@ export class PersistentProfileSession {
 				});
 			} finally {
 				try {
-					await this.gondolin.close();
+					await this.backend?.close();
 				} finally {
 					await this.mcp.close();
 				}
@@ -564,17 +847,17 @@ export class PersistentProfileSession {
 				}
 				const truncated = lastMessage?.role === "assistant" && lastMessage.stopReason === "length";
 				await this.history.continueTurn(lastMessage?.role === "assistant" ? lastMessage.stopReason : undefined,
-					truncated ? async () => {
+					truncated && !this.config?.alignment?.nativeHistory ? async () => {
 						if (!this.history.compactedAfter(lastMessage.timestamp)) await session.compact();
 					} : undefined);
 				await session.prompt(
-					truncated
+					this.config?.alignment?.continuationText ?? (truncated && !this.config?.alignment?.nativeHistory
 						? "Your previous response exhausted its output-token budget before a submission was accepted. "
 							+ `History has been compacted. Continue the same task in short, concrete tool steps, use saved workspace artifacts, and call ${this.config.submissionContract.toolName} when ready.`
 						: interrupted
 						? "The previous provider stream ended before your submission was accepted. "
 							+ `Continue from your existing work, use tools to complete or repair it, and call ${this.config.submissionContract.toolName} when ready.`
-						: `No submission has been accepted. Address any validation errors, use the available tools as needed, and call ${this.config.submissionContract.toolName} with the complete result.`,
+						: `No submission has been accepted. Address any validation errors, use the available tools as needed, and call ${this.config.submissionContract.toolName} with the complete result.`),
 					options,
 				);
 				this.history.assertReady();
@@ -683,21 +966,32 @@ export class PiSessionPool {
 		private readonly config: InitializeFrame,
 		apiKey: string,
 		private readonly namedSecrets: Readonly<Record<string, string>> = {},
+		private readonly toolExecutor?: ToolExecutor,
 	) {
-		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody);
+		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody, config.alignment?.gateway);
 	}
 
 	async initialize(): Promise<void> {
 		await mkdir(this.config.artifactRoot, { recursive: true });
-		const guestRuntime = await resolveGuestRuntime(this.config.taskId, this.config.guestRuntime);
+		const remote = (this.config.toolBackend ?? "gondolin") === "remote";
+		const guestRuntime = remote
+			? undefined
+			: await resolveGuestRuntime(this.config.taskId, this.config.guestRuntime!);
 		const packages = await runtimePackages();
 		const { requestId: _requestId, artifactRoot: _artifactRoot, ...configuration } = this.config;
-		const { assetDir: _assetDir, ...guestIdentity } = guestRuntime;
-		const initializationSha256 = await pinInitialization(this.config.artifactRoot, {
-			configuration, guestRuntime: guestIdentity, packages,
+		const identity: Record<string, unknown> = {
+			configuration,
+			...(remote
+				? { remoteEnvironment: this.config.remoteEnvironment ?? null }
+				: (() => {
+					const { assetDir: _assetDir, ...guestIdentity } = guestRuntime!;
+					return { guestRuntime: guestIdentity };
+				})()),
+			packages,
 			implementationSha256: await directorySha256(join(APP_ROOT, "dist")),
 			policyRunnerSha256: sha256(await readFile(join(APP_ROOT, "policy_runner.py"))),
-		});
+		};
+		const initializationSha256 = await pinInitialization(this.config.artifactRoot, identity);
 		const profileSetSha256 = canonicalSha256(this.config.profiles.map((profile) => ({
 			agentsSha256: profile.agentsSha256,
 			profileId: profile.profileId,
@@ -707,7 +1001,7 @@ export class PiSessionPool {
 			throw new Error("profile set digest mismatch");
 		}
 		const web = new DeepSeekWebTools(this.namedSecrets.DEEPSEEK_API_KEY);
-		if (["web_search", "web_fetch"].some((name) => this.config.limits.toolCallBudgets[name] !== 0)) {
+		if (!this.config.alignment?.builtinTools && ["web_search", "web_fetch"].some((name) => this.config.limits.toolCallBudgets[name] !== 0)) {
 			web.requireKey();
 		}
 		await this.proxy.start();
@@ -719,6 +1013,7 @@ export class PiSessionPool {
 				guestRuntime,
 				this.namedSecrets,
 				web,
+				this.toolExecutor,
 			);
 			this.sessions.set(profile.profileId, session);
 		}
@@ -733,13 +1028,15 @@ export class PiSessionPool {
 			backend: "pi",
 			baseUrl: this.config.baseUrl,
 			model: this.config.model,
-			wireApi: this.config.wireApi,
+			api: this.config.api ?? "openai-responses",
+			...(this.config.wireApi ? { wireApi: this.config.wireApi } : {}),
+			...(this.config.piModel ? { piModel: this.config.piModel } : {}),
 			thinking: this.config.thinking,
 			...(this.config.providerRequestBody ? { providerRequestBody: this.config.providerRequestBody } : {}),
 			...(this.config.solPi ? { solPi: this.config.solPi } : {}),
 			...(this.config.forkSources ? { forkSources: this.config.forkSources } : {}),
-			contextWindow: MODEL_CONTEXT_WINDOW,
-			compaction: COMPACTION_SETTINGS,
+			contextWindow: this.config.piModel?.contextWindow ?? sessionModelSettings(this.config.alignment, "").contextWindow,
+			compaction: sessionModelSettings(this.config.alignment, "").compaction,
 			historyPolicy: HISTORY_POLICY,
 			submissionContractSha256: this.config.submissionContractSha256,
 			submissionContract: {
@@ -748,15 +1045,22 @@ export class PiSessionPool {
 				artifactRules: this.config.submissionContract.artifactRules,
 				maxValidationAttempts: this.config.submissionContract.maxValidationAttempts,
 			},
-			guestRuntime: {
-				imageRef: guestRuntime.imageRef,
-				recipeSha256: guestRuntime.recipeSha256,
-				buildId: guestRuntime.buildId,
-				manifestSha256: guestRuntime.manifestSha256,
-				architecture: guestRuntime.architecture,
-				rootfsSize: guestRuntime.rootfsSize,
-				installPolicy: guestRuntime.installPolicy,
-			},
+			...(remote
+				? {
+					toolBackend: "remote",
+					...(this.config.remoteEnvironment === undefined ? {} : { remoteEnvironment: this.config.remoteEnvironment }),
+				}
+				: {
+					guestRuntime: {
+						imageRef: guestRuntime!.imageRef,
+						recipeSha256: guestRuntime!.recipeSha256,
+						buildId: guestRuntime!.buildId,
+						manifestSha256: guestRuntime!.manifestSha256,
+						architecture: guestRuntime!.architecture,
+						rootfsSize: guestRuntime!.rootfsSize,
+						installPolicy: guestRuntime!.installPolicy,
+					},
+				}),
 			profileSetSha256,
 			networkPolicySha256: canonicalSha256(this.config.networkPolicy),
 			networkPolicy: this.config.networkPolicy,
@@ -771,6 +1075,7 @@ export class PiSessionPool {
 				this.config.submissionContract.toolName,
 				configuredMcpToolNames(this.config.mcpServers),
 				this.config.solPi,
+				this.config.alignment?.builtinTools,
 			),
 			toolExtensions: this.config.toolExtensions,
 			mcpServers: [...this.sessions.values()].flatMap((session) => session.mcpManifest()),
@@ -794,9 +1099,13 @@ export class PiSessionPool {
 			(input) => this.sessions.get(input.profileId)?.runTurn(input, validate, authorize) as Promise<CommittedTurn>,
 		));
 		const failed = results.find((result) => result.status === "rejected"
-			&& !(result.reason instanceof TurnExecutionError && result.reason.retryable))
+			&& result.reason instanceof TurnExecutionError
+			&& result.reason.code === "infra_error")
+			?? results.find((result) => result.status === "rejected"
+				&& !(result.reason instanceof TurnExecutionError && result.reason.retryable))
 			?? results.find((result) => result.status === "rejected");
 		if (failed?.status === "rejected") {
+			const code = failed.reason instanceof TurnExecutionError ? failed.reason.code : undefined;
 			throw new TurnExecutionError(String(failed.reason), results.flatMap((result) => {
 				if (result.status === "rejected") {
 					return result.reason instanceof TurnExecutionError ? result.reason.turnUsage : [];
@@ -807,7 +1116,7 @@ export class PiSessionPool {
 					usage: result.value.usage,
 				}];
 			}), results.every((result) => result.status === "fulfilled"
-				|| (result.reason instanceof TurnExecutionError && result.reason.retryable)));
+				|| (result.reason instanceof TurnExecutionError && result.reason.retryable)), code);
 		}
 		return results.map((result) => (result as PromiseFulfilledResult<CommittedTurn>).value);
 	}

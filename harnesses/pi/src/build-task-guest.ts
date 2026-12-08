@@ -48,7 +48,7 @@ async function main(): Promise<void> {
 		mkdir(join(cacheRoot, "runtime-overlays"), { recursive: true }),
 		mkdir(join(cacheRoot, "build-tmp"), { recursive: true }),
 	]);
-	const recipe = await loadTaskGuestRecipe(command.taskId);
+	const recipe = await loadTaskGuestRecipe(command.taskId, command.imageDir);
 	const existing = await resolveGuestRuntime(recipe.taskId, recipe.guestRuntime).catch(() => undefined);
 	if (existing) {
 		process.stdout.write(`${JSON.stringify({ status: "already_built", imageRef: existing.imageRef, buildId: existing.buildId })}\n`);
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
 	const { buildAssets, importImageFromDirectory, setImageRef } = await import("@earendil-works/gondolin");
 
 	const buildRoot = join(cacheRoot, "task-builds", recipe.taskId, recipe.guestRuntime.recipeSha256);
-	const localImage = `ldm-task-guest-${recipe.imageId}:${recipe.guestRuntime.recipeSha256.slice(0, 12)}`;
+	const localImage = `${command.imageDir ? recipe.imageId : `ldm-task-guest-${recipe.imageId}`}:${recipe.guestRuntime.recipeSha256.slice(0, 12)}`;
 	const buildArgs = ["PIP_INDEX_URL", "PIP_TRUSTED_HOST"].flatMap((name) => {
 		const value = process.env[name];
 		return value ? ["--build-arg", `${name}=${value}`] : [];

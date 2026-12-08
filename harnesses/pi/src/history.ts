@@ -26,6 +26,8 @@ export class HistoryController {
 	private manager: SessionManager | undefined;
 	private state: RecoveryState = { continuations: 0 };
 
+	constructor(private readonly nativeHistory = false, private readonly maxContinuations = HISTORY_POLICY.maxContinuations) {}
+
 	async begin(root: string, manager: SessionManager): Promise<void> {
 		this.root = root;
 		this.manager = manager;
@@ -37,7 +39,7 @@ export class HistoryController {
 		}
 		// An explicit successful native compaction can repair a blocked session.
 		// Restarting or appending another continuation prompt cannot clear the failure.
-		if (this.state.failure && this.state.failure.compactionId !== this.compactionId()) {
+		if (!this.nativeHistory && this.state.failure && this.state.failure.compactionId !== this.compactionId()) {
 			this.state = { continuations: 0 };
 			await this.save();
 			await this.record({ type: "history_repaired", compactionId: this.compactionId() });
@@ -46,24 +48,26 @@ export class HistoryController {
 	}
 
 	assertReady(): void {
-		if (this.state.failure) throw new HistoryRecoveryError(this.state.failure.message);
+		if (!this.nativeHistory && this.state.failure) throw new HistoryRecoveryError(this.state.failure.message);
 	}
 
 	async fail(message: string): Promise<void> {
 		if (!this.state.failure) {
 			this.state.failure = { message, compactionId: this.compactionId() };
 			await this.save();
-			await this.record({ type: "history_blocked", ...this.state.failure });
+			if (!this.nativeHistory) await this.record({ type: "history_blocked", ...this.state.failure });
 		}
 	}
 
 	async continueTurn(stopReason: string | undefined, recoverLength?: () => Promise<void>): Promise<void> {
 		this.assertReady();
-		if (this.state.continuations >= HISTORY_POLICY.maxContinuations) {
-			await this.fail("Submission recovery exhausted: no accepted submission after two continuation prompts.");
+		if (this.state.continuations >= this.maxContinuations) {
+			if (this.nativeHistory) throw new Error("Submission recovery exhausted: no accepted submission after continuation prompts.");
+			const count = this.maxContinuations === 2 ? "two" : String(this.maxContinuations);
+			await this.fail(`Submission recovery exhausted: no accepted submission after ${count} continuation prompts.`);
 			this.assertReady();
 		}
-		if (stopReason === "length") {
+		if (stopReason === "length" && !this.nativeHistory) {
 			if (!recoverLength) {
 				await this.fail("Truncated output requires successful native compaction before continuation.");
 				this.assertReady();
@@ -92,6 +96,16 @@ export class HistoryController {
 
 	createExtension(proxyApiKey: string): ExtensionFactory {
 		return (pi) => {
+			if (this.nativeHistory) {
+				pi.on("session_compact", async (event) => {
+					await this.record({ type: "compaction_committed", reason: event.reason,
+						compactionId: event.compactionEntry.id, firstKeptEntryId: event.compactionEntry.firstKeptEntryId });
+				});
+				pi.on("session_compact_failed", async (event) => {
+					await this.record({ type: "compaction_failed", aborted: event.aborted, error: event.errorMessage });
+				});
+				return;
+			}
 			pi.on("session_before_compact", async (event, ctx) => {
 				if (this.state.failure) return { cancel: true };
 				const started = Date.now();
