@@ -34,7 +34,7 @@ from ldm_tts.registration.dependencies import (
     cli_args_to_map,
     has_failures,
 )
-from ldm_tts.cli.runner import build_plan
+from ldm_tts.cli.runner import YAML_SANDBOX_ENV, build_plan, expand_experiments, main as runner_main, plan_for_json, redact_environment
 from tasks.small_molecule.core.dependencies import (
     check_model_artifact,
     check_reasyn,
@@ -138,6 +138,216 @@ class LDMRunnerConfigTests(unittest.TestCase):
         self.assertNotIn("--mock", plan["argv"])
         self.assertNotIn("--no-mock", plan["argv"])
 
+    def test_top_level_sandbox_absent_produces_zero_regression_plan(self) -> None:
+        config = {"name": "no_sandbox", "task": "small_molecule", "args": {"mock": True}}
+        plan = build_plan(config, Path("config/small_molecule/test.yaml"))
+        self.assertNotIn(YAML_SANDBOX_ENV, plan["env_overrides"])
+        self.assertNotIn("LDM_HARNESS_RUNTIME_CONFIG", plan["env_overrides"])
+
+    def test_top_level_sandbox_path_inline_and_redaction(self) -> None:
+        from ldm_tts.harness.runtime import HarnessRuntime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp)
+            cfg_path = cfg_dir / "exp.yaml"
+            sb_file = cfg_dir / "custom_sandbox.json"
+            sb_payload = {
+                "mode": "remote_sandbox",
+                "sidecar": {"transport": "process", "harness_dir": "{repo_root}/harnesses/pi"},
+                "sandbox": {
+                    "provider": "delta",
+                    "profile": "task-cpu",
+                    "ledger": "{run_dir}/sandbox_ledger.jsonl",
+                    "providers": {"delta": {"type": "delta_cli"}},
+                    "profiles": {"task-cpu": {"cpu": 2, "memory": "4Gi"}},
+                    "images": {"delta": {"default": "img:v1"}},
+                },
+            }
+            sb_file.write_text(json.dumps(sb_payload), encoding="utf-8")
+
+            path_plan = build_plan(
+                {
+                    "name": "sandbox_path",
+                    "task": "small_molecule",
+                    "sandbox": "{config_dir}/custom_sandbox.json",
+                    "args": {"api-key": "super-secret-value"},
+                },
+                cfg_path,
+            )
+            self.assertEqual(path_plan["env_overrides"][YAML_SANDBOX_ENV], str(sb_file))
+            self.assertNotIn("LDM_HARNESS_RUNTIME_CONFIG", path_plan["env_overrides"])
+            self.assertNotIn("super-secret-value", path_plan["command_display"])
+            self.assertNotIn("super-secret-value", json.dumps(plan_for_json(path_plan)))
+
+            repo_rel_plan = build_plan(
+                {"name": "sandbox_repo_rel", "task": "small_molecule", "sandbox": "config/sandbox/delta.example.yaml"},
+                cfg_path,
+            )
+            self.assertTrue(
+                repo_rel_plan["env_overrides"][YAML_SANDBOX_ENV].endswith("config/sandbox/delta.example.yaml")
+            )
+
+            rel_cfg_plan = build_plan(
+                {"name": "sandbox_rel", "task": "small_molecule", "sandbox": "custom_sandbox.json"},
+                cfg_path,
+            )
+            self.assertEqual(rel_cfg_plan["env_overrides"][YAML_SANDBOX_ENV], str(sb_file))
+
+            inline_plan = build_plan(
+                {"name": "sandbox_inline", "task": "small_molecule", "sandbox": sb_payload},
+                cfg_path,
+            )
+            parsed_inline = json.loads(inline_plan["env_overrides"][YAML_SANDBOX_ENV])
+            self.assertNotIn("{repo_root}", parsed_inline["sidecar"]["harness_dir"])
+            self.assertEqual(parsed_inline["sandbox"]["ledger"], "{run_dir}/sandbox_ledger.jsonl")
+            rt = HarnessRuntime.from_args(env={
+                "LDM_HARNESS_RUNTIME_CONFIG": "/does/not/matter.yaml",
+                **inline_plan["env_overrides"],
+            })
+            self.assertTrue(rt.is_remote_sandbox)
+            self.assertEqual(rt.config.sandbox.images["delta"]["default"], "img:v1")
+
+            for bad_sandbox in ("", 123):
+                with self.assertRaises(SystemExit):
+                    build_plan({"task": "small_molecule", "sandbox": bad_sandbox}, cfg_path)
+
+    def test_suite_inherits_top_level_sandbox_and_allows_child_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sub"
+            sub.mkdir()
+            suite_sb = root / "suite_sb.yaml"
+            child_sb = sub / "child_sb.yaml"
+            suite_sb.write_text("mode: local_gondolin\n", encoding="utf-8")
+            child_sb.write_text("mode: local_gondolin\n", encoding="utf-8")
+            inherited_child = sub / "inherited.json"
+            inherited_child.write_text(json.dumps({"task": "small_molecule", "args": {"mock": True}}), encoding="utf-8")
+            override_child = sub / "override.json"
+            override_child.write_text(
+                json.dumps({"task": "small_molecule", "sandbox": "child_sb.yaml", "args": {"mock": True}}),
+                encoding="utf-8",
+            )
+            suite_cfg = {
+                "sandbox": "suite_sb.yaml",
+                "experiments": [
+                    "sub/inherited.json",
+                    {"config": "sub/override.json"},
+                    {"config": "sub/inherited.json", "sandbox": "{config_dir}/suite_sb.yaml"},
+                    {"name": "inline_exp", "task": "small_molecule", "args": {"mock": True}},
+                ],
+            }
+            expanded = expand_experiments(suite_cfg, root / "suite.yaml")
+            plans = [build_plan(exp, p) for exp, p in expanded]
+            self.assertEqual(plans[0]["env_overrides"][YAML_SANDBOX_ENV], str(suite_sb))
+            self.assertEqual(plans[1]["env_overrides"][YAML_SANDBOX_ENV], str(child_sb))
+            self.assertEqual(plans[2]["env_overrides"][YAML_SANDBOX_ENV], str(suite_sb))
+            self.assertEqual(plans[3]["env_overrides"][YAML_SANDBOX_ENV], str(suite_sb))
+
+            inline_suite = {
+                "sandbox": {"mode": "local_gondolin", "sidecar": {"harness_dir": "{config_dir}/pi"}},
+                "experiments": [{"name": "inline_obj", "task": "small_molecule"}],
+            }
+            inline_exp, inline_path = expand_experiments(inline_suite, root / "suite.yaml")[0]
+            inline_plan = build_plan(inline_exp, inline_path)
+            self.assertEqual(
+                json.loads(inline_plan["env_overrides"][YAML_SANDBOX_ENV])["sidecar"]["harness_dir"],
+                str(root / "pi"),
+            )
+
+    def test_h7_suite_env_var_sandbox_and_brace_placeholder_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sub"
+            sub.mkdir()
+            suite_rt = root / "runtime.json"
+            suite_rt.write_text(json.dumps({"mode": "local_gondolin"}), encoding="utf-8")
+            child = sub / "child.json"
+            child.write_text(json.dumps({"task": "small_molecule", "args": {"mock": True}}), encoding="utf-8")
+            suite_cfg = {"sandbox": "$CFG", "experiments": ["sub/child.json"]}
+            with patch.dict(os.environ, {"CFG": "runtime.json"}):
+                expanded = expand_experiments(suite_cfg, root / "suite.yaml")
+                plan = build_plan(expanded[0][0], expanded[0][1])
+            self.assertEqual(plan["env_overrides"][YAML_SANDBOX_ENV], str(suite_rt))
+
+            # Top-level {run_dir}/runtime.yaml is treated as a file path, never JSON.
+            brace_plan = build_plan(
+                {"name": "brace_path", "task": "small_molecule", "sandbox": "{run_dir}/runtime.yaml"},
+                root / "exp.yaml",
+            )
+            self.assertEqual(
+                brace_plan["env_overrides"][YAML_SANDBOX_ENV],
+                str(root / "{run_dir}" / "runtime.yaml"),
+            )
+
+    def test_h8_dry_run_redacts_sandbox_passwords_while_execution_expands(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "exp.json"
+            cfg_payload = {
+                "name": "secret_sandbox",
+                "task": "small_molecule",
+                "mode": "mock",
+                "sandbox": {
+                    "mode": "local_gondolin",
+                    "sidecar": {
+                        "docker_host": "ssh://runner:$REVIEW_PASSWORD@docker.example",
+                    },
+                    "sandbox": {
+                        "providers": {
+                            "local_docker": {
+                                "type": "docker",
+                                "docker_host": "tcp://$DOCKER_SECRET_HOST:2375",
+                            }
+                        }
+                    },
+                },
+            }
+            cfg_path.write_text(json.dumps(cfg_payload), encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {"REVIEW_PASSWORD": "super-secret-pw-999", "DOCKER_SECRET_HOST": "private-host-42"},
+            ):
+                plan = build_plan(cfg_payload, cfg_path)
+                public = plan_for_json(plan)
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = runner_main([str(cfg_path), "--dry-run"])
+                self.assertEqual(rc, 0)
+                dry_run_text = buf.getvalue()
+
+            # Execution plan has expanded values.
+            exec_sb = json.loads(plan["env_overrides"][YAML_SANDBOX_ENV])
+            self.assertEqual(
+                exec_sb["sidecar"]["docker_host"],
+                "ssh://runner:super-secret-pw-999@docker.example",
+            )
+            self.assertEqual(
+                exec_sb["sandbox"]["providers"]["local_docker"]["docker_host"],
+                "tcp://private-host-42:2375",
+            )
+
+            # Public plan and --dry-run JSON never leak expanded secrets.
+            self.assertNotIn("super-secret-pw-999", json.dumps(public))
+            self.assertNotIn("private-host-42", json.dumps(public))
+            self.assertNotIn("super-secret-pw-999", dry_run_text)
+            self.assertNotIn("private-host-42", dry_run_text)
+            public_sb = json.loads(public["env_overrides"][YAML_SANDBOX_ENV])
+            self.assertEqual(
+                public_sb["sidecar"]["docker_host"],
+                "ssh://runner:***@docker.example",
+            )
+            self.assertEqual(
+                public_sb["sandbox"]["providers"]["local_docker"]["docker_host"],
+                "tcp://$DOCKER_SECRET_HOST:2375",
+            )
+
+            # Direct redact_environment also redacts URL passwords and sensitive keys inside sandbox JSON.
+            direct = redact_environment(plan["env_overrides"])
+            self.assertNotIn("super-secret-pw-999", direct[YAML_SANDBOX_ENV])
+            self.assertIn("ssh://runner:***@docker.example", direct[YAML_SANDBOX_ENV])
+
 
 class LDMDependencyCheckTests(unittest.TestCase):
     def test_cli_args_to_map_handles_flags_values_and_negation(self) -> None:
@@ -154,6 +364,16 @@ class LDMDependencyCheckTests(unittest.TestCase):
         self.assertEqual(parsed["budget"], "8")
         self.assertFalse(parsed["allow-early-stop"])
         self.assertEqual(parsed["seed"], "-1")
+
+    def test_cli_args_to_map_parses_equals_form(self) -> None:
+        parsed = cli_args_to_map([
+            "--harness-runtime-config=/tmp/delta.yaml",
+            "--harness-sidecar-transport=process",
+            "--extra=a=b",
+        ])
+        self.assertEqual(parsed["harness-runtime-config"], "/tmp/delta.yaml")
+        self.assertEqual(parsed["harness-sidecar-transport"], "process")
+        self.assertEqual(parsed["extra"], "a=b")
 
     def test_mock_small_molecule_dependency_check_skips_external_tools(self) -> None:
         config = {

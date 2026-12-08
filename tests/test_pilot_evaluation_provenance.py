@@ -274,3 +274,56 @@ def test_provenance_failure_is_persisted_for_new_and_resumed_children(
     saved = json.loads((tmp_path / "evaluation_manifest.json").read_text())
     assert saved["state"] == saved["runs"][run.key]["status"] == "failed"
     assert saved["runs"][run.key]["error"]["type"] == "ValueError"
+
+
+def test_harness_provenance_archives_remote_backend_and_keeps_local_keys_unchanged(tmp_path: Path) -> None:
+    local_manifest = tmp_path / "local" / "manifest.json"
+    _write_harness_manifest(
+        local_manifest,
+        case_id="case-local",
+        profiles=1,
+        contract_id="candidates",
+    )
+    local_prov = execution._harness_manifest_provenance(local_manifest, tmp_path)
+    assert "tool_backend" not in local_prov
+    assert "remote_environment" not in local_prov
+
+    remote_manifest = tmp_path / "remote" / "manifest.json"
+    remote_manifest.parent.mkdir(parents=True)
+    remote_env = {
+        "provider": "delta",
+        "profile": "task-cpu",
+        "image": "delta-nucleobench:v1",
+        "layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False},
+        "transport": "process",
+    }
+    remote_manifest.write_text(
+        json.dumps(
+            {
+                "protocolVersion": "0.5.0",
+                "campaignId": "campaign-remote",
+                "taskId": "nucleobench",
+                "caseId": "case-remote",
+                "seed": 1,
+                "backend": "pi",
+                "baseUrl": "https://provider.example/v1",
+                "wireApi": "responses",
+                "model": "research-model",
+                "thinking": "medium",
+                "profileSetSha256": "a" * 64,
+                "profiles": [{"profileId": "research_01"}],
+                "toolBackend": "remote",
+                "remoteEnvironment": remote_env,
+                "submissionContract": {"contractId": "candidates"},
+                "mcpServers": [],
+                "limits": {"toolCallBudgets": {"web_search": 4}},
+                "internal_secret": "do-not-copy",
+            }
+        ),
+        encoding="utf-8",
+    )
+    remote_prov = execution._harness_manifest_provenance(remote_manifest, tmp_path)
+    assert remote_prov["tool_backend"] == "remote"
+    assert remote_prov["remote_environment"] == remote_env
+    assert remote_prov["guest_runtime"] is None
+    assert "do-not-copy" not in repr(remote_prov)

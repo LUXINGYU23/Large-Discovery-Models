@@ -121,6 +121,11 @@ def cli_args_to_map(argv: list[str]) -> dict[str, Any]:
             index += 1
             continue
         key = item[2:]
+        if "=" in key:
+            flag_name, flag_value = key.split("=", 1)
+            set_arg_value(out, flag_name, flag_value)
+            index += 1
+            continue
         if key.startswith("no-"):
             set_arg_value(out, key[3:], False)
             index += 1

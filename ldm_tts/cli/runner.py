@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib
 import json
 import os
@@ -10,9 +11,10 @@ import re
 import shlex
 import sys
 import traceback
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from ldm_tts.registration.experiment import (
     ACTIVE_CONTRACT_PATH_ENV,
@@ -36,7 +38,9 @@ from ldm_tts.repository import resolve_repository_root
 
 
 REPO_ROOT = resolve_repository_root(source_file=Path(__file__))
+YAML_SANDBOX_ENV = "LDM_HARNESS_YAML_SANDBOX"
 ENV_VAR_PATTERN = re.compile(r"\$(?P<brace>\{(?P<braced>[A-Za-z_][A-Za-z0-9_]*)\})|\$(?P<plain>[A-Za-z_][A-Za-z0-9_]*)")
+URL_CREDENTIAL_PATTERN = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)")
 SENSITIVE_NAME_SUFFIXES = (
     "api-key",
     "api-key-file",
@@ -170,24 +174,101 @@ def expand_experiments(config: dict[str, Any], config_path: Path) -> list[tuple[
     if not isinstance(entries, list) or not entries:
         raise SystemExit("Suite configs must contain a non-empty experiments list.")
 
+    suite_sandbox = config.get("sandbox")
+    suite_env = {
+        str(k): str(v)
+        for k, v in (config.get("env") or {}).items()
+    } if isinstance(config.get("env"), dict) else {}
+    if suite_sandbox is not None:
+        # Validate type/non-emptiness eagerly even before expanding children.
+        _prepare_suite_sandbox(suite_sandbox, config_path, {**os.environ, **suite_env})
+
     expanded: list[tuple[dict[str, Any], Path]] = []
     for entry in entries:
         if isinstance(entry, str):
             child_path = resolve_child_config_path(entry, config_path.parent)
-            expanded.append((load_config(child_path), child_path))
+            child = load_config(child_path)
+            if suite_sandbox is not None and "sandbox" not in child:
+                child_vars = _suite_child_vars(suite_env, child)
+                child["sandbox"] = _prepare_suite_sandbox(suite_sandbox, config_path, child_vars)
+            expanded.append((child, child_path))
             continue
         if isinstance(entry, dict) and "config" in entry:
             child_path = resolve_child_config_path(str(entry["config"]), config_path.parent)
             child = load_config(child_path)
             for override in entry.get("set", []) or []:
                 apply_override(child, str(override))
+            child_vars = _suite_child_vars(suite_env, child)
+            if "sandbox" in entry and entry["sandbox"] is not None:
+                child["sandbox"] = _prepare_suite_sandbox(entry["sandbox"], config_path, child_vars)
+            elif suite_sandbox is not None and "sandbox" not in child:
+                child["sandbox"] = _prepare_suite_sandbox(suite_sandbox, config_path, child_vars)
             expanded.append((child, child_path))
             continue
         if isinstance(entry, dict):
+            if suite_sandbox is not None and "sandbox" not in entry:
+                child_vars = _suite_child_vars(suite_env, entry)
+                entry = {**entry, "sandbox": _prepare_suite_sandbox(suite_sandbox, config_path, child_vars)}
             expanded.append((entry, config_path))
             continue
         raise SystemExit(f"Unsupported suite experiment entry: {entry!r}")
     return expanded
+
+
+def _suite_child_vars(suite_env: dict[str, str], child: dict[str, Any]) -> dict[str, str]:
+    child_env = {
+        str(k): str(v)
+        for k, v in (child.get("env") or {}).items()
+    } if isinstance(child.get("env"), dict) else {}
+    return {**os.environ, **suite_env, **child_env}
+
+
+def _try_parse_json_mapping(text: str) -> dict[str, Any] | None:
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _prepare_suite_sandbox(
+    raw_sandbox: Any,
+    suite_path: Path,
+    variables: dict[str, str],
+) -> Any:
+    if isinstance(raw_sandbox, str):
+        text = (
+            raw_sandbox.replace("{config_dir}", str(suite_path.parent))
+            .replace("{repo_root}", str(REPO_ROOT))
+        )
+        expanded = expand_env_vars(text, variables).strip()
+        if not expanded:
+            raise SystemExit("sandbox must be a non-empty config path or object when provided.")
+        if _try_parse_json_mapping(expanded) is not None:
+            return expanded
+        candidate = Path(expanded).expanduser()
+        if candidate.is_absolute():
+            return os.path.abspath(os.fspath(candidate))
+        repo_resolved = resolve_repo_relative_reference(expanded)
+        if repo_resolved != expanded:
+            return repo_resolved
+        return os.path.abspath(os.fspath(suite_path.parent / candidate))
+    if isinstance(raw_sandbox, dict):
+        return _replace_config_dir(raw_sandbox, str(suite_path.parent))
+    raise SystemExit("sandbox must be a config path string or object when provided.")
+
+
+def _replace_config_dir(value: Any, config_dir: str) -> Any:
+    if isinstance(value, str):
+        return value.replace("{config_dir}", config_dir)
+    if isinstance(value, dict):
+        return {key: _replace_config_dir(item, config_dir) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_config_dir(item, config_dir) for item in value]
+    return copy.deepcopy(value)
 
 
 def resolve_child_config_path(raw: str, base_dir: Path) -> Path:
@@ -231,6 +312,19 @@ def build_plan(config: dict[str, Any], config_path: Path) -> dict[str, Any]:
         )
 
     variables = {**os.environ, **env}
+    sandbox_display: str | None = None
+    if "sandbox" in config and config["sandbox"] is not None:
+        env[YAML_SANDBOX_ENV] = resolve_sandbox_config(
+            config["sandbox"],
+            config_path,
+            context,
+            variables,
+        )
+        sandbox_display = resolve_sandbox_display(
+            config["sandbox"],
+            config_path,
+            context,
+        )
     argv = args_to_cli(config.get("args", {}), context, variables)
     argv.extend(extra_args_to_cli(config.get("extra_args", []), context, variables))
 
@@ -255,7 +349,7 @@ def build_plan(config: dict[str, Any], config_path: Path) -> dict[str, Any]:
 
     command = [sys.executable, "-m", module_name, *argv]
     display_command = [sys.executable, "-m", module_name, *redact_cli_values(argv)]
-    return {
+    plan: dict[str, Any] = {
         "name": str(config.get("name") or config_path.stem),
         "task": task,
         "algorithm": str(config.get("algorithm", "")),
@@ -271,6 +365,9 @@ def build_plan(config: dict[str, Any], config_path: Path) -> dict[str, Any]:
         "contract_sha256": contract.digest if contract is not None else "",
         "contract_profile": contract_profile,
     }
+    if sandbox_display is not None:
+        plan["_sandbox_display"] = sandbox_display
+    return plan
 
 
 def validate_config_keys(config: dict[str, Any], config_path: Path) -> None:
@@ -285,6 +382,7 @@ def validate_config_keys(config: dict[str, Any], config_path: Path) -> None:
         "args",
         "extra_args",
         "runner",
+        "sandbox",
         "experiments",
     }
     unknown = sorted(str(key) for key in config if str(key) not in allowed)
@@ -308,6 +406,115 @@ def make_context(config: dict[str, Any], config_path: Path, task: str) -> dict[s
         "algorithm": str(config.get("algorithm", "")),
         "mode": str(config.get("mode", "")),
     }
+
+
+def resolve_sandbox_config(
+    raw_sandbox: Any,
+    config_path: Path,
+    context: dict[str, str],
+    variables: dict[str, str] | None = None,
+) -> str:
+    if isinstance(raw_sandbox, str):
+        expanded = expand_string(raw_sandbox, context, variables).strip()
+        if not expanded:
+            raise SystemExit("sandbox must be a non-empty config path or object when provided.")
+        if _try_parse_json_mapping(expanded) is not None:
+            return expanded
+        candidate = Path(expanded).expanduser()
+        if candidate.is_absolute():
+            return os.path.abspath(os.fspath(candidate))
+        repo_resolved = resolve_repo_relative_reference(expanded)
+        if repo_resolved != expanded:
+            return repo_resolved
+        return os.path.abspath(os.fspath(config_path.parent / candidate))
+    if isinstance(raw_sandbox, dict):
+        expanded_mapping = _expand_nested_config(raw_sandbox, context, variables)
+        return json.dumps(expanded_mapping, separators=(",", ":"), sort_keys=True)
+    raise SystemExit("sandbox must be a config path string or object when provided.")
+
+
+def resolve_sandbox_display(
+    raw_sandbox: Any,
+    config_path: Path,
+    context: dict[str, str],
+) -> str:
+    if isinstance(raw_sandbox, str):
+        ctx_expanded = _expand_context_only(raw_sandbox, context).strip()
+        parsed = _try_parse_json_mapping(ctx_expanded)
+        if parsed is not None:
+            return json.dumps(_redact_sandbox_mapping(parsed), separators=(",", ":"), sort_keys=True)
+        if "$" in ctx_expanded:
+            return _redact_url_credentials(ctx_expanded)
+        candidate = Path(ctx_expanded).expanduser()
+        if candidate.is_absolute():
+            return _redact_url_credentials(os.path.abspath(os.fspath(candidate)))
+        repo_resolved = resolve_repo_relative_reference(ctx_expanded)
+        if repo_resolved != ctx_expanded:
+            return _redact_url_credentials(repo_resolved)
+        return _redact_url_credentials(os.path.abspath(os.fspath(config_path.parent / candidate)))
+    if isinstance(raw_sandbox, dict):
+        ctx_expanded = _expand_nested_context_only(raw_sandbox, context)
+        return json.dumps(_redact_sandbox_mapping(ctx_expanded), separators=(",", ":"), sort_keys=True)
+    raise SystemExit("sandbox must be a config path string or object when provided.")
+
+
+def _expand_context_only(value: str, context: dict[str, str]) -> str:
+    class PreserveUnknown(dict[str, str]):
+        def __missing__(self, key: str) -> str:
+            return "{" + key + "}"
+
+    return value.format_map(PreserveUnknown(context))
+
+
+def _expand_nested_context_only(value: Any, context: dict[str, str]) -> Any:
+    if isinstance(value, str):
+        return _expand_context_only(value, context)
+    if isinstance(value, dict):
+        return {str(key): _expand_nested_context_only(item, context) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_expand_nested_context_only(item, context) for item in value]
+    return value
+
+
+def _redact_url_credentials(value: str) -> str:
+    return URL_CREDENTIAL_PATTERN.sub(r"\1***\3", value)
+
+
+def _redact_sandbox_mapping(value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_url_credentials(value)
+    if isinstance(value, dict):
+        return {
+            str(key): "***" if is_sensitive_name(str(key)) else _redact_sandbox_mapping(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_sandbox_mapping(item) for item in value]
+    return value
+
+
+def _redact_sandbox_env_value(value: str) -> str:
+    parsed = _try_parse_json_mapping(value)
+    if parsed is not None:
+        return json.dumps(_redact_sandbox_mapping(parsed), separators=(",", ":"), sort_keys=True)
+    return _redact_url_credentials(value)
+
+
+def _expand_nested_config(
+    value: Any,
+    context: dict[str, str],
+    variables: dict[str, str] | None = None,
+) -> Any:
+    if isinstance(value, str):
+        return expand_string(value, context, variables)
+    if isinstance(value, dict):
+        return {
+            str(key): _expand_nested_config(item, context, variables)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_expand_nested_config(item, context, variables) for item in value]
+    return value
 
 
 def resolve_repo_path(raw: str, context: dict[str, str]) -> Path:
@@ -446,10 +653,15 @@ def redact_cli_values(argv: list[str]) -> list[str]:
 
 
 def redact_environment(env: dict[str, str]) -> dict[str, str]:
-    return {
-        key: "***" if is_sensitive_name(key) else value
-        for key, value in env.items()
-    }
+    redacted: dict[str, str] = {}
+    for key, value in env.items():
+        if is_sensitive_name(key):
+            redacted[key] = "***"
+        elif key == YAML_SANDBOX_ENV:
+            redacted[key] = _redact_sandbox_env_value(value)
+        else:
+            redacted[key] = value
+    return redacted
 
 
 def expand_value(value: Any, context: dict[str, str], variables: dict[str, str] | None = None) -> str:
@@ -540,6 +752,9 @@ def list_configs() -> None:
 
 
 def plan_for_json(plan: dict[str, Any]) -> dict[str, Any]:
+    public_env = redact_environment(plan["env_overrides"])
+    if "_sandbox_display" in plan and YAML_SANDBOX_ENV in public_env:
+        public_env[YAML_SANDBOX_ENV] = plan["_sandbox_display"]
     return {
         "name": plan["name"],
         "task": plan["task"],
@@ -550,7 +765,7 @@ def plan_for_json(plan: dict[str, Any]) -> dict[str, Any]:
         "module": plan["module"],
         "argv": redact_cli_values(plan["argv"]),
         "command_display": plan["command_display"],
-        "env_overrides": redact_environment(plan["env_overrides"]),
+        "env_overrides": public_env,
         "experiment_contract": {
             "path": plan.get("contract_path", ""),
             "sha256": plan.get("contract_sha256", ""),
