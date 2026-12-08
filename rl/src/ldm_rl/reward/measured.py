@@ -21,6 +21,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ldm_rl.cases.scorer import ScorerInfraError
+
 from .types import Reward
 
 
@@ -37,6 +39,7 @@ class GroupClose:
     status: str = "pending"
     failure_reward: float = 0.0
     y_std: float | None = None
+    scorer: dict | None = None
 
 
 def _positions(ep: dict) -> list[str]:
@@ -66,7 +69,7 @@ def close_group(
     k: int,
     remaining: int,
 ) -> GroupClose:
-    """Close a group once; existing close records are never re-evaluated.
+    """Close a group, resuming only explicitly recorded infrastructure failures.
 
     An interrupted call leaves unreturned evaluations marked unknown. Resolving
     or retrying an unknown result is a human decision, not an automatic retry.
@@ -75,16 +78,18 @@ def close_group(
         Path(snapshot["data_root"]) / "groups" / snapshot["run_id"]
         / snapshot["snapshot_id"] / snapshot["group_id"] / "close.json"
     )
-    if path.exists():
-        return GroupClose(**json.loads(path.read_text(encoding="utf-8")))
-
-    close = GroupClose(
-        run_id=snapshot["run_id"], snapshot_id=snapshot["snapshot_id"],
-        group_id=snapshot["group_id"], C_t=list(dict.fromkeys(
-            candidate for ep in eps for candidate in _positions(ep)
-        )), X_t=[], selector_config=snapshot["selector_config"],
-        failure_reward=snapshot.get("failure_reward", 0.0), y_std=snapshot.get("y_std"),
-    )
+    existing = path.exists()
+    if existing:
+        close = GroupClose(**json.loads(path.read_text(encoding="utf-8")))
+    else:
+        close = GroupClose(
+            run_id=snapshot["run_id"], snapshot_id=snapshot["snapshot_id"],
+            group_id=snapshot["group_id"], C_t=list(dict.fromkeys(
+                candidate for ep in eps for candidate in _positions(ep)
+            )), X_t=[], selector_config=snapshot["selector_config"],
+            failure_reward=snapshot.get("failure_reward", 0.0), y_std=snapshot.get("y_std"),
+            scorer=snapshot.get("scorer"),
+        )
 
     def save() -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,26 +97,47 @@ def close_group(
         temporary.write_text(json.dumps(asdict(close), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
 
-    if remaining < k:
-        close.status = "insufficient_budget"
+    if existing:
+        if close.status != "pending" or not any(
+            close.receipts.get(candidate, {}).get("status") in ("infra_error", "not_started")
+            for candidate in close.X_t
+        ):
+            return close
+        candidates = [candidate for candidate in close.X_t
+                      if close.receipts.get(candidate, {}).get("status") in ("infra_error", "not_started")]
+    else:
+        if remaining < k:
+            close.status = "insufficient_budget"
+            save()
+            return close
+        close.X_t = list(select(close.C_t))
+        if len(close.X_t) > k or len(set(close.X_t)) != len(close.X_t) or set(close.X_t) - set(close.C_t):
+            raise ValueError("selector must return at most k distinct candidates from the pool")
+        close.receipts = {candidate: {"status": "unknown"} for candidate in close.X_t}
         save()
-        return close
-
-    close.X_t = list(select(close.C_t))
-    if len(close.X_t) > k or len(set(close.X_t)) != len(close.X_t) or set(close.X_t) - set(close.C_t):
-        raise ValueError("selector must return at most k distinct candidates from the pool")
-    close.receipts = {candidate: {"status": "unknown"} for candidate in close.X_t}
-    save()
-    for candidate in close.X_t:
+        candidates = close.X_t
+    first_infra_error = None
+    for candidate in candidates:
+        if existing:
+            close.receipts[candidate] = {"status": "unknown"}
+            save()
         try:
             receipt = evaluate(candidate)
+        except ScorerInfraError as exc:
+            close.receipts[candidate] = {"status": "infra_error", "error": f"{type(exc).__name__}: {exc}"}
+            if first_infra_error is None:
+                first_infra_error = exc
+            save()
+            continue
         except Exception as exc:  # noqa: BLE001 - all evaluator errors leave the outcome unknown
             receipt = {"status": "unknown", "error": f"{type(exc).__name__}: {exc}"}
         close.receipts[candidate] = receipt
         if receipt["status"] in ("ok", "succeeded"):
             close.Y_t[candidate] = float(receipt["utility"])
         save()
-    if all(receipt["status"] not in ("unknown", "pending") for receipt in close.receipts.values()):
+    if first_infra_error is not None:
+        raise first_infra_error
+    if all(receipt["status"] not in ("unknown", "pending", "infra_error", "not_started") for receipt in close.receipts.values()):
         close.status = "complete"
     save()
     return close
