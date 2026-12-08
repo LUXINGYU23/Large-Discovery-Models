@@ -471,7 +471,7 @@ for line in sys.stdin:
                 "submission": submission,
                 "submittedArtifacts": artifacts,
                 "validationErrors": decision["errors"],
-                "usage": {"providerCalls": 2, "toolCalls": {"bash": 1}, "validationSubmissions": 1, "artifactBytes": 64},
+                "usage": {"providerCalls": 2, "toolCalls": {"bash": 1}, "artifactBytes": 64},
                 "toolBudget": {},
                 "artifacts": {
                     "turn": f"sessions/{pid}/turns/{tid}",
