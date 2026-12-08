@@ -28,7 +28,11 @@ recipe and configure the resulting image and cache in the deployment.
 
 Protocol `0.5.0` extends the sidecar JSONL protocol with optional remote tool
 execution while continuing to accept `0.4.0` frames when `toolBackend` is
-omitted or `"gondolin"`. The `initialize` frame adds two optional fields:
+omitted or `"gondolin"`. Because the `0.5.0` sidecar announces `"0.5.0"` in its
+initial `ready` frame, a `0.5.0` sidecar image must be paired with the `0.5.0`
+Python client; the `0.5.0` Python client remains backward-compatible with older
+`0.4.0` sidecar images when `toolBackend` is `"gondolin"`. The `initialize`
+frame adds two optional fields:
 
 - `toolBackend`: `"gondolin"` (default, matching `0.4.0`) or `"remote"`.
 - `remoteEnvironment`: optional object describing the remote sandbox environment
