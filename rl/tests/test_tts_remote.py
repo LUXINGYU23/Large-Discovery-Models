@@ -1009,3 +1009,154 @@ def test_scenario_x_tts_remote_docker_sandbox(tmp_path, monkeypatch, sidecar_mod
         gateway.terminate()
         upstream.join(timeout=10)
         gateway.join(timeout=10)
+
+
+def test_process_transport_resume_symlink_migration_and_profile_yaml_change(tmp_path, monkeypatch):
+    """HIGH 5: resume across symlink physical target migration and mutated profile.yaml in new code snapshot."""
+    import yaml
+
+    harness_src = _ensure_sidecar_dist()
+    vol_a = tmp_path / "vol_a"
+    vol_b = tmp_path / "vol_b"
+    vol_a.mkdir()
+    fixed_mount = tmp_path / "fixed_mount"
+    os.symlink(vol_a, fixed_mount)
+
+    up_port, gw_port = _free_port(), _free_port()
+    providers = _build_remote_providers(up_port)
+    local_url = f"http://127.0.0.1:{gw_port}"
+
+    snap_a = tmp_path / "snap_a"
+    snap_b = tmp_path / "snap_b"
+    for snap in (snap_a, snap_b):
+        shutil.copytree(PROFILE_DIR, snap / "profile")
+        h_dst = snap / "harnesses/pi"
+        h_dst.mkdir(parents=True)
+        shutil.copytree(harness_src / "dist", h_dst / "dist")
+        shutil.copyfile(harness_src / "package.json", h_dst / "package.json")
+        shutil.copyfile(harness_src / "package-lock.json", h_dst / "package-lock.json")
+        shutil.copyfile(harness_src / "policy_runner.py", h_dst / "policy_runner.py")
+        os.symlink(harness_src / "node_modules", h_dst / "node_modules")
+
+    # Mutate snap_b's profile.yaml, runtime.md, and settings.json so any accidental live reload would fail pinInitialization.
+    prof_b = yaml.safe_load((snap_b / "profile/profile.yaml").read_text(encoding="utf-8"))
+    orig_nudge = prof_b["nudge"]["max"]
+    prof_b["nudge"]["max"] = orig_nudge + 5
+    prof_b["limits"]["wall_time_sec"] = 999
+    (snap_b / "profile/profile.yaml").write_text(yaml.safe_dump(prof_b), encoding="utf-8")
+    (snap_b / "profile/runtime.md").write_text("DRIFTED RUNTIME INSTRUCTIONS\n", encoding="utf-8")
+    (snap_b / "profile/settings.json").write_text(
+        json.dumps({"compaction": {"enabled": True, "reserveTokens": 99999, "keepRecentTokens": 11111}}),
+        encoding="utf-8",
+    )
+
+    recovery = multiprocessing.Value("b", False)
+    upstream = multiprocessing.Process(target=_remote_fake_upstream, args=(up_port, "", recovery))
+    gateway1 = multiprocessing.Process(
+        target=_gateway_proc,
+        args=(providers, fixed_mount, gw_port),
+        kwargs={"advertised_url": local_url},
+    )
+    upstream.start()
+    gateway1.start()
+    try:
+        _wait_port(up_port)
+        _wait_port(gw_port)
+
+        fake_sb = SharedRootFakeSandbox(tmp_path / "sb_root", tmp_path, platform_uid="u77")
+        scorer, _ = _make_fake_scorer(0.5)
+        monkeypatch.setattr(campaign_module, "build_provider", lambda name, d: fake_sb)
+        monkeypatch.setattr(campaign_module, "build_scorer_runner", lambda execution, d: scorer)
+        monkeypatch.setattr(transport_module, "PROFILE_DIR", snap_a / "profile")
+
+        case_r1 = _build_remote_case(rounds=1, k=1)
+        run_dir = fixed_mount / "campaigns" / case_r1.case_id / "sym_mig"
+        deploy_a = {
+            "data_root": str(fixed_mount),
+            "gateway": {"url": local_url, "local_url": local_url},
+            "sandbox": {
+                "providers": {"fake": {"type": "docker"}},
+                "profiles": {"cpu": {"provider": "fake", "cpu": 2, "memory": "4Gi"}},
+                "layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+            },
+            "tts": {
+                "sidecar": {"transport": "process", "harness_dir": str(snap_a / "harnesses/pi"), "node": "node"},
+                "tool_backend": "remote",
+            },
+        }
+        ctx_a = SimpleNamespace(
+            data_root=fixed_mount,
+            providers=providers,
+            gateway_url=local_url,
+            deploy=deploy_a,
+            storage=LocalStorage(fixed_mount),
+            index=SqliteIndex(fixed_mount / "index/ldmrl.sqlite"),
+            execution=Execution(tts_sidecar="process", tts_tools="remote", profile="cpu"),
+        )
+        res1 = run_tts_campaign(case_r1, "fake/fake", run_dir, ctx_a)
+        assert res1.engine.state.next_round == 1
+
+        manifest_1 = json.loads((run_dir / "harness/main/manifest.json").read_text())
+        session_id_1 = manifest_1["profiles"][0]["sessionId"]
+        session_file_1 = run_dir / "harness/main" / manifest_1["profiles"][0]["session"]
+        header_1 = json.loads(session_file_1.read_text().splitlines()[0])
+        assert str(fixed_mount) in header_1["cwd"] and str(vol_a) not in header_1["cwd"]
+
+        # Stop gateway, migrate underlying physical storage vol_a -> vol_b, delete vol_a, repoint fixed_mount -> vol_b.
+        gateway1.terminate()
+        gateway1.join(timeout=10)
+        shutil.copytree(vol_a, vol_b)
+        shutil.rmtree(vol_a)
+        fixed_mount.unlink()
+        os.symlink(vol_b, fixed_mount)
+
+        gateway2 = multiprocessing.Process(
+            target=_gateway_proc,
+            args=(providers, fixed_mount, gw_port),
+            kwargs={"advertised_url": local_url},
+        )
+        gateway2.start()
+        try:
+            _wait_port(gw_port)
+            # Resume using snap_b (whose profile.yaml / runtime.md / settings.json have been modified!).
+            monkeypatch.setattr(transport_module, "PROFILE_DIR", snap_b / "profile")
+            monkeypatch.setattr(campaign_module, "load_profile", lambda: prof_b)
+            case_r2 = _build_remote_case(rounds=2, k=1)
+            deploy_b = {
+                **deploy_a,
+                "tts": {
+                    "sidecar": {"transport": "process", "harness_dir": str(snap_b / "harnesses/pi"), "node": "node"},
+                    "tool_backend": "remote",
+                },
+            }
+            ctx_b = SimpleNamespace(
+                data_root=fixed_mount,
+                providers=providers,
+                gateway_url=local_url,
+                deploy=deploy_b,
+                storage=LocalStorage(fixed_mount),
+                index=SqliteIndex(fixed_mount / "index/ldmrl.sqlite"),
+                execution=Execution(tts_sidecar="process", tts_tools="remote", profile="cpu"),
+            )
+            res2 = run_tts_campaign(case_r2, "fake/fake", run_dir, ctx_b, resume=True)
+            assert res2.engine.state.next_round == 2
+
+            manifest_2 = json.loads((run_dir / "harness/main/manifest.json").read_text())
+            assert manifest_2["profiles"][0]["sessionId"] == session_id_1
+            assert manifest_2["initializationSha256"] == manifest_1["initializationSha256"]
+            run_meta = json.loads((run_dir / "run.json").read_text())
+            assert run_meta["alignment"]["maxContinuations"] == orig_nudge
+            assert "DRIFTED RUNTIME INSTRUCTIONS" not in run_meta["alignment"]["appendSystemPrompt"]
+            r2_main_req = sorted(
+                (run_dir / "harness/main/sessions/main_research/turns/main_round_0002/provider").glob("*.request.bin")
+            )[0]
+            assert "Brief for round 1." in json.dumps(json.loads(r2_main_req.read_bytes())["input"])
+        finally:
+            gateway2.terminate()
+            gateway2.join(timeout=10)
+    finally:
+        upstream.terminate()
+        upstream.join(timeout=10)
+        if gateway1.is_alive():
+            gateway1.terminate()
+            gateway1.join(timeout=10)

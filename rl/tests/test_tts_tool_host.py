@@ -612,3 +612,256 @@ def test_evaluator_replays_saved_receipt_if_crash_before_commit(tmp_path):
     assert ev.evaluation_attempt_usage_key(cand) == f"r1:{cand.canonical_key}"
     res = ev.evaluate(cand)
     assert res.status == "succeeded" and res.metrics == {"objective": 0.42}
+
+
+def test_teacher_pi_delta_cli_default_layout_and_overrides(tmp_path):
+    from ldm_rl.sandbox.delta import DeltaCliSandbox
+
+    profile = load_profile()
+    model = ModelSpec("fake", 131072, 32768, "high", "plaintext", {}, {})
+    case = SimpleNamespace(case_id="dev_d085", campaign={"leaves": 4}, images={"agent": "logical-agent"})
+    harness_dir = tmp_path / "harnesses/pi"
+    (harness_dir / "dist").mkdir(parents=True)
+    (harness_dir / "dist/main.js").write_text("", encoding="utf-8")
+
+    def make_teacher(run_name: str, provider, provider_name: str, deploy: dict, sb_profile: dict):
+        pt = ProcessTransport(tmp_path / run_name, harness_dir=harness_dir, profile_dir=PROFILE_DIR, code_commit="abc")
+        return runtime_module.TeacherPi(
+            case,
+            profile,
+            SimpleNamespace(base_url="http://127.0.0.1:8900/r/c", model="fake"),
+            tmp_path / run_name,
+            provider=SimpleNamespace(api="openai-responses"),
+            model=model,
+            transport=pt,
+            tool_backend="remote",
+            sandbox_provider=provider,
+            sandbox_profile=sb_profile,
+            sandbox_provider_name=provider_name,
+            sandbox_profile_name="cloud-cpu",
+            deploy=deploy,
+        )
+
+    expected_delta = {
+        "user": "ldmagent",
+        "readonly": "permissions",
+        "egress": "open",
+        "hide_platform_dirs": False,
+    }
+    # 1. Provider type delta_cli in deploy with no layout configured anywhere -> Delta default layout.
+    fake_p = TtsFakeSandbox(tmp_path)
+    t_delta_cfg = make_teacher(
+        "r_delta_cfg",
+        fake_p,
+        "cloud",
+        {"sandbox": {"providers": {"cloud": {"type": "delta_cli"}}}},
+        {"provider": "cloud", "cpu": 2, "memory": "4Gi"},
+    )
+    assert t_delta_cfg.sandbox_layout == expected_delta
+    assert t_delta_cfg.remote_environment["layout"] == expected_delta
+
+    # 2. Direct LedgerProvider(DeltaCliSandbox) without providers config -> Delta default layout.
+    delta_wrapped = LedgerProvider(DeltaCliSandbox(cli_bin="delta-cli"), "cloud", tmp_path / "ledger.jsonl")
+    t_delta_obj = make_teacher(
+        "r_delta_obj",
+        delta_wrapped,
+        "cloud",
+        {},
+        {"provider": "cloud", "cpu": 2, "memory": "4Gi"},
+    )
+    assert t_delta_obj.sandbox_layout == expected_delta
+
+    # 3. Explicit sandbox.layout and profile.layout overlay on top of Delta defaults.
+    t_override = make_teacher(
+        "r_delta_override",
+        fake_p,
+        "cloud",
+        {
+            "sandbox": {
+                "providers": {"cloud": {"type": "delta_cli"}},
+                "layout": {"user": "sandbox_user"},
+            }
+        },
+        {"provider": "cloud", "cpu": 2, "memory": "4Gi", "layout": {"user": "profile_user"}},
+    )
+    assert t_override.sandbox_layout == {**expected_delta, "user": "profile_user"}
+
+    # 4. Non-delta_cli provider (docker) with omitted layout remains empty (falls back to TaskLayout default).
+    t_docker = make_teacher(
+        "r_docker",
+        fake_p,
+        "docker",
+        {"sandbox": {"providers": {"docker": {"type": "docker"}}}},
+        {"provider": "docker", "cpu": 2, "memory": "4Gi"},
+    )
+    assert t_docker.sandbox_layout == {}
+
+
+def test_remote_tool_host_close_retains_failed_sids_and_retries(tmp_path, caplog):
+    provider = TtsFakeSandbox(tmp_path)
+    artifact_root = tmp_path / "artifacts"
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    _make_workspace(artifact_root, "research_01")
+    _make_workspace(artifact_root, "research_02")
+
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+        mounts={"/workspace/inputs": inputs},
+    )
+    sid1 = host(_req("research_01", "open", {"workspace": "sessions/research_01/workspace", "readOnly": ["/workspace/inputs"]}))["sandbox_id"]
+    sid2 = host(_req("research_02", "open", {"workspace": "sessions/research_02/workspace", "readOnly": ["/workspace/inputs"]}))["sandbox_id"]
+
+    kill_calls: list[str] = []
+    fail_sid1 = True
+    orig_kill = provider.kill
+
+    def flaky_kill(sid: str) -> None:
+        kill_calls.append(sid)
+        if sid == sid1 and fail_sid1:
+            raise RuntimeError("transient docker rm failure")
+        orig_kill(sid)
+
+    provider.kill = flaky_kill
+
+    with caplog.at_level("WARNING"):
+        host.close()
+
+    # sid2 was killed and removed; sid1 failed and remains tracked for retry.
+    assert sid2 not in provider.sandboxes
+    assert sid2 not in host._created_sids
+    assert "research_02" not in host._sessions
+    assert sid1 in provider.sandboxes
+    assert sid1 in host._created_sids
+    assert host._sessions["research_01"].sandbox_id == sid1
+    assert any(sid1 in rec.message for rec in caplog.records)
+
+    # Second close() retries only sid1 and cleans up completely.
+    fail_sid1 = False
+    kill_calls.clear()
+    host.close()
+    assert kill_calls == [sid1]
+    assert host._created_sids == set()
+    assert host._sessions == {}
+    assert provider.sandboxes == {}
+
+
+def test_remote_tool_host_sync_corrupt_tar_maps_to_harness_tool_error(tmp_path):
+    provider = TtsFakeSandbox(tmp_path)
+    artifact_root = tmp_path / "artifacts"
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    _make_workspace(artifact_root, "research_01")
+
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+        mounts={"/workspace/inputs": inputs},
+    )
+    try:
+        host(_req("research_01", "open", {"workspace": "sessions/research_01/workspace", "readOnly": ["/workspace/inputs"]}))
+        provider.read = lambda sid, remote_path, target: Path(target).write_bytes(b"corrupted-not-a-tar-stream")
+        with pytest.raises(HarnessToolError) as exc_info:
+            host(_req("research_01", "sync", {}))
+        assert exc_info.value.code == "EIO"
+        assert exc_info.value.syscall == "sync"
+        assert exc_info.value.path == "/workspace"
+    finally:
+        host.close()
+
+
+def test_process_transport_preserves_symlink_paths_and_frozen_profile(tmp_path):
+    import yaml
+
+    vol_a = tmp_path / "vol_a"
+    vol_b = tmp_path / "vol_b"
+    vol_a.mkdir()
+    link = tmp_path / "fixed_mount"
+    os.symlink(vol_a, link)
+
+    snap_a = tmp_path / "snap_a"
+    snap_b = tmp_path / "snap_b"
+    for snap, nudge_max, wall_sec, runtime_txt, reserve in (
+        (snap_a, 2, 120, "runtime-v1", 20000),
+        (snap_b, 9, 999, "runtime-v2", 50000),
+    ):
+        (snap / "skills/experimental-design").mkdir(parents=True)
+        (snap / "AGENTS.md").write_text("agents", encoding="utf-8")
+        (snap / "runtime.md").write_text(runtime_txt, encoding="utf-8")
+        (snap / "settings.json").write_text(json.dumps({"compaction": {"enabled": True, "reserveTokens": reserve}}))
+        (snap / "skills/experimental-design/SKILL.md").write_text("skill", encoding="utf-8")
+        (snap / "profile.yaml").write_text(
+            yaml.safe_dump({
+                "version": "v1",
+                "agents_md": "AGENTS.md",
+                "runtime_md": "runtime.md",
+                "skills": ["experimental-design"],
+                "nudge": {"max": nudge_max},
+                "limits": {"wall_time_sec": wall_sec},
+            }),
+            encoding="utf-8",
+        )
+
+    harness_dir = tmp_path / "harnesses/pi"
+    (harness_dir / "dist").mkdir(parents=True)
+    (harness_dir / "dist/main.js").write_text("", encoding="utf-8")
+
+    run_link = link / "campaigns/dev_d085/run1"
+    pt1 = ProcessTransport(run_link, harness_dir=harness_dir, profile_dir=snap_a, code_commit="abc")
+    assert pt1.run_dir == run_link
+    assert pt1.resources() == run_link / "pi-runtime/resources"
+    assert pt1.artifact_root(run_link / "harness/main") == run_link / "harness/main"
+    assert pt1.agents_path(run_link / "harness/main-research.md", "AGENTS.md") == run_link / "harness/main-research.md"
+    assert pt1.agents_path(None, "AGENTS.md") == run_link / "pi-runtime/resources/AGENTS.md"
+    assert str(vol_a) not in str(pt1.resources())
+
+    # Migrate physical storage from vol_a -> vol_b while keeping fixed_mount symlink path unchanged.
+    import shutil
+
+    shutil.copytree(vol_a, vol_b)
+    shutil.rmtree(vol_a)
+    link.unlink()
+    os.symlink(vol_b, link)
+
+    pt2 = ProcessTransport(run_link, harness_dir=harness_dir, profile_dir=snap_b, code_commit="abc")
+    assert pt2.run_dir == run_link
+    assert pt2.resources() == run_link / "pi-runtime/resources"
+    assert str(vol_b) not in str(pt2.resources())
+
+    # TeacherPi reads frozen profile.yaml, runtime.md, settings.json even if live profile dict changed.
+    live_changed_profile = yaml.safe_load((snap_b / "profile.yaml").read_text())
+    provider = TtsFakeSandbox(tmp_path)
+    case = SimpleNamespace(case_id="dev_d085", campaign={"leaves": 4}, images={"agent": "img"})
+    model = ModelSpec("fake", 131072, 32768, "high", "plaintext", {}, {})
+    teacher = runtime_module.TeacherPi(
+        case,
+        live_changed_profile,
+        SimpleNamespace(base_url="http://127.0.0.1:8900/r/c", model="fake"),
+        run_link,
+        provider=SimpleNamespace(api="openai-responses"),
+        model=model,
+        transport=pt2,
+        tool_backend="remote",
+        sandbox_provider=provider,
+        sandbox_profile={"provider": "fake", "cpu": 2, "memory": "4Gi"},
+        sandbox_provider_name="fake",
+        sandbox_profile_name="cpu",
+        deploy={"sandbox": {"layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open"}}},
+    )
+    assert teacher.run_dir == run_link
+    assert teacher.alignment["maxContinuations"] == 2
+    assert teacher.alignment["appendSystemPrompt"] == "runtime-v1"
+    assert teacher.alignment["compaction"]["reserveTokens"] == 20000
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    managed = teacher.client(run_link / "harness/main", inputs, teacher.profiles(ids=("main_research",)), research_contract())
+    try:
+        assert managed.config.artifact_root == run_link / "harness/main"
+        assert managed.config.limits.wall_time_seconds == 120
+    finally:
+        managed.close()
