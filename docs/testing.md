@@ -30,18 +30,41 @@ trainer, and single-search wrapper. `.coveragerc` enforces a minimum total of
 80%. GPU training code, remote model clients, and domain adapters are verified
 in their package environments instead of being counted as uncovered core code.
 
-## Pi tasks and shared recovery
+## Pi tasks, cloud sandbox, and shared recovery
 
-Use the task environments for their scientific dependencies. In an environment
-containing the six tasks' test dependencies, run from the repository root:
+Use the task environments for their scientific dependencies. Node.js `>=22.15`
+is required for the Pi sidecar (`harnesses/pi`) and task `.mjs` extension tests.
+In an environment containing the six tasks' test dependencies, run from the
+repository root:
 
 ```bash
 python -m pytest tests tasks/nucleobench/tests tasks/iron_mind/tests \
   tasks/synthonbench/tests tasks/reasyn/tests tasks/atomworld/tests \
   tasks/alphabench/tests
 npm --prefix harnesses/pi ci
+npm --prefix harnesses/pi run build
 npm --prefix harnesses/pi test
 npm --prefix harnesses/pi run typecheck -- --noUnusedLocals --noUnusedParameters
+```
+
+`tests/test_cloud_sandbox_e2e.py` provides both permanent zero-Docker end-to-end
+regression tests (real NucleoBench `sequence_context.mjs` + `compile_candidate_panel`,
+1+3 fork inheritance of `.ldm-resources/` and `.web-evidence/`,
+`SandboxPolicyExecutor` executing real `harnesses/pi/policy_runner.py`,
+`PolicyInfraError` / `HarnessInfraError` abort-and-resume, and local Gondolin
+zero-regression checks) and an opt-in real `DockerSandbox` + real Pi sidecar
+test gated by `LDM_E2E_DOCKER_SMOKE=1` and `LDM_SANDBOX_DOCKER_IMAGE`:
+
+```bash
+LDM_E2E_DOCKER_SMOKE=1 LDM_SANDBOX_DOCKER_IMAGE=<local-root-python-numpy-image> \
+  python -m pytest -v tests/test_cloud_sandbox_e2e.py
+```
+
+To smoke-test a real Delta cloud sandbox or local Docker runtime config end to
+end without calling a paid LLM API, run:
+
+```bash
+python scripts/smoke_cloud_sandbox.py --runtime-config /path/to/runtime.yaml
 ```
 
 `tests/test_research_task_adapters.py` exercises task factories and default main-history 1+3
@@ -57,19 +80,38 @@ and output budget. Submission repair, partial commits, identity tampering,
 timeouts and length-stop are tested in their owning modules.
 
 For AlphaBench integration, set `ALPHABENCH_SOURCE_ROOT` to the pinned source
-checkout to enable native algorithm tests. Set `ALPHABENCH_T3_SIDECAR_IMAGE` to
-an immutable built image only after building the matching task guest in
-`$ALPHABENCH_RUNTIME_ROOT/cache`; guest tests also require KVM. Then run
+checkout to enable native algorithm tests. For local Gondolin guest tests, set
+`ALPHABENCH_T3_SIDECAR_IMAGE` to an immutable built image only after building
+the matching task guest in `$ALPHABENCH_RUNTIME_ROOT/cache` (local Gondolin
+guest tests require KVM; `remote_sandbox` mode does not require KVM). Then run
 `test_harness_mcp.py`, `test_harness_guest.py` and `test_policy.py` under
 `tasks/alphabench/tests`. A sidecar image alone supports MCP and policy artifact
-execution but does not satisfy tests that initialize Pi sessions. Missing guest,
-upstream or real-model assets must be reported separately from mock test passes.
+execution but does not satisfy local Gondolin tests that initialize Pi sessions.
+Missing guest, upstream or real-model assets must be reported separately from
+mock test passes.
 
-Run builds and tests on the designated Linux server under `/mnt/data1/`.
-Use an isolated copy, a short `TMPDIR` for Unix sockets, distinct image tags and
-source/build hashes. An archive without `.git` must supply its actual archive
-identity via `LDM_PILOT_EVALUATION_COMMIT` for pilot-run provenance. Never change
-an old experiment's identity or checkpoint to test a new implementation.
+### Remote Test Execution (`scripts/remote_run.sh`)
+
+To execute tests on a remote SSH compute host or inside a Delta cloud sandbox
+without running heavy workloads locally, copy
+[`config/remote.example.yaml`](../config/remote.example.yaml) to
+`~/.config/ldm/remote.yaml` (or pass `--remote-config FILE`) and run:
+
+```bash
+./scripts/remote_run.sh --worktree . --slot my-slot -- \
+  python -m pytest -q --cov=ldm_tts --cov-branch --cov-fail-under=80 tests/
+./scripts/remote_run.sh --worktree . --slot my-reasyn --project tasks/reasyn -- \
+  python -m pytest -q tasks/reasyn/tests
+./scripts/remote_run.sh --worktree . --slot my-delta --remote delta-cpu --no-venv -- \
+  python3 --version
+```
+
+`scripts/remote_run.py` automatically injects `LDM_PILOT_EVALUATION_COMMIT` for
+archived snapshots without `.git`. When running manually outside `remote_run.sh`,
+use an isolated copy, a short `TMPDIR` for Unix sockets, distinct image tags,
+and explicit `LDM_PILOT_EVALUATION_COMMIT`. Never change an old experiment's
+identity or checkpoint to test a new implementation. See
+[Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md) for full details.
 
 ## Antibody
 

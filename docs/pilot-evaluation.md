@@ -114,7 +114,13 @@ Known failed-call usage is included in budgets. Unknown usage remains empty in
 round reports, with `usage_complete=false` and `policy_usage_incomplete_rounds`
 in the summary; aggregate usage counters then represent measured lower bounds.
 The top-level manifest records their digests and selected non-secret
-provenance.
+provenance. When a child campaign runs with `tool_backend: remote` (for example
+via top-level `sandbox:` in the task base config or
+`LDM_HARNESS_RUNTIME_CONFIG`), `evaluation_manifest.json` also archives
+`tool_backend` and `remote_environment` from each pool's `manifest.json`; local
+Gondolin runs omit those fields so baseline provenance stays unchanged. See
+[Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md) for remote
+runtime configuration and infrastructure-failure resume semantics.
 Policy reports read `candidates_selected` events from the shared engine's
 `events.jsonl`, not task-specific exports. Initialization candidates come from
 checkpoint round zero. The expected evaluation count is that initial count

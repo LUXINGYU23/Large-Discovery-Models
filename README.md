@@ -115,11 +115,17 @@ agent workflows cataloged under [`skills/`](skills/README.md):
 
 Tasks may replace direct proposal calls with persistent research sessions while
 keeping candidate validation, surrogate modeling, acquisition, and evaluation
-inside their task-local adapter. The optional Pi sidecar integrates isolated
-tools, web/MCP access, raw provider traces, and compiled-policy sessions.
-Optional Pi extensions, including SoL-Pi, are disabled unless a task explicitly
-passes their configuration. See the [Research Harness guide](docs/research-harness.md)
-and [Pi sidecar guide](harnesses/pi/README.md).
+inside their task-local adapter. The optional Pi sidecar (protocol `0.5.0`)
+integrates isolated tools, web/MCP access, raw provider traces, and
+compiled-policy sessions. All six Pi tasks share `ldm_tts.harness.HarnessRuntime`,
+preserving the default local Linux Docker + `/dev/kvm` Gondolin path when
+unconfigured while supporting zero-KVM Docker and zero-Docker Delta cloud
+sandboxes via `--harness-runtime-config`, YAML `sandbox:`, or
+`LDM_HARNESS_RUNTIME_CONFIG`. Optional Pi extensions, including SoL-Pi, are
+disabled unless a task explicitly passes their configuration (and SoL-Pi is
+local Gondolin only). See the [Research Harness guide](docs/research-harness.md),
+[Cloud Sandbox guide](docs/cloud-sandbox.md), and
+[Pi sidecar guide](harnesses/pi/README.md).
 
 ## The Research Loop
 
@@ -306,8 +312,9 @@ mock smoke runs do not contact an endpoint.
 Direct proposal backends use an OpenAI-compatible Chat Completions API,
 including models served locally by vLLM, SGLang, or another compatible server,
 and authenticated remote gateways such as LiteLLM. Research-Harness backends
-may use a different compatible wire API; the current Pi sidecar uses OpenAI
-Responses. `LLM_BASE_URL` must be the API root, normally ending in `/v1`; do not
+may use a different compatible wire API; the Pi sidecar (`0.5.0`) defaults to
+OpenAI Responses and also supports configured alternative Pi APIs. `LLM_BASE_URL`
+must be the API root, normally ending in `/v1`; do not
 append `/chat/completions` or `/responses`. `LLM_MODEL_NAME` must match a model
 ID advertised by the server.
 
@@ -449,6 +456,7 @@ Important fields:
 | `contract_profile` | Optional named `experiment.json` profile whose locked arguments the runner enforces. |
 | `env` | Environment variables set for the run. |
 | `args` | CLI options passed to the task workflow, without the leading `--`. |
+| `sandbox` | Optional runtime config path or inline mapping enabling local Docker or cloud sandbox execution (inherited by suite children; see [Cloud Sandbox guide](docs/cloud-sandbox.md)). |
 | `runner` | Optional task module or working-directory override. |
 
 Useful commands:
@@ -649,7 +657,8 @@ Key shared packages:
 | `ldm_tts.optimization.records` | Lightweight BO records and protocols. |
 | `ldm_tts.engine` | Campaign orchestration, reservoir expansion, budgets, events, checkpoints, and run artifacts. |
 | `ldm_tts.transport` | Proposal transport interface, OpenAI-compatible adapter, and response parsing. |
-| `ldm_tts.harness` | Persistent research-Harness protocol, clients, profiles, generic submissions, compiled-policy control, isolated execution, and lineage records. |
+| `ldm_tts.harness` | Persistent research-Harness protocol (`0.5.0`), unified `HarnessRuntime`, `RemoteToolHost`, clients, profiles, generic submissions, compiled-policy control, Docker/sandbox policy execution, and lineage records. |
+| `ldm_tts.sandbox` | Lightweight `SandboxProvider` primitives (`DeltaCliSandbox`, `DockerSandbox`, `FakeSandboxProvider`), tar transfer, non-root `TaskLayout`, ledger reaping CLI, and runtime config loading. |
 | `ldm_tts.registration` | Manifest discovery, experiment contracts, scaffolding, and generic dependency-check primitives. |
 | `ldm_tts.data` | Runtime collection, ldm-2.0 intermediate records, rendering, and expert augmentation. |
 | `ldm_tts.cli` | Configuration expansion and command-line campaign execution. |

@@ -16,6 +16,9 @@ technical and operational contracts.
 - [Research Harness integration](research-harness.md): persistent Agent
   proposal and compiled-policy sessions, optional Pi extensions, task
   validation, resources, traces, and qualification.
+- [Cloud sandbox and unified HarnessRuntime](cloud-sandbox.md): local Gondolin,
+  zero-KVM Docker, and zero-Docker Delta cloud sandbox modes, configuration
+  precedence, clean task image builds, failure semantics, and operations.
 - [Data collection](data-collection.md): the shared `ldm-2.0` collection,
   augmentation, rendering, and validation workflow.
 - [Agent execution](agent-execution.md): machine-oriented rules for safely
