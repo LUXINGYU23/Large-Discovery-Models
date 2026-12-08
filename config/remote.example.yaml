@@ -1,0 +1,62 @@
+# Copy this file outside the repository (for example to ~/.config/ldm/remote.yaml)
+# and fill in real hosts, paths, and container image names.
+# Use --remote-config FILE or set LDM_REMOTE_CONFIG, or rely on the default
+# ~/.config/ldm/remote.yaml path. Do not commit real hosts, paths, or credentials.
+default: ssh-host
+
+targets:
+  ssh-host:
+    driver: ssh
+    # Use `host` for direct SSH, or replace with `relays` + `inner` / `conn_file`.
+    host: user@compute-host.example.com
+    # conn_file: /path/to/ssh-conn.json
+    work_root: /path/to/ldm-work
+    uv_bin: uv
+    python: "3.11"
+    venv_name: venv-py311
+    # Optional uv dependency groups to install (defaults to ["dev"]):
+    # uv_groups: [dev]
+    # Set to "" to hide GPUs for CPU runs, or null to keep host GPU visibility.
+    cuda_visible_devices: ""
+    # Set to null to disable `nice`.
+    nice: 10
+
+  delta-cpu:
+    driver: delta_sandbox
+    cli_bin: delta-cli
+    image_name: replace-with-cpu-image-name
+    cpu: 4
+    memory: 8Gi
+    gpu: 0
+    # Lifetime in minutes; increase when using --detach for a long-running job.
+    max_life: 60
+    ready_timeout: 600
+    shared_workspace: false
+    workdir_subdir: "."
+    # Defaults to OPENSANDBOX_ID; set to null or "" to disable injection.
+    sandbox_id_env: OPENSANDBOX_ID
+    # Set bypass_proxy: true if the host requires direct access to the sandbox API.
+    bypass_proxy: false
+    # Optional setup command (skipped when --no-venv is passed):
+    # setup_cmd: uv sync --inexact --group dev --no-install-project
+    # Optional non-sensitive environment variables:
+    # env:
+    #   PYTHONUNBUFFERED: "1"
+
+  delta-gpu:
+    driver: delta_sandbox
+    cli_bin: delta-cli
+    image_name: replace-with-gpu-image-name
+    cpu: 4
+    memory: 16Gi
+    gpu: 1
+    gpu_mem: 16000
+    gpu_type: replace-with-gpu-type
+    max_life: 120
+    ready_timeout: 600
+    # With shared_workspace: false, synchronous runs destroy the sandbox after exit.
+    # Persist checkpoints or artifacts externally before exit, or enable
+    # shared_workspace: true and write outputs to the shared workspace path.
+    shared_workspace: false
+    workdir_subdir: "."
+    sandbox_id_env: OPENSANDBOX_ID
