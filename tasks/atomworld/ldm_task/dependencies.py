@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import shutil
 from pathlib import Path
+from ldm_tts.harness.runtime import HarnessRuntime
 from ldm_tts.registration.dependencies import (
     arg_value,
     configured_value,
@@ -13,6 +14,7 @@ from ldm_tts.registration.dependencies import (
     ok,
     skip,
     plan_check_context,
+    resolve_task_path,
 )
 from tasks.atomworld.core.data import DEFAULT_UPSTREAM
 from tasks.atomworld.core.methods import HARNESS_METHODS
@@ -84,13 +86,31 @@ def check_dependencies(plan, *, include_optional=True):
             )
         )
     if harness:
-        checks.append(
-            (ok if shutil.which("docker") else fail)(
-                task,
-                "Harness Docker client",
-                "Shared Pi sidecar requires Docker and a Linux KVM host; build its task guest image first",
-            )
-        )
+        runtime_args = dict(args)
+        raw_runtime_config = arg_value(args, "harness-runtime-config")
+        if raw_runtime_config:
+            resolved_cfg = resolve_task_path(raw_runtime_config, cwd)
+            if resolved_cfg is not None:
+                runtime_args["harness-runtime-config"] = str(resolved_cfg)
+        try:
+            runtime = HarnessRuntime.from_args(runtime_args, env=env)
+        except ValueError as exc:
+            checks.append(fail(task, "harness_runtime_config", str(exc)))
+        else:
+            if (
+                runtime.is_remote_sandbox
+                or runtime.config.sidecar.transport != "docker"
+                or runtime.config.policy_executor.backend != "docker"
+            ):
+                checks.extend(runtime.check_dependencies(task))
+            else:
+                checks.append(
+                    (ok if shutil.which("docker") else fail)(
+                        task,
+                        "Harness Docker client",
+                        "Shared Pi sidecar requires Docker and a Linux KVM host; build its task guest image first",
+                    )
+                )
     if harness or not mock:
         provider_settings = (
             (

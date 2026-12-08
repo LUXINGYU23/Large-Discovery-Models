@@ -9,8 +9,8 @@ from ldm_tts.harness import (
     DockerPolicyExecutor, HarnessSubmissionError, PolicyCapabilityContract,
     PolicyResearchController, PolicyRoundInput,
 )
-from ldm_tts.harness.container import resolve_container_user
 from .data import write_json
+from .harness_runtime import build_policy_executor
 from .optimization_policy import FEATURE_NAMES
 from .selection import FEATURE_VERSION, make_gp, gp_projection, selection_distribution
 
@@ -29,7 +29,7 @@ class AtomWorldPolicyAdapter:
 
     def with_feedback(self, round_input, records):
         measured = {(r, c): float(y) for r, c, y in zip(
-            round_input.history_rounds, round_input.history_candidate_ids, round_input.history_utilities)}
+            round_input.history_rounds, round_input.history_candidate_ids, round_input.history_utilities, strict=True)}
         matched = [{**p, "round_index": record["round_index"],
                     "measured_utility": measured[(record["round_index"], p["candidate_id"])]}
                    for record in records for p in record["predictions"]
@@ -76,7 +76,7 @@ def build_policy_input(args, sample, round_idx, history, candidates, representat
         round_index=round_idx, history_features=hx, history_utilities=y, query_features=qx,
         history_candidate_ids=tuple(h.candidate_id for h in history), history_rounds=rounds,
         measured_observations=tuple({"candidate_id": h.candidate_id, "round_index": r,
-                                     "utility": h.scalar_score} for h, r in zip(history, rounds)),
+                                     "utility": h.scalar_score} for h, r in zip(history, rounds, strict=True)),
         research_snapshot={
             "task": "atomworld", "feedback_protocol": "measured_correctness_optimization",
             "public_task": {k: v for k, v in sample.items() if k != "input_cif"},
@@ -102,7 +102,7 @@ def build_policy_input(args, sample, round_idx, history, candidates, representat
                     "baseline_mean": p.scalar_mean, "baseline_std": p.scalar_std,
                     "baseline_acquisition": p.acquisition_score, "normalized_acquisition": float(z[i]),
                     "default_selection_probability": float(probability[i])}
-                    for i, (c, p) in enumerate(zip(candidates, predictions))]},
+                    for i, (c, p) in enumerate(zip(candidates, predictions, strict=True))]},
             "validation_folds": folds,
         }, diagnostic_arrays=arrays,
     )
@@ -117,9 +117,10 @@ def compiled_controller(expander, index, round_idx, candidates):
         for c in candidates]]})
     if index not in expander.controllers:
         args = expander.args
-        executor = expander.policy_executor or DockerPolicyExecutor(
-            image=args.policy_runner_image, docker_host=args.harness_docker_host,
-            container_user=resolve_container_user(args.harness_container_user, args.harness_docker_host),
+        executor = expander.policy_executor or build_policy_executor(
+            args,
+            ledger_root=root,
+            docker_executor_cls=DockerPolicyExecutor,
         )
         expander.controllers[index] = PolicyResearchController(
             client=client, adapter=AtomWorldPolicyAdapter(args), executor=executor, root=root,

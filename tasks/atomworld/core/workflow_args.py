@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 
+from ldm_tts.harness.runtime import HarnessRuntime, add_runtime_cli_args
 from ldm_tts.transport.openai import WIRE_APIS, REASONING_LEVELS, generation_body
 from .data import DEFAULT_UPSTREAM
 from .methods import LDM_METHODS, HARNESS_METHODS
@@ -61,7 +62,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--harness-profile", nargs="+", action="extend", default=None
     )
-    parser.add_argument("--harness-sidecar-image", default="ldm-pi-harness:latest")
+    parser.add_argument("--harness-sidecar-image", default=None)
     parser.add_argument(
         "--harness-cache-dir", type=Path, default=Path.home() / ".cache/ldm-gondolin"
     )
@@ -135,7 +136,13 @@ def parse_args(argv=None):
         help="Provider reasoning controls; never put credentials here",
     )
     parser.add_argument("--harness-research-strategy-config", type=Path)
+    add_runtime_cli_args(parser)
     args = parser.parse_args(argv)
+    if args.harness_sidecar_image is None:
+        try:
+            args.harness_sidecar_image = HarnessRuntime.from_args(args).config.sidecar.image
+        except ValueError as exc:
+            parser.error(str(exc))
     from ldm_tts.harness.research_strategy import configure_research_strategy
     try:
         configure_research_strategy(args, enabled=args.search_method in HARNESS_METHODS)

@@ -24,6 +24,7 @@ from ldm_tts.harness import (
 )
 from ldm_tts.harness.research_runtime import ResearchCoordinator, main_research_profile, research_contract
 from ldm_tts.harness.research_store import ResearchMeasurement
+from ldm_tts.harness.runtime import HarnessRuntime
 from tasks.atomworld.core.data import TASK_ROOT, write_json
 from tasks.atomworld.core.proposals import (
     MAX_OUTPUT_CHARS,
@@ -258,8 +259,15 @@ class AtomWorldHarnessExpander:
                 def account(counts, *, usage_key=None):
                     if self.runtime:
                         self.runtime.consume_many(counts, usage_key=f"atomworld:{index}:{usage_key}" if usage_key else None)
+                harness_rt = HarnessRuntime.from_args(self.args)
                 coordinator = ResearchCoordinator(root, self.args._research_strategy, profiles,
-                    lambda: create(main_root, profiles=main_research_profile(main_root, profiles[0]), contract=research_contract()),
+                    lambda: create(main_root, profiles=main_research_profile(
+                        main_root,
+                        profiles[0],
+                        container_root=harness_rt.transport.sidecar_path(
+                            main_root.resolve(), "/artifacts"
+                        ),
+                    ), contract=research_contract()),
                     account=account)
                 evidence = tuple(ResearchMeasurement(canonical_key(sample["sample_id"], row["generated_output"]),
                     row["correct"], row["round_idx"] % self.args.attempts_per_sample + 1) for row in measurements)
