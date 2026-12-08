@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from ldm_tts.harness.pi import policy_mcp_server
-from ldm_tts.harness.protocol import HarnessError
+from ldm_tts.harness.protocol import HarnessError, HarnessInfraError
 from ldm_tts.harness import (
     PolicyCapabilityContract,
     PolicyResearchController,
@@ -19,6 +19,7 @@ from ldm_tts.harness import (
 from ldm_tts.harness.policy_execution import (
     PolicyExecutionError,
     PolicyExecutionResult,
+    PolicyInfraError,
 )
 from ldm_tts.harness.policy_store import PolicyStore
 from ldm_tts.harness.protocol import (
@@ -206,7 +207,8 @@ def test_policy_uses_the_current_task_recovery_budget(tmp_path):
 
 def test_policy_forwards_host_provider_authorization(tmp_path):
     controller, client, _ = _controller(tmp_path, [[({"action": "disable"}, "")]])
-    authorize = lambda request: True
+    def authorize(request):
+        return True
     controller.provider_authorizer = authorize
     controller.resolve(_round(1))
     assert client.provider_authorizer is authorize
@@ -558,3 +560,222 @@ def test_policy_epoch_commit_is_idempotent_and_rejects_collisions(tmp_path):
         store.commit_epoch(1, digest, result, descriptor, execution, contract=contract)
     assert (tmp_path / "active_policy.json").read_bytes() == pointer
     assert all(path.read_bytes() == content for path, content in epoch_files.items())
+
+
+@pytest.mark.parametrize("action", ["replace", "keep"])
+def test_policy_controller_propagates_policy_infra_error_in_validation_without_persisting(
+    tmp_path: Path,
+    action: str,
+) -> None:
+    controller, client, executor = _controller(tmp_path, [
+        [_replace()],
+        [[_replace()] if action == "replace" else [({"action": "keep"}, "")]][0],
+        [[_replace()] if action == "replace" else [({"action": "keep"}, "")]][0],
+    ])
+    charges: list[dict[str, int | float]] = []
+    controller.account = charges.append
+
+    first = controller.resolve(_round(1))
+    assert first.epoch_id == "epoch_001"
+    active_before = (tmp_path / "active_policy.json").read_bytes()
+
+    orig_execute = executor.execute
+    fail_once = {"armed": True}
+
+    def flaky_execute(artifact_path, input_directory, output_directory):
+        if fail_once["armed"]:
+            fail_once["armed"] = False
+            raise PolicyInfraError("sandbox create failed after retries")
+        return orig_execute(artifact_path, input_directory, output_directory)
+
+    executor.execute = flaky_execute  # type: ignore[method-assign]
+
+    round_two = _round(2)
+    with pytest.raises(PolicyInfraError, match="sandbox create failed"):
+        controller.resolve(round_two)
+
+    round_dir = tmp_path / "rounds/round_002"
+    manifest = json.loads((round_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert not (round_dir / "result.json").exists()
+    assert not (round_dir / "compiled.npz").exists()
+    assert controller.store.load_result(round_dir, manifest["input_sha256"]) is None
+    assert (tmp_path / "active_policy.json").read_bytes() == active_before
+    assert not (tmp_path / "epochs/epoch_002").exists()
+    assert len(charges) == 1
+
+    # Resume cleanly once infra recovers; history cursor remains intact.
+    resumed = controller.resolve(round_two)
+    assert not resumed.degraded
+    assert resumed.metadata["status"] == "accepted"
+    assert (round_dir / "result.json").is_file()
+    assert client.turns[-1].history_from_seq == 1
+    assert client.turns[-1].history_to_seq == 2
+    assert len(charges) == 2
+
+
+def test_policy_controller_propagates_policy_infra_error_in_replayed_apply_and_fallback(
+    tmp_path: Path,
+) -> None:
+    # 1) Execution-time PolicyInfraError during _apply_submission on a replayed accepted turn.
+    class ReplayOnceClient:
+        def __init__(self, root: Path) -> None:
+            self.root = root
+            self.calls = 0
+
+        def run_turn(self, turns, *, submission_validator, provider_authorizer=None, recovery_timeout_seconds=0):
+            turn = turns[0]
+            self.calls += 1
+            snapshot = self.root / "snapshots" / "replay.py"
+            snapshot.parent.mkdir(parents=True, exist_ok=True)
+            snapshot.write_text("VALID = True\n", encoding="utf-8")
+            artifact = HarnessSubmittedArtifact(
+                path_pointer="/artifact_path",
+                relative_path="optimization_policy.py",
+                snapshot_path=snapshot.relative_to(self.root).as_posix(),
+                sha256=file_sha256(snapshot),
+                size_bytes=snapshot.stat().st_size,
+            )
+            req = HarnessSubmissionRequest(
+                profile_id=turn.profile_id,
+                turn_id=turn.turn_id,
+                attempt_index=1,
+                submission={"action": "replace", "artifact_path": "optimization_policy.py"},
+                artifacts=(artifact,),
+            )
+            return (HarnessTurnResult(
+                profile_id=turn.profile_id,
+                session_id="session-replay",
+                turn_id=turn.turn_id,
+                round_index=turn.round_index,
+                history_from_seq=turn.history_from_seq,
+                history_to_seq=turn.history_to_seq,
+                history_digest=turn.history_digest,
+                input_digest=turn.input_digest,
+                replayed=True,
+                submission_status="accepted",
+                submission_id="sub-replay",
+                submission_digest=req.digest,
+                submission=req.submission,
+                submitted_artifacts=req.artifacts,
+                validation_errors=(),
+                usage={"providerCalls": 4},
+                tool_budget={},
+                artifacts={"turn": "turn.json", "session": "session.json"},
+            ),)
+
+    replay_root = tmp_path / "replay"
+    replay_executor = FakeExecutor()
+    orig_replay_exec = replay_executor.execute
+    fail_replay = {"armed": True}
+
+    def flaky_replay_exec(artifact_path, input_directory, output_directory):
+        if fail_replay["armed"]:
+            fail_replay["armed"] = False
+            raise PolicyInfraError("replay sandbox gone")
+        return orig_replay_exec(artifact_path, input_directory, output_directory)
+
+    replay_executor.execute = flaky_replay_exec  # type: ignore[method-assign]
+    replay_charges: list[dict[str, int | float]] = []
+    replay_controller = PolicyResearchController(
+        client=ReplayOnceClient(replay_root),
+        adapter=FakeAdapter(),
+        executor=replay_executor,
+        root=replay_root,
+        account=replay_charges.append,
+    )
+    with pytest.raises(PolicyInfraError, match="replay sandbox gone"):
+        replay_controller.resolve(_round(1))
+    assert not (replay_root / "rounds/round_001/result.json").exists()
+    assert not (replay_root / "epochs/epoch_001").exists()
+    assert replay_charges == []
+    recovered = replay_controller.resolve(_round(1))
+    assert recovered.epoch_id == "epoch_001"
+    assert (replay_root / "rounds/round_001/result.json").is_file()
+
+    # 2) Execution-time PolicyInfraError during _fallback after rejected submissions with active policy.
+    fb_root = tmp_path / "fallback"
+    fb_controller, _client, fb_executor = _controller(fb_root, [
+        [_replace()],
+        [_replace("INVALID = True\n"), _replace("INVALID = True\n"), _replace("INVALID = True\n")],
+        [_replace()],
+    ])
+    fb_charges: list[dict[str, int | float]] = []
+    fb_controller.account = fb_charges.append
+    fb_controller.resolve(_round(1))
+
+    orig_fb_exec = fb_executor.execute
+
+    def fail_on_fallback_dir(artifact_path, input_directory, output_directory):
+        if Path(output_directory).name == "fallback":
+            raise PolicyInfraError("fallback sandbox unavailable")
+        return orig_fb_exec(artifact_path, input_directory, output_directory)
+
+    fb_executor.execute = fail_on_fallback_dir  # type: ignore[method-assign]
+    with pytest.raises(PolicyInfraError, match="fallback sandbox unavailable"):
+        fb_controller.resolve(_round(2))
+    assert not (fb_root / "rounds/round_002/result.json").exists()
+    assert len(fb_charges) == 2
+    assert fb_charges[1]["policy_provider_requests"] == 2
+
+    fb_executor.execute = orig_fb_exec  # type: ignore[method-assign]
+    resumed_fb = fb_controller.resolve(_round(2))
+    assert resumed_fb.epoch_id == "epoch_002"
+    assert not resumed_fb.degraded
+
+
+@pytest.mark.parametrize("usage", [
+    {"providerCalls": 2, "toolCalls": {"bash": 3}, "artifactBytes": 64, "validationSubmissions": 1},
+    {},
+])
+def test_policy_controller_propagates_harness_infra_error_without_persisting_and_resumes(
+    tmp_path: Path,
+    usage: dict[str, object],
+) -> None:
+    controller, client, _executor = _controller(tmp_path, [
+        [_replace()],
+        HarnessInfraError("remote tool open failed", turn_usage={"policy_architect": usage}),
+        [({"action": "keep"}, "")],
+    ])
+    charges: list[dict[str, int | float]] = []
+    controller.account = charges.append
+
+    first = controller.resolve(_round(1))
+    assert first.epoch_id == "epoch_001"
+    active_before = (tmp_path / "active_policy.json").read_bytes()
+
+    with pytest.raises(HarnessInfraError, match="remote tool open failed"):
+        controller.resolve(_round(2))
+
+    round_dir = tmp_path / "rounds/round_002"
+    manifest = json.loads((round_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert not (round_dir / "result.json").exists()
+    assert not (round_dir / "compiled.npz").exists()
+    assert controller.store.load_result(round_dir, manifest["input_sha256"]) is None
+    assert (tmp_path / "active_policy.json").read_bytes() == active_before
+    if usage:
+        assert len(charges) == 2
+        assert charges[1]["policy_provider_requests"] == 2
+        assert charges[1]["policy_tool_calls"] == 3
+        assert charges[1]["policy_validation_submissions"] == 1
+    else:
+        assert len(charges) == 1
+
+    resumed = controller.resolve(_round(2))
+    assert not resumed.degraded
+    assert resumed.source == "previous"
+    assert resumed.epoch_id == first.epoch_id
+    assert (round_dir / "result.json").is_file()
+    assert client.turns[-1].history_from_seq == 1
+    assert client.turns[-1].history_to_seq == 2
+
+
+def test_policy_controller_preserves_retry_semantics_for_policy_execution_error(tmp_path: Path) -> None:
+    controller, client, _executor = _controller(tmp_path, [[
+        _replace("CRASH = True\n"),
+        _replace("VALID = True\n"),
+    ]])
+    policy = controller.resolve(_round(1))
+    assert not policy.degraded
+    assert policy.source == "artifact"
+    assert policy.epoch_id == "epoch_001"
+    assert client.validation_errors == ["runtime_exception"]

@@ -22,10 +22,12 @@ from ldm_tts.harness.policy_execution import (
     PolicyExecutionError,
     PolicyExecutionResult,
     PolicyExecutor,
+    PolicyInfraError,
 )
 from ldm_tts.harness.policy_store import PolicyStore, active_policy_summary
 from ldm_tts.harness.protocol import (
     HarnessError,
+    HarnessInfraError,
     HarnessProviderAuthorizationRequest,
     HarnessSubmissionError,
     HarnessSubmissionRequest,
@@ -129,6 +131,14 @@ class PolicyResearchController:
                     validation_errors=(),
                     turn=result,
                 )
+        except (PolicyInfraError, HarnessInfraError) as exc:
+            if result is not None and not result.replayed:
+                self._account(result.usage, elapsed)
+            elif isinstance(exc, HarnessError):
+                failed_usage = dict(exc.turn_usage.get(turn.profile_id, {}))
+                if failed_usage:
+                    self._account(failed_usage, time.perf_counter() - started)
+            raise
         except (HarnessError, PolicyExecutionError, OSError, ValueError) as exc:
             if result is None:
                 elapsed = time.perf_counter() - started
