@@ -31,12 +31,12 @@ def research_contract():
     )
 
 
-def main_research_profile(root, template):
+def main_research_profile(root, template, container_root: str | Path = "/artifacts"):
     """Share task tools and skills, with one task-neutral coordinator instruction."""
     path = Path(root) / "main-research.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(MAIN_INSTRUCTIONS, encoding="utf-8")
-    return (replace(template, profile_id="main_research", agents_path=Path("/artifacts/main-research.md"),
+    return (replace(template, profile_id="main_research", agents_path=Path(container_root) / "main-research.md",
                     agents_sha256=file_sha256(path)),)
 
 

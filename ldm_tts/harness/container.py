@@ -19,11 +19,16 @@ def resolve_container_user(override: str | None, docker_host: str = "") -> str:
     return f"{getuid()}:{getgid()}"
 
 
-def docker_identity_args(container_user: str, docker_host: str = "") -> tuple[str, ...]:
+def docker_identity_args(
+    container_user: str,
+    docker_host: str = "",
+    *,
+    kvm: bool = True,
+) -> tuple[str, ...]:
     if not container_user:
         return ()
     args = ["--user", container_user]
-    if docker_host:
+    if docker_host or not kvm:
         return tuple(args)
     try:
         kvm_group = os.stat("/dev/kvm").st_gid
@@ -42,6 +47,7 @@ def pi_sidecar_command(
     container_user: str | None = None,
     environment: Mapping[str, str] | None = None,
     mounts: Sequence[tuple[Path, str, bool]] = (),
+    kvm: bool = True,
 ) -> list[str]:
     cache = (cache_root or Path.home() / ".cache" / "ldm-gondolin").expanduser().resolve()
     (cache / "runtime-overlays").mkdir(parents=True, exist_ok=True)
@@ -50,8 +56,9 @@ def pi_sidecar_command(
         command.extend(("--host", docker_host))
     command.extend(("run", "--rm", "-i"))
     user = resolve_container_user(container_user, docker_host)
-    command.extend(docker_identity_args(user, docker_host))
-    command.extend(("--device", "/dev/kvm"))
+    command.extend(docker_identity_args(user, docker_host, kvm=kvm))
+    if kvm:
+        command.extend(("--device", "/dev/kvm"))
     runtime_environment = {
         "HOME": "/runtime-home",
         "XDG_CACHE_HOME": "/runtime-home/.cache",
