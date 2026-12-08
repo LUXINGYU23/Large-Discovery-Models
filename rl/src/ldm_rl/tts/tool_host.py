@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import shlex
 import shutil
+import tarfile
 import tempfile
 import threading
 import time
@@ -22,6 +24,8 @@ from ldm_tts.harness.protocol import HarnessToolError, HarnessToolRequest
 from ldm_rl.sandbox.base import SandboxError, SandboxProvider, SandboxSpec
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
+
+logger = logging.getLogger(__name__)
 
 _READ_SCRIPT = (
     "import base64, errno, json, os, stat, sys\n"
@@ -190,19 +194,29 @@ class RemoteToolHost:
             if request.turn_id:
                 self._append_rpc_log(request, started, meta, error_record)
 
+    def _try_kill(self, sid: str) -> bool:
+        try:
+            self.provider.kill(sid)
+        except Exception as exc:
+            logger.warning("failed to kill sandbox %s: %s", sid, exc)
+            return False
+        return True
+
     def close(self) -> None:
         """Kill all sandboxes created by this host (thread-safe, idempotent)."""
         with self._lock:
             self._closed = True
             sids = set(self._created_sids)
             sids.update(session.sandbox_id for session in self._sessions.values())
-            self._created_sids.clear()
-            self._sessions.clear()
+        killed: set[str] = set()
         for sid in sids:
-            try:
-                self.provider.kill(sid)
-            except Exception:
-                pass
+            if self._try_kill(sid):
+                killed.add(sid)
+        if killed:
+            with self._lock:
+                self._created_sids.difference_update(killed)
+                for profile_id in [pid for pid, sess in self._sessions.items() if sess.sandbox_id in killed]:
+                    self._sessions.pop(profile_id, None)
 
     def _sandbox_id_for(self, profile_id: str) -> str | None:
         with self._lock:
@@ -286,16 +300,12 @@ class RemoteToolHost:
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
 
             with self._lock:
-                if self._closed:
-                    closed_during_create = True
-                else:
-                    closed_during_create = False
-                    self._created_sids.add(sid)
+                self._created_sids.add(sid)
+                closed_during_create = self._closed
             if closed_during_create:
-                try:
-                    self.provider.kill(sid)
-                except Exception:
-                    pass
+                if self._try_kill(sid):
+                    with self._lock:
+                        self._created_sids.discard(sid)
                 raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
 
             meta["sandbox_id"] = sid
@@ -327,12 +337,9 @@ class RemoteToolHost:
                     raise SandboxError(mk_tmp.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
                 working_dir = self.provider.working_dir(sid)
             except Exception as exc:
-                with self._lock:
-                    self._created_sids.discard(sid)
-                try:
-                    self.provider.kill(sid)
-                except Exception:
-                    pass
+                if self._try_kill(sid):
+                    with self._lock:
+                        self._created_sids.discard(sid)
                 if isinstance(exc, HarnessToolError):
                     raise
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
@@ -349,16 +356,14 @@ class RemoteToolHost:
             )
             with self._lock:
                 if self._closed:
-                    self._created_sids.discard(sid)
                     should_kill = True
                 else:
                     self._sessions[request.profile_id] = session
                     should_kill = False
             if should_kill:
-                try:
-                    self.provider.kill(sid)
-                except Exception:
-                    pass
+                if self._try_kill(sid):
+                    with self._lock:
+                        self._created_sids.discard(sid)
                 raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
 
             return {
@@ -609,7 +614,7 @@ class RemoteToolHost:
                     if backup.exists():
                         backup.rename(host_ws)
                     raise
-        except (SandboxError, OSError) as exc:
+        except (SandboxError, OSError, tarfile.TarError) as exc:
             raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
 
         meta["bytes_out"] = int(stats.get("bytes", 0))
