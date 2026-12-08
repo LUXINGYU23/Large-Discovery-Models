@@ -1,0 +1,501 @@
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ldm_tts.sandbox.base import (
+    SandboxCreateError,
+    SandboxError,
+    SandboxGone,
+    SandboxSpec,
+    SandboxTransferError,
+    SandboxUnknownState,
+    unregister,
+)
+from ldm_tts.sandbox.delta import DeltaCliSandbox
+
+
+def _reply(rc: int = 0, data: dict[str, Any] | None = None, error: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
+    return rc, {"ok": rc == 0, "data": data or {}, "error": error or {}}
+
+
+def test_proxy_configuration_preserves_uppercase_no_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("http_proxy", "http://proxy:8080")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy:8443")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.setenv("NO_PROXY", "internal.local")
+
+    provider = DeltaCliSandbox(bypass_proxy=True, no_proxy=["10.0.0.1", "example.test"])
+    assert "http_proxy" not in provider.env
+    assert "HTTPS_PROXY" not in provider.env
+    assert provider.env["no_proxy"] == "internal.local,10.0.0.1,example.test"
+    assert provider.env["NO_PROXY"] == "internal.local,10.0.0.1,example.test"
+
+    provider_single = DeltaCliSandbox(no_proxy="single.host")
+    assert provider_single.env["no_proxy"] == "internal.local,single.host"
+
+
+def test_create_retry_gpu_flags_and_quota(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = DeltaCliSandbox()
+    calls: list[list[object]] = []
+    replies = iter(
+        [
+            _reply(7, error={"details": {"retryable": True}}),
+            _reply(7, error={"hint": "image not cached on target node"}),
+            _reply(data={"sandbox_id": "sid-1"}),
+        ]
+    )
+
+    def fake_call(args: list[object], **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(list(args))
+        return next(replies)
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    sid = provider.create(SandboxSpec("image", 4, "8Gi", gpu=1, gpu_mem=16000, gpu_type="H20"))
+    try:
+        assert sid == "sid-1"
+        assert calls[0] == calls[1] == calls[2]
+        assert "--shared-workspace=false" in calls[0]
+        assert "--gpu-mem" in calls[0] and "--gpu-type" in calls[0]
+        assert calls[0][calls[0].index("--idempotency-key") + 1]
+    finally:
+        unregister(provider, "sid-1")
+
+    monkeypatch.setattr(
+        provider,
+        "_call",
+        lambda *a, **k: _reply(7, error={"code": "TIER_CPU_TOTAL_EXCEEDED", "details": {"retryable": True}}),
+    )
+    with pytest.raises(SandboxCreateError) as exc:
+        provider.create(SandboxSpec("image", 2, "4Gi"))
+    assert exc.value.retryable is False
+
+    monkeypatch.setattr(
+        provider,
+        "_call",
+        lambda *a, **k: _reply(7, error={"code": "SUBACCOUNT_GPU_TYPE_DENIED", "details": {"retryable": True}}),
+    )
+    with pytest.raises(SandboxCreateError) as exc2:
+        provider.create(SandboxSpec("image", 2, "4Gi"))
+    assert exc2.value.retryable is False
+
+
+def test_create_sigterm_defers_until_id_and_kills_sandbox(tmp_path: Path) -> None:
+    log_file = tmp_path / "events.jsonl"
+    script = """import json, os, pathlib, signal, sys
+from ldm_tts.sandbox.base import SandboxSpec
+from ldm_tts.sandbox.delta import DeltaCliSandbox
+
+log_path = pathlib.Path(sys.argv[1])
+p = DeltaCliSandbox()
+def fake_call(args, **kw):
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps([str(x) for x in args]) + "\\n")
+    if args[0] == "create":
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 0, {"ok": True, "data": {"sandbox_id": "sb-sigterm"}, "error": {}}
+    if args[0] == "kill":
+        return 0, {"ok": True, "data": {"status": "killed"}, "error": {}}
+    raise AssertionError(f"unexpected call: {args}")
+p._call = fake_call
+p.create(SandboxSpec("img", 2, "4Gi", key="key-term"))
+"""
+    proc = subprocess.run([sys.executable, "-c", script, str(log_file)], check=False)
+    assert proc.returncode == -signal.SIGTERM
+    calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    assert calls[0][0] == "create"
+    assert calls[1] == ["kill", "sb-sigterm"]
+
+
+def test_create_sigint_replays_idempotency_key_and_kills(tmp_path: Path) -> None:
+    log_file = tmp_path / "events.jsonl"
+    script = """import json, os, pathlib, signal, sys
+from ldm_tts.sandbox.base import SandboxError, SandboxSpec
+from ldm_tts.sandbox.delta import DeltaCliSandbox
+
+log_path = pathlib.Path(sys.argv[1])
+p = DeltaCliSandbox()
+count = 0
+def fake_call(args, **kw):
+    global count
+    with log_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps([str(x) for x in args]) + "\\n")
+    if args[0] == "create":
+        count += 1
+        if count == 1:
+            os.kill(os.getpid(), signal.SIGINT)
+            raise SandboxError("sandbox CLI returned invalid JSON (exit 130)")
+        return 0, {"ok": True, "data": {"sandbox_id": "sb-sigint", "replayed": True}, "error": {}}
+    if args[0] == "kill":
+        return 0, {"ok": True, "data": {"reason": "already_gone"}, "error": {}}
+    raise AssertionError(f"unexpected call: {args}")
+p._call = fake_call
+try:
+    p.create(SandboxSpec("img", 2, "4Gi", key="key-int"))
+except KeyboardInterrupt:
+    sys.exit(99)
+"""
+    proc = subprocess.run([sys.executable, "-c", script, str(log_file)], check=False)
+    assert proc.returncode == 99
+    calls = [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()]
+    assert calls[0][0] == "create" and calls[1][0] == "create"
+    assert calls[0][calls[0].index("--idempotency-key") + 1] == "key-int"
+    assert calls[1][calls[1].index("--idempotency-key") + 1] == "key-int"
+    assert calls[2] == ["kill", "sb-sigint"]
+
+
+def test_exec_contracts_and_error_propagation(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = DeltaCliSandbox()
+    calls: list[list[object]] = []
+    current = _reply(data={"result_summary": json.dumps({"rc": 42, "out": 1, "err": 0})})
+
+    def fake_call(args: list[object], **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(list(args))
+        return current
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    monkeypatch.setattr(provider, "read", lambda sid, path, target: Path(target).write_bytes(b"x"))
+
+    result = provider.exec("sid", "exit 42", timeout_sec=3)
+    assert (result.exit_code, result.stdout, result.stderr, result.timed_out) == (42, b"x", b"", False)
+    assert "--log-file" not in calls[0]
+
+    # Sync run timeout: rc=8 + exit_code=-1
+    current = _reply(8, data={"exit_code": -1}, error={"type": "command_failed"})
+    timed = provider.exec("sid", "sleep 3", timeout_sec=3)
+    assert timed.timed_out and timed.exit_code is None and timed.stdout == b"x"
+
+    # Background run timeout: rc=11
+    current = _reply(11, error={"type": "timeout"})
+    bg_timed = provider.exec("sid", "sleep 61", timeout_sec=61)
+    assert bg_timed.timed_out and calls[-1][0] == "run-bg" and "--cancel-on-timeout" in calls[-1]
+
+    # Unknown execution state: rc=13
+    current = _reply(13, error={"type": "unknown_execution_state"})
+    with pytest.raises(SandboxUnknownState):
+        provider.exec("sid", "true", timeout_sec=1)
+
+    # Missing result summary on non-timeout
+    current = _reply(0, data={})
+    with pytest.raises(SandboxUnknownState):
+        provider.exec("sid", "true", timeout_sec=1)
+
+    # Real command failure from CLI wrapper itself
+    current = _reply(8, data={"exit_code": 3}, error={"type": "command_failed"})
+    with pytest.raises(SandboxError):
+        provider.exec("sid", "true", timeout_sec=1)
+
+    # Sandbox gone must propagate
+    current = _reply(5, error={"type": "sandbox_not_found"})
+    with pytest.raises(SandboxGone):
+        provider.exec("sid", "true", timeout_sec=1)
+
+
+@pytest.mark.parametrize("exc", [FileNotFoundError, SandboxGone, SandboxUnknownState, SandboxTransferError])
+@pytest.mark.parametrize("stream", ["out", "err"])
+def test_exec_never_swallows_output_read_failure_on_completed_command(
+    monkeypatch: pytest.MonkeyPatch,
+    exc: type[Exception],
+    stream: str,
+) -> None:
+    provider = DeltaCliSandbox()
+    summary = {"rc": 0, "out": 0, "err": 0, stream: 4}
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(data={"result_summary": summary}))
+
+    def fail(*_args: Any) -> None:
+        raise exc("output unavailable")
+
+    monkeypatch.setattr(provider, "read", fail)
+    with pytest.raises(exc):
+        provider.exec("sid", "echo x", timeout_sec=2)
+
+
+def test_exec_timeout_tolerates_missing_output_but_propagates_gone_and_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(11, error={"type": "timeout"}))
+
+    for missing_exc in (SandboxTransferError("missing"), FileNotFoundError("missing")):
+        monkeypatch.setattr(provider, "read", lambda *_a, _e=missing_exc: (_ for _ in ()).throw(_e))
+        res = provider.exec("sid", "sleep 2", timeout_sec=2)
+        assert res.timed_out and res.stdout == b"" and res.stderr == b""
+
+    for fatal_exc in (SandboxGone("gone"), SandboxUnknownState("unknown")):
+        monkeypatch.setattr(provider, "read", lambda *_a, _e=fatal_exc: (_ for _ in ()).throw(_e))
+        with pytest.raises(type(fatal_exc)):
+            provider.exec("sid", "sleep 2", timeout_sec=2)
+
+
+@pytest.mark.parametrize(
+    "reply,exception",
+    [
+        (_reply(13, error={"type": "unknown_execution_state"}), SandboxUnknownState),
+        (_reply(5, error={"type": "sandbox_not_found"}), SandboxGone),
+        (_reply(5, error={"type": "not_found", "code": "sandbox_not_found"}), SandboxGone),
+        (_reply(5, data={"error_code": "sandbox_not_found"}, error={"type": "not_found"}), SandboxGone),
+        (_reply(5, error={"type": "not_found"}), SandboxTransferError),
+        (_reply(7, error={"type": "api"}), SandboxError),
+    ],
+)
+def test_read_zero_size_unverified_stat_classification(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reply: tuple[int, dict[str, Any]],
+    exception: type[Exception],
+) -> None:
+    provider = DeltaCliSandbox()
+    calls = iter([_reply(data={"size": 0, "digest_verified": False}), reply])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(calls))
+    target = tmp_path / "target"
+    target.touch()
+    with pytest.raises(exception):
+        provider.read("sid", "/path", target)
+    assert target.exists() is (exception is not SandboxTransferError)
+
+
+def test_read_legitimate_empty_file_and_retry_exhaustion(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    provider = DeltaCliSandbox()
+    calls = iter([_reply(data={"size": 0, "digest_verified": False}), _reply(data={"size": 0})])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(calls))
+    target = tmp_path / "empty.txt"
+    target.write_bytes(b"")
+    provider.read("sid", "/empty", target)
+    assert target.exists()
+
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(12, error={"type": "content_integrity_mismatch"}))
+    with pytest.raises(SandboxTransferError):
+        provider.read("sid", "/corrupt", tmp_path / "bad")
+
+    with pytest.raises(SandboxTransferError):
+        provider.write("sid", "/corrupt", target)
+
+
+def test_kill_idempotent_variants_and_retry_exhaustion(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider = DeltaCliSandbox()
+    for rc, data in (
+        (0, {"reason": "already_gone"}),
+        (0, {"already_gone": True}),
+        (0, {"error_code": "sandbox_already_gone"}),
+        (0, {"error_code": "already_gone"}),
+        (5, {}),
+    ):
+        monkeypatch.setattr(provider, "_call", lambda *a, _rc=rc, _d=data, **k: _reply(_rc, data=_d))
+        provider.kill("sid")
+
+    attempts = 0
+
+    def fail_always(*_a: Any, **_k: Any) -> tuple[int, dict[str, Any]]:
+        nonlocal attempts
+        attempts += 1
+        return _reply(6, error={"type": "network"})
+
+    monkeypatch.setattr(provider, "_call", fail_always)
+    with pytest.raises(SandboxError):
+        provider.kill("sid")
+    assert attempts == 4
+
+
+def test_working_dir_expose_upload_pull_delegate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr(provider, "_call", lambda args, **k: _reply(data={"path": "/workspace/99/sid"}))
+    assert provider.working_dir("sid") == "/workspace/99/sid"
+
+    monkeypatch.setattr(provider, "_call", lambda args, **k: _reply(data={"public_url": "http://1.2.3.4:20001"}))
+    assert provider.expose("sid", 8900) == "http://1.2.3.4:20001"
+
+    called: list[str] = []
+    monkeypatch.setattr("ldm_tts.sandbox.transfer.put_tree", lambda *a, **k: called.append("put_tree"))
+    monkeypatch.setattr("ldm_tts.sandbox.transfer.get_tree", lambda *a, **k: called.append("get_tree") or {})
+    provider.upload("sid", tmp_path, "/workspace/dst")
+    provider.pull("sid", "/workspace/src", tmp_path)
+    assert called == ["put_tree", "get_tree"]
+
+
+@pytest.fixture
+def fake_delta_cli(tmp_path: Path) -> tuple[DeltaCliSandbox, Path]:
+    script = tmp_path / "delta-cli"
+    script.write_text(
+        '''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+args = sys.argv[1:]
+root = pathlib.Path(os.environ["FAKE_ROOT"])
+with (root / "calls").open("a", encoding="utf-8") as f:
+    f.write(json.dumps(args) + "\\n")
+command = args[1]
+mode = os.environ.get("FAKE_MODE", "ok")
+rc, data, error = 0, {}, {}
+if mode == "bad_json":
+    print("not-json")
+    sys.exit(0)
+if mode == "non_obj":
+    print("[1, 2, 3]")
+    sys.exit(0)
+if command == "create":
+    data = {"sandbox_id": "fake-id"}
+elif command in ("run", "run-bg"):
+    if mode == "cancel":
+        (root / "pid").write_text(str(os.getpid()), encoding="utf-8")
+        time.sleep(60)
+    elif mode == "local_timeout":
+        time.sleep(5)
+    elif mode == "unknown":
+        rc, error = 13, {"type": "unknown_execution_state"}
+    elif mode == "failure":
+        rc, error, data = 8, {"type": "command_failed"}, {"exit_code": 2}
+    elif mode == "sync_timeout":
+        rc, error, data = 8, {"type": "command_failed"}, {"exit_code": -1}
+    elif mode == "bg_timeout":
+        rc, error = 11, {"type": "timeout"}
+    else:
+        data = {"result_summary": {"rc": 23, "out": 4, "err": 0}}
+elif command == "read":
+    if mode == "retry":
+        count = root / "read_count"
+        n = int(count.read_text(encoding="utf-8")) if count.exists() else 0
+        count.write_text(str(n + 1), encoding="utf-8")
+        if n < 2:
+            rc, error = 12, {"type": "content_integrity_mismatch"}
+    if rc == 0:
+        path = pathlib.Path(args[args.index("--output") + 1])
+        if mode == "missing":
+            path.write_bytes(b"")
+            data = {"size": 0, "digest_verified": False}
+        else:
+            path.write_bytes(b"data")
+            data = {"size": 4, "digest_verified": True}
+elif command == "write":
+    if mode == "write_retry":
+        count = root / "write_count"
+        n = int(count.read_text(encoding="utf-8")) if count.exists() else 0
+        count.write_text(str(n + 1), encoding="utf-8")
+        if n < 1:
+            rc, error = 12, {"type": "content_size_mismatch"}
+    if rc == 0:
+        data = {"size_verified": True}
+elif command == "stat":
+    rc, error = 5, {"type": "not_found"}
+elif command == "kill":
+    data = {"reason": "already_gone"}
+print(json.dumps({"ok": rc == 0, "data": data, "error": error}))
+sys.exit(rc)
+''',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    provider = DeltaCliSandbox(str(script))
+    provider.env["FAKE_ROOT"] = str(tmp_path)
+    return provider, tmp_path
+
+
+def test_executable_cli_protocol_and_errors(fake_delta_cli: tuple[DeltaCliSandbox, Path]) -> None:
+    provider, root = fake_delta_cli
+    sid = provider.create(SandboxSpec("test-image", 2, "4Gi", key="same-key"))
+    assert sid == "fake-id"
+    result = provider.exec(sid, "exit 23", timeout_sec=3)
+    assert (result.exit_code, result.stdout, result.stderr) == (23, b"data", b"")
+
+    src = root / "upload.bin"
+    src.write_bytes(b"payload")
+    provider.env["FAKE_MODE"] = "write_retry"
+    provider.write(sid, "/file", src)
+    assert (root / "write_count").read_text(encoding="utf-8") == "2"
+
+    provider.env["FAKE_MODE"] = "retry"
+    target = root / "download"
+    provider.read(sid, "/file", target)
+    assert target.read_bytes() == b"data" and (root / "read_count").read_text(encoding="utf-8") == "3"
+
+    provider.env["FAKE_MODE"] = "missing"
+    with pytest.raises(SandboxTransferError):
+        provider.read(sid, "/missing", target)
+    assert not target.exists()
+
+    provider.env["FAKE_MODE"] = "failure"
+    with pytest.raises(SandboxError):
+        provider.exec(sid, "false", timeout_sec=3)
+
+    provider.env["FAKE_MODE"] = "sync_timeout"
+    result = provider.exec(sid, "sleep 3", timeout_sec=3)
+    assert result.exit_code is None and result.timed_out and result.stdout == b"data"
+
+    provider.env["FAKE_MODE"] = "bg_timeout"
+    result = provider.exec(sid, "sleep 61", timeout_sec=61)
+    assert result.exit_code is None and result.timed_out
+
+    provider.env["FAKE_MODE"] = "unknown"
+    with pytest.raises(SandboxUnknownState):
+        provider.exec(sid, "true", timeout_sec=3)
+
+    provider.env["FAKE_MODE"] = "bad_json"
+    with pytest.raises(SandboxError):
+        provider._call(["status", sid])
+
+    provider.env["FAKE_MODE"] = "non_obj"
+    with pytest.raises(SandboxError):
+        provider._call(["status", sid])
+
+    provider.env["FAKE_MODE"] = "local_timeout"
+    with pytest.raises(SandboxUnknownState):
+        provider._call(["run", sid], timeout=0.2)
+    with pytest.raises(SandboxUnknownState):
+        provider._call(["run", sid], timeout=0.2, cancel=threading.Event())
+
+    provider.env["FAKE_MODE"] = "ok"
+    provider.kill(sid)
+
+    calls = [json.loads(line) for line in (root / "calls").read_text(encoding="utf-8").splitlines()]
+    assert "--shared-workspace=false" in calls[0]
+    assert calls[0][calls[0].index("--idempotency-key") + 1] == "same-key"
+    assert all("--log-file" not in args for args in calls)
+    assert any(args[1] == "run-bg" and "--cancel-on-timeout" in args for args in calls)
+    assert any(args[1] == "stat" for args in calls)
+    assert calls[-1][1] == "kill"
+
+    missing_cli = DeltaCliSandbox("/nonexistent/delta-cli-bin")
+    with pytest.raises(SandboxError):
+        missing_cli._call(["list"])
+
+
+def test_executable_cli_cancel_terminates_child(fake_delta_cli: tuple[DeltaCliSandbox, Path]) -> None:
+    provider, root = fake_delta_cli
+    pre = threading.Event()
+    pre.set()
+    res_pre = provider.exec("fake-id", "echo never", timeout_sec=5, cancel=pre)
+    assert res_pre.exit_code is None and not res_pre.timed_out
+
+    provider.env["FAKE_MODE"] = "cancel"
+    cancel = threading.Event()
+    results: list[Any] = []
+    thread = threading.Thread(
+        target=lambda: results.append(provider.exec("fake-id", "sleep 60", timeout_sec=60, cancel=cancel))
+    )
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not (root / "pid").exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    try:
+        assert (root / "pid").exists()
+        pid = int((root / "pid").read_text(encoding="utf-8"))
+        start = time.monotonic()
+        cancel.set()
+        thread.join(timeout=3)
+        assert not thread.is_alive() and time.monotonic() - start < 3
+        assert results[0].exit_code is None and not results[0].timed_out
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        cancel.set()
+        thread.join(timeout=3)
