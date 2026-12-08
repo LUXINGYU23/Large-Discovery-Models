@@ -638,3 +638,123 @@ def test_executable_cli_cancellable_exec_streams_polls_and_cancels_remote(
         args[1:4] == ["cancel", "fake-id", "--execution-id"] and args[4] == "exec-fake-1"
         for args in calls
     )
+
+
+def test_cancellable_exec_falls_back_to_summary_file_when_stream_and_poll_omit_summary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When SSE ends early and poll logs omit result_summary/stdout, fall back to {path}/summary."""
+    provider = DeltaCliSandbox()
+    captured_commands: list[str] = []
+    read_paths: list[str] = []
+
+    def fake_call(args: list[object], **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        cmd = str(args[0])
+        if cmd == "run-bg":
+            captured_commands.append(str(args[args.index("--command") + 1]))
+            return _reply(data={"execution_id": "exec-race-1"})
+        if cmd == "logs":
+            return _reply(
+                data={
+                    "finished": True,
+                    "exit_code": 0,
+                    "log_file": "/workspace/u/sandbox_logs/delta-result-exec-race-1.json",
+                }
+            )
+        raise AssertionError(f"unexpected _call: {args}")
+
+    def fake_read(sid: str, remote_path: str, target: Path) -> None:
+        assert sid == "sid-race"
+        read_paths.append(remote_path)
+        if remote_path.endswith("/summary"):
+            Path(target).write_text('{"rc":17,"out":5,"err":3}\n', encoding="utf-8")
+        elif remote_path.endswith("/out"):
+            Path(target).write_bytes(b"hello")
+        elif remote_path.endswith("/err"):
+            Path(target).write_bytes(b"err")
+        else:
+            raise AssertionError(f"unexpected remote_path: {remote_path}")
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    monkeypatch.setattr(provider, "_stream_execution", lambda *a, **kw: (False, None, "", 0))
+    monkeypatch.setattr(provider, "read", fake_read)
+
+    res = provider.exec("sid-race", "echo hello", timeout_sec=10, cancel=threading.Event())
+    assert (res.exit_code, res.stdout, res.stderr, res.timed_out) == (17, b"hello", b"err", False)
+    assert len(captured_commands) == 1
+    assert "/summary; cat " in captured_commands[0]
+    assert len(read_paths) == 3
+    assert read_paths[0].endswith("/summary")
+    assert read_paths[1].endswith("/out")
+    assert read_paths[2].endswith("/err")
+
+
+def test_exec_summary_fallback_to_log_file_sync_exec_and_error_propagation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback reads log_file if {path}/summary is absent, covers sync exec, and propagates fatal errors."""
+    provider = DeltaCliSandbox()
+    log_path = "/workspace/u/sandbox_logs/delta-result-2.json"
+
+    def fake_call_bg(args: list[object], **kwargs: Any) -> tuple[int, dict[str, Any]]:
+        if args[0] == "run-bg":
+            return _reply(data={"execution_id": "exec-log-1"})
+        if args[0] == "logs":
+            return _reply(data={"finished": True, "exit_code": 0, "log_file": log_path})
+        raise AssertionError(f"unexpected _call: {args}")
+
+    def fake_read_log_json(sid: str, remote_path: str, target: Path) -> None:
+        if remote_path.endswith("/summary"):
+            raise SandboxTransferError("summary missing")
+        if remote_path == log_path:
+            Path(target).write_text(
+                json.dumps({"stdout": 'noise\n{"rc":9,"out":2,"err":0}\n'}),
+                encoding="utf-8",
+            )
+            return
+        if remote_path.endswith("/out"):
+            Path(target).write_bytes(b"ok")
+            return
+        raise AssertionError(f"unexpected read: {remote_path}")
+
+    monkeypatch.setattr(provider, "_call", fake_call_bg)
+    monkeypatch.setattr(provider, "_stream_execution", lambda *a, **kw: (False, None, "", 0))
+    monkeypatch.setattr(provider, "read", fake_read_log_json)
+
+    res = provider.exec("sid-log", "echo ok", timeout_sec=10, cancel=threading.Event())
+    assert (res.exit_code, res.stdout, res.stderr, res.timed_out) == (9, b"ok", b"", False)
+
+    # Sync exec (cancel=None) also falls back to {path}/summary when data omits result_summary.
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(data={"exit_code": 0}))
+
+    def fake_read_sync_summary(sid: str, remote_path: str, target: Path) -> None:
+        if remote_path.endswith("/summary"):
+            Path(target).write_text('{"rc":0,"out":4,"err":0}\n', encoding="utf-8")
+        elif remote_path.endswith("/out"):
+            Path(target).write_bytes(b"sync")
+        else:
+            raise AssertionError(f"unexpected read: {remote_path}")
+
+    monkeypatch.setattr(provider, "read", fake_read_sync_summary)
+    res_sync = provider.exec("sid-sync", "echo sync", timeout_sec=5)
+    assert (res_sync.exit_code, res_sync.stdout, res_sync.stderr) == (0, b"sync", b"")
+
+    # When both {path}/summary and log_file lack a valid summary, raise SandboxUnknownState.
+    monkeypatch.setattr(provider, "_call", fake_call_bg)
+
+    def fake_read_empty(sid: str, remote_path: str, target: Path) -> None:
+        if remote_path.endswith("/summary"):
+            raise FileNotFoundError("no summary")
+        Path(target).write_text('{"stdout":"no-json-summary"}\n', encoding="utf-8")
+
+    monkeypatch.setattr(provider, "read", fake_read_empty)
+    with pytest.raises(SandboxUnknownState, match="missing command result summary"):
+        provider.exec("sid-miss", "true", timeout_sec=10, cancel=threading.Event())
+
+    # Fatal SandboxGone during fallback read must propagate instead of turning into missing summary.
+    def fake_read_gone(sid: str, remote_path: str, target: Path) -> None:
+        raise SandboxGone("sandbox vanished")
+
+    monkeypatch.setattr(provider, "read", fake_read_gone)
+    with pytest.raises(SandboxGone):
+        provider.exec("sid-gone", "true", timeout_sec=10, cancel=threading.Event())

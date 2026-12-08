@@ -46,18 +46,21 @@ full candidate details can be retrieved on demand.
 
 ### Host runtime assembly
 
-All six tasks use `ldm_tts.harness.container.pi_sidecar_command` for Docker
-launches. It owns Docker host/user selection, local KVM group access, the Gondolin
-cache and overlay directories, runtime environment variables, and the artifact
-and cache mounts. Tasks pass their additional mounts and environment variables
-explicitly; the launcher does not inspect task arguments or choose a research role.
+All six tasks assemble Pi clients and compiled-policy executors through
+`ldm_tts.harness.HarnessRuntime` (`ldm_tts/harness/runtime.py`), while
+preserving the existing local Docker + `/dev/kvm` + Gondolin path whenever no
+runtime configuration is supplied. See [Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md)
+for hybrid Docker (zero-KVM) and pure Delta cloud sandbox (zero-Docker,
+zero-KVM) configurations.
 
 | Component | Owns |
 | --- | --- |
 | Task client factory | Public context files, role profiles, submission contracts, task tools, MCP servers, network policy and per-role limits in `PiHarnessConfig` |
-| `pi_sidecar_command` | Host paths and Docker arguments; common writable runtime mounts and explicitly declared task mounts |
-| `HarnessClient` | Process start/close, secret bootstrap, request correlation and bounded recovery; constructing a client does not start it |
-| `harness/protocol.py` / `responses.py` | Protocol values and errors / response structure, submission digests and usage validation |
+| `HarnessRuntime` | Unified config precedence (`CLI > YAML sandbox: > LDM_HARNESS_RUNTIME_CONFIG > default`), `DockerSidecarTransport` / `ProcessSidecarTransport` path remapping, `RemoteToolHost` wiring, `SandboxPolicyExecutor` / `DockerPolicyExecutor` construction, and backend-aware dependency checks |
+| `pi_sidecar_command` | Host paths and Docker arguments for `DockerSidecarTransport` (`kvm=True` in local Gondolin mode; `kvm=False` without Gondolin cache mounts in remote Docker sidecar mode) |
+| `RemoteToolHost` | Per-profile remote sandbox lifecycle (`open`, `exec`, file ops, `put_resource`, `sync`, `release`), cross-boundary `.ldm-resources`/`.web-evidence` preservation, and recovery re-sync |
+| `HarnessClient` | Process start/close, secret bootstrap, protocol `0.5.0` (with `0.4.0`/`0.3.0` Gondolin backward compatibility), concurrent tool RPC dispatch, and bounded recovery; constructing a client does not start it |
+| `harness/protocol.py` / `responses.py` | Protocol values and errors (`HarnessError`, `HarnessInfraError`) / response structure, submission digests and usage validation |
 | `ResearchCoordinator` / task expander | Main and branch scheduling, immutable fork sources, evidence and usage accounting |
 
 Iron Mind, SynthonBench, NucleoBench, ReaSyn and AtomWorld expose `create_client` in their
@@ -113,24 +116,32 @@ The public `ldm_tts.harness` package provides:
 | `HarnessMcpServer` | One allowlisted stdio or Streamable HTTP MCP server. |
 | `HarnessLimits` | Per-turn wall time and per-tool call budgets. |
 | `HarnessTurn` | One profile round with deterministic history lineage and task input. |
-| `HarnessClient` | Sidecar lifecycle, secret bootstrap, protocol validation, and turn execution. |
+| `HarnessClient` | Sidecar lifecycle, secret bootstrap, protocol `0.5.0` validation, concurrent tool RPCs, and turn execution. |
+| `HarnessInfraError` | Infrastructure-level sidecar error (`error.code == "infra_error"`, e.g. remote `open`/`sync` failure) that aborts without writing degraded fallbacks. |
+| `HarnessRuntime` | Unified factory selecting local Gondolin vs remote sandbox transports, `RemoteToolHost`, policy executors, and preflight checks. |
+| `add_runtime_cli_args` | Registers optional `--harness-runtime-config` and `--harness-sidecar-transport` (`argparse.SUPPRESS`) without altering default `vars(args)`. |
+| `RemoteToolHost` | Manages per-profile remote sandboxes (`SandboxProvider`) for Pi `tool_backend="remote"` turns. |
 | `HarnessSubmissionValidation` | Task-owned `accept`, `retry`, or `reject_turn` decision with actionable errors. |
 | `HarnessTurnResult` | Committed generic submission, artifact descriptors, session lineage, and measured usage. |
 | `PolicyCapabilityContract` | Versioned task feature schema and enabled compiled-policy capabilities. |
 | `PolicyRoundInput` | Aligned numeric history, explicit history identities and rounds, measured records, and task-owned contexts. |
 | `OptimizationPolicyAdapter` | Task-owned prediction feedback and scientific execution validation. |
 | `PolicyResearchController` | Policy turn orchestration, task validation, execution, fallback and usage accounting. |
-| `PolicyExecutor` | Isolated execution boundary for accepted policy artifacts. |
+| `PolicyExecutor` | Isolated execution boundary for accepted policy artifacts (`DockerPolicyExecutor` and `SandboxPolicyExecutor`). |
+| `PolicyInfraError` | Infrastructure failure from `SandboxPolicyExecutor` that aborts the round cleanly without writing `runtime_fallback`. |
 
 Pi-specific configuration is imported from `ldm_tts.harness.pi`:
 `PiHarnessConfig` extends the pool configuration with its provider, tools,
-MCP servers, network policy, and `PiGuestRuntime`. Other backends can extend
-`HarnessPoolConfig` without importing Pi or declaring a Gondolin guest.
+MCP servers, network policy, `tool_backend` (`"gondolin"` default or
+`"remote"`), optional `PiGuestRuntime` (required in `"gondolin"` mode, omitted
+in `"remote"` mode), and optional `remote_environment`. Other backends can
+extend `HarnessPoolConfig` without importing Pi or declaring a Gondolin guest.
 
-The Pi sidecar in `harnesses/pi` uses the OpenAI Responses wire format. It owns
-session lifecycle, automatic context compaction, isolated file and shell tools,
-web and Context7 extensions, MCP clients, terminal submission, and redacted
-provider capture.
+The Pi sidecar in `harnesses/pi` implements protocol `0.5.0` (backward-compatible
+with `0.4.0` and `0.3.0` under `gondolin`), defaults to the OpenAI Responses
+wire format, and owns session lifecycle, automatic context compaction, isolated
+file and shell tools (local Gondolin or remote sandbox RPC), web and Context7
+extensions, MCP clients, terminal submission, and redacted provider capture.
 
 ### Compiled policy ownership
 
@@ -142,7 +153,7 @@ state. Tasks import the contracts and controller from `ldm_tts.harness`.
 | `policy_contract.py` | Capability schema, validated round inputs, compiled results, task adapter protocol and the replace/keep/disable submission contract |
 | `policy.py` | `PolicyResearchController`: feedback delivery, turn construction, submission validation, execution, fallback selection and usage accounting |
 | `policy_store.py` | `PolicyStore`: round inputs, prediction records, immutable epochs, active pointers, result persistence and integrity checks on resume |
-| `policy_execution.py` | The executor contract and isolated Docker execution of generated artifacts |
+| `policy_execution.py` | The executor contract, `DockerPolicyExecutor`, `SandboxPolicyExecutor`, `PolicyInfraError`, and shared output validation |
 
 `PolicyStore` is a concrete filesystem component. It does not call the model,
 execute artifacts or decide which policy to use. The controller does not read or
@@ -155,7 +166,10 @@ epoch copies the submitted snapshot, verifies its digest, writes validation and
 evaluation records, and commits its manifest before updating the active pointer.
 Compiled arrays are written before `result.json`; only a result with matching input
 and array digests can be replayed without another turn or usage charge. Failed
-research retains its usage and uses the existing previous-policy/default fallback.
+research retains its usage and uses the existing previous-policy/default fallback,
+whereas infrastructure failures (`PolicyInfraError` and `HarnessInfraError`) abort
+the current round without writing `runtime_fallback` or `result.json` so the round
+can be resumed cleanly once the sandbox backend recovers.
 Prediction records cannot be replaced with different values.
 
 The on-disk layout remains `rounds/round_NNN`, `epochs/epoch_NNN`,
@@ -167,7 +181,8 @@ experiment reports use these persisted artifacts without a migration.
 Pi extensions are opt-in runtime features: omitting their configuration keeps
 the ordinary sidecar and tool set unchanged. `PiHarnessConfig.sol_pi` carries
 the optional SoL-Pi configuration; a task may expose an explicit config path
-when it needs that extension. Extension integration remains in the sidecar,
+when it needs that extension. SoL-Pi is supported in local `gondolin` mode and
+explicitly rejected when `tool_backend` is `"remote"`. Extension integration remains in the sidecar,
 not in task resources or task validation. It may add session tools and context
 management, but it cannot alter candidate admission, measured history, the
 surrogate, acquisition, or evaluation. See the [Pi sidecar guide](../harnesses/pi/README.md#sol-pi)
@@ -417,9 +432,13 @@ expose only relative path, size, and digest metadata on the wire.
 
 ## Task Guest Runtime
 
-Each Harness task owns a `resources/harness/image/` recipe. Its descriptor
-names the pinned Dockerfile inputs, COW rootfs size, and smoke script. The
-descriptor digest becomes the only image reference accepted by the protocol.
+Each Harness task owns a `resources/harness/image/` recipe (`Dockerfile`,
+lockfiles, `guest-image.json`, and `smoke.sh`). In the default local Linux mode
+(`local_gondolin`), the recipe builds a digest-addressed Gondolin microVM guest;
+in `remote_sandbox` mode (zero-KVM local Docker or zero-Docker Delta cloud
+sandboxes), the same `Dockerfile` builds a clean container image mapped under
+`sandbox.images.<provider>` (see [Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md)
+— never use `discovery-bench-*-agent` images containing built-in scorers).
 
 ### Guest Runtime Contract
 
@@ -437,7 +456,8 @@ and smoke test. The Pi sidecar injects this contract into every Agent session;
 its implementation-level wording is documented in
 [`harnesses/pi/README.md`](../harnesses/pi/README.md#guest-runtime-contract).
 
-Build and smoke the selected task guest before a campaign:
+For **default `local_gondolin` mode**, build and smoke the selected task guest
+before a campaign:
 
 ```bash
 npm --prefix harnesses/pi ci
@@ -447,12 +467,20 @@ npm --prefix harnesses/pi run smoke:task-guest -- \
   --task <task_id> --cache-dir /path/to/harness-cache
 ```
 
-Guest building requires Docker, `e2fsprogs`, `cpio`, and `lz4` on a Linux host.
-Guest smoke additionally requires Linux KVM and the host-architecture QEMU
-system emulator. The selected cache holds `images/`, task build records, temporary build state,
-Gondolin session state, and session COW overlays. A campaign resolves only a
-complete local image with matching recipe metadata and asset checksums; absent
-or mismatched images fail before the sidecar starts.
+Local Gondolin guest building requires Docker, `e2fsprogs`, `cpio`, and `lz4`
+on a Linux host, and local guest smoke additionally requires Linux KVM and the
+host-architecture QEMU system emulator. The selected cache holds `images/`,
+task build records, temporary build state, Gondolin session state, and session
+COW overlays. A local Gondolin campaign resolves only a complete local image
+with matching recipe metadata and asset checksums; absent or mismatched images
+fail before the sidecar starts.
+
+For **`remote_sandbox` mode** (no `/dev/kvm`; no Docker when using
+`sidecar.transport: process` with `delta_cli`), skip Gondolin guest builds,
+build the Pi sidecar (`npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build`,
+Node.js `>=22.15`, or `docker build -f harnesses/pi/Dockerfile.pinned ...`), and
+configure `sandbox.images` as described in
+[Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md).
 
 On POSIX hosts the task runner passes its current UID:GID to the sidecar so
 bind-mounted artifacts and cache remain writable. When local KVM is present,

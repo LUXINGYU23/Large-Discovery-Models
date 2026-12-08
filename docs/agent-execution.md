@@ -242,6 +242,7 @@ minutes. A 20-attempt warm-up plus 100 outer iterations can take many hours.
 - nanoGPT supports `args.resume-from=<run-dir-or-summary>` and restores state counters, buffers, schema, and iteration numbering.
 - Antibody writes per-evaluation artifacts but does not have the same general resume contract. Preserve the run directory and relaunch only with a documented recovery plan.
 - Never delete or overwrite a partial run while diagnosing it.
+- Under cloud/remote sandbox compiled-policy execution, `PolicyInfraError` and `HarnessInfraError` abort the current round without writing `runtime_fallback` or `result.json`; fix the infrastructure issue and resume cleanly. See [Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md).
 
 Before resuming, validate the last complete record and use a new log file. Do
 not count generated proposal states as completed real evaluations.
@@ -358,3 +359,25 @@ improved. They do not isolate causality. Report the following distinction:
 - Runnable: supported by successful end-to-end artifacts.
 - Optimization progress: supported by improving trajectories.
 - Causal LDM advantage: requires controlled baselines, ablations, and multiple seeds.
+
+## 15. Cloud Sandbox And Remote Execution
+
+Persistent Pi tasks default to local Linux Docker + `/dev/kvm` + Gondolin when no runtime config is supplied. To run without `/dev/kvm` or without Docker, supply a runtime configuration using the strict priority order:
+
+1. CLI flags (`--harness-runtime-config`, `--harness-sidecar-transport`, `--harness-sidecar-image`)
+2. Experiment/suite YAML top-level `sandbox:`
+3. Environment variable `LDM_HARNESS_RUNTIME_CONFIG`
+4. Default (`local_gondolin`)
+
+Operational rules for cloud sandboxes (full details in [cloud-sandbox.md](cloud-sandbox.md)):
+
+- Copy [`config/sandbox/delta.example.yaml`](../config/sandbox/delta.example.yaml) or [`config/sandbox/docker.example.yaml`](../config/sandbox/docker.example.yaml) outside Git; never hardcode platform image names, private URLs, or credentials in repository files.
+- **Never** map tasks or `policy_runner` to `discovery-bench-*-agent` images containing built-in platform evaluators/scorers.
+- For `sidecar.transport: process`, build the sidecar once with `npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build` (Node.js `>=22.15`).
+- Reap abandoned sandboxes across all pool ledgers (`harness/main`, per-round fork/branch directories, and `policy_harness`) after hard crashes with:
+  ```bash
+  find <campaign_run_dir> -name sandbox_ledger.jsonl -exec \
+    python -m ldm_tts.sandbox reap --ledger {} --config <runtime.yaml> \;
+  ```
+- Run heavy tests on remote SSH hosts or Delta cloud sandboxes with `./scripts/remote_run.sh` (configured via `config/remote.example.yaml`).
+- Validate a cloud sandbox configuration without spending LLM API credits via `python scripts/smoke_cloud_sandbox.py --runtime-config <runtime.yaml>`.

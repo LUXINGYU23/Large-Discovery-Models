@@ -56,6 +56,34 @@ def _extract_trailing_summary(text: str) -> dict[str, Any]:
     return {}
 
 
+def _extract_summary_from_text(text: str) -> dict[str, Any]:
+    summary = _extract_trailing_summary(text)
+    if "rc" in summary:
+        return summary
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict):
+            raw_summary = parsed.get("result_summary")
+            if isinstance(raw_summary, str):
+                try:
+                    raw_summary = json.loads(raw_summary)
+                except ValueError:
+                    raw_summary = None
+            if isinstance(raw_summary, dict) and "rc" in raw_summary:
+                return raw_summary
+            for key in ("stdout", "output", "stdout_tail"):
+                val = parsed.get(key)
+                if isinstance(val, str) and val:
+                    extracted = _extract_trailing_summary(val)
+                    if "rc" in extracted:
+                        return extracted
+    return {}
+
+
 class DeltaCliSandbox:
     def __init__(
         self,
@@ -397,6 +425,29 @@ class DeltaCliSandbox:
                 self._cancel_execution(sandbox_id, execution_id)
                 return True, {}
 
+    def _read_fallback_summary(
+        self,
+        sandbox_id: str,
+        path: str,
+        log_file: Any = None,
+    ) -> dict[str, Any]:
+        candidates = [f"{path}/summary"]
+        if isinstance(log_file, str) and log_file.strip():
+            candidates.append(log_file.strip())
+        with tempfile.TemporaryDirectory() as temp:
+            for index, remote_path in enumerate(candidates):
+                target = Path(temp) / f"summary-{index}"
+                try:
+                    self.read(sandbox_id, remote_path, target)
+                except (FileNotFoundError, SandboxTransferError):
+                    continue
+                summary = _extract_summary_from_text(
+                    target.read_text(encoding="utf-8", errors="replace")
+                )
+                if "rc" in summary:
+                    return summary
+        return {}
+
     def _read_exec_outputs(
         self,
         sandbox_id: str,
@@ -495,6 +546,8 @@ class DeltaCliSandbox:
             summary = _extract_trailing_summary(candidate_out)
 
         if not timed_out and "rc" not in summary:
+            summary = self._read_fallback_summary(sandbox_id, path, complete.get("log_file"))
+        if not timed_out and "rc" not in summary:
             raise SandboxUnknownState("missing command result summary")
 
         stdout_bytes, stderr_bytes = self._read_exec_outputs(
@@ -527,7 +580,8 @@ class DeltaCliSandbox:
         shell = (
             f"mkdir -p {q}; ( {command}\n) >{q}/out 2>{q}/err; rc=$?; "
             f'printf \'{{"rc":%d,"out":%d,"err":%d}}\\n\' "$rc" '
-            f'"$(stat -c %s {q}/out)" "$(stat -c %s {q}/err)"'
+            f'"$(stat -c %s {q}/out)" "$(stat -c %s {q}/err)" >{q}/summary; '
+            f"cat {q}/summary"
         )
         if cancel is not None:
             return self._exec_cancellable(
@@ -562,6 +616,16 @@ class DeltaCliSandbox:
         summary = data.get("result_summary") or {}
         if isinstance(summary, str):
             summary = json.loads(summary)
+        if not isinstance(summary, dict) or "rc" not in summary:
+            candidate_out = ""
+            if isinstance(data.get("stdout"), str) and data["stdout"]:
+                candidate_out = data["stdout"]
+            elif isinstance(data.get("stdout_tail"), str) and data["stdout_tail"]:
+                candidate_out = data["stdout_tail"]
+            if candidate_out:
+                summary = _extract_trailing_summary(candidate_out)
+        if not timed_out and "rc" not in summary:
+            summary = self._read_fallback_summary(sandbox_id, path, data.get("log_file"))
         if not timed_out and "rc" not in summary:
             raise SandboxUnknownState("missing command result summary")
         stdout_bytes, stderr_bytes = self._read_exec_outputs(

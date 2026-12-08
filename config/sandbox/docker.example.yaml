@@ -9,7 +9,7 @@
 mode: remote_sandbox
 
 sidecar:
-  # Use `process` (bare Node >= 24) or `docker` (container sidecar without /dev/kvm).
+  # Use `process` (bare Node >= 22.15) or `docker` (container sidecar without /dev/kvm).
   transport: process
   harness_dir: "{repo_root}/harnesses/pi"
   node: node
