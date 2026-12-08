@@ -14,7 +14,7 @@ import pytest
 
 from ldm_rl.episode import run_episode as run_module
 from ldm_rl.episode.pi_command import custom_models_json
-from ldm_rl.episode.runners import SandboxEpisodeRunner
+from ldm_rl.episode.runners import HarborEpisodeRunner, SandboxEpisodeRunner
 from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
 from ldm_rl.episode.status import classify
 from ldm_rl.profile import PROFILE_DIR
@@ -24,6 +24,7 @@ from ldm_rl.sandbox.base import (
     SandboxCreateError,
     SandboxGone,
     SandboxTransferError,
+    SandboxUnknownState,
 )
 from ldm_rl.sandbox.config import Execution
 from ldm_rl.sandbox.fake import FakeSandboxProvider
@@ -601,3 +602,173 @@ def test_run_episode_with_sandbox_runner_end_to_end_and_resume(tmp_path, monkeyp
     assert reloaded == record
     assert reloaded.execution == record.execution
     assert len(closed) == 1
+
+
+@pytest.mark.parametrize("stage,exc", [
+    ("download", FileNotFoundError("/ldm/transfer/missing.tar")),
+    ("upload", OSError("broken pipe during transfer")),
+])
+def test_sandbox_runner_transfer_os_errors_write_exec_and_record(tmp_path, monkeypatch, stage, exc):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    if stage == "download":
+        def fail_read(sid, path, target):
+            raise exc
+        monkeypatch.setattr(fake, "read", fail_read)
+    else:
+        orig_write = fake.write
+
+        def fail_write(sid, path, source):
+            if path == "/ldm/run/instruction":
+                raise exc
+            return orig_write(sid, path, source)
+
+        monkeypatch.setattr(fake, "write", fail_write)
+
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    monkeypatch.setattr(run_module, "_register", lambda *args: ("route1", "http://gw:8900/r/route1", "gw"))
+    monkeypatch.setattr(run_module, "_close", lambda *args: None)
+    monkeypatch.setattr(run_module, "_code_commit", lambda: "abc123")
+    monkeypatch.setattr(run_module, "normalize_responses", lambda items: {})
+
+    _make_snapshot(tmp_path)
+    provider, _ = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    record = run_module.run_episode(spec, _make_case(), PROFILE_DIR, ctx)
+
+    out = episode_dir(tmp_path, spec)
+    assert (out / "raw/exec.json").is_file()
+    assert (out / "record.json").is_file()
+    exec_data = json.loads((out / "raw/exec.json").read_text())
+    rec_data = json.loads((out / "record.json").read_text())
+    assert exec_data["exception_type"] == "SandboxError"
+    assert exec_data["finished"] is False
+    assert type(exc).__name__ in exec_data["failure_detail"]["error"]
+    assert (record.status, record.failure) == ("infra_failure", "env_error")
+    assert rec_data["failure_detail"] == exec_data["failure_detail"]
+    assert fake.killed == [exec_data["environment"]["sandbox_id"]]
+
+
+@pytest.mark.parametrize("mode", ["raise", "none_exit", "best_effort_pull_fails"])
+def test_sandbox_runner_unknown_state_preserves_artifacts_before_kill(tmp_path, monkeypatch, mode):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+
+    def on_exec(sid, command, timeout_sec):
+        if "pi --print --mode json" in command:
+            sessions = fake.sandboxes[sid] / "logs/agent/pi/sessions"
+            sessions.mkdir(parents=True, exist_ok=True)
+            (sessions / "s1.jsonl").write_text('{"type":"preserved"}\n')
+            (fake.sandboxes[sid] / "logs/agent/pi.txt").write_text("partial log\n")
+            if mode == "none_exit":
+                return ExecResult(None, b"", b"", False, 0.3)
+            raise SandboxUnknownState("CLI stream disconnected")
+        return None
+
+    fake.on_exec = on_exec
+    if mode == "best_effort_pull_fails":
+        monkeypatch.setattr(fake, "read", lambda sid, path, target: (_ for _ in ()).throw(SandboxGone("gone")))
+
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    exec_data = json.loads((out / "raw/exec.json").read_text())
+    assert execution.exception_type == "SandboxError"
+    assert execution.finished is False
+    assert "SandboxUnknownState" in execution.failure_detail["error"]
+    assert exec_data["exception_type"] == "SandboxError"
+    assert "SandboxUnknownState" in exec_data["failure_detail"]["error"]
+    assert fake.killed == [execution.environment["sandbox_id"]]
+    if mode != "best_effort_pull_fails":
+        assert (out / "raw/agent/pi/sessions/s1.jsonl").read_text() == '{"type":"preserved"}\n'
+        assert (out / "raw/agent/pi.txt").read_text() == "partial log\n"
+
+
+def test_custom_profile_fourth_skill_matches_between_harbor_and_sandbox(tmp_path, monkeypatch):
+    import asyncio
+    import shutil
+    from pathlib import PurePosixPath
+    from unittest.mock import AsyncMock
+
+    import yaml
+
+    from ldm_rl.episode.harbor_pi import LdmPi
+
+    custom_profile = tmp_path / "custom_profile"
+    shutil.copytree(PROFILE_DIR, custom_profile)
+    (custom_profile / "skills/domain-priors").mkdir(parents=True)
+    (custom_profile / "skills/domain-priors/SKILL.md").write_text("# Domain priors\n")
+    cfg = yaml.safe_load((custom_profile / "profile.yaml").read_text())
+    cfg["skills"] = [*cfg["skills"], "domain-priors"]
+    (custom_profile / "profile.yaml").write_text(yaml.safe_dump(cfg))
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    case = _make_case()
+
+    # 1. HarborEpisodeRunner -> LdmPi.run
+    captured_env = {}
+
+    def fake_harbor_run(cmd, **kwargs):
+        captured_env.update(kwargs["env"])
+        jobs = Path(cmd[cmd.index("--jobs-dir") + 1])
+        res = jobs / "job/trial/result.json"
+        res.parent.mkdir(parents=True)
+        res.write_text('{"agent_execution":{"finished_at":"2026-01-01T00:00:00Z"},"agent_info":{"version":"0.85.1"}}')
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_harbor_run)
+    harbor_out = tmp_path / "harbor_ep"
+    harbor_out.mkdir()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    HarborEpisodeRunner().run(
+        out=harbor_out, snapshot=snapshot, case=case, profile=custom_profile, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert json.loads(captured_env["LDM_PI_SKILLS"]) == cfg["skills"]
+
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", captured_env["LDM_PI_MODEL_ENTRY"])
+    monkeypatch.setenv("LDM_PI_SKILLS", captured_env["LDM_PI_SKILLS"])
+    obj = object.__new__(LdmPi)
+    obj.options = SimpleNamespace(model_api=provider.api, reasoning_effort=model.thinking)
+    obj.model_name = f"harbor-endpoint/{model.id}"
+    obj.environment_logs_dir = PurePosixPath("/logs/agent")
+    obj._prompt_template_path = None
+    obj._model_connection = None
+    access = SimpleNamespace(execution_base_url="http://gw:8900/r/ep1", env={"LDM_MODEL_KEY": "unused"})
+    monkeypatch.setattr(LdmPi, "model_connection", property(lambda self: access))
+    obj._write_custom_models_json = AsyncMock()
+    obj.exec_as_agent = AsyncMock()
+    asyncio.run(obj.run("instruction", object(), object()))
+    harbor_cmd = obj.exec_as_agent.await_args_list[-1].args[1]
+
+    # 2. SandboxEpisodeRunner
+    monkeypatch.undo()
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    sb_out = tmp_path / "sandbox_ep"
+    sb_out.mkdir()
+    SandboxEpisodeRunner().run(
+        out=sb_out, snapshot=snapshot, case=case, profile=custom_profile, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    sandbox_cmd = next(cmd for cmd, _ in fake.exec_commands if "pi --print --mode json" in cmd)
+
+    harbor_skills = re.findall(r"--skill \S+", harbor_cmd)
+    sandbox_skills = re.findall(r"--skill \S+", sandbox_cmd)
+    assert harbor_skills == sandbox_skills == [
+        "--skill /workspace/.ldm-resources/skills/0/experimental-design",
+        "--skill /workspace/.ldm-resources/skills/1/scientific-critical-thinking",
+        "--skill /workspace/.ldm-resources/skills/2/research-history",
+        "--skill /workspace/.ldm-resources/skills/3/domain-priors",
+    ]

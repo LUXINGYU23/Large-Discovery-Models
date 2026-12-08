@@ -123,6 +123,32 @@ def test_ldm_pi_command_and_models_golden(monkeypatch):
     assert "LDM_PI_INSTRUCTION" not in expected_pi and "printf" not in expected_pi
 
 
+def test_ldm_pi_uses_ldm_pi_skills_env(monkeypatch):
+    import json
+
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", '{"id":"model"}')
+    skills = [
+        "experimental-design",
+        "scientific-critical-thinking",
+        "research-history",
+        "domain-priors",
+    ]
+    monkeypatch.setenv("LDM_PI_SKILLS", json.dumps(skills))
+    obj = agent()
+    obj.model_name = "harbor-endpoint/model"
+    obj.environment_logs_dir = PurePosixPath("/logs/agent")
+    obj._prompt_template_path = None
+    obj._model_connection = None
+    access = SimpleNamespace(execution_base_url="http://proxy/v1", env={"LDM_MODEL_KEY": "fake"})
+    monkeypatch.setattr(LdmPi, "model_connection", property(lambda self: access))
+    obj._write_custom_models_json = AsyncMock()
+    obj.exec_as_agent = AsyncMock()
+    asyncio.run(obj.run("hello", object(), object()))
+    command = obj.exec_as_agent.await_args_list[-1].args[1]
+    assert command.count("--skill ") == 4
+    assert "--skill /workspace/.ldm-resources/skills/3/domain-priors " in command
+
+
 def test_harbor_fake_model_smoke(tmp_path):
     """Opt-in H20 smoke using the merged profile and fake model."""
     import json
