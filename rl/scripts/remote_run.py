@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -191,7 +192,7 @@ export UV_PROJECT_ENVIRONMENT={q_venv}
 ) 8>{q_lock}
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 '''
-    snapshot_pattern = shlex.quote(f'{work_root}/wt/{slot}-') + '[0-9a-f]' * 8 + '-??????'
+    snapshot_glob = shlex.quote(f'{slot}-') + '[0-9a-f]' * 8 + '-??????'
     cuda_export = '' if cuda_visible is None else f' CUDA_VISIBLE_DEVICES={shlex.quote(str(cuda_visible))}'
     exec_prefix = f'timeout {timeout}' if nice is None else f'timeout {timeout} nice -n {int(nice)}'
 
@@ -211,9 +212,13 @@ runtmp=$(mktemp -d {shlex.quote(f'{work_root}/tmp/{slot}-XXXXXX')})
 tar -xf - -C "$snapshot"
 echo HEAD={sha}
 # Never remove an active snapshot; keep at least the three newest for this slot.
-for old in $(ls -td {snapshot_pattern} 2>/dev/null | tail -n +4); do
-  ( flock -n -x 8 && rm -rf "$old" ) 8>"$old/.running" || true
-done
+(
+  cd {q_wt}
+  ls -1dt -- {snapshot_glob} 2>/dev/null | tail -n +4 | while IFS= read -r old; do
+    [ -n "$old" ] || continue
+    ( flock -n -x 8 && rm -rf -- "$old" ) </dev/null 8>"$old/.running" || true
+  done
+)
 {venv}
 export npm_config_cache={q_npm}
 export PYTHONPATH="$snapshot/rl/src:$snapshot:"{shlex.quote(ds_path_remote)}
@@ -324,7 +329,7 @@ def _is_sandbox_already_gone(envelope):
     )
 
 
-def build_delta_create_argv(target):
+def build_delta_create_argv(target, idempotency_key=None):
     """Build delta-cli sandbox create argv from target config."""
     image_name = target.get('image_name')
     if not isinstance(image_name, str) or not image_name.strip():
@@ -355,6 +360,8 @@ def build_delta_create_argv(target):
         '--ready-timeout', str(ready_timeout),
         f'--shared-workspace={str(shared_workspace).lower()}',
     ])
+    if idempotency_key:
+        argv.extend(['--idempotency-key', str(idempotency_key)])
     return argv
 
 
@@ -460,22 +467,33 @@ def _collect_delta_output(cli_bin, sandbox_id, data, rc):
 
 def kill_sandbox(cli_bin, sandbox_id):
     """Destroy a Delta sandbox; treat sandbox_already_gone as clean success."""
+    manual_cmd = f'{cli_bin} sandbox kill {sandbox_id}'
     try:
         proc, env = _run_delta_cli([cli_bin, 'sandbox', 'kill', sandbox_id])
     except Exception as exc:
-        print(f'WARNING: failed to kill sandbox {sandbox_id}: {exc}', file=sys.stderr)
+        print(
+            f'ERROR: failed to destroy sandbox {sandbox_id}: {exc}; '
+            f'reclaim manually with: {manual_cmd}',
+            file=sys.stderr,
+        )
         return False
     if env and (env.get('ok') is True or _is_sandbox_already_gone(env)):
         return True
     if proc.returncode == 0 and env is None:
         return True
-    print(f'WARNING: {_format_delta_error(f"sandbox kill {sandbox_id}", proc, env)}', file=sys.stderr)
+    detail = _format_delta_error(f'sandbox kill {sandbox_id}', proc, env)
+    print(
+        f'ERROR: {detail}; sandbox {sandbox_id} may still be running; '
+        f'reclaim manually with: {manual_cmd}',
+        file=sys.stderr,
+    )
     return False
 
 
 def run_delta_sandbox_target(target, worktree, sha, args, command):
     """Execute the committed snapshot inside an ephemeral Delta sandbox."""
-    create_cmd = build_delta_create_argv(target)
+    idempotency_key = f'ldmrl-{sha[:8]}-{uuid.uuid4().hex[:16]}'
+    create_cmd = build_delta_create_argv(target, idempotency_key=idempotency_key)
     cli_bin = create_cmd[0]
     if target.get('env') is not None:
         # Validate env early before creating remote resources.
@@ -485,11 +503,31 @@ def run_delta_sandbox_target(target, worktree, sha, args, command):
     os.close(fd)
     tar_path = Path(tmp_name)
     sandbox_id = None
+    sandbox_cleaned = False
+    head_printed = False
+    in_create = False
+    pending_signal = None
     prev_handlers = {}
     is_main_thread = threading.current_thread() is threading.main_thread()
 
     def _handle_signal(signum, _frame):
+        nonlocal pending_signal
+        if in_create:
+            # Defer unwinding until create finishes so we can capture and destroy sandbox_id.
+            if pending_signal is None:
+                pending_signal = signum
+            return
         raise _Interrupted(signum)
+
+    def _cleanup_sandbox():
+        nonlocal sandbox_cleaned
+        if not sandbox_id or sandbox_cleaned:
+            return True
+        sandbox_cleaned = True
+        if is_main_thread:
+            for sig in prev_handlers:
+                signal.signal(sig, signal.SIG_IGN)
+        return kill_sandbox(cli_bin, sandbox_id)
 
     if is_main_thread:
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -508,9 +546,20 @@ def run_delta_sandbox_target(target, worktree, sha, args, command):
                 print(f'git archive failed (rc={arc.returncode}): {msg}', file=sys.stderr)
                 return arc.returncode
 
-            proc, env = _run_delta_cli(create_cmd)
+            in_create = True
+            try:
+                proc, env = _run_delta_cli(create_cmd)
+                if pending_signal is not None and env is None:
+                    # Child CLI may have been killed by a process-group signal; replay with
+                    # the same idempotency key to recover any allocated sandbox_id.
+                    proc, env = _run_delta_cli(create_cmd)
+            finally:
+                in_create = False
+
             if isinstance(env, dict) and isinstance(env.get('data'), dict) and env['data'].get('sandbox_id'):
                 sandbox_id = str(env['data']['sandbox_id'])
+            if pending_signal is not None:
+                raise _Interrupted(pending_signal)
             if not isinstance(env, dict) or env.get('ok') is not True or not sandbox_id:
                 print(_format_delta_error('sandbox create', proc, env), file=sys.stderr)
                 return proc.returncode if proc.returncode != 0 else 1
@@ -541,6 +590,7 @@ def run_delta_sandbox_target(target, worktree, sha, args, command):
                 '--format', 'json',
             ])
             print(f'HEAD={sha}', flush=True)
+            head_printed = True
             rc = resolve_delta_exit_code(env, proc.returncode)
             data = env.get('data') if isinstance(env, dict) and isinstance(env.get('data'), dict) else {}
             out_text, err_text = _collect_delta_output(cli_bin, sandbox_id, data, rc)
@@ -561,18 +611,20 @@ def run_delta_sandbox_target(target, worktree, sha, args, command):
             )
             if rc != 0 and (not err_text or error_type in ('timeout', 'unknown_execution_state')):
                 print(_format_delta_error('sandbox run-bg', proc, env), file=sys.stderr)
+            if not _cleanup_sandbox() and rc == 0:
+                rc = 1
             print(f'REMOTE_RC={rc}', flush=True)
             return rc
         except _Interrupted as exc:
             print(f'Interrupted by signal {exc.signum}; destroying sandbox', file=sys.stderr)
-            return 128 + exc.signum
+            _cleanup_sandbox()
+            rc = 128 + exc.signum
+            if head_printed:
+                print(f'REMOTE_RC={rc}', flush=True)
+            return rc
     finally:
-        if is_main_thread:
-            for sig in prev_handlers:
-                signal.signal(sig, signal.SIG_IGN)
         try:
-            if sandbox_id:
-                kill_sandbox(cli_bin, sandbox_id)
+            _cleanup_sandbox()
         finally:
             tar_path.unlink(missing_ok=True)
             if is_main_thread:

@@ -51,6 +51,12 @@ are well suited to pure Python unit tests and GPU training or inference runs. Te
 that require Harbor containers (Docker daemon) or Gondolin/TTS guests (`/dev/kvm`)
 must continue to run on SSH hosts that provide Docker and KVM.
 
+**Artifact persistence**: with `shared_workspace: false`, a Delta sandbox is
+destroyed immediately when the command finishes and its local filesystem is lost.
+For runs that produce checkpoints or other artifacts to keep, upload them to
+external storage before the command exits, or set `shared_workspace: true` and
+write outputs under `/workspace/{user_id}`.
+
 ## Scripted servers
 
 The original Responses server is still available:

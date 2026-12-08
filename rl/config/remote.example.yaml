@@ -52,5 +52,8 @@ targets:
     gpu_type: replace-with-gpu-type
     max_life: 120
     ready_timeout: 600
+    # With shared_workspace: false, the sandbox is destroyed immediately after the
+    # command exits. Upload checkpoints or artifacts to external storage before exit,
+    # or set shared_workspace: true and write outputs under /workspace/{user_id}.
     shared_workspace: false
     workdir_subdir: rl

@@ -1,8 +1,11 @@
 import builtins
 import importlib.util
+import io
 import json
+import os
 import signal
 import subprocess
+import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -318,7 +321,14 @@ def test_resolve_delta_exit_code_never_treats_unknown_as_zero():
     assert remote_run.resolve_delta_exit_code(None, 0) == 1
 
 
-def _install_fake_delta_subprocess(monkeypatch, run_bg_response, read_response=None, fail_on=None, kill_response=None):
+def _install_fake_delta_subprocess(
+    monkeypatch,
+    run_bg_response,
+    read_response=None,
+    fail_on=None,
+    kill_response=None,
+    create_response=None,
+):
     calls = []
     uploaded_tar = {}
 
@@ -333,6 +343,8 @@ def _install_fake_delta_subprocess(monkeypatch, run_bg_response, read_response=N
         if fail_on == sub:
             raise RuntimeError(f"injected failure during {sub}")
         if sub == "create":
+            if create_response is not None:
+                return create_response(cmd) if callable(create_response) else create_response
             return _json_proc({"ok": True, "data": {"sandbox_id": "sb-123"}})
         if sub == "working-directory":
             return _json_proc({"ok": True, "data": {"path": "/workspace/u1/sb-123"}})
@@ -349,7 +361,7 @@ def _install_fake_delta_subprocess(monkeypatch, run_bg_response, read_response=N
             return _json_proc({"ok": False, "error": {"type": "not_found"}}, returncode=5)
         if sub == "kill":
             if kill_response is not None:
-                return kill_response
+                return kill_response() if callable(kill_response) else kill_response
             return _json_proc({"ok": True, "data": {"sandbox_id": "sb-123"}})
         raise AssertionError(f"unexpected command: {cmd}")
 
@@ -512,7 +524,8 @@ def test_delta_sandbox_exception_and_interrupt_always_kill_sandbox(monkeypatch, 
             command=["echo", "never"],
         )
     assert any(c[1:4] == ["sandbox", "kill", "sb-123"] for c in calls)
-    assert "WARNING:" not in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "WARNING:" not in err and "ERROR:" not in err
 
     # Simulated SIGTERM during run-bg returns 143 and still kills sandbox.
     def raise_sigterm():
@@ -532,3 +545,185 @@ def test_delta_sandbox_exception_and_interrupt_always_kill_sandbox(monkeypatch, 
     assert rc == 128 + signal.SIGTERM
     assert any(c[1:4] == ["sandbox", "kill", "sb-123"] for c in calls2)
     assert not uploaded_tar2["path"].exists()
+
+
+def test_ssh_snapshot_cleanup_safe_with_spaces_in_work_root(tmp_path):
+    work_root = tmp_path / "run archive"
+    wt_dir = work_root / "wt"
+    wt_dir.mkdir(parents=True)
+    # Sibling directory matching the prefix before the space must never be touched.
+    victim = tmp_path / "run"
+    victim.mkdir()
+    sentinel = victim / "keep.txt"
+    sentinel.write_text("important", encoding="utf-8")
+
+    old_snaps = [
+        ("drun-00000001-aaaaaa", 1000),
+        ("drun-00000002-bbbbbb", 2000),
+        ("drun-00000003-cccccc", 3000),
+    ]
+    for name, mtime in old_snaps:
+        snap = wt_dir / name
+        snap.mkdir()
+        os.utime(snap, (mtime, mtime))
+
+    script = remote_run.build_ssh_script(
+        target={"work_root": str(work_root)},
+        sha="1122334455667788",
+        slot="drun",
+        threads=2,
+        timeout=30,
+        no_venv=True,
+        command=["true"],
+        ds_path_remote=str(tmp_path / "ds"),
+    )
+    assert "for old in $(" not in script
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        info = tarfile.TarInfo("rl/marker.txt")
+        data = b"ok\n"
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+
+    proc = subprocess.run(
+        ["bash", "-c", script],
+        input=buf.getvalue(),
+        capture_output=True,
+        check=False,
+    )
+    stdout = proc.stdout.decode("utf-8", errors="replace")
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    assert "HEAD=1122334455667788\n" in stdout
+    assert "REMOTE_RC=0\n" in stdout
+    assert victim.is_dir() and sentinel.read_text(encoding="utf-8") == "important"
+    assert not (wt_dir / "drun-00000001-aaaaaa").exists()
+    assert (wt_dir / "drun-00000002-bbbbbb").is_dir()
+    assert (wt_dir / "drun-00000003-cccccc").is_dir()
+    assert len(list(wt_dir.iterdir())) == 3
+
+
+def test_delta_sandbox_signal_during_create_waits_for_id_and_kills(monkeypatch, tmp_path):
+    # Case 1: SIGTERM arrives during sandbox create -> defers interrupt until create
+    # returns sandbox_id, skips subsequent stages, kills sandbox, exits 143.
+    create_keys = []
+
+    def create_with_sigterm(cmd):
+        assert "--idempotency-key" in cmd
+        create_keys.append(cmd[cmd.index("--idempotency-key") + 1])
+        os.kill(os.getpid(), signal.SIGTERM)
+        return _json_proc({"ok": True, "data": {"sandbox_id": "sb-create-term"}})
+
+    calls, _ = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc({"ok": True, "data": {"finished": True, "exit_code": 0}}),
+        create_response=create_with_sigterm,
+    )
+    rc = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img"},
+        worktree=tmp_path,
+        sha="eeee5555ffff6666",
+        args=_make_args(no_venv=True),
+        command=["echo", "should-not-run"],
+    )
+    assert rc == 128 + signal.SIGTERM
+    assert len(create_keys) == 1 and create_keys[0].startswith("ldmrl-eeee5555-")
+    assert any(c[1:4] == ["sandbox", "kill", "sb-create-term"] for c in calls)
+    assert not any(c[1:3] == ["sandbox", "working-directory"] for c in calls)
+    assert not any(c[1:3] == ["sandbox", "write"] for c in calls)
+    assert not any(c[1:3] == ["sandbox", "run-bg"] for c in calls)
+
+    # Case 2: SIGINT kills child CLI before JSON output -> replays once with the same
+    # idempotency key to retrieve sandbox_id, then kills it and exits 130.
+    replay_keys = []
+
+    def create_interrupted_then_replayed(cmd):
+        replay_keys.append(cmd[cmd.index("--idempotency-key") + 1])
+        if len(replay_keys) == 1:
+            os.kill(os.getpid(), signal.SIGINT)
+            return _proc(returncode=130, stdout="", stderr="interrupted")
+        return _json_proc({"ok": True, "data": {"sandbox_id": "sb-create-int"}})
+
+    calls2, _ = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc({"ok": True, "data": {"finished": True, "exit_code": 0}}),
+        create_response=create_interrupted_then_replayed,
+    )
+    rc2 = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img"},
+        worktree=tmp_path,
+        sha="ffff666600001111",
+        args=_make_args(no_venv=True),
+        command=["echo", "should-not-run"],
+    )
+    assert rc2 == 128 + signal.SIGINT
+    assert len(replay_keys) == 2 and replay_keys[0] == replay_keys[1]
+    assert any(c[1:4] == ["sandbox", "kill", "sb-create-int"] for c in calls2)
+
+
+def test_delta_sandbox_kill_failure_reports_nonzero_and_sandbox_id(monkeypatch, capsys, tmp_path):
+    # Command succeeds (exit_code=0), but kill fails (rc=6 network error) ->
+    # must NOT print REMOTE_RC=0 or exit 0, must report sandbox_id + manual reclaim command.
+    kill_fail = _json_proc(
+        {"ok": False, "error": {"type": "network", "message": "connection refused"}},
+        returncode=6,
+    )
+    calls, uploaded_tar = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc(
+            {
+                "ok": True,
+                "data": {
+                    "finished": True,
+                    "exit_code": 0,
+                    "stdout_tail": "ok-output\n",
+                    "stdout_size": 10,
+                    "stderr_tail": "",
+                    "stderr_size": 0,
+                },
+            }
+        ),
+        kill_response=kill_fail,
+    )
+    rc = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img"},
+        worktree=tmp_path,
+        sha="1234567890abcdef",
+        args=_make_args(no_venv=True),
+        command=["echo", "ok-output"],
+    )
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "REMOTE_RC=0" not in captured.out
+    assert captured.out.endswith("REMOTE_RC=1\n")
+    assert "sb-123" in captured.err
+    assert "delta-cli sandbox kill sb-123" in captured.err
+    assert sum(1 for c in calls if c[1:3] == ["sandbox", "kill"]) == 1
+    assert not uploaded_tar["path"].exists()
+
+    # Command already failed (exit_code=4) AND kill fails -> preserves rc=4 and reports sandbox_id.
+    calls2, _ = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc(
+            {
+                "ok": False,
+                "error": {"type": "command_failed", "message": "failed"},
+                "data": {"finished": True, "exit_code": 4, "stdout_tail": "", "stderr_tail": "err\n"},
+            },
+            returncode=8,
+        ),
+        kill_response=kill_fail,
+    )
+    rc2 = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img"},
+        worktree=tmp_path,
+        sha="abcdef1234567890",
+        args=_make_args(no_venv=True),
+        command=["python3", "-c", "raise SystemExit(4)"],
+    )
+    captured2 = capsys.readouterr()
+    assert rc2 == 4
+    assert captured2.out.endswith("REMOTE_RC=4\n")
+    assert "sb-123" in captured2.err
+    assert "delta-cli sandbox kill sb-123" in captured2.err
+    assert sum(1 for c in calls2 if c[1:3] == ["sandbox", "kill"]) == 1
