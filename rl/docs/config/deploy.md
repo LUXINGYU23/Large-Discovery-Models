@@ -15,7 +15,8 @@ text is left intact. Choose an absolute data root accessible to the host.
 | `gateway.listen` | Host and port on which the gateway listens. |
 | `gateway.url` | Gateway URL reachable from episode and sidecar containers. |
 | `gateway.state_dir` | Local gateway route event directory. |
-| `scheduler.slots` | Local `episode`, `campaign` and `scorer` sandbox limits. |
+| `scheduler.slots` | Default `episode`, `campaign` and `scorer` sandbox limits. |
+| `scheduler.backend` | Execution backend configuration (defaults to `{type: local_docker}`). Supports `local_docker`, `composite`, or any registered backend type. |
 | `scheduler.duty_cycle` | Average in-flight requests per episode; provider admission uses max inflight / duty cycle. |
 | `scheduler.lease_sec`, `heartbeat_sec` | Task lease duration and renewal interval in seconds. |
 | `scheduler.retry_backoff_sec` | Delay before resampling an infrastructure failure. |
@@ -31,6 +32,17 @@ with `backend: s3`, `endpoint_url`, `bucket`, `prefix`, `region`, `access_key_fi
 and `secret_key_file`. These credential fields are paths, not secrets. Install the
 corresponding optional backend dependencies and rebuild the derived index and queue
 after switching backends; the stored raw files remain the source of truth.
+
+When `scheduler.backend` is omitted, the scheduler uses `LocalDockerBackend` with
+`scheduler.slots`. An explicit `type: local_docker` entry may provide its own `slots`
+mapping to override `scheduler.slots`. To mix execution backends by task kind, set
+`scheduler.backend.type` to `composite` with:
+
+- `backends`: mapping from arbitrary backend names to sub-backend configs (each with
+  its own `type` and optional `slots`, inheriting `scheduler.slots` when omitted).
+- `by_kind`: mapping from task kind (`episode`, `campaign`, `close`; `scorer` is
+  accepted as an alias for `close`) to a backend name in `backends`. Uncovered kinds
+  report `0` slots, and the composite backend must expose at least one slot in total.
 
 On a single Docker host, obtain the bridge gateway address with
 `docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'`.

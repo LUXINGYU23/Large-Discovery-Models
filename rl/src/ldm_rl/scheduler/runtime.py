@@ -10,7 +10,7 @@ from ldm_rl.index import PostgresIndex, PostgresQueue, SqliteIndex, SqliteQueue
 from ldm_rl.providers import load_deploy, load_providers
 from ldm_rl.storage import LocalStorage, S3Storage
 
-from .backend import LocalDockerBackend, RunContext
+from .backend import RunContext, build_backend
 from .loop import Scheduler
 
 
@@ -51,4 +51,4 @@ def scheduler(ctx, queue):
         with build_opener(ProxyHandler({})).open(ctx.gateway_url.rstrip("/") + "/_status", timeout=10) as response:
             return json.load(response)
 
-    return Scheduler(queue, LocalDockerBackend(ctx.deploy["scheduler"]["slots"]), ctx, status)
+    return Scheduler(queue, build_backend(ctx.deploy), ctx, status)
