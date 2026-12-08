@@ -18,7 +18,6 @@ from ldm_tts.harness import (
     PolicyRoundInput,
 )
 from tasks.atomworld.core.data import write_json
-from tasks.atomworld.core.harness_runtime import build_policy_executor
 from tasks.atomworld.core.proposals import extract_cif, public_validation
 
 FEATURE_NAMES = (
@@ -147,6 +146,8 @@ def select_public_answer(expander, sample_index, round_index, sample, answers, h
         for i, answer in enumerate(answers)
     ]]})
     if sample_index not in expander.controllers:
+        from tasks.atomworld.core.harness_runtime import build_policy_executor
+
         args = expander.args
         executor = expander.policy_executor or build_policy_executor(
             args,

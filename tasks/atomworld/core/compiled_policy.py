@@ -10,7 +10,6 @@ from ldm_tts.harness import (
     PolicyResearchController, PolicyRoundInput,
 )
 from .data import write_json
-from .harness_runtime import build_policy_executor
 from .optimization_policy import FEATURE_NAMES
 from .selection import FEATURE_VERSION, make_gp, gp_projection, selection_distribution
 
@@ -116,6 +115,8 @@ def compiled_controller(expander, index, round_idx, candidates):
          "generated_output": c.payload["generated_output"], "rationale": c.metadata.get("rationale", "")}
         for c in candidates]]})
     if index not in expander.controllers:
+        from .harness_runtime import build_policy_executor
+
         args = expander.args
         executor = expander.policy_executor or build_policy_executor(
             args,
