@@ -1,8 +1,9 @@
 # Testing with scripted models and replay
 
-Run tests on the H20 host from the repository root. The runner archives **committed
-HEAD**; commit changes before running it. It prints the commit and `REMOTE_RC`.
-Limit shared-host runs to four threads and avoid GPU use:
+Run tests on a configured remote target from the repository root. The runner archives
+**committed HEAD**; commit changes before running it. It prints `HEAD=<sha>` and
+`REMOTE_RC=<rc>` and exits with the remote exit code. Limit shared-host runs to four
+threads and avoid GPU use:
 
 ```sh
 rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- bash -c 'cd ../harnesses/pi && npm ci && cd ../../rl && python -m pytest -q tests/test_fake_model.py tests/test_fake_upstream.py'
@@ -11,6 +12,50 @@ rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- bash -c 'cd .
 The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency
 from `harnesses/pi/node_modules` to parse the streamed responses. Install it before
 running these tests. Other unit tests can be selected with the same runner.
+
+## Remote execution targets
+
+`rl/scripts/remote_run.sh` (wrapping `rl/scripts/remote_run.py`) supports multiple
+remote backends configured via a local JSON or YAML file outside the repository
+(see [remote.example.yaml](../../config/remote.example.yaml) for placeholders; keep
+real target files untracked and free of secrets):
+
+- `--remote NAME` selects a target name (precedence: `--remote` > `LDMRL_REMOTE` >
+  config `default` > `h20`).
+- `--remote-config PATH` sets the config file path (precedence: `--remote-config` >
+  `LDMRL_REMOTE_CONFIG`).
+- When neither `--remote-config` nor `LDMRL_REMOTE_CONFIG` is set, target `h20`
+  uses the built-in default SSH configuration for backward compatibility; any other
+  target name requires a config file.
+
+Two drivers are supported:
+
+- **`ssh`**: runs the archived `HEAD` snapshot over SSH using `conn_file`,
+  `relays` + `inner`, or a direct `host`, with configurable `work_root`, `uv_bin`,
+  `python`, `ds_cache_root`, `cuda_visible_devices` (defaults to `""`; set to
+  `null` to allow GPU access), and `nice` (defaults to `10`).
+- **`delta_sandbox`**: runs the archived `HEAD` snapshot inside an ephemeral cloud
+  sandbox through `delta-cli` (`sandbox create`, `working-directory`, `write`,
+  `run-bg --wait --cancel-on-timeout --format json`, optional `read` for full logs,
+  and guaranteed `sandbox kill` on normal exit, failure, timeout, or interrupt).
+  Unknown or incomplete execution states are always reported as non-zero exit codes.
+
+Example invocation against a configured cloud CPU sandbox:
+
+```sh
+rl/scripts/remote_run.sh --remote delta-cpu --remote-config /path/to/remote.yaml --no-venv --timeout 300 -- python3 -m pytest -q tests/test_remote_run.py
+```
+
+**Capability boundaries**: cloud sandboxes without a Docker daemon or `/dev/kvm`
+are well suited to pure Python unit tests and GPU training or inference runs. Tests
+that require Harbor containers (Docker daemon) or Gondolin/TTS guests (`/dev/kvm`)
+must continue to run on SSH hosts that provide Docker and KVM.
+
+**Artifact persistence**: with `shared_workspace: false`, a Delta sandbox is
+destroyed immediately when the command finishes and its local filesystem is lost.
+For runs that produce checkpoints or other artifacts to keep, upload them to
+external storage before the command exits, or set `shared_workspace: true` and
+write outputs under `/workspace/{user_id}`.
 
 ## Scripted servers
 
