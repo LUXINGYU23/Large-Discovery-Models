@@ -42,6 +42,7 @@ class EpisodeRecord:
     versions: dict
     capture: dict | None = None
     interrupted: list[str] = field(default_factory=list)
+    execution: dict | None = None
 
 
 def episode_dir(data_root: Path, spec: EpisodeSpec) -> Path:

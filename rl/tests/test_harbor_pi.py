@@ -48,6 +48,107 @@ def test_run_command(monkeypatch):
     assert obj.exec_as_agent.await_args_list[-1].kwargs["cwd"] == "/workspace"
 
 
+def test_ldm_pi_command_and_models_golden(monkeypatch):
+    import json
+
+    from ldm_rl.episode.pi_command import custom_models_json, pi_print_command
+
+    entry = {
+        "id": "deepseek/v4-flash",
+        "name": "deepseek/v4-flash",
+        "reasoning": True,
+        "input": ["text"],
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "contextWindow": 262144,
+        "maxTokens": 32768,
+    }
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", json.dumps(entry))
+    obj = agent()
+    obj.model_name = "harbor-endpoint/deepseek/v4-flash"
+    obj.environment_logs_dir = PurePosixPath("/logs/agent")
+    obj._prompt_template_path = None
+    obj._model_connection = None
+    access = SimpleNamespace(execution_base_url="http://172.17.0.1:8900/r/ep1", env={"LDM_MODEL_KEY": "unused"})
+    monkeypatch.setattr(LdmPi, "model_connection", property(lambda self: access))
+    obj._write_custom_models_json = AsyncMock()
+    obj.exec_as_agent = AsyncMock()
+    asyncio.run(obj.run("Solve task.\n", object(), object()))
+
+    expected_models = {
+        "providers": {
+            "harbor-endpoint": {
+                "baseUrl": "http://172.17.0.1:8900/r/ep1",
+                "apiKey": "$LDM_MODEL_KEY",
+                "api": "openai-responses",
+                "models": [entry],
+            }
+        }
+    }
+    assert obj._write_custom_models_json.await_args.args[1] == expected_models
+    assert custom_models_json("http://172.17.0.1:8900/r/ep1", "openai-responses", entry) == expected_models
+
+    expected_pi = (
+        "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent pi --print --mode json "
+        "--session-dir /logs/agent/pi/sessions "
+        "--provider harbor-endpoint --model deepseek/v4-flash "
+        "--tools read,bash,edit,write,submit_candidates "
+        "--no-extensions -e /opt/ldm-agent/submit_candidates.ts "
+        "--no-skills "
+        "--skill /workspace/.ldm-resources/skills/0/experimental-design "
+        "--skill /workspace/.ldm-resources/skills/1/scientific-critical-thinking "
+        "--skill /workspace/.ldm-resources/skills/2/research-history "
+        "--no-prompt-templates "
+        '--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking high '
+        '2>&1 | grep -v \'"type":"message_update"\' '
+        "| stdbuf -oL tee /logs/agent/pi.txt"
+    )
+    expected_full = (
+        'instruction="$LDM_PI_INSTRUCTION"; unset LDM_PI_INSTRUCTION; '
+        "mkdir -p /logs/agent/pi/sessions && "
+        'printf "%s" "$instruction" | '
+        + expected_pi
+    )
+    actual_cmd = obj.exec_as_agent.await_args_list[-1].args[1]
+    assert actual_cmd == expected_full
+    assert (
+        pi_print_command(
+            "deepseek/v4-flash",
+            "high",
+            ("experimental-design", "scientific-critical-thinking", "research-history"),
+            "/logs/agent/pi/sessions",
+            "/logs/agent/pi.txt",
+        )
+        == expected_pi
+    )
+    assert "LDM_PI_INSTRUCTION" not in expected_pi and "printf" not in expected_pi
+
+
+def test_ldm_pi_uses_ldm_pi_skills_env(monkeypatch):
+    import json
+
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", '{"id":"model"}')
+    skills = [
+        "experimental-design",
+        "scientific-critical-thinking",
+        "research-history",
+        "domain-priors",
+    ]
+    monkeypatch.setenv("LDM_PI_SKILLS", json.dumps(skills))
+    obj = agent()
+    obj.model_name = "harbor-endpoint/model"
+    obj.environment_logs_dir = PurePosixPath("/logs/agent")
+    obj._prompt_template_path = None
+    obj._model_connection = None
+    access = SimpleNamespace(execution_base_url="http://proxy/v1", env={"LDM_MODEL_KEY": "fake"})
+    monkeypatch.setattr(LdmPi, "model_connection", property(lambda self: access))
+    obj._write_custom_models_json = AsyncMock()
+    obj.exec_as_agent = AsyncMock()
+    asyncio.run(obj.run("hello", object(), object()))
+    command = obj.exec_as_agent.await_args_list[-1].args[1]
+    assert command.count("--skill ") == 4
+    assert "--skill /workspace/.ldm-resources/skills/3/domain-priors " in command
+
+
 def test_harbor_fake_model_smoke(tmp_path):
     """Opt-in H20 smoke using the merged profile and fake model."""
     import json
