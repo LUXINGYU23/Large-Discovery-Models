@@ -426,3 +426,97 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
             proxy.wait(timeout=10)
         server.terminate()
         server.join(timeout=10)
+
+
+@pytest.mark.skipif(os.environ.get("LDM_DIFF_LC_ROLE") not in ("local", "sandbox"),
+                    reason="explicit cross-host LC comparison only")
+@pytest.mark.parametrize("scenario", ["A", "C", "D", "E"])
+def test_diff_lc(tmp_path, scenario):
+    """Compare episodes from the same synthetic snapshot across hosts."""
+    role = os.environ["LDM_DIFF_LC_ROLE"]
+    reference = Path(os.environ["LDM_DIFF_LC_DIR"]) / scenario
+    api = "openai-responses"
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    case = replace(case, campaign={**case.campaign, "rounds": 1})
+    root = tmp_path / scenario
+    root.mkdir()
+    fake_port, proxy_port = port(), port()
+    server = multiprocessing.Process(target=serve, args=(fake_port, scenario, api))
+    server.start()
+    proxy = None
+    try:
+        ready(fake_port)
+        provider_path = root / "providers.yaml"
+        provider_path.write_text(yaml.safe_dump({"providers": {"fake": {
+            "api": api, "base_url": f"http://127.0.0.1:{fake_port}", "auth": {"scheme": "none"},
+            "models": {"fake": {"context_window": 262144, "max_output_tokens": 32768,
+                                "thinking": "high", "reasoning_visibility": "plaintext",
+                                "capabilities": {}, "pi": {"reasoning": True, "input": ["text"],
+                                                            "compat": {"supportsStrictMode": True}}}},
+        }}}))
+        if role == "local":
+            host = subprocess.check_output(["docker", "network", "inspect", "bridge", "--format",
+                                            "{{range .IPAM.Config}}{{.Gateway}}{{end}}"], text=True).strip()
+            deploy = {"storage": {"backend": "local"}, "gateway": {
+                "url": f"http://{host}:{proxy_port}", "listen": f"0.0.0.0:{proxy_port}"}}
+        else:
+            deploy = yaml.safe_load(Path(os.environ["LDM_DIFF_DEPLOY"]).read_text())
+            gateway = deploy["gateway"]
+            gateway["listen"] = f"0.0.0.0:{proxy_port}"
+            gateway["local_url"] = f"http://127.0.0.1:{proxy_port}"
+            gateway["url_file"] = str(root / "gateway-url")
+            if gateway.get("advertise", {}).get("mode") == "sandbox_expose":
+                gateway["advertise"]["port"] = proxy_port
+        deploy["data_root"] = str(root)
+        deploy["providers"] = str(provider_path)
+        deploy["gateway"]["state_dir"] = str(root / "gateway")
+        deploy.setdefault("scheduler", {}).setdefault("slots", {"episode": 2, "campaign": 1, "scorer": 1})
+        deploy_path = root / "deploy.yaml"
+        deploy_path.write_text(yaml.safe_dump(deploy))
+        deploy = load_deploy(deploy_path)
+        proxy = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ready(proxy_port)
+        gateway_url = resolve_gateway_url(deploy, wait_sec=60)
+        execution = build_backend(deploy).execution
+        assert execution.episode == ("harbor" if role == "local" else "sandbox")
+        ctx = RunContext(root, LocalStorage(root), SqliteIndex(root / "index.sqlite"),
+                         load_providers(provider_path), gateway_url, deploy, execution)
+        snapshot = root / "snapshots/dev_d085/lc/r0"
+        if role == "local":
+            CaseAdapter(case).r0_snapshot(snapshot)
+        else:
+            shutil.copytree(reference / "snapshot", snapshot)
+        spec = EpisodeSpec("lc", "dev_d085/lc/r0", ModelEndpoint("fake", "fake", gateway_url),
+                           42, "single", 0)
+        record = run_episode(spec, case, PROFILE_DIR, ctx)
+        expected = "policy_failure" if scenario == "E" else "ok"
+        assert record.status == expected, (record.status, record.failure)
+        assert json.loads((episode_dir(root, spec) / "record.json").read_text())["execution"]["runner"] == execution.episode
+        episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
+        assert episode
+        if role == "local":
+            reference.mkdir(parents=True)
+            shutil.copytree(snapshot, reference / "snapshot")
+            (reference / "requests").mkdir()
+            for path in episode:
+                shutil.copy2(path, reference / "requests" / path.name)
+            print(f"LC_REFERENCE {scenario}: {len(episode)} requests")
+        else:
+            local = requests(reference / "requests", "*.request.json")
+            assert local
+            first = diff_requests(local[0], episode[0], mode="first", api=api)
+            print(f"LC_FIRST {scenario}: {first}")
+            assert first.ok, str(first)
+            if scenario in ("C", "D"):
+                mode = "tool_result" if scenario == "C" else "submission"
+                report = diff_requests(leaf_turn(local[-1], api), leaf_turn(episode[-1], api), mode=mode, api=api)
+                print(f"LC_DIFFERENCES {scenario}: {report}")
+            elif scenario == "E":
+                print(f"LC_DIFFERENCES E: {diff_sessions(local, episode, mode='nudge', api=api)}")
+    finally:
+        if proxy:
+            proxy.terminate()
+            proxy.wait(timeout=10)
+        server.terminate()
+        server.join(timeout=10)
