@@ -427,6 +427,9 @@ def test_remote_tool_host_validation_errors_and_default_empty_mounts(tmp_path: P
             host(_req("p1", "open", {"workspace": "sessions/p1/workspace", "resumeSandboxId": "   "}))
         assert exc.value.code == "EINVAL"
 
+        rpc_log_p1 = artifact_root / "sessions/p1/turns/turn_01/tool_rpc.jsonl"
+        prior_log_lines = len(rpc_log_p1.read_text(encoding="utf-8").splitlines()) if rpc_log_p1.is_file() else 0
+
         opened = host(
             _req(
                 "p1",
@@ -439,8 +442,8 @@ def test_remote_tool_host_validation_errors_and_default_empty_mounts(tmp_path: P
             )
         )
         assert opened["sandboxId"] in provider.sandboxes
-        # No RPC log when turn_id is None.
-        assert not (artifact_root / "sessions/p1/turns").exists()
+        # No RPC log entry appended when turn_id is None.
+        assert len(rpc_log_p1.read_text(encoding="utf-8").splitlines()) == prior_log_lines
 
         # Invalid exec args
         for bad_exec in (
