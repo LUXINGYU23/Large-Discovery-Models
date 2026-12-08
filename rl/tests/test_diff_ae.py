@@ -61,7 +61,9 @@ def turns(scenario):
                  "PIP_DISABLE_PIP_VERSION_CHECK=1 python -m pip list --format=freeze; "
                  "python -c 'import numpy, scipy; print(\"imports ok\")'; "
                  "echo LISTING_BEGIN; ls -la /workspace/inputs; echo LISTING_END; "
-                 "cat /workspace/inputs/task.md; echo test > /workspace/inputs/denied; "
+                 "cat /workspace/inputs/task.md; "
+                 "{ if echo test > /workspace/inputs/denied; then echo PROBE_WRITE_UNEXPECTED; "
+                 "else echo PROBE_WRITE_FAILED; fi; } 2>&1; "
                  "echo NPROC_BEGIN; nproc; echo NPROC_END; echo MEMORY_BEGIN; free -m 2>&1; echo MEMORY_END; "
                  "for p in /opt/bench/evaluate.py /opt/bench/reference.json; do test -e $p && echo $p=present || echo $p=absent; done")
         return [call("bash", {"command": probe}), call("read", {"path": "/workspace/inputs/state.json"}),
@@ -218,6 +220,7 @@ def normalize_probe(request, api, permissions=False):
     before_memory, memory = after.split("MEMORY_BEGIN\n", 1)
     memory, rest = memory.split("MEMORY_END\n", 1)
     assert ("Mem:" in memory and "Swap:" in memory) or "free: command not found" in memory
+    assert "PROBE_WRITE_FAILED" in before_memory and "PROBE_WRITE_UNEXPECTED" not in before_memory
     print("PROBE_WHOAMI:", before.split("USER_BEGIN\n", 1)[1].split("USER_END\n", 1)[0].strip())
     print("PROBE_NPROC:", before_memory.split("NPROC_BEGIN\n", 1)[1].split("NPROC_END\n", 1)[0].strip())
     print("PROBE_MEMORY:\n" + memory.rstrip())
