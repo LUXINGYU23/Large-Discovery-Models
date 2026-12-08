@@ -267,3 +267,97 @@ test("shared candidate structure cases against sidecar snapshots", {
 		});
 	}
 });
+
+test("snapshotSubmissionArtifacts validates all structure cases through remote ArtifactFs with /workspace root", async () => {
+	type CaseEntry = {
+		name: string;
+		files?: Record<string, string>;
+		dirs?: string[];
+		symlinks?: Record<string, string>;
+		candidates: string[];
+		maxBytes?: number;
+		expectedError?: string;
+		expectedFiles?: string[];
+	};
+	const cases: CaseEntry[] = [
+		{ name: "normal order", files: { "/workspace/nested/a.json": "a", "/workspace/b.json": "bb" }, candidates: ["b.json", "nested/a.json"], expectedFiles: ["b.json", "nested/a.json"] },
+		{ name: "duplicates", files: { "/workspace/a.json": "{}" }, candidates: ["a.json", "a.json"], expectedFiles: ["a.json", "a.json"] },
+		{ name: "outside absolute", files: { "/workspace/a.json": "{}" }, candidates: ["/tmp/a.json"], expectedError: "unsafe_artifact_path" },
+		{ name: "parent component", candidates: ["../a.json"], expectedError: "unsafe_artifact_path" },
+		{ name: "wrong suffix", files: { "/workspace/a.txt": "{}" }, candidates: ["a.txt"], expectedError: "invalid_artifact_suffix" },
+		{ name: "missing", candidates: ["missing.json"], expectedError: "artifact_not_found" },
+		{ name: "directory", dirs: ["/workspace/dir.json"], candidates: ["dir.json"], expectedError: "artifact_not_file" },
+		{ name: "too large", files: { "/workspace/a.json": "12345" }, candidates: ["a.json"], maxBytes: 4, expectedError: "artifact_too_large" },
+		{ name: "symlink escape", symlinks: { "/workspace/link.json": "/etc/outside.json" }, candidates: ["link.json"], expectedError: "artifact_symlink_escape" },
+	];
+
+	for (const item of cases) {
+		const root = await mkdtemp(join(tmpdir(), "ldm-remote-sub-"));
+		// Deliberately use a non-existent host workspace path to prove zero bare node:fs reads occur.
+		const absentHostWorkspace = join(root, "absent-host-workspace");
+		const turnRoot = join(root, "turns", "turn-1");
+		const files = new Map<string, Buffer>(
+			Object.entries(item.files ?? {}).map(([k, v]) => [k, Buffer.from(v, "utf8")]),
+		);
+		const dirs = new Set<string>(["/workspace", ...(item.dirs ?? [])]);
+		const symlinks = new Map<string, string>(Object.entries(item.symlinks ?? {}));
+		const remoteFs = {
+			realpath: async (target: string) => {
+				if (symlinks.has(target)) return symlinks.get(target)!;
+				if (files.has(target) || dirs.has(target)) return target;
+				const err = new Error(`ENOENT: no such file or directory, stat '${target}'`) as NodeJS.ErrnoException;
+				err.code = "ENOENT";
+				throw err;
+			},
+			stat: async (target: string) => {
+				if (files.has(target)) return { isFile: () => true, size: files.get(target)!.length };
+				if (dirs.has(target)) return { isFile: () => false, size: 0 };
+				const err = new Error(`ENOENT: no such file or directory, stat '${target}'`) as NodeJS.ErrnoException;
+				err.code = "ENOENT";
+				throw err;
+			},
+			readFile: async (target: string) => {
+				const body = files.get(target);
+				if (!body) {
+					const err = new Error(`ENOENT: no such file or directory, open '${target}'`) as NodeJS.ErrnoException;
+					err.code = "ENOENT";
+					throw err;
+				}
+				return body;
+			},
+		};
+		try {
+			const rules = item.candidates.map((_c, index) => ({
+				pathPointer: `/candidates/${index}`,
+				allowedSuffixes: [".json"],
+				maxBytes: item.maxBytes ?? 64,
+			}));
+			const promise = snapshotSubmissionArtifacts(
+				rules,
+				absentHostWorkspace,
+				root,
+				turnRoot,
+				1,
+				{ candidates: item.candidates },
+				remoteFs,
+				"/workspace",
+			);
+			if (item.expectedError) {
+				await assert.rejects(promise, (error: Error) => {
+					const detail = JSON.parse(error.message.slice(error.message.indexOf("{")));
+					assert.equal(detail.code, item.expectedError, item.name);
+					return true;
+				});
+			} else {
+				const artifacts = await promise;
+				assert.deepEqual(artifacts.map((a) => a.relativePath), item.expectedFiles, item.name);
+				for (const artifact of artifacts) {
+					const expected = files.get(`/workspace/${artifact.relativePath}`)!;
+					assert.deepEqual(await readFile(join(root, artifact.snapshotPath)), expected);
+				}
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	}
+});

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ProtocolError, parseFrame } from "./protocol.js";
+import { HARNESS_PROTOCOL_VERSION, ProtocolError, parseFrame } from "./protocol.js";
 import { SIDECAR_RELEASE_VERSION } from "./release.js";
 import { sha256 } from "./trace.js";
 
@@ -82,7 +82,7 @@ test("parseFrame accepts the explicit responses configuration", () => {
 		assert.equal(frame.api, "openai-responses");
 		assert.deepEqual(frame.providerRequestBody, { temperature: 0.5, reasoning: { effort: "max" } });
 		assert.deepEqual(frame.submissionContract, submissionContract);
-		assert.equal(frame.guestRuntime.imageRef, "ldm/synthonbench-research:aaaaaaaaaaaa");
+		assert.equal(frame.guestRuntime?.imageRef, "ldm/synthonbench-research:aaaaaaaaaaaa");
 		assert.equal(frame.mcpServers[0]?.serverId, "literature");
 	}
 	const alignment = {
@@ -290,6 +290,219 @@ test("parseFrame rejects inconsistent submission validation results", () => {
 				hint: "Replace this entry.",
 			}],
 		})),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+});
+
+function baseInitializeInput(protocolVersion = HARNESS_PROTOCOL_VERSION) {
+	const submissionContract = {
+		contractId: "candidate_batch",
+		toolName: "submit_candidates",
+		payloadSchema: { type: "object", properties: {}, additionalProperties: false },
+		artifactRules: [],
+		maxValidationAttempts: null,
+	};
+	const submissionContractJson = JSON.stringify(submissionContract);
+	return {
+		type: "initialize",
+		requestId: "init-1",
+		protocolVersion,
+		campaignId: "campaign-1",
+		artifactRoot: "/run/harness",
+		baseUrl: "https://provider.example",
+		api: "openai-responses",
+		model: "model",
+		thinking: "high",
+		taskId: "dev_d085",
+		caseId: "case-1",
+		seed: 1,
+		submissionContractJson,
+		submissionContractSha256: sha256(submissionContractJson),
+		guestRuntime: {
+			imageRef: "ldm/dev-d085:aaaaaaaaaaaa",
+			recipeSha256: "a".repeat(64),
+			rootfsSize: "4G",
+			installPolicy: "session_overlay",
+		},
+		profileSetSha256: "c".repeat(64),
+		profiles: [{
+			profileId: "research_01",
+			agentsPath: "/resources/AGENTS.md",
+			agentsSha256: "a".repeat(64),
+			skillDirs: [],
+			skillDirSha256: [],
+		}],
+		toolExtensions: [],
+		mcpServers: [],
+		networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
+		limits: { wallTimeSeconds: 60, toolCallBudgets: {} },
+		context7Enabled: false,
+	};
+}
+
+test("parseFrame supports 0.5.0 and backward-compatible 0.4.0 gondolin frames", () => {
+	assert.equal(HARNESS_PROTOCOL_VERSION, "0.5.0");
+	const v05 = parseFrame(JSON.stringify(baseInitializeInput("0.5.0")));
+	const v04 = parseFrame(JSON.stringify(baseInitializeInput("0.4.0")));
+	assert.equal(v05.type, "initialize");
+	assert.equal(v04.type, "initialize");
+	if (v05.type !== "initialize" || v04.type !== "initialize") assert.fail("expected initialize");
+	assert.equal(v05.protocolVersion, "0.5.0");
+	assert.equal(v04.protocolVersion, "0.4.0");
+	assert.equal("toolBackend" in v05, false);
+	assert.equal("remoteEnvironment" in v05, false);
+	assert.deepEqual({ ...v05, protocolVersion: "0.4.0" }, v04);
+
+	const explicitGondolin = parseFrame(JSON.stringify({
+		...baseInitializeInput("0.4.0"),
+		toolBackend: "gondolin",
+	}));
+	assert.equal(explicitGondolin.type, "initialize");
+	if (explicitGondolin.type === "initialize") {
+		assert.equal(explicitGondolin.toolBackend, "gondolin");
+	}
+
+	const legacyClose = parseFrame(JSON.stringify({
+		type: "close",
+		requestId: "close-1",
+		protocolVersion: "0.4.0",
+		campaignId: "campaign-1",
+	}));
+	assert.equal(legacyClose.type, "close");
+	assert.equal(legacyClose.protocolVersion, "0.4.0");
+
+	const { guestRuntime: _guestRuntime, ...withoutGuest } = baseInitializeInput("0.5.0");
+	assert.throws(
+		() => parseFrame(JSON.stringify(withoutGuest)),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...baseInitializeInput("0.5.0"), remoteEnvironment: { provider: "cloud" } })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+});
+
+test("parseFrame validates remote toolBackend preconditions and version requirements", () => {
+	const { guestRuntime: _guestRuntime, ...base } = baseInitializeInput("0.5.0");
+	const validRemote = {
+		...base,
+		toolBackend: "remote",
+		remoteEnvironment: { provider: "cloud", image: "agent:latest", layout: { user: "ldmagent" } },
+		alignment: { builtinTools: ["read", "bash", "edit", "write"] },
+	};
+	const parsed = parseFrame(JSON.stringify(validRemote));
+	assert.equal(parsed.type, "initialize");
+	if (parsed.type !== "initialize") assert.fail("expected initialize");
+	assert.equal(parsed.toolBackend, "remote");
+	assert.equal(parsed.guestRuntime, undefined);
+	assert.deepEqual(parsed.remoteEnvironment, validRemote.remoteEnvironment);
+
+	// Optional remoteEnvironment may be omitted.
+	const { remoteEnvironment: _env, ...withoutEnv } = validRemote;
+	const parsedWithoutEnv = parseFrame(JSON.stringify(withoutEnv));
+	assert.equal(parsedWithoutEnv.type, "initialize");
+
+	// Remote backend is rejected on protocol 0.4.0.
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, protocolVersion: "0.4.0" })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "protocol_mismatch",
+	);
+
+	// Missing alignment.builtinTools.
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, alignment: {} })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	const { alignment: _alignment, ...withoutAlignment } = validRemote;
+	assert.throws(
+		() => parseFrame(JSON.stringify(withoutAlignment)),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+
+	// Disallowed builtin tool.
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, alignment: { builtinTools: ["read", "web_search"] } })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+
+	// guestRuntime must be omitted for remote.
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, guestRuntime: baseInitializeInput("0.5.0").guestRuntime })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+
+	// MCP servers, toolExtensions, solPi, and context7 are disallowed for remote.
+	assert.throws(
+		() => parseFrame(JSON.stringify({
+			...validRemote,
+			mcpServers: [{
+				serverId: "lit",
+				transport: "streamable_http",
+				url: "https://mcp.example/mcp",
+				headers: {},
+				tools: ["search"],
+				configSha256: "d".repeat(64),
+			}],
+		})),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({
+			...validRemote,
+			toolExtensions: [{ path: "/ext.ts", sha256: "d".repeat(64), toolNames: ["custom_tool"] }],
+		})),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, solPi: { version: 1 } })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...validRemote, context7Enabled: true })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({
+			...validRemote,
+			limits: { wallTimeSeconds: 60, toolCallBudgets: { web_search: 2 } },
+		})),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+});
+
+test("parseFrame parses tool_exec_response success and error frames", () => {
+	const okFrame = {
+		type: "tool_exec_response",
+		requestId: "run-1",
+		protocolVersion: "0.5.0",
+		campaignId: "campaign-1",
+		toolRequestId: "run-1-tool-000001",
+		ok: true,
+		result: { exitCode: 0, outputBase64: "b2sK", timedOut: false },
+	};
+	assert.deepEqual(parseFrame(JSON.stringify(okFrame)), okFrame);
+
+	const errFrame = {
+		type: "tool_exec_response",
+		requestId: "run-1",
+		protocolVersion: "0.5.0",
+		campaignId: "campaign-1",
+		toolRequestId: "run-1-tool-000002",
+		ok: false,
+		error: { code: "ENOENT", syscall: "open", path: "/workspace/missing.txt", message: "no such file or directory" },
+	};
+	assert.deepEqual(parseFrame(JSON.stringify(errFrame)), errFrame);
+
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...okFrame, protocolVersion: "0.4.0" })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "protocol_mismatch",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...okFrame, error: errFrame.error })),
+		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
+	);
+	assert.throws(
+		() => parseFrame(JSON.stringify({ ...errFrame, error: { code: "ENOENT" } })),
 		(error: unknown) => error instanceof ProtocolError && error.code === "invalid_frame",
 	);
 });

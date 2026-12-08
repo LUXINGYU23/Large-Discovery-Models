@@ -18,8 +18,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { AlignmentConfig, NetworkPolicy } from "./protocol.js";
 import type { ResolvedGuestRuntime } from "./guest-image.js";
+import { localArtifactFs, type ArtifactFs, type ToolBackend } from "./tool-backend.js";
 
-const GUEST_WORKSPACE = "/workspace";
+export const GUEST_WORKSPACE = "/workspace";
 export const GUEST_RESOURCE_ROOT = `${GUEST_WORKSPACE}/.ldm-resources`;
 const INVENTORY_LIMIT_BYTES = 256 * 1024;
 
@@ -111,7 +112,7 @@ function bashOperations(vm: VM, hostWorkspace: string, alignment?: AlignmentConf
 	};
 }
 
-export class GondolinController {
+export class GondolinController implements ToolBackend {
 	private vm: VM | undefined;
 	private starting: Promise<VM> | undefined;
 
@@ -255,6 +256,22 @@ export class GondolinController {
 				),
 			},
 		};
+	}
+
+	async open(_turnId: string): Promise<undefined> {
+		return undefined;
+	}
+
+	async sync(): Promise<undefined> {
+		return undefined;
+	}
+
+	artifactFs(): ArtifactFs {
+		return localArtifactFs();
+	}
+
+	workspaceRoot(): string {
+		return this.hostWorkspace;
 	}
 
 	async close(): Promise<void> {

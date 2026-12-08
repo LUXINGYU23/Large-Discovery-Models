@@ -102,9 +102,38 @@ environment variables, manifests, or session files. Do not invoke the sidecar
 manually for normal experiments.
 
 The sidecar declares its package SemVer at startup; the client binds every
-subsequent JSONL request and response to that release and one campaign. The
-Python client requires protocol 0.4.0 at startup, before sending credentials
-or initialization. Rebuild stale sidecar images; other versions are rejected.
+subsequent JSONL request and response to that release and one campaign. Protocol
+`0.5.0` adds an optional remote tool backend while remaining backward-compatible
+with `0.4.0` frames when `toolBackend` is omitted or `"gondolin"`. Rebuild stale
+sidecar images when enabling remote tool execution; unsupported protocol versions
+are rejected.
+The `initialize` frame accepts optional `toolBackend` (`"gondolin"` default or
+`"remote"`) and `remoteEnvironment` (an opaque object persisted in
+`manifest.json` and included in the initialization digest when `toolBackend` is
+`"remote"`). When `toolBackend` is `"gondolin"`, `guestRuntime` is required
+and `remoteEnvironment` must be omitted. When `toolBackend` is `"remote"`,
+`guestRuntime` must be omitted, `alignment.builtinTools` must be provided as a
+unique subset of `read`, `bash`, `edit`, and `write`, and `solPi`,
+`toolExtensions`, `mcpServers`, and `context7Enabled` must all be empty or
+false so that no tool accesses the host filesystem.
+
+Under `toolBackend: "remote"`, the sidecar delegates tool operations and
+submission artifact reads to the host over bidirectional JSONL frames:
+`tool_exec_request` (sidecar to host, carrying `toolRequestId`, `profileId`,
+`turnId`, `op`, and `args`) and `tool_exec_response` (host to sidecar, carrying
+either `ok: true, result` or `ok: false, error: {code, syscall, path, message}`).
+Supported operations are `open`, `exec`, `read_file`, `write_file`, `mkdir`,
+`access`, `stat`, `sync`, and `cancel`. File transfers and `exec` output are
+bounded to 32 MiB per frame (`EFBIG` on oversize file read/write; tail retention
+on oversize `exec` output). When Pi writes >50 KiB bash output to a local
+overflow temp file on the sidecar host, the sidecar uploads it via `write_file`
+to `/tmp/<basename>` in the remote sandbox, deletes the local temp file, and
+rewrites the reported path to `/tmp/<basename>`. Non-replay turns execute
+`open -> turn -> sync -> turn_committed.json`; replay turns emit zero tool RPCs.
+Turn sync state is written to `<turn_root>/tool_backend.json`. If `open` or
+`sync` fails, `turn_committed.json` is not written and partial-turn recovery
+refuses to commit an unsynced workspace.
+
 The `initialize` frame selects the Pi provider with `api` (for example,
 `anthropic-messages`, `google-generative-ai`, `openai-completions`, or
 `openai-responses`). Legacy `wireApi: "responses"` selects `openai-responses`;

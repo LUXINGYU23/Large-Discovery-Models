@@ -26,7 +26,34 @@ recipe and configure the resulting image and cache in the deployment.
 
 ## Initialize and provider routing
 
-Protocol `0.4.0` requires matching sidecar and Python client versions. The initialize frame's `api` names a Pi API. `wireApi: "responses"` is the
+Protocol `0.5.0` extends the sidecar JSONL protocol with optional remote tool
+execution while continuing to accept `0.4.0` frames when `toolBackend` is
+omitted or `"gondolin"`. Because the `0.5.0` sidecar announces `"0.5.0"` in its
+initial `ready` frame, a `0.5.0` sidecar image must be paired with the `0.5.0`
+Python client; the `0.5.0` Python client remains backward-compatible with older
+`0.4.0` sidecar images when `toolBackend` is `"gondolin"`. The `initialize`
+frame adds two optional fields:
+
+- `toolBackend`: `"gondolin"` (default, matching `0.4.0`) or `"remote"`.
+- `remoteEnvironment`: optional object describing the remote sandbox environment
+  (`provider`, `image`, `layout`), persisted in `manifest.json` and pinned in
+  the initialization identity.
+
+When `toolBackend` is `"remote"`, `guestRuntime` must be omitted,
+`alignment.builtinTools` must specify a subset of `read`, `bash`, `edit`, and
+`write`, and `solPi`, `toolExtensions`, `mcpServers`, and `context7Enabled` must
+be disabled. Tool execution, workspace sync, and submission artifact reads then
+run over bidirectional `tool_exec_request` / `tool_exec_response` frames
+(`op` in `open`, `exec`, `read_file`, `write_file`, `mkdir`, `access`, `stat`,
+`sync`, `cancel`) with a 32 MiB per-frame payload cap. Overflow bash output
+(>50 KiB) written to a sidecar temporary file is relocated via `write_file` to
+`/tmp/<basename>` inside the remote sandbox and removed from the sidecar host.
+Non-replay turns run `open` before the prompt and `sync` before committing
+`turn_committed.json`, recording `{synced, sync?, error?}` in
+`tool_backend.json`; failed syncs block both commit and recovery commit, while
+replayed turns issue zero tool RPCs.
+
+The initialize frame's `api` names a Pi API. `wireApi: "responses"` is the
 legacy alias for `openai-responses`; if both are sent they must agree. An
 optional `piModel` supplies `reasoning`, `compat`, `thinkingLevelMap`, `input`,
 `contextWindow`, and `maxTokens`. The sidecar supplies the model identity and
