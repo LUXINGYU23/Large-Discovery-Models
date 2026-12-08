@@ -49,7 +49,7 @@ export class ProviderProxy {
 	private port: number | undefined;
 
 	constructor(baseUrl: string, private readonly apiKey: string, private readonly campaignId: string,
-		private readonly requestBody: Record<string, unknown> = {}) {
+		private readonly requestBody: Record<string, unknown> = {}, private readonly gateway = false) {
 		const reserved = ["model", "input", "messages", "stream", "tools", "instructions"];
 		if (reserved.some((key) => key in requestBody)) throw new Error("provider options cannot override protocol fields");
 		this.targetBaseUrl = new URL(baseUrl);
@@ -154,7 +154,7 @@ export class ProviderProxy {
 			let body = await this.readRequest(request);
 			// Research overrides do not change native summary reasoning. A null output
 			// limit explicitly delegates both research and summary limits to the provider.
-			if (request.method === "POST" && segments.join("/") === "responses") {
+			if (Object.keys(this.requestBody).length > 0 && request.method === "POST" && segments.join("/") === "responses") {
 				const payload = JSON.parse(body.toString("utf8"));
 				if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("provider request must be an object");
 				if (!compaction) Object.assign(payload, this.requestBody);
@@ -192,6 +192,7 @@ export class ProviderProxy {
 				}
 			}
 			headers.authorization = `Bearer ${this.apiKey}`;
+			if (this.gateway) headers["x-ldm-request-id"] = requestId;
 			headers.host = target.host;
 			headers["accept-encoding"] = "identity";
 			delete headers["transfer-encoding"];

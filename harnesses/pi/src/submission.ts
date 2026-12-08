@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { mkdir, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { Type, type TUnsafe } from "typebox";
 import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -9,7 +9,10 @@ import type {
 	SubmissionError,
 	SubmittedArtifact,
 } from "./protocol.js";
+import type { ArtifactFs, ArtifactStat } from "./tool-backend.js";
 import { atomicJson, canonicalJson, sha256 } from "./trace.js";
+
+export type { ArtifactFs, ArtifactStat } from "./tool-backend.js";
 
 export interface TerminalSubmission {
 	submissionStatus: "accepted" | "rejected";
@@ -35,6 +38,8 @@ export class SubmissionController {
 	constructor(
 		private readonly config: InitializeFrame,
 		private readonly workspace: string,
+		private readonly artifactFs?: ArtifactFs,
+		private readonly workspaceRoot?: string,
 	) {
 		this.parameters = Type.Unsafe<Record<string, unknown>>(
 			config.submissionContract.payloadSchema,
@@ -115,6 +120,8 @@ export class SubmissionController {
 						this.turnRoot,
 						this.attemptIndex,
 						submission,
+						this.artifactFs,
+						this.workspaceRoot,
 					);
 				} catch (error) {
 					await rm(attemptRoot, { recursive: true, force: true });
@@ -186,7 +193,11 @@ export async function snapshotSubmissionArtifacts(
 	turnRoot: string,
 	attemptIndex: number,
 	submission: Record<string, unknown>,
+	fs?: ArtifactFs,
+	workspaceRoot?: string,
 ): Promise<SubmittedArtifact[]> {
+	const effectiveWorkspace = workspaceRoot ?? workspace;
+	const usePosix = fs !== undefined && effectiveWorkspace.startsWith("/");
 	const artifacts: SubmittedArtifact[] = [];
 	for (const [index, rule] of rules.entries()) {
 		const rawPath = pointerValue(submission, rule.pathPointer);
@@ -205,32 +216,74 @@ export async function snapshotSubmissionArtifacts(
 		if (!suffix) {
 			throw artifactError(rule.pathPointer, "invalid_artifact_suffix", `Artifact suffix must be one of: ${rule.allowedSuffixes.join(", ")}.`);
 		}
-		const sourcePath = resolve(workspace, rawPath);
-		if (!isInside(workspace, sourcePath)) {
+		const sourcePath = usePosix ? posix.resolve(effectiveWorkspace, rawPath) : resolve(effectiveWorkspace, rawPath);
+		if (!(usePosix ? isInsidePosix(effectiveWorkspace, sourcePath) : isInside(effectiveWorkspace, sourcePath))) {
 			throw artifactError(rule.pathPointer, "unsafe_artifact_path", "Artifact path escapes the session workspace.");
 		}
-		let resolvedSource: string;
-		try {
-			resolvedSource = await realpath(sourcePath);
-		} catch {
-			throw artifactError(rule.pathPointer, "artifact_not_found", "Artifact file does not exist.");
-		}
-		if (!isInside(workspace, resolvedSource)) {
-			throw artifactError(rule.pathPointer, "artifact_symlink_escape", "Artifact resolves outside the session workspace.");
-		}
-		const handle = await open(resolvedSource, "r");
 		let body: Buffer;
-		try {
-			const stat = await handle.stat();
-			if (!stat.isFile()) {
+		if (fs) {
+			let resolvedSource: string;
+			try {
+				resolvedSource = await fs.realpath(sourcePath);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ESTALE") {
+					throw artifactError(rule.pathPointer, "stale_remote_artifact", (error as Error).message);
+				}
+				throw artifactError(rule.pathPointer, "artifact_not_found", "Artifact file does not exist.");
+			}
+			if (!(usePosix ? isInsidePosix(effectiveWorkspace, resolvedSource) : isInside(effectiveWorkspace, resolvedSource))) {
+				throw artifactError(rule.pathPointer, "artifact_symlink_escape", "Artifact resolves outside the session workspace.");
+			}
+			let info: ArtifactStat;
+			try {
+				info = await fs.stat(resolvedSource);
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code === "ESTALE") {
+					throw artifactError(rule.pathPointer, "stale_remote_artifact", (error as Error).message);
+				}
+				throw artifactError(rule.pathPointer, "artifact_not_found", "Artifact file does not exist.");
+			}
+			if (!info.isFile()) {
 				throw artifactError(rule.pathPointer, "artifact_not_file", "Artifact path must reference a regular file.");
 			}
-			if (stat.size > rule.maxBytes) {
+			if (info.size > rule.maxBytes) {
 				throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
 			}
-			body = await handle.readFile();
-		} finally {
-			await handle.close();
+			try {
+				body = await fs.readFile(resolvedSource);
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === "EFBIG") {
+					throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
+				}
+				if (code === "ESTALE") {
+					throw artifactError(rule.pathPointer, "stale_remote_artifact", (error as Error).message);
+				}
+				throw error;
+			}
+		} else {
+			let resolvedSource: string;
+			try {
+				resolvedSource = await realpath(sourcePath);
+			} catch {
+				throw artifactError(rule.pathPointer, "artifact_not_found", "Artifact file does not exist.");
+			}
+			if (!isInside(effectiveWorkspace, resolvedSource)) {
+				throw artifactError(rule.pathPointer, "artifact_symlink_escape", "Artifact resolves outside the session workspace.");
+			}
+			const handle = await open(resolvedSource, "r");
+			try {
+				const stat = await handle.stat();
+				if (!stat.isFile()) {
+					throw artifactError(rule.pathPointer, "artifact_not_file", "Artifact path must reference a regular file.");
+				}
+				if (stat.size > rule.maxBytes) {
+					throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
+				}
+				body = await handle.readFile();
+			} finally {
+				await handle.close();
+			}
 		}
 		if (body.length > rule.maxBytes) {
 			throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
@@ -303,4 +356,9 @@ function artifactError(path: string, code: string, message: string): Error {
 function isInside(root: string, value: string): boolean {
 	const path = relative(resolve(root), resolve(value));
 	return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+}
+
+function isInsidePosix(root: string, value: string): boolean {
+	const rel = posix.relative(posix.resolve(root), posix.resolve(value));
+	return rel === "" || (rel !== ".." && !rel.startsWith("../") && !posix.isAbsolute(rel));
 }

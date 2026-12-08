@@ -10,7 +10,11 @@ const ANCHOR_ENTRY = "ldm-context-anchor-v1";
 export class ContextPressureController {
 	readonly meter = new ContextMeter();
 	readonly archive: WebEvidenceArchive;
-	constructor(root: string, private readonly reserveTokens: number) { this.archive = new WebEvidenceArchive(root); }
+	constructor(
+		root: string,
+		private readonly reserveTokens: number,
+		private readonly onArchived?: () => Promise<void>,
+	) { this.archive = new WebEvidenceArchive(root); }
 
 	private envelope(pi: ExtensionAPI, ctx: ExtensionContext): ContextEnvelope {
 		const active = new Set(pi.getActiveTools());
@@ -32,10 +36,13 @@ export class ContextPressureController {
 				const envelope = this.envelope(pi, ctx);
 				const before = this.meter.measure(event.messages, envelope);
 				let projected = { messages: event.messages, archived: 0 };
-				try { projected = await this.archive.project(event.messages, before.underPressure); }
-				catch {
+				try {
+					projected = await this.archive.project(event.messages, before.underPressure);
+					if (projected.archived > 0 && this.onArchived) await this.onArchived();
+				} catch {
 					// Pi swallows context-hook exceptions. Explicitly retain the original
 					// evidence and record the failure instead of silently losing content.
+					projected = { messages: event.messages, archived: 0 };
 					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
 				}
 				const after = this.meter.measure(projected.messages, envelope);
@@ -57,6 +64,7 @@ export class ContextPressureController {
 				const before = this.meter.measure(messages, envelope);
 				try {
 					const projected = await this.archive.project(messages, before.underPressure || event.reason === "overflow");
+					if (projected.archived > 0 && this.onArchived) await this.onArchived();
 					const after = this.meter.measure(projected.messages, envelope);
 					const skipSummary = event.reason === "threshold" && projected.archived > 0 && !after.underPressure;
 					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "before-compaction", reason: event.reason,
@@ -64,8 +72,13 @@ export class ContextPressureController {
 					if (skipSummary) return { cancel: true };
 					// Preserve recall pointers in the native summarizer's input too. Manual
 					// and overflow compaction still run even if our estimate looks smaller.
-					event.preparation.messagesToSummarize = (await this.archive.project(event.preparation.messagesToSummarize, true)).messages;
-					event.preparation.turnPrefixMessages = (await this.archive.project(event.preparation.turnPrefixMessages, true)).messages;
+					const sumProjected = await this.archive.project(event.preparation.messagesToSummarize, true);
+					const prefixProjected = await this.archive.project(event.preparation.turnPrefixMessages, true);
+					if ((sumProjected.archived > 0 || prefixProjected.archived > 0) && this.onArchived) {
+						await this.onArchived();
+					}
+					event.preparation.messagesToSummarize = sumProjected.messages;
+					event.preparation.turnPrefixMessages = prefixProjected.messages;
 				} catch {
 					pi.appendEntry(CONTEXT_MEASUREMENT_ENTRY, { phase: "archive-failed", retainedOriginals: true });
 				}
