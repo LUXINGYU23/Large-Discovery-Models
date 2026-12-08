@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import unquote_plus
+from urllib.parse import quote, unquote_plus
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from multidict import CIMultiDict
@@ -147,7 +147,8 @@ class Route:
 
 
 class Gateway:
-    def __init__(self, providers, data_root, state_dir, url, storage=None):
+    def __init__(self, providers, data_root, state_dir, url, storage=None, access_token=None):
+        self.access_token = access_token
         self.providers = providers
         self.root = Path(data_root)
         self.state = Path(state_dir)
@@ -196,7 +197,11 @@ class Gateway:
             self.routes[route] = Route(spec, self.root / prefix)
             append(self.state / "routes.jsonl", {"event": "open", "spec": spec})
             code = 201
-        return web.json_response({"route": route, "base_url": f"{self.url}/r/{route}"}, status=code)
+        return web.json_response({"route": route, "base_url": f"{self.url}{self.token_prefix}/r/{route}"}, status=code)
+
+    @property
+    def token_prefix(self):
+        return "/k/" + quote(self.access_token, safe="") if self.access_token else ""
 
     async def get_route(self, request):
         route = self.routes.get(request.match_info["route"])
@@ -259,6 +264,10 @@ class Gateway:
     def count(self, name, labels, value=1, **extra):
         self.counters[(name, labels, tuple(sorted(extra.items())))] += value
 
+    def forward_tail(self, raw_path):
+        # The router has already matched the credential and route segments.
+        return raw_path.split('/', 5 if self.access_token else 3)[-1]
+
     async def forward(self, request):
         route = self.routes.get(request.match_info["route"])
         if route is None or route.closing:
@@ -297,7 +306,7 @@ class Gateway:
             if spec["record"] == "full":
                 (route.directory / f"{seq}.request.json").write_bytes(body)
             raw_path, _, raw_query = request.raw_path.partition('?')
-            tail = raw_path.split('/', 3)[3]
+            tail = self.forward_tail(raw_path)
             query = '&'.join(part for part in raw_query.split('&')
                              if part and unquote_plus(part.partition('=')[0]).lower() != 'key')
             url = URL(provider.base_url.rstrip('/') + '/' + tail + ('?' + query if query else ''), encoded=True)
@@ -429,7 +438,7 @@ class Gateway:
             self.count('bytes_total', labels, len(body), direction='in')
             self.count('bytes_total', labels, bytes_out, direction='out')
             append(route.directory / 'index.jsonl', {
-                'seq': seq, 't_start': started, 't_end': now(), 'path': '/' + request.raw_path.partition('?')[0].split('/', 3)[3],
+                'seq': seq, 't_start': started, 't_end': now(), 'path': '/' + self.forward_tail(request.raw_path.partition('?')[0]),
                 'status': status, 'bytes_in': len(body), 'bytes_out': bytes_out, 'error': error,
                 'provider': spec['provider'], 'model': spec['model'], 'api': provider.api,
                 'attempts': attempts, 'queue_wait_sec': wait_total, 'ttfb_sec': ttfb,
@@ -441,15 +450,27 @@ class Gateway:
                 route.done.set()
 
 
-def create_app(providers, data_root, state_dir, url, storage=None):
-    gateway = Gateway(providers, data_root, state_dir, url, storage)
-    app = web.Application(client_max_size=0)
+def create_app(providers, data_root, state_dir, url, storage=None, *, access_token_file=None):
+    from .client import read_access_token
+
+    token = read_access_token({'gateway': {'access_token_file': access_token_file}})
+    gateway = Gateway(providers, data_root, state_dir, url, storage, token)
+
+    @web.middleware
+    async def authorize(request, handler):
+        if token and request.match_info.get('access_token') != token:
+            raise web.HTTPNotFound()
+        return await handler(request)
+
+    app = web.Application(client_max_size=0, middlewares=[authorize] if token else [])
+    app['gateway'] = gateway
     app.on_startup.append(gateway.start)
     app.on_cleanup.append(gateway.cleanup)
-    app.router.add_post('/_routes', gateway.register)
-    app.router.add_get('/_routes/{route}', gateway.get_route)
-    app.router.add_delete('/_routes/{route}', gateway.delete)
-    app.router.add_get('/_status', gateway.status)
-    app.router.add_get('/metrics', gateway.metrics)
-    app.router.add_route('*', '/r/{route}/{tail:.*}', gateway.forward)
+    prefix = '/k/{access_token}' if token else ''
+    app.router.add_post(prefix + '/_routes', gateway.register)
+    app.router.add_get(prefix + '/_routes/{route}', gateway.get_route)
+    app.router.add_delete(prefix + '/_routes/{route}', gateway.delete)
+    app.router.add_get(prefix + '/_status', gateway.status)
+    app.router.add_get(prefix + '/metrics', gateway.metrics)
+    app.router.add_route('*', prefix + '/r/{route}/{tail:.*}', gateway.forward)
     return app
