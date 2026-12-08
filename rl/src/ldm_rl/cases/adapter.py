@@ -6,10 +6,7 @@ use the snapshot history format; their ``candidate`` is a JSON object or payload
 
 import json
 import math
-import os
 import shutil
-import subprocess
-import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,6 +21,7 @@ from ldm_tts.optimization.gp import RBFGPSurrogate
 from ldm_tts.optimization.records import BOObservation
 
 from .config import CaseConfig
+from .scorer import LocalDockerScorer, ScorerInfraError, ScorerRunner
 
 
 def _write_json(path, value):
@@ -31,8 +29,9 @@ def _write_json(path, value):
 
 
 class CaseAdapter:
-    def __init__(self, case: CaseConfig):
+    def __init__(self, case: CaseConfig, scorer: ScorerRunner | None = None):
         self.case = case
+        self.scorer = scorer or LocalDockerScorer()
         # Development configurations retain the DS case ID after the dev_ prefix.
         self.ds_id = case.case_id.removeprefix("dev_").upper()
         self.domain = CandidateFileDomain(self.ds_id)
@@ -210,28 +209,6 @@ class CaseAdapter:
         return [by_id[key] for key in result.selected_candidate_ids]
 
     def _docker(self, mounts, command, seconds):
-        name = "ldm-case-" + uuid.uuid4().hex
-        args = [
-            "docker",
-            "run",
-            "--rm",
-            "--pull=never",
-            "--name",
-            name,
-            "--network=none",
-            "--cpus=4",
-            "--memory=8g",
-            "--pids-limit=128",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--read-only",
-            "--tmpfs",
-            "/tmp:rw,size=512m,mode=1777",
-            "--tmpfs",
-            "/workspace:rw,size=128m,mode=1777",
-            "--user",
-            f"{os.getuid()}:{os.getgid()}",
-        ]
         env = {
             "OMP_NUM_THREADS": "4",
             "MKL_NUM_THREADS": "4",
@@ -240,21 +217,10 @@ class CaseAdapter:
             "TORCH_NUM_THREADS": "4",
             **numerical_environment(self.ds_id),
         }
-        for key, value in env.items():
-            args.extend(["--env", f"{key}={value}"])
-        for source, target, readonly in mounts:
-            args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
-        proc = subprocess.Popen(
-            [*args, self.case.images["scorer"], *command],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+        return self.scorer.run(
+            self.case.images["scorer"], mounts, command,
+            min(seconds, self.case.scorer["timeout_sec"]), env,
         )
-        try:
-            return proc.wait(timeout=min(seconds, self.case.scorer["timeout_sec"]))
-        except subprocess.TimeoutExpired as exc:
-            subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
-            proc.wait()
-            raise TimeoutError("scorer timed out") from exc
 
     def evaluate(self, candidate):
         candidate = self._candidate(candidate)
@@ -269,6 +235,8 @@ class CaseAdapter:
         )
         try:
             receipt = score(sandbox, candidate).to_dict()
+        except ScorerInfraError:
+            raise
         except Exception as exc:  # noqa: BLE001 - scorer exceptions must remain private
             reason = "timeout" if isinstance(exc, TimeoutError) else "scorer_failed"
             receipt = {"status": "failed", "metrics": {}, "error": f"{type(exc).__name__}: {exc}"}
@@ -276,6 +244,7 @@ class CaseAdapter:
             reason = {"succeeded": None, "invalid": "invalid_candidate"}.get(
                 receipt["status"], "scorer_failed"
             )
+        receipt["scorer"] = self.scorer.descriptor(self.case.images["scorer"])
         public = {
             "status": receipt["status"],
             "reason": reason,

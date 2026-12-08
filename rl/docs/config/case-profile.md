@@ -10,3 +10,15 @@ hosts supplied by the runtime; `network: none` in the profile does not change
 this. TTS uses the shared profile and takes compaction from its `settings.json`,
 not the custom episode profile; its sidecar uses Docker `--network=none`.
 The guest's network configuration is separate from the sidecar's Docker network.
+
+Scoring defaults to the `local_docker` runner. An execution may select the
+`sandbox` runner and a sandbox profile; `sandbox.scorer_profile` takes priority
+over the execution profile. Provider image mappings apply to the scorer image.
+Use one scorer runner per run, since different machines can produce slightly
+different numerical results. Private scoring receipts record the runner and
+resolved image in `scorer`; group closure records it when supplied in its snapshot.
+
+A `ScorerInfraError` indicates a sandbox creation, transfer, or unknown execution
+state, not a scoring verdict. Group closure preserves completed measurements and
+retries only candidates marked `infra_error` or `not_started` on re-entry.
+An `unknown` result remains unresolved and is never automatically retried.
