@@ -26,6 +26,11 @@ config['data_root'] = str(root / 'data')
 config['providers'] = str(root / 'providers.yaml')
 config['storage'] = {'backend': 'local'}
 config['database'] = {'url': f"sqlite:///{root}/data/index/ldmrl.sqlite"}
+scheduler = config.setdefault('scheduler', {})
+for name, value in {'slots': {'episode': 2, 'campaign': 1, 'scorer': 2}, 'duty_cycle': 1.0,
+                    'lease_sec': 120, 'heartbeat_sec': 30, 'retry_backoff_sec': 1,
+                    'throttle_ratio': 0.2}.items():
+    scheduler.setdefault(name, value)
 gateway = config['gateway']
 gateway['state_dir'] = str(root / 'data/gateway')
 gateway['url_file'] = str(root / 'gateway-url')
