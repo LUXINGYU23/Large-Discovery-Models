@@ -1,7 +1,8 @@
-"""Execution interface and local implementation."""
+"""Execution interface, local implementation and backend factory."""
 
 import json
 import threading
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,8 @@ from ldm_rl.providers.config import ProviderConfig
 from ldm_rl.storage import Storage
 
 from .paths import resolve_path
+
+TASK_KINDS = ("episode", "campaign", "close")
 
 
 @dataclass
@@ -36,10 +39,13 @@ class ExecutionBackend(Protocol):
     def run(self, task: Task, ctx: RunContext) -> TaskResult: ...
 
 
+BackendFactory = Callable[[dict, dict], ExecutionBackend]
+
+
 class LocalDockerBackend:
     def __init__(self, limits: dict[str, int]):
         self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0),
-                       "close": limits.get("scorer", 0)}
+                       "close": limits.get("scorer", limits.get("close", 0))}
         self.active = dict.fromkeys(self.limits, 0)
         self.lock = threading.Lock()
 
@@ -129,3 +135,126 @@ class LocalDockerBackend:
                 reward(args, case, adapter)
             return TaskResult(task.task_id, "done", {"status": "complete", "failure": None})
         raise ValueError(f"unknown task kind: {task.kind}")
+
+
+class CompositeBackend:
+    """Route each task kind to a configured ExecutionBackend."""
+
+    def __init__(self, by_kind: Mapping[str, ExecutionBackend]):
+        unknown = [kind for kind in by_kind if kind not in TASK_KINDS]
+        if unknown:
+            raise ValueError(f"unknown task kind: {unknown[0]}")
+        self.by_kind: dict[str, ExecutionBackend] = dict(by_kind)
+
+    def slots(self) -> dict[str, int]:
+        snapshots: dict[int, dict[str, int]] = {}
+        result: dict[str, int] = {}
+        for kind in TASK_KINDS:
+            backend = self.by_kind.get(kind)
+            if backend is None:
+                result[kind] = 0
+                continue
+            backend_id = id(backend)
+            if backend_id not in snapshots:
+                snapshots[backend_id] = backend.slots()
+            result[kind] = snapshots[backend_id].get(kind, 0)
+        return result
+
+    def run(self, task: Task, ctx: RunContext) -> TaskResult:
+        backend = self.by_kind.get(task.kind)
+        if backend is None:
+            raise ValueError(f"no execution backend configured for task kind: {task.kind}")
+        return backend.run(task, ctx)
+
+
+def _build_local_docker(cfg: dict, deploy: dict) -> LocalDockerBackend:
+    slots = cfg.get("slots")
+    if slots is None:
+        slots = deploy["scheduler"]["slots"]
+    return LocalDockerBackend(slots)
+
+
+_BACKENDS: dict[str, BackendFactory] = {
+    "local_docker": _build_local_docker,
+}
+
+
+def register_backend(name: str, factory: BackendFactory) -> None:
+    """Register an execution backend factory called as factory(cfg, deploy)."""
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"invalid execution backend name: {name!r}")
+    if name == "composite":
+        raise ValueError("cannot override built-in 'composite' execution backend")
+    if not callable(factory):
+        raise TypeError(f"execution backend factory for {name!r} must be callable")
+    _BACKENDS[name] = factory
+
+
+def _build_composite(
+    cfg: dict,
+    deploy: dict,
+    registry: Mapping[str, BackendFactory],
+) -> CompositeBackend:
+    backends_cfg = cfg.get("backends")
+    if not isinstance(backends_cfg, dict) or not backends_cfg:
+        raise ValueError("composite backend requires a non-empty 'backends' mapping")
+    by_kind_cfg = cfg.get("by_kind")
+    if not isinstance(by_kind_cfg, dict) or not by_kind_cfg:
+        raise ValueError("composite backend requires a non-empty 'by_kind' mapping")
+
+    routed: dict[str, str] = {}
+    for raw_kind, target in by_kind_cfg.items():
+        kind = "close" if raw_kind == "scorer" else raw_kind
+        if kind not in TASK_KINDS:
+            raise ValueError(f"unknown task kind in composite by_kind: {raw_kind}")
+        if not isinstance(target, str) or target not in backends_cfg:
+            raise ValueError(f"unknown backend {target!r} for task kind {raw_kind!r}")
+        if kind in routed and routed[kind] != target:
+            raise ValueError(
+                f"conflicting backends for task kind 'close': {routed[kind]!r} vs {target!r}"
+            )
+        routed[kind] = target
+
+    built = {
+        name: _build_from_config(sub_cfg, deploy, registry)
+        for name, sub_cfg in backends_cfg.items()
+    }
+    composite = CompositeBackend({kind: built[name] for kind, name in routed.items()})
+    if sum(composite.slots().values()) < 1:
+        raise ValueError("composite backend must provide at least 1 slot")
+    return composite
+
+
+def _build_from_config(
+    cfg: dict,
+    deploy: dict,
+    registry: Mapping[str, BackendFactory],
+) -> ExecutionBackend:
+    if not isinstance(cfg, dict):
+        raise ValueError("scheduler.backend must be a mapping")
+    backend_type = cfg.get("type")
+    if not isinstance(backend_type, str) or not backend_type:
+        raise ValueError(f"unknown execution backend: {backend_type}")
+    if backend_type == "composite":
+        return _build_composite(cfg, deploy, registry)
+    factory = registry.get(backend_type)
+    if factory is None:
+        raise ValueError(f"unknown execution backend: {backend_type}")
+    resolved_cfg = dict(cfg)
+    if resolved_cfg.get("slots") is None and "slots" in deploy.get("scheduler", {}):
+        resolved_cfg["slots"] = deploy["scheduler"]["slots"]
+    return factory(resolved_cfg, deploy)
+
+
+def build_backend(
+    deploy: dict,
+    *,
+    registry: Mapping[str, BackendFactory] | None = None,
+) -> ExecutionBackend:
+    """Build an execution backend from deploy['scheduler'] configuration."""
+    scheduler_cfg = deploy["scheduler"]
+    backend_cfg = scheduler_cfg.get("backend")
+    if backend_cfg is None:
+        backend_cfg = {"type": "local_docker"}
+    active_registry = _BACKENDS if registry is None else {**_BACKENDS, **registry}
+    return _build_from_config(backend_cfg, deploy, active_registry)

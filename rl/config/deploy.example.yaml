@@ -9,6 +9,15 @@ gateway:
   state_dir: "{data_root}/gateway"
 scheduler:
   slots: {episode: 16, campaign: 2, scorer: 4}
+  # Execution backend (defaults to local_docker when omitted).
+  # Set type to any registered backend, or use composite to route by task kind:
+  # backend:
+  #   type: composite
+  #   backends:
+  #     local: {type: local_docker}
+  #     remote: {type: "<registered-backend>", slots: {episode: 16, scorer: 4}}
+  #   by_kind: {campaign: local, episode: remote, close: remote}
+  backend: {type: local_docker}
   duty_cycle: 1.0
   lease_sec: 120
   heartbeat_sec: 30
