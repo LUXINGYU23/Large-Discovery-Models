@@ -335,12 +335,13 @@ def test_diff_ae(tmp_path, monkeypatch, scenario):
         shutil.rmtree(snapshot / "visible")
         shutil.copytree(visible, snapshot / "visible")
         record = run_episode(spec, case, PROFILE_DIR, ctx)
-        assert json.loads((episode_dir(root, spec) / "record.json").read_text())["execution"]["runner"] == execution.episode
+        record_data = json.loads((episode_dir(root, spec) / "record.json").read_text())
+        assert record_data["execution"]["runner"] == execution.episode
         assert json.loads((campaign / "run.json").read_text())["tool_backend"] == (
             execution.tts_tools or deploy.get("tts", {}).get("tool_backend", "gondolin"))
         leaves = json.loads((campaign / "harness/branches/round_0001/leaves.json").read_text())["leaves"]
         expected = "policy_failure" if scenario == "E" else "ok"
-        assert record.status == expected, (record.status, record.failure)
+        assert record.status == expected, (record.status, record.failure, record_data.get("failure_detail"))
         assert leaves[0]["status"] == expected, leaves[0]
         tts = requests(campaign / "harness/branches/round_0001/sessions/research_01/turns/round_0001_research_01/provider", "*.request.bin")
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
@@ -491,8 +492,9 @@ def test_diff_lc(tmp_path, scenario):
                            42, "single", 0)
         record = run_episode(spec, case, PROFILE_DIR, ctx)
         expected = "policy_failure" if scenario == "E" else "ok"
-        assert record.status == expected, (record.status, record.failure)
-        assert json.loads((episode_dir(root, spec) / "record.json").read_text())["execution"]["runner"] == execution.episode
+        record_data = json.loads((episode_dir(root, spec) / "record.json").read_text())
+        assert record.status == expected, (record.status, record.failure, record_data.get("failure_detail"))
+        assert record_data["execution"]["runner"] == execution.episode
         episode = requests(episode_dir(root, spec) / "raw/proxy", "*.request.json")
         assert episode
         if role == "local":
