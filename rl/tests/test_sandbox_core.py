@@ -289,4 +289,5 @@ def test_permissions_layout_converts_private_file_modes(tmp_path, monkeypatch):
         assert (workspace / ".ldm-resources/history.json").stat().st_mode & 0o777 == 0o444
         assert (workspace / "writable").stat().st_mode & 0o600 == 0o600
     finally:
+        subprocess.run(["chmod", "-R", "u+w", str(provider.root / sid)], check=True)
         provider.kill(sid)
