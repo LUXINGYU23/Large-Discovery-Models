@@ -326,9 +326,10 @@ def _is_sandbox_already_gone(envelope):
         or data.get('error_code') == 'already_gone'
         or error.get('code') == 'sandbox_already_gone'
         or error.get('code') == 'already_gone'
+        or error.get('type') in ('sandbox_already_gone', 'already_gone')
         or details.get('error_code') == 'sandbox_already_gone'
         or details.get('error_code') == 'already_gone'
-        or 'sandbox_already_gone' in str(error.get('message') or '')
+        or 'already_gone' in str(error.get('message') or '')
     )
 
 
@@ -509,6 +510,7 @@ def attach_delta(cli_bin, sandbox_id, execution_id=None, kill_on_finish=False):
     rc = 13
     seen = set()
     complete = None
+    stdout_ends_line = True
     try:
         with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as proc:
             for line in proc.stdout:
@@ -523,6 +525,8 @@ def attach_delta(cli_bin, sandbox_id, execution_id=None, kill_on_finish=False):
                     stream.write(event['text'])
                     stream.flush()
                     seen.add(kind)
+                    if kind == 'stdout' and event['text']:
+                        stdout_ends_line = event['text'].endswith('\n')
                 elif kind == 'complete':
                     complete = event
             stream_rc = proc.wait()
@@ -533,6 +537,8 @@ def attach_delta(cli_bin, sandbox_id, execution_id=None, kill_on_finish=False):
                     stream = sys.stdout if kind == 'stdout' else sys.stderr
                     stream.write(content)
                     stream.flush()
+                    if kind == 'stdout':
+                        stdout_ends_line = content.endswith('\n')
             rc = resolve_delta_exit_code({'ok': True, 'data': complete}, stream_rc)
             if stream_rc and rc == 0:
                 rc = stream_rc
@@ -541,6 +547,8 @@ def attach_delta(cli_bin, sandbox_id, execution_id=None, kill_on_finish=False):
     finally:
         if kill_on_finish and not kill_sandbox(cli_bin, sandbox_id) and rc == 0:
             rc = 1
+    if not stdout_ends_line:
+        print()
     print(f'REMOTE_RC={rc}', flush=True)
     return rc
 

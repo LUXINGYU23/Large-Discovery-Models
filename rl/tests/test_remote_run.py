@@ -842,9 +842,34 @@ def test_max_life_override(monkeypatch, tmp_path):
     assert argv[argv.index("--max-life") + 1] == "42"
 
 
-def test_stop_already_gone_and_attach_cleanup(monkeypatch, capsys):
+def test_stop_already_gone(monkeypatch):
     monkeypatch.setattr(remote_run, "_run_delta_cli", lambda cmd: (
         _json_proc({"ok": False, "error": {"code": "already_gone"}}, returncode=5),
         {"ok": False, "error": {"code": "already_gone"}},
     ))
     assert remote_run.kill_sandbox("delta", "sb")
+    assert remote_run._is_sandbox_already_gone({"error": {"type": "already_gone"}})
+
+
+def test_attach_kill_on_finish_and_output_without_newline(monkeypatch, capsys):
+    class FakeProcess:
+        stdout = iter([
+            'data: {"type":"stdout","text":"partial"}\n',
+            'data: {"type":"complete","finished":true,"exit_code":0}\n',
+        ])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: FakeProcess())
+    calls = []
+    monkeypatch.setattr(remote_run, "kill_sandbox", lambda *args: calls.append(args) or False)
+    assert remote_run.attach_delta("delta", "sb", kill_on_finish=True) == 1
+    assert calls == [("delta", "sb")]
+    assert capsys.readouterr().out == "partial\nREMOTE_RC=1\n"
