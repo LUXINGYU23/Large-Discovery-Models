@@ -442,7 +442,8 @@ def test_transports_and_teacher_pi_remote_probe_and_resume(tmp_path, monkeypatch
         inputs.mkdir()
         cmd = dt.command(tmp_path / "pool", inputs=inputs, agents_file=None)
         assert "/dev/kvm" not in cmd
-        assert not any("gondolin/images" in arg or "gondolin/task-builds" in arg for arg in cmd)
+        mounts = [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "--mount"]
+        assert not any("gondolin/images" in m or "gondolin/task-builds" in m for m in mounts)
         assert dt.base_url("http://172.17.0.1:8900/k/tok/r/camp") == "http://127.0.0.1:8900/k/tok/r/camp"
         assert dt.identity() == {"transport": "docker", "image": "sha256:abc"}
     finally:

@@ -260,12 +260,20 @@ def _remote_fake_upstream(port: int, fault: str, recovery):
     web.run_app(app, host="127.0.0.1", port=port, print=None, access_log=None)
 
 
-def _gateway_proc(providers, root: Path, port: int, *, advertised_url: str, access_token: str | None = None, listen_host: str = "127.0.0.1"):
+def _gateway_proc(
+    providers,
+    root: Path,
+    port: int,
+    *,
+    advertised_url: str,
+    access_token_file: str | None = None,
+    listen_host: str = "127.0.0.1",
+):
     from aiohttp import web
 
     from ldm_rl.gateway.server import create_app
 
-    app = create_app(providers, root, root / "gateway", advertised_url, access_token=access_token)
+    app = create_app(providers, root, root / "gateway", advertised_url, access_token_file=access_token_file)
     web.run_app(app, host=listen_host, port=port, print=None, access_log=None)
 
 
@@ -363,7 +371,7 @@ def test_process_transport_two_round_fake_campaign(tmp_path, monkeypatch):
     gateway = multiprocessing.Process(
         target=_gateway_proc,
         args=(providers, root, gw_port),
-        kwargs={"advertised_url": advertised, "access_token": "tok-secret-42"},
+        kwargs={"advertised_url": advertised, "access_token_file": str(token_file)},
     )
     upstream.start()
     gateway.start()
