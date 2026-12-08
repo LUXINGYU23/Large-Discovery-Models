@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import sys
+from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -140,7 +141,7 @@ def _remote_runtime_config(
     }
 
 
-def _env_from_process_command(command: list[str]) -> dict[str, str]:
+def _env_from_process_command(command: Sequence[str]) -> dict[str, str]:
     assert command[0] == "env"
     return dict(item.split("=", 1) for item in command[1:-2])
 
@@ -401,7 +402,7 @@ def test_remote_sandbox_process_assembly_and_policy(
     assert proposal_client.command[0] == "env"
     assert "docker" not in proposal_client.command[0]
     assert "/dev/kvm" not in " ".join(proposal_client.command)
-    assert proposal_client.command[-2:] == ["node", str(harness_dir / "dist" / "main.js")]
+    assert tuple(proposal_client.command[-2:]) == ("node", str(harness_dir / "dist" / "main.js"))
     assert proposal_client.config.tool_backend == "remote"
     assert proposal_client.config.guest_runtime is None
     assert proposal_client.config.remote_environment is not None
