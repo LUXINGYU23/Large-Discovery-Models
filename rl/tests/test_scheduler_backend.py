@@ -303,3 +303,82 @@ def test_runtime_scheduler_runs_tasks_with_configured_composite_backend(tmp_path
     assert tasks["episode:run/s/g/p0-a0"].result["backend"] == "ep-pool"
     assert tasks["close:run/s/g"].state == "done"
     assert tasks["close:run/s/g"].result["backend"] == "close-pool"
+
+
+@pytest.mark.parametrize("name", ["sandbox", "delta_sandbox"])
+def test_sandbox_execution_config_and_composite_routing(tmp_path, monkeypatch, name):
+    from ldm_rl.sandbox.config import Execution
+    from ldm_rl.scheduler import RunContext, SandboxBackend
+
+    deploy = {"data_root": str(tmp_path), "sandbox": {"default_profile": "cpu"},
+              "tts": {"sidecar": {"transport": "docker"}, "tool_backend": "gondolin"},
+              "scheduler": {"slots": {"episode": 2, "campaign": 1, "close": 1}}}
+    deploy["scheduler"]["backend"] = {"type": name}
+    sandbox = build_backend(deploy)
+    assert isinstance(sandbox, SandboxBackend)
+    assert sandbox.execution == Execution("sandbox", "sandbox", "process", "remote", "cpu")
+    deploy["scheduler"]["backend"]["execution"] = {"scorer": "local_docker", "tts_sidecar": "docker"}
+    assert build_backend(deploy).execution == Execution("sandbox", "local_docker", "docker", "remote", "cpu")
+    deploy["scheduler"]["backend"]["execution"] = {"scorer": "invalid"}
+    with pytest.raises(ValueError, match="scorer"):
+        build_backend(deploy)
+
+    deploy["scheduler"]["backend"] = {"type": "composite", "backends": {
+        "local": {"type": "local_docker"}, "remote": {"type": name}},
+        "by_kind": {"campaign": "local", "episode": "remote", "close": "remote"}}
+    composite = build_backend(deploy)
+    seen = {}
+    monkeypatch.setattr(LocalDockerBackend, "_run", lambda self, task, ctx:
+                        seen.setdefault(task.kind, ctx.execution) or TaskResult(task.task_id, "done", {}))
+    ctx = RunContext(tmp_path, None, None, {}, "http://gateway", deploy)
+    for kind in ("campaign", "episode", "close"):
+        composite.run(Task(kind, kind, "run", None, {}), ctx)
+    assert seen == {"campaign": Execution(), "episode": sandbox.execution, "close": sandbox.execution}
+    assert ctx.execution == Execution()
+
+
+def test_close_infra_retries_are_bounded_and_runner_injected(tmp_path, monkeypatch):
+    from ldm_rl import cli
+    from ldm_rl.cases import adapter, scorer
+    from ldm_rl.sandbox.config import Execution
+    from ldm_rl.scheduler import RunContext
+
+    backend = LocalDockerBackend({"close": 1})
+    deploy = {"scheduler": {"close_infra_retries": 2}}
+    ctx = RunContext(tmp_path, None, None, {}, "http://gateway", deploy)
+    marker = object()
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *a, **kw: object())
+    monkeypatch.setattr(scorer, "build_scorer_runner", lambda execution, config:
+                        marker if execution == Execution() and config is deploy else None)
+    monkeypatch.setattr(adapter, "CaseAdapter", lambda case, scorer: scorer)
+    def fail(args, case, runner):
+        assert runner is marker
+        raise scorer.ScorerInfraError("offline")
+    monkeypatch.setattr(cli, "close", fail)
+    task = Task("close-id", "close", "run", None, {"case": "case.yaml", "reward_types": []})
+    for _ in range(2):
+        result = backend.run(task, ctx)
+        assert result.state == "done" and result.result == {"status": "pending", "failure": "scorer_infra"}
+    result = backend.run(task, ctx)
+    assert result.state == "failed" and result.result == {"error": "offline"}
+
+
+def test_open_deployment_dynamic_gateway_and_proxy(tmp_path, monkeypatch):
+    import yaml
+
+    url_file, token_file = tmp_path / "url", tmp_path / "token"
+    url_file.write_text("http://sandbox-gateway:9000\n")
+    token_file.write_text("abc token\n")
+    deploy = {"data_root": str(tmp_path), "providers": str(tmp_path / "providers.yaml"),
+              "storage": {"backend": "local"}, "database": {"url": f"sqlite:///{tmp_path}/db.sqlite"},
+              "gateway": {"url": "http://fallback", "url_file": str(url_file),
+                          "access_token_file": str(token_file), "local_url": "http://local-gateway:9000"}}
+    (tmp_path / "providers.yaml").write_text("providers: {}\n")
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump(deploy))
+    monkeypatch.setenv("NO_PROXY", "existing")
+    monkeypatch.setenv("no_proxy", "existing")
+    ctx, _ = runtime.open_deployment(path)
+    assert ctx.gateway_url == "http://sandbox-gateway:9000/k/abc%20token"
+    import os
+    assert os.environ["NO_PROXY"] == os.environ["no_proxy"] == "existing,sandbox-gateway,local-gateway"

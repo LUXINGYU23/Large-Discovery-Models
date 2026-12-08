@@ -13,11 +13,13 @@ from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.config import load_case
+from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
 from ldm_rl.episode.run_episode import _call_rows
 from ldm_rl.profile import PROFILE_DIR
 from ldm_rl.reward.measured import GroupClose, check_conservation, close_group, reward_measured
 from ldm_rl.reward.rewards import reward_marginal, reward_single
 from ldm_rl.reward.types import Reward
+from ldm_rl.sandbox.config import Execution
 from ldm_rl.snapshot.export_snapshots import export_snapshots
 from ldm_rl.snapshot.make_snapshot import make_snapshot
 from ldm_rl.tts.export_tts_tree import export_tts_tree
@@ -96,6 +98,16 @@ def _plan_campaign(args, path, case):
     args.queue.put([task])
 
 
+def _close_adapter(case, ctx):
+    from ldm_rl.scheduler.backend import CompositeBackend, build_backend
+
+    backend = build_backend(ctx.deploy)
+    while isinstance(backend, CompositeBackend):
+        backend = backend.by_kind.get("close")
+    execution = getattr(backend, "execution", Execution())
+    return CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy))
+
+
 def pipeline(args):
     stages = ("campaign", "export", "sample", "reward", "train")
     start, end = stages.index(args.from_stage), stages.index(args.through_stage)
@@ -124,7 +136,7 @@ def pipeline(args):
             _plan_group(args, path, case, initial, args.teacher, "warmup")
             _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
             opts = SimpleNamespace(**{**vars(args), "snapshot": initial, "group_id": "warmup"})
-            if close(opts, case, CaseAdapter(case))["status"] != "complete":
+            if close(opts, case, _close_adapter(case, args.ctx))["status"] != "complete":
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
             advanced = next_snapshot(SimpleNamespace(**{**vars(opts), "from_snapshot": initial}), case,
                                      CaseAdapter(case))
@@ -306,7 +318,8 @@ def close(args, case, adapter):
     gp = _read(folder / "private/gp.json")
     snapshot = {"data_root": args.data_root, "run_id": args.run_id, "snapshot_id": args.snapshot,
                 "group_id": args.group_id, "selector_config": case.bo["selector"],
-                "y_std": gp.get("target_scale"), "failure_reward": config["failure_reward"]}
+                "y_std": gp.get("target_scale"), "failure_reward": config["failure_reward"],
+                "scorer": adapter.scorer.descriptor(case.images["scorer"])}
 
     selected = []
     def select(ids):
@@ -325,15 +338,28 @@ def close(args, case, adapter):
             receipt["utility"] = sign * float(public["metrics"][case.metric])
         return receipt
 
-    futures = {}
-    with ThreadPoolExecutor(max_workers=args.scorer_parallel) as pool:
-        def evaluate_concurrently(candidate_id):
-            if not futures:
-                futures.update({candidate: pool.submit(evaluate, candidate) for candidate in selected})
-            return futures[candidate_id].result()
+    def run_close(evaluator):
+        return close_group(snapshot, episodes, select=select, evaluate=evaluator,
+                           k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
 
-        result = close_group(snapshot, episodes, select=select, evaluate=evaluate_concurrently,
-                             k=case.bo["selector"]["k"], remaining=state["remaining_evaluations"])
+    try:
+        if args.scorer_parallel == 1:
+            result = run_close(evaluate)
+        else:
+            futures = {}
+            with ThreadPoolExecutor(max_workers=args.scorer_parallel) as pool:
+                def evaluate_concurrently(candidate_id):
+                    if not futures and selected:
+                        futures.update({candidate: pool.submit(evaluate, candidate) for candidate in selected})
+                    if candidate_id not in futures:
+                        futures[candidate_id] = pool.submit(evaluate, candidate_id)
+                    return futures[candidate_id].result()
+
+                result = run_close(evaluate_concurrently)
+    except ScorerInfraError:
+        if getattr(args, "ctx", None):
+            _sync_group(args)
+        raise
     if getattr(args, "ctx", None):
         _sync_group(args, result)
     return {"status": result.status, "C_t": result.C_t, "X_t": result.X_t,
@@ -536,6 +562,10 @@ def main(argv=None):
     command = sub.add_parser("rebuild-calls")
     command.add_argument("--deploy", type=Path, required=True)
     command.add_argument("episodes_root", type=Path)
+    command = sub.add_parser("sandbox")
+    actions = command.add_subparsers(dest="action", required=True)
+    item = actions.add_parser("reap")
+    item.add_argument("--deploy", type=Path, required=True)
     for name in ("index", "queue", "rewards"):
         command = sub.add_parser(name)
         actions = command.add_subparsers(dest="action", required=True)
@@ -570,6 +600,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if (getattr(args, "m", None) is not None and args.m < 1) or getattr(args, "student_rounds", 1) < 1 or getattr(args, "scorer_parallel", 1) < 1:
         parser.error("m, student-rounds and scorer-parallel must be positive")
+    if args.command == "sandbox":
+        from ldm_rl.providers import load_deploy
+        from ldm_rl.scheduler.backend import reap_sandboxes
+
+        killed = reap_sandboxes(load_deploy(args.deploy))
+        print(json.dumps({"killed": killed, "count": len(killed)}))
+        return 0
     args.ctx, args.queue = open_deployment(args.deploy)
     args.data_root = args.ctx.data_root
     if args.command == "pipeline":
@@ -620,7 +657,7 @@ def main(argv=None):
         result = {"episodes": count}
     else:
         case = load_case(args.case, m=args.m or 4)
-        adapter = CaseAdapter(case)
+        adapter = _close_adapter(case, args.ctx) if args.command == "close" else CaseAdapter(case)
         result = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command](args, case, adapter)
         if args.command == "close" and result["status"] != "complete":
             print(json.dumps(result, ensure_ascii=False, default=str))

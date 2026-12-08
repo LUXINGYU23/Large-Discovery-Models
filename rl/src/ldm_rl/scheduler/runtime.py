@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
+from ldm_rl.gateway.client import resolve_gateway_url
 from ldm_rl.index import PostgresIndex, PostgresQueue, SqliteIndex, SqliteQueue
 from ldm_rl.providers import load_deploy, load_providers
 from ldm_rl.storage import LocalStorage, S3Storage
@@ -37,11 +38,13 @@ def open_deployment(path):
         queue = PostgresQueue(index)
     else:
         raise ValueError(f"unsupported database URL: {url}")
-    gateway_url = deploy["gateway"]["url"]
-    host = urlsplit(gateway_url).hostname
+    gateway_url = resolve_gateway_url(deploy, wait_sec=float(deploy.get("gateway", {}).get("url_wait_sec", 0.0)))
+    hosts = [urlsplit(gateway_url).hostname]
+    if deploy["gateway"].get("local_url"):
+        hosts.append(urlsplit(deploy["gateway"]["local_url"]).hostname)
     for name in ("NO_PROXY", "no_proxy"):
         existing = os.environ.get(name, "")
-        os.environ[name] = ",".join(part for part in (existing, host) if part)
+        os.environ[name] = ",".join(part for part in (existing, *hosts) if part)
     context = RunContext(root, storage, index, load_providers(Path(deploy["providers"])), gateway_url, deploy)
     return context, queue
 

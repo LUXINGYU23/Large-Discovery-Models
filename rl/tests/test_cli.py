@@ -299,7 +299,7 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
                            model_ref="p/m", profile=PROFILE_DIR, reward="all", failure_reward=-1.0,
                            n_mc=16, scorer_parallel=1)
     case = SimpleNamespace(campaign={"rounds": 3}, bo={"selector": {"k": 2}},
-                           reward={"utility": "improvement_over_incumbent"})
+                           reward={"utility": "improvement_over_incumbent"}, images={"scorer": "image"})
     monkeypatch.setattr(cli, "CaseAdapter", lambda case: None)
     created = []
 
@@ -321,7 +321,8 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
     assert first == cli.sample(args, case, None)
     assert all("features_by_canonical_id" not in record for record in first)
     assert len(created) == 2
-    assert cli.close(args, case, None)["status"] == cli.close(args, case, None)["status"] == "complete"
+    adapter = SimpleNamespace(scorer=SimpleNamespace(descriptor=lambda image: {"image": image}))
+    assert cli.close(args, case, adapter)["status"] == cli.close(args, case, adapter)["status"] == "complete"
     for kind in ("qei_single", "qei_marginal", "measured"):
         args.type = kind
         assert cli.reward(args, case, None) == cli.reward(args, case, None)
@@ -336,3 +337,75 @@ def test_episode_cli_resumes_each_stage(tmp_path, monkeypatch):
     case.case_id = "case"
     args.from_snapshot = snapshot
     assert cli.next_snapshot(args, case, None) == cli.next_snapshot(args, case, None)
+
+
+@pytest.mark.parametrize("parallel", [1, 3])
+def test_close_resumes_infra_error_with_scorer_descriptor(tmp_path, monkeypatch, parallel):
+    from ldm_rl.cases.scorer import ScorerInfraError
+
+    folder = tmp_path / "snapshots/case/r0"
+    (folder / "visible").mkdir(parents=True)
+    (folder / "private").mkdir()
+    (folder / "visible/history.json").write_text('{"observations": []}')
+    (folder / "visible/state.json").write_text('{"round": 0, "remaining_evaluations": 2}')
+    (folder / "private/gp.json").write_text('{}')
+    files = {}
+    for candidate in ("a", "b"):
+        files[candidate] = tmp_path / f"{candidate}.json"
+        files[candidate].write_text('{}')
+    episodes = [{"status": "ok", "admission": [{"canonical_id": c, "reason": None} for c in files]}]
+    monkeypatch.setattr(cli, "_episodes", lambda *a: (episodes, files, True))
+    seen = []
+    class Adapter:
+        scorer = SimpleNamespace(descriptor=lambda image: {"runner": "sandbox", "image": image})
+        def select(self, values, history, round_idx):
+            return [SimpleNamespace(canonical_key=c) for c in files]
+        def evaluate(self, path):
+            seen.append(path.stem)
+            if path.stem == "a" and seen.count("a") == 1:
+                raise ScorerInfraError("temporary")
+            return {"status": "succeeded", "metrics": {"score": 2}}, {}
+    case = SimpleNamespace(bo={"selector": {"k": 2}}, images={"scorer": "logical"},
+                           direction="maximize", metric="score")
+    args = SimpleNamespace(data_root=tmp_path, run_id="run", snapshot="case/r0", group_id="g",
+                           m=1, failure_reward=0, scorer_parallel=parallel)
+    with pytest.raises(ScorerInfraError):
+        cli.close(args, case, Adapter())
+    assert cli.close(args, case, Adapter())["status"] == "complete"
+    assert seen.count("a") == 2 and seen.count("b") == 1
+    result = json.loads((tmp_path / "groups/run/case/r0/g/close.json").read_text())
+    assert result["scorer"] == {"runner": "sandbox", "image": "logical"}
+    assert all(row["status"] == "succeeded" for row in result["receipts"].values())
+
+
+def test_sandbox_reap_without_deployment_resources(tmp_path, monkeypatch, capsys):
+    import os
+
+    import yaml
+
+    from ldm_rl.sandbox import ledger
+    from ldm_rl.scheduler import backend
+
+    path = tmp_path / "deploy.yaml"
+    path.write_text(yaml.safe_dump({"data_root": str(tmp_path), "sandbox": {"providers": {"fake": {"type": "fake"}}}}))
+    log = tmp_path / "sandbox/ledger.jsonl"
+    ledger.append(log, "create", "orphan", "fake", pid=99999999)
+    ledger.append(log, "create", "live", "fake", pid=os.getpid())
+    killed = []
+    monkeypatch.setattr(backend, "build_provider", lambda name, deploy: SimpleNamespace(kill=killed.append))
+    assert cli.main(["sandbox", "reap", "--deploy", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out) == {"killed": ["orphan"], "count": 1}
+    assert killed == ["orphan"]
+
+
+def test_close_adapter_uses_composite_close_execution(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.config import Execution
+
+    deploy = {"data_root": str(tmp_path), "sandbox": {"default_profile": "cpu"},
+              "scheduler": {"slots": {"close": 1}, "backend": {"type": "composite",
+                  "backends": {"remote": {"type": "sandbox"}}, "by_kind": {"close": "remote"}}}}
+    marker = object()
+    monkeypatch.setattr(cli, "build_scorer_runner", lambda execution, config:
+                        marker if execution == Execution("sandbox", "sandbox", "process", "remote", "cpu") else None)
+    monkeypatch.setattr(cli, "CaseAdapter", lambda case, scorer: scorer)
+    assert cli._close_adapter(object(), SimpleNamespace(deploy=deploy)) is marker

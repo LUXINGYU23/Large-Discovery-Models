@@ -3,13 +3,15 @@
 import json
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Protocol
 
 from ldm_rl.index import Index, Task
 from ldm_rl.providers.config import ProviderConfig
+from ldm_rl.sandbox.config import Execution, build_provider, load_sandbox_config
+from ldm_rl.sandbox.ledger import reap
 from ldm_rl.storage import Storage
 
 from .paths import resolve_path
@@ -25,6 +27,7 @@ class RunContext:
     providers: dict[str, ProviderConfig]
     gateway_url: str
     deploy: dict
+    execution: Execution = field(default_factory=Execution)
 
 
 @dataclass
@@ -44,6 +47,8 @@ BackendFactory = Callable[[dict, dict], ExecutionBackend]
 
 class LocalDockerBackend:
     def __init__(self, limits: dict[str, int]):
+        self.execution = Execution()
+        self.close_infra_failures: dict[str, int] = {}
         self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0),
                        "close": limits.get("scorer", limits.get("close", 0))}
         self.active = dict.fromkeys(self.limits, 0)
@@ -57,7 +62,7 @@ class LocalDockerBackend:
         with self.lock:
             self.active[task.kind] += 1
         try:
-            return self._run(task, ctx)
+            return self._run(task, replace(ctx, execution=self.execution))
         finally:
             with self.lock:
                 self.active[task.kind] -= 1
@@ -121,13 +126,24 @@ class LocalDockerBackend:
             return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
         if task.kind == "close":
             from ldm_rl.cases.adapter import CaseAdapter
+            from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
             from ldm_rl.cli import close, reward
 
             args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
             # One leased close task consumes one scorer slot across all local schedulers.
             args.scorer_parallel = 1
-            adapter = CaseAdapter(case)
-            result = close(args, case, adapter)
+            adapter = CaseAdapter(case, scorer=build_scorer_runner(ctx.execution, ctx.deploy))
+            try:
+                result = close(args, case, adapter)
+            except ScorerInfraError as exc:
+                with self.lock:
+                    count = self.close_infra_failures.get(task.task_id, 0) + 1
+                    self.close_infra_failures[task.task_id] = count
+                if count <= ctx.deploy["scheduler"].get("close_infra_retries", 3):
+                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "scorer_infra"})
+                return TaskResult(task.task_id, "failed", {"error": str(exc)})
+            with self.lock:
+                self.close_infra_failures.pop(task.task_id, None)
             if result["status"] != "complete":
                 return TaskResult(task.task_id, "done", {"status": "pending", "failure": None})
             for kind in payload["reward_types"]:
@@ -135,6 +151,36 @@ class LocalDockerBackend:
                 reward(args, case, adapter)
             return TaskResult(task.task_id, "done", {"status": "complete", "failure": None})
         raise ValueError(f"unknown task kind: {task.kind}")
+
+
+def reap_sandboxes(deploy: dict) -> list[str]:
+    config = load_sandbox_config(deploy)
+    ledger = config.get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl"
+    providers = {name: build_provider(name, deploy) for name in config.get("providers", {})}
+    return reap(ledger, providers)
+
+
+class SandboxBackend(LocalDockerBackend):
+    def __init__(self, limits: dict[str, int], execution: Execution, *, deploy: dict | None = None):
+        super().__init__(limits)
+        self.execution = execution
+        if deploy is not None:
+            reap_sandboxes(deploy)
+
+
+def _build_sandbox(cfg: dict, deploy: dict) -> SandboxBackend:
+    sandbox_cfg = load_sandbox_config(deploy)
+    profile = cfg.get("profile") or sandbox_cfg.get("default_profile")
+    execution = Execution(episode="sandbox", scorer="sandbox", tts_sidecar="process",
+                          tts_tools="remote", profile=profile)
+    execution = replace(execution, **cfg.get("execution", {}))
+    for key, allowed in {
+        "episode": {"harbor", "sandbox"}, "scorer": {"local_docker", "sandbox"},
+        "tts_sidecar": {None, "docker", "process"}, "tts_tools": {None, "gondolin", "remote"},
+    }.items():
+        if getattr(execution, key) not in allowed:
+            raise ValueError(f"invalid execution {key}: {getattr(execution, key)!r}")
+    return SandboxBackend(cfg.get("slots") or deploy["scheduler"]["slots"], execution, deploy=deploy)
 
 
 class CompositeBackend:
@@ -188,6 +234,10 @@ def register_backend(name: str, factory: BackendFactory) -> None:
     if not callable(factory):
         raise TypeError(f"execution backend factory for {name!r} must be callable")
     _BACKENDS[name] = factory
+
+
+register_backend("sandbox", _build_sandbox)
+register_backend("delta_sandbox", _build_sandbox)
 
 
 def _build_composite(

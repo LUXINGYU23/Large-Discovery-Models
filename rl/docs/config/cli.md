@@ -9,6 +9,7 @@ Commands use `python -m ldm_rl.cli` and a deployment file passed as `--deploy`. 
 - `close`, `reward --type TYPE`, and `next-snapshot --from-snapshot ID` operate on a group identified by `--case`, `--run-id`, `--group-id` and the snapshot. They accept `--m`, `--failure-reward`, `--seed`, `--n-mc` and `--scorer-parallel`; `close` uses the scorer parallelism and `reward` uses the Monte Carlo settings. `campaign` accepts `--seed`.
 - `rebuild-calls EPISODES_ROOT` regenerates call rows from gateway records. `rewards collect --run-id RUN` rebuilds the run-level reward input from group files.
 - `index rebuild --run-id RUN` rebuilds index rows from stored artifacts; `index export --table TABLE [--output FILE]` exports JSONL. `queue rebuild --run-id RUN` rebuilds planned tasks from saved group plans and completion files.
+- `sandbox reap --deploy DEPLOY` reaps sandbox ledger entries whose owner processes have exited and prints the killed IDs and count as JSON. It does not require the gateway or database to be running. The ledger defaults to `data_root/sandbox/ledger.jsonl` and can be set with `sandbox.ledger`.
 
 Old endpoint and API flags are replaced by `--teacher REF`, `--student REF`, or `--model-ref REF` plus `--deploy`. Configure model API, limits and authentication in the provider file, and configure gateway and resources in the deployment file. Real keys belong in the configured key files and are read by the gateway.
 
