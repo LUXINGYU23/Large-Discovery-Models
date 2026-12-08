@@ -11,6 +11,29 @@ import { ContextPressureController } from "./context-pressure.js";
 import { WEB_EVIDENCE_MARKER } from "./web-evidence.js";
 import { sha256 } from "./trace.js";
 
+test("native history logs compaction without intercepting or blocking and respects continuation limit", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-history-alignment-"));
+	try {
+		const manager = SessionManager.create(root, join(root, "sessions"));
+		const history = new HistoryController(true, 1);
+		await history.begin(root, manager);
+		const handlers = new Map<string, (event: any) => Promise<unknown>>();
+		history.createExtension("unused")({ on: (name: string, handler: (event: any) => Promise<unknown>) => handlers.set(name, handler) } as never);
+		assert.deepEqual([...handlers.keys()], ["session_compact", "session_compact_failed"]);
+		await handlers.get("session_compact_failed")!({ aborted: false, errorMessage: "failure" });
+		history.assertReady();
+		let compacted = false;
+		await history.continueTurn("length", async () => { compacted = true; });
+		assert.equal(compacted, false);
+		await assert.rejects(history.continueTurn("stop"), /exhausted/);
+		history.assertReady();
+		assert.match(await readFile(join(root, "history-events.jsonl"), "utf8"), /compaction_failed/);
+		const zero = new HistoryController(true, 0);
+		await zero.begin(join(root, "other"), manager);
+		await assert.rejects(zero.continueTurn("stop"), /exhausted/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("continuation allowance and blocked history survive a process restart", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-history-resume-"));
 	try {
