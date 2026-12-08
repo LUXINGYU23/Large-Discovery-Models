@@ -518,3 +518,36 @@ def test_composite_docker_integration(tmp_path):
             process.terminate()
             process.wait(timeout=10)
         assert containers() == before
+
+
+def test_scheduler_releases_close_for_infra_backoff(tmp_path, monkeypatch):
+    from ldm_rl import cli
+    from ldm_rl.cases import adapter, scorer
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.scheduler.loop import Scheduler
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    task = Task("close-retry", "close", "run", None, {"case": "case.yaml", "reward_types": []})
+    queue.put([task])
+    attempts = []
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *args, **kwargs: object())
+    monkeypatch.setattr(adapter, "CaseAdapter", lambda case, scorer: scorer)
+    monkeypatch.setattr(scorer, "build_scorer_runner", lambda *args: object())
+    def close(*args):
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise scorer.ScorerInfraError("transient")
+        return {"status": "complete"}
+    monkeypatch.setattr(cli, "close", close)
+    releases = []
+    original_release = queue.release
+    def release(*args, **kwargs):
+        releases.append((args, kwargs))
+        return original_release(*args, **kwargs)
+    monkeypatch.setattr(queue, "release", release)
+    deploy = {"scheduler": {"slots": {"close": 1}, "duty_cycle": 1, "lease_sec": 30,
+                            "heartbeat_sec": 5, "retry_backoff_sec": 0}}
+    ctx = RunContext(tmp_path, None, None, {}, "http://gateway", deploy)
+    Scheduler(queue, LocalDockerBackend({"close": 1}), ctx, lambda: {"providers": {}}).run("run")
+    assert len(attempts) == 3 and len(releases) == 2
+    assert queue.list("run")[0].result["status"] == "complete"

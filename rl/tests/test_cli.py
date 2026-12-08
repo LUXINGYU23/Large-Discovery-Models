@@ -409,3 +409,17 @@ def test_close_adapter_uses_composite_close_execution(tmp_path, monkeypatch):
                         marker if execution == Execution("sandbox", "sandbox", "process", "remote", "cpu") else None)
     monkeypatch.setattr(cli, "CaseAdapter", lambda case, scorer: scorer)
     assert cli._close_adapter(object(), SimpleNamespace(deploy=deploy)) is marker
+
+
+def test_main_close_injects_configured_runner(tmp_path, monkeypatch, capsys):
+    from ldm_rl.scheduler import runtime
+
+    marker = object()
+    ctx = SimpleNamespace(data_root=tmp_path, deploy={})
+    monkeypatch.setattr(runtime, "open_deployment", lambda path: (ctx, object()))
+    monkeypatch.setattr(cli, "load_case", lambda *args, **kwargs: object())
+    monkeypatch.setattr(cli, "_close_adapter", lambda case, context: marker if context is ctx else None)
+    monkeypatch.setattr(cli, "close", lambda args, case, adapter: {"status": "complete", "injected": adapter is marker})
+    assert cli.main(["close", "--deploy", "deploy.yaml", "--case", "case.yaml", "--run-id", "run",
+                     "--snapshot", "case/r0"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"status": "complete", "injected": True}
