@@ -27,7 +27,13 @@ from ldm_tts.sandbox import (
     reap,
 )
 from ldm_tts.sandbox.__main__ import main as sandbox_cli_main
-from ldm_tts.sandbox.base import cleanup, register, unregister
+from ldm_tts.sandbox.base import (
+    cleanup,
+    install_cleanup,
+    register,
+    reset_cleanup,
+    unregister,
+)
 
 
 def test_spec_and_exception_hierarchy() -> None:
@@ -67,6 +73,15 @@ def test_cleanup_continues_past_provider_errors() -> None:
     finally:
         unregister(bad, "s-bad")
         unregister(good, "s-good")
+
+
+def test_reset_and_install_cleanup_roundtrip() -> None:
+    try:
+        reset_cleanup()
+        install_cleanup()
+        install_cleanup()
+    finally:
+        install_cleanup()
 
 
 def test_signal_cleanup_main_and_worker_registration(tmp_path: Path) -> None:

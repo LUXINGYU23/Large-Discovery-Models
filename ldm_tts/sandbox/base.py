@@ -87,6 +87,7 @@ def cleanup() -> None:
     for provider, sid in entries:
         with contextlib.suppress(Exception):
             provider.kill(sid)
+            unregister(provider, sid)
 
 
 def _signal_handler(signum: int, frame: Any) -> None:

@@ -44,7 +44,7 @@ def test_tree_roundtrip_filter_and_gzip_archive(tmp_path: Path) -> None:
             orig_write(s, path, src)
 
         provider.write = spy_write  # type: ignore[method-assign]
-        put_tree(provider, sid, source, "/workspace/tree", owner="root", mode="a+rX")
+        put_tree(provider, sid, source, "/workspace/tree")
         assert len(written_paths) == 1
 
         target = tmp_path / "target"
@@ -59,6 +59,9 @@ def test_tree_roundtrip_filter_and_gzip_archive(tmp_path: Path) -> None:
         assert "./escape" in result["skipped"]
         assert not (target / "exclude").exists() and not (target / "stale").exists()
         assert result["files"] == 2 and result["bytes"] > 0
+
+        put_tree(provider, sid, source, "/workspace/tree_mode", owner="root", mode="a+rX")
+        assert (provider.sandboxes[sid] / "workspace" / "tree_mode" / "exec").stat().st_mode & 0o777 == 0o755
         provider.kill(sid)
     finally:
         provider.close()
