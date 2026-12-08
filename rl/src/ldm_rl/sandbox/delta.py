@@ -126,6 +126,8 @@ class DeltaCliSandbox:
             return ExecResult(None, b"", b"", False, time.monotonic() - start)
         error = result.get("error") or {}
         data = result.get("data") or {}
+        if rc == 13 or error.get("type") == "unknown_execution_state":
+            raise SandboxUnknownState(str(error))
         timed_out = rc == 11 or error.get("type") == "timeout" or (rc == 8 and data.get("exit_code") == -1)
         if not timed_out:
             self._check(rc, result)
