@@ -8,10 +8,15 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from ldm_tts.harness.pi_guest import PiGuestRuntime, load_pi_guest_runtime
+from ldm_tts.harness.pi_guest import PiGuestRuntime
+from ldm_tts.harness.pi_guest import load_pi_guest_runtime as load_pi_guest_runtime
 from ldm_tts.harness.protocol import (
-    HarnessMcpServer, HarnessMcpValue, HarnessNetworkPolicy,
-    HarnessPoolConfig, HarnessToolExtension, canonical_sha256,
+    HarnessMcpServer,
+    HarnessMcpValue,
+    HarnessNetworkPolicy,
+    HarnessPoolConfig,
+    HarnessToolExtension,
+    canonical_sha256,
 )
 
 DEFAULT_NETWORK_TOOL_BUDGETS = (
@@ -46,7 +51,7 @@ class PiForkSource:
 class PiHarnessConfig(HarnessPoolConfig):
     base_url: str
     model: str
-    guest_runtime: PiGuestRuntime
+    guest_runtime: PiGuestRuntime | None = None
     tool_extensions: tuple[HarnessToolExtension, ...] = ()
     mcp_servers: tuple[HarnessMcpServer, ...] = ()
     api: str = "openai-responses"
@@ -59,6 +64,8 @@ class PiHarnessConfig(HarnessPoolConfig):
     sol_pi: dict[str, Any] | None = None
     fork_sources: dict[str, PiForkSource] = field(default_factory=dict)
     alignment: dict[str, Any] | None = None
+    tool_backend: str = "gondolin"
+    remote_environment: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if not self.api.strip():
@@ -67,6 +74,18 @@ class PiHarnessConfig(HarnessPoolConfig):
             raise ValueError("provider_request_body requires openai-responses")
         if not self.base_url.strip() or not self.model.strip():
             raise ValueError("harness base_url and model are required")
+        if self.tool_backend not in {"gondolin", "remote"}:
+            raise ValueError(f"unsupported harness tool_backend: {self.tool_backend!r}")
+        if self.tool_backend == "gondolin":
+            if self.guest_runtime is None:
+                raise ValueError("guest_runtime is required when tool_backend is 'gondolin'")
+            if self.remote_environment is not None:
+                raise ValueError("remote_environment is only supported when tool_backend is 'remote'")
+        else:
+            if self.guest_runtime is not None:
+                raise ValueError("guest_runtime must be None when tool_backend is 'remote'")
+            if self.remote_environment is not None and not isinstance(self.remote_environment, dict):
+                raise ValueError("remote_environment must be a dict")
         super().__post_init__()
         if self.fork_sources:
             if self.sol_pi is not None:
@@ -116,6 +135,8 @@ class PiHarnessConfig(HarnessPoolConfig):
             raise ValueError("force_first_tool_call must be boolean")
 
     def bootstrap_secrets(self) -> dict[str, str]:
+        if self.tool_backend == "remote":
+            return {}
         if self.alignment is not None and "builtinTools" in self.alignment:
             return {}
         if all(self.limits.tool_call_budgets.get(name) == 0
@@ -127,7 +148,7 @@ class PiHarnessConfig(HarnessPoolConfig):
         return {"DEEPSEEK_API_KEY": key}
 
     def initialize_payload(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             **super().initialize_payload(),
             "baseUrl": self.base_url,
             "api": self.api,
@@ -135,7 +156,15 @@ class PiHarnessConfig(HarnessPoolConfig):
             **({"piModel": self.pi_model} if self.pi_model is not None else {}),
             "model": self.model,
             "thinking": self.thinking,
-            "guestRuntime": self.guest_runtime.to_dict(),
+        }
+        if self.tool_backend == "gondolin":
+            assert self.guest_runtime is not None
+            payload["guestRuntime"] = self.guest_runtime.to_dict()
+        else:
+            payload["toolBackend"] = "remote"
+            if self.remote_environment is not None:
+                payload["remoteEnvironment"] = dict(self.remote_environment)
+        payload.update({
             "toolExtensions": [extension.to_dict() for extension in self.tool_extensions],
             "mcpServers": [server.to_dict() for server in self.mcp_servers],
             "networkPolicy": self.network_policy.to_dict(),
@@ -145,7 +174,8 @@ class PiHarnessConfig(HarnessPoolConfig):
             **({"solPi": self.sol_pi} if self.sol_pi is not None else {}),
             **({"forkSources": {k: v.to_dict() for k, v in self.fork_sources.items()}} if self.fork_sources else {}),
             **({"alignment": self.alignment} if self.alignment is not None else {}),
-        }
+        })
+        return payload
 
 
 def policy_mcp_server(

@@ -7,7 +7,10 @@ import json
 from typing import Any
 
 from ldm_tts.harness.protocol import (
-    HarnessError, HarnessSubmissionError, HarnessSubmittedArtifact, HarnessTurnResult,
+    HarnessError,
+    HarnessSubmissionError,
+    HarnessSubmittedArtifact,
+    HarnessTurnResult,
 )
 
 
@@ -216,3 +219,32 @@ def _tool_budget(value: Any, tool_calls: dict[str, int]) -> dict[str, dict[str, 
 def assert_response_keys(response: dict[str, Any], expected: set[str]) -> None:
     if set(response) != expected:
         raise HarnessError("harness sidecar returned unexpected response fields")
+
+
+def parse_tool_exec_request(response: dict[str, Any]) -> tuple[str, str, str | None, str, dict[str, Any]]:
+    """Validate a tool_exec_request frame and return (tool_request_id, profile_id, turn_id, op, args)."""
+    required = {
+        "type", "requestId", "protocolVersion", "campaignId",
+        "toolRequestId", "profileId", "op", "args",
+    }
+    keys = set(response)
+    if not required.issubset(keys) or not keys.issubset(required | {"turnId"}):
+        raise HarnessError("harness sidecar returned unexpected response fields")
+    tool_request_id = required_string(response["toolRequestId"], "toolRequestId")
+    op = required_string(response["op"], "op")
+    raw_profile = response["profileId"]
+    if op == "cancel":
+        if not isinstance(raw_profile, str):
+            raise HarnessError("harness tool_exec_request has invalid profileId")
+        profile_id = raw_profile
+    else:
+        profile_id = required_string(raw_profile, "profileId")
+    raw_turn_id = response.get("turnId")
+    if raw_turn_id is None:
+        turn_id: str | None = None
+    else:
+        turn_id = required_string(raw_turn_id, "turnId")
+    args = response["args"]
+    if not isinstance(args, dict):
+        raise HarnessError("harness tool_exec_request has invalid args")
+    return tool_request_id, profile_id, turn_id, op, dict(args)

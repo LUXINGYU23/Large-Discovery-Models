@@ -6,12 +6,14 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Mapping, Sequence
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
-HARNESS_PROTOCOL_VERSION = "0.4.0"
+HARNESS_PROTOCOL_VERSION = "0.5.0"
+HARNESS_LEGACY_PROTOCOL_VERSION = "0.4.0"
 
 _SHA256_PATTERN = re.compile(r"[a-f0-9]{64}")
 
@@ -577,7 +579,47 @@ class HarnessSubmissionValidation:
         }
 
 
+class HarnessToolError(Exception):
+    """In-band tool execution error mapped to a tool_exec_response error frame."""
+
+    def __init__(
+        self,
+        code: str,
+        syscall: str = "",
+        path: str = "",
+        message: str = "",
+    ) -> None:
+        self.code = str(code)
+        self.syscall = str(syscall)
+        self.path = str(path)
+        self.message = str(message)
+        detail = self.message or f"{self.code}: {self.syscall} {self.path}".strip()
+        super().__init__(detail)
+
+    def to_dict(self) -> dict[str, str]:
+        return {
+            "code": self.code,
+            "syscall": self.syscall,
+            "path": self.path,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True)
+class HarnessToolRequest:
+    profile_id: str
+    turn_id: str | None
+    op: str
+    args: dict[str, Any]
+    cancelled: threading.Event
+
+
+ToolHandler = Callable[[HarnessToolRequest], dict[str, Any]]
+
+
 __all__ = [
+    "HARNESS_LEGACY_PROTOCOL_VERSION",
+    "HARNESS_PROTOCOL_VERSION",
     "HarnessError",
     "HarnessArtifactRule",
     "HarnessLimits",
@@ -591,9 +633,12 @@ __all__ = [
     "HarnessSubmissionRequest",
     "HarnessSubmissionValidation",
     "HarnessSubmittedArtifact",
+    "HarnessToolError",
     "HarnessToolExtension",
+    "HarnessToolRequest",
     "HarnessTurn",
     "HarnessTurnResult",
+    "ToolHandler",
     "canonical_sha256",
     "directory_sha256",
     "file_sha256",

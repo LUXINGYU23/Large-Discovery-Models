@@ -12,18 +12,23 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from ldm_tts.harness import responses
 from ldm_tts.harness.protocol import (
+    HARNESS_LEGACY_PROTOCOL_VERSION,
     HARNESS_PROTOCOL_VERSION,
     HarnessError,
     HarnessPoolConfig,
     HarnessProviderAuthorizationRequest,
     HarnessSubmissionRequest,
     HarnessSubmissionValidation,
+    HarnessToolError,
+    HarnessToolRequest,
     HarnessTurn,
     HarnessTurnResult,
+    ToolHandler,
 )
 
 SubmissionValidator = Callable[[HarnessSubmissionRequest], HarnessSubmissionValidation]
@@ -39,6 +44,8 @@ class HarnessClient:
         config: HarnessPoolConfig,
         named_secrets: Mapping[str, str] | None = None,
         response_timeout_seconds: float = 2100,
+        tool_handler: ToolHandler | None = None,
+        tool_workers: int = 16,
     ) -> None:
         if not command:
             raise ValueError("harness command must not be empty")
@@ -46,6 +53,8 @@ class HarnessClient:
             raise ValueError("harness API key must not be empty")
         if response_timeout_seconds <= 0:
             raise ValueError("harness response timeout must be positive")
+        if isinstance(tool_workers, bool) or not isinstance(tool_workers, int) or tool_workers < 1:
+            raise ValueError("harness tool_workers must be a positive integer")
         self.command = tuple(str(part) for part in command)
         self._api_key = api_key
         self._named_secrets = dict(named_secrets or {})
@@ -53,11 +62,18 @@ class HarnessClient:
             raise ValueError("harness named secrets require non-empty names and values")
         self.config = config
         self.response_timeout_seconds = float(response_timeout_seconds)
+        self._tool_handler = tool_handler
+        self._tool_workers = tool_workers
         self._process: subprocess.Popen[str] | None = None
         self._responses: queue.Queue[str | None] = queue.Queue()
         self._stderr: deque[str] = deque(maxlen=40)
         self._request_index = 0
         self._protocol_version: str | None = None
+        self._send_lock = threading.Lock()
+        self._tools_lock = threading.Lock()
+        self._proc_gen = 0
+        self._in_flight_tools: dict[tuple[int, str], threading.Event] = {}
+        self._tool_executor: ThreadPoolExecutor | None = None
 
     def start(self) -> None:
         if self._process is not None:
@@ -85,9 +101,16 @@ class HarnessClient:
                 if name not in self._named_secrets and value not in secret_values
             },
         )
-        self._process = process
+        with self._send_lock:
+            self._proc_gen += 1
+            proc_gen = self._proc_gen
+            self._process = process
         assert process.stdout is not None and process.stderr is not None
-        threading.Thread(target=self._read_stdout, args=(process.stdout, self._responses), daemon=True).start()
+        threading.Thread(
+            target=self._read_stdout,
+            args=(process.stdout, self._responses, lambda: self._cancel_in_flight_tools(proc_gen)),
+            daemon=True,
+        ).start()
         threading.Thread(target=self._read_stderr, args=(process.stderr, self._stderr), daemon=True).start()
         try:
             self._protocol_version = self._wait_for_ready()
@@ -226,18 +249,20 @@ class HarnessClient:
 
     def close(self) -> None:
         process = self._process
+        proc_gen = self._proc_gen
         try:
             if process is not None and process.poll() is None:
                 if self._protocol_version is None:
-                    _terminate(process)
+                    self._terminate_process(process, proc_gen)
                 else:
                     try:
                         self._request("close", {}, "closed", timeout_seconds=30)
                     except HarnessError:
-                        _terminate(process)
+                        self._terminate_process(process, proc_gen)
                     try:
                         process.wait(timeout=10)
                     except subprocess.TimeoutExpired:
+                        self._cancel_in_flight_tools(proc_gen)
                         process.kill()
                         process.wait(timeout=10)
         finally:
@@ -246,15 +271,39 @@ class HarnessClient:
             self._named_secrets.clear()
 
     def _stop_process(self) -> None:
-        if self._process is not None:
-            _terminate(self._process)
-            if self._process.stdin is not None:
+        process = self._process
+        proc_gen = self._proc_gen
+        self._cancel_in_flight_tools(proc_gen)
+        if process is not None:
+            _terminate(process)
+        with self._send_lock:
+            if self._process is process:
+                self._process = None
+            self._protocol_version = None
+            if process is not None and process.stdin is not None:
                 try:
-                    self._process.stdin.close()
+                    process.stdin.close()
                 except (BrokenPipeError, OSError):
                     pass
-        self._process = None
-        self._protocol_version = None
+        executor = self._tool_executor
+        self._tool_executor = None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _terminate_process(self, process: subprocess.Popen[str], proc_gen: int) -> None:
+        self._cancel_in_flight_tools(proc_gen)
+        _terminate(process)
+
+    def _cancel_in_flight_tools(self, proc_gen: int | None = None) -> None:
+        with self._tools_lock:
+            if proc_gen is None:
+                events = list(self._in_flight_tools.values())
+                self._in_flight_tools.clear()
+            else:
+                keys = [key for key in self._in_flight_tools if key[0] == proc_gen]
+                events = [self._in_flight_tools.pop(key) for key in keys]
+        for event in events:
+            event.set()
 
     def __enter__(self) -> "HarnessClient":
         self.start()
@@ -274,7 +323,9 @@ class HarnessClient:
         provider_authorizer: ProviderAuthorizer | None = None,
     ) -> dict[str, Any]:
         frame = self._frame(self._next_request_id(), frame_type, fields)
-        process = self._process
+        with self._send_lock:
+            process = self._process
+            proc_gen = self._proc_gen
         if process is None or process.stdin is None:
             raise HarnessError("harness client is not started")
         if process.poll() is not None:
@@ -285,15 +336,15 @@ class HarnessClient:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                _terminate(process)
+                self._terminate_process(process, proc_gen)
                 raise self._process_error("harness sidecar response timed out")
             try:
                 line = self._responses.get(timeout=remaining)
             except queue.Empty as exc:
-                _terminate(process)
+                self._terminate_process(process, proc_gen)
                 raise self._process_error("harness sidecar response timed out") from exc
             if line is None:
-                _terminate(process)
+                self._terminate_process(process, proc_gen)
                 raise self._process_error("harness sidecar output closed")
             try:
                 response = json.loads(line)
@@ -306,25 +357,36 @@ class HarnessClient:
                 or response.get("campaignId") != self.config.campaign_id
             ):
                 raise HarnessError("harness sidecar response protocol identity mismatch")
-            if response.get("type") == "provider_authorization_requested":
+            frame_kind = response.get("type")
+            if frame_kind == "tool_exec_request":
+                if self._tool_handler is None:
+                    self._terminate_process(process, proc_gen)
+                    raise HarnessError("harness requested tool execution without a tool_handler")
+                try:
+                    self._handle_tool_exec_request(response, process, proc_gen)
+                except BaseException:
+                    self._terminate_process(process, proc_gen)
+                    raise
+                continue
+            if frame_kind == "provider_authorization_requested":
                 if provider_authorizer is None:
-                    _terminate(process)
+                    self._terminate_process(process, proc_gen)
                     raise HarnessError("harness requested provider authorization outside run_turn")
                 try:
                     self._answer_provider_authorization(response, provider_authorizer)
                 except BaseException:
-                    _terminate(process)
+                    self._terminate_process(process, proc_gen)
                     raise
                 continue
-            if response.get("type") != "submission_validation_requested":
+            if frame_kind != "submission_validation_requested":
                 break
             if submission_validator is None:
-                _terminate(process)
+                self._terminate_process(process, proc_gen)
                 raise HarnessError("harness requested submission validation outside run_turn")
             try:
                 self._answer_submission_validation(response, submission_validator)
             except BaseException:
-                _terminate(process)
+                self._terminate_process(process, proc_gen)
                 raise
         if response.get("type") == "error":
             responses.assert_response_keys(response, {"type", "requestId", "protocolVersion", "campaignId", "error"})
@@ -359,6 +421,120 @@ class HarnessClient:
         }
         responses.assert_response_keys(response, expected_keys[expected_type])
         return response
+
+    def _handle_tool_exec_request(
+        self,
+        response: dict[str, Any],
+        process: subprocess.Popen[str],
+        proc_gen: int,
+    ) -> None:
+        tool_request_id, profile_id, turn_id, op, args = responses.parse_tool_exec_request(response)
+        request_id = response["requestId"]
+        if op == "cancel":
+            target_id = responses.required_string(args.get("toolRequestId"), "toolRequestId")
+            with self._tools_lock:
+                event = self._in_flight_tools.get((proc_gen, target_id))
+            if event is not None:
+                event.set()
+            self._send_frame({
+                **self._frame(request_id, "tool_exec_response"),
+                "toolRequestId": tool_request_id,
+                "ok": True,
+                "result": {},
+            })
+            return
+        assert self._tool_handler is not None
+        assert self._protocol_version is not None
+        cancelled = threading.Event()
+        with self._tools_lock:
+            self._in_flight_tools[(proc_gen, tool_request_id)] = cancelled
+        request = HarnessToolRequest(
+            profile_id=profile_id,
+            turn_id=turn_id,
+            op=op,
+            args=args,
+            cancelled=cancelled,
+        )
+        if self._tool_executor is None:
+            self._tool_executor = ThreadPoolExecutor(
+                max_workers=self._tool_workers,
+                thread_name_prefix=f"harness-tool-g{proc_gen}",
+            )
+        self._tool_executor.submit(
+            self._run_tool_request,
+            process,
+            proc_gen,
+            request_id,
+            self._protocol_version,
+            tool_request_id,
+            request,
+            self._tool_handler,
+        )
+
+    def _run_tool_request(
+        self,
+        process: subprocess.Popen[str],
+        proc_gen: int,
+        request_id: str,
+        protocol_version: str,
+        tool_request_id: str,
+        request: HarnessToolRequest,
+        handler: ToolHandler,
+    ) -> None:
+        error_path = request.args.get("path") if isinstance(request.args.get("path"), str) else ""
+        base = {
+            "type": "tool_exec_response",
+            "requestId": request_id,
+            "protocolVersion": protocol_version,
+            "campaignId": self.config.campaign_id,
+            "toolRequestId": tool_request_id,
+        }
+        try:
+            try:
+                result = handler(request)
+                if not isinstance(result, dict):
+                    raise TypeError("tool handler must return a dict")
+                frame = {**base, "ok": True, "result": result}
+                payload = json.dumps(frame, separators=(",", ":")) + "\n"
+            except HarnessToolError as exc:
+                frame = {**base, "ok": False, "error": exc.to_dict()}
+                payload = json.dumps(frame, separators=(",", ":")) + "\n"
+            except Exception as exc:
+                frame = {
+                    **base,
+                    "ok": False,
+                    "error": {
+                        "code": "EIO",
+                        "syscall": request.op,
+                        "path": error_path,
+                        "message": str(exc) or type(exc).__name__,
+                    },
+                }
+                payload = json.dumps(frame, separators=(",", ":")) + "\n"
+            self._send_tool_payload(process, proc_gen, payload)
+        finally:
+            with self._tools_lock:
+                self._in_flight_tools.pop((proc_gen, tool_request_id), None)
+
+    def _send_tool_payload(
+        self,
+        process: subprocess.Popen[str],
+        proc_gen: int,
+        payload: str,
+    ) -> None:
+        with self._send_lock:
+            if (
+                process is not self._process
+                or proc_gen != self._proc_gen
+                or process.stdin is None
+                or process.poll() is not None
+            ):
+                return
+            try:
+                process.stdin.write(payload)
+                process.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError):
+                return
 
     def _answer_provider_authorization(
         self,
@@ -458,22 +634,31 @@ class HarnessClient:
         if response.get("type") != "ready":
             raise HarnessError("harness sidecar did not declare a release version")
         version = response.get("protocolVersion")
-        if version != HARNESS_PROTOCOL_VERSION:
+        tool_backend = getattr(self.config, "tool_backend", "gondolin")
+        accepted = (
+            (HARNESS_PROTOCOL_VERSION,)
+            if tool_backend == "remote"
+            else (HARNESS_PROTOCOL_VERSION, HARNESS_LEGACY_PROTOCOL_VERSION)
+        )
+        if not isinstance(version, str) or version not in accepted:
+            expected = " or ".join(accepted)
             raise HarnessError(
-                f"harness sidecar protocol version mismatch: expected {HARNESS_PROTOCOL_VERSION}, "
+                f"harness sidecar protocol version mismatch: expected {expected}, "
                 f"received {version!r}; rebuild the sidecar image"
             )
         return version
 
     def _send_frame(self, frame: dict[str, Any]) -> None:
-        process = self._process
-        if process is None or process.stdin is None or process.poll() is not None:
-            raise self._process_error("harness sidecar is not running")
-        try:
-            process.stdin.write(json.dumps(frame, separators=(",", ":")) + "\n")
-            process.stdin.flush()
-        except (BrokenPipeError, OSError) as exc:
-            raise self._process_error("harness sidecar input failed") from exc
+        payload = json.dumps(frame, separators=(",", ":")) + "\n"
+        with self._send_lock:
+            process = self._process
+            if process is None or process.stdin is None or process.poll() is not None:
+                raise self._process_error("harness sidecar is not running")
+            try:
+                process.stdin.write(payload)
+                process.stdin.flush()
+            except (BrokenPipeError, OSError, ValueError) as exc:
+                raise self._process_error("harness sidecar input failed") from exc
 
     def _next_request_id(self) -> str:
         self._request_index += 1
@@ -484,13 +669,19 @@ class HarnessClient:
         return HarnessError(f"{message}: {detail}" if detail else message, retryable=True)
 
     @staticmethod
-    def _read_stdout(stream, responses: queue.Queue[str | None]) -> None:
+    def _read_stdout(
+        stream,
+        responses: queue.Queue[str | None],
+        on_eof: Callable[[], None] | None = None,
+    ) -> None:
         try:
             with stream:
                 for line in stream:
                     if line.strip():
                         responses.put(line)
         finally:
+            if on_eof is not None:
+                on_eof()
             responses.put(None)
 
     @staticmethod
@@ -511,4 +702,4 @@ def _terminate(process: subprocess.Popen[str]) -> None:
         process.wait(timeout=10)
 
 
-__all__ = ["HarnessClient"]
+__all__ = ["HarnessClient", "HarnessToolError", "HarnessToolRequest", "ToolHandler"]

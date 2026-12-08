@@ -8,12 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from ldm_tts.harness.pi import PiForkSource, PiGuestRuntime, PiHarnessConfig
-from ldm_tts.harness.protocol import HARNESS_PROTOCOL_VERSION
 from ldm_tts.harness import (
     HarnessClient,
-    HarnessPoolConfig,
     HarnessError,
+    HarnessPoolConfig,
     HarnessProfile,
     HarnessProviderAuthorizationRequest,
     HarnessSubmissionContract,
@@ -26,7 +24,8 @@ from ldm_tts.harness import (
     file_sha256,
     parse_tool_call_budgets,
 )
-
+from ldm_tts.harness.pi import PiForkSource, PiGuestRuntime, PiHarnessConfig
+from ldm_tts.harness.protocol import HARNESS_LEGACY_PROTOCOL_VERSION, HARNESS_PROTOCOL_VERSION
 
 TEST_GUEST_RUNTIME = PiGuestRuntime(
     image_ref="ldm/fixture-research:aaaaaaaaaaaa",
@@ -43,6 +42,7 @@ def search_test_credentials(monkeypatch):
 
 def test_pi_search_secret_is_separate_from_initialization(tmp_path, monkeypatch):
     from dataclasses import replace
+
     from ldm_tts.harness.protocol import HarnessLimits
 
     config = PiHarnessConfig(
@@ -321,7 +321,7 @@ def test_provider_authorization_checks_turn_identity_before_reply(tmp_path, monk
         assert requests[0].provider_request_id == "turn-1-provider-1"
 
 
-@pytest.mark.parametrize("version", ["0.2.0", "0.3.0", "0.5.0", "invalid"])
+@pytest.mark.parametrize("version", ["0.2.0", "0.3.0", "0.6.0", "invalid"])
 def test_protocol_mismatch_rejected_before_sending_secrets(tmp_path, monkeypatch, version):
     monkeypatch.setenv("HARNESS_TEST_RELEASE", version)
     config = HarnessPoolConfig(
@@ -348,7 +348,8 @@ def test_protocol_version_matches_sidecar_package_and_lock():
     root = Path(__file__).resolve().parents[1] / "harnesses/pi"
     package = json.loads((root / "package.json").read_text())
     lock = json.loads((root / "package-lock.json").read_text())
-    assert package["version"] == lock["version"] == lock["packages"][""]["version"] == HARNESS_PROTOCOL_VERSION
+    assert package["version"] == lock["version"] == lock["packages"][""]["version"]
+    assert package["version"] in {HARNESS_PROTOCOL_VERSION, HARNESS_LEGACY_PROTOCOL_VERSION}
 
 
 @pytest.mark.parametrize("failure", ["measured", "unknown", "wrong-turn"])
