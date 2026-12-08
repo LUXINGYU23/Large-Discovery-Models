@@ -58,10 +58,10 @@ def get_tree(p, sid, remote_dir, local_dir, *, exclude=()):
                     if filtered is None:
                         skipped.append(member.name)
                         continue
-                    tar.extract(filtered, stage, filter="data")
-                except (tarfile.FilterError, OSError, ValueError):
+                except tarfile.FilterError:
                     skipped.append(member.name)
                     continue
+                tar.extract(filtered, stage, filter="fully_trusted")
                 if member.isfile():
                     files += 1
                     size += member.size

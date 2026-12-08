@@ -43,8 +43,9 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
     if readonly == "permissions":
         paths = ["/workspace/inputs", "/workspace/.ldm-resources", *(extra or {}).keys()]
         quoted = " ".join(shlex.quote(path) for path in paths)
-        _run(p, sid, f"chown -R {shlex.quote(user)} /workspace && chown -R root:root {quoted} "
-                     f"&& chmod -R a-w {quoted} && chown root:root /ldm && chmod 0700 /ldm")
+        _run(p, sid, f"chown -R {shlex.quote(user)} /workspace && chmod -R u+rwX /workspace "
+                     f"&& chown -R root:root {quoted} "
+                     f"&& chmod -R a+rX,a-w {quoted} && chown root:root /ldm && chmod 0700 /ldm")
         platform = platform_exclude_dirs(p.working_dir(sid))
         for path in platform:
             full = "/workspace/" + path[2:]

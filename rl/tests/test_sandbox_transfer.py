@@ -30,3 +30,32 @@ def test_tree_roundtrip_and_filter(tmp_path):
     assert "./escape" in result["skipped"]
     assert not (target / "exclude").exists() and not (target / "stale").exists()
     provider.kill(sid)
+
+
+def test_extraction_io_error_preserves_destination(tmp_path, monkeypatch):
+    import errno
+    import tarfile
+
+    import pytest
+
+    provider = FakeSandboxProvider()
+    sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file").write_text("new")
+    put_tree(provider, sid, source, "/workspace/tree")
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "old").write_text("original")
+    extract = tarfile.TarFile.extract
+    def fail(self, member, *args, **kwargs):
+        if member.isfile():
+            raise OSError(errno.ENOSPC, "disk full")
+        return extract(self, member, *args, **kwargs)
+    monkeypatch.setattr(tarfile.TarFile, "extract", fail)
+    with pytest.raises(OSError) as exc:
+        get_tree(provider, sid, "/workspace/tree", target)
+    assert exc.value.errno == errno.ENOSPC
+    assert (target / "old").read_text() == "original"
+    assert not (target / "file").exists()
+    provider.kill(sid)

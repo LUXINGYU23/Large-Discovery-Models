@@ -145,7 +145,9 @@ class DeltaCliSandbox:
                     try:
                         self.read(sandbox_id, f"{path}/{name}", target)
                         outputs.append(target.read_bytes())
-                    except (FileNotFoundError, SandboxGone):
+                    except FileNotFoundError:
+                        if not timed_out:
+                            raise
                         outputs.append(b"")
                 else:
                     outputs.append(b"")
@@ -155,6 +157,13 @@ class DeltaCliSandbox:
         rc, result = self._call(["write", sandbox_id, "--path", path, "--source", source])
         self._check(rc, result)
 
+    @staticmethod
+    def _sandbox_missing(error):
+        details = error.get("details") or {}
+        return (error.get("type") == "sandbox_not_found"
+                or error.get("code") == "sandbox_not_found"
+                or details.get("error_code") == "sandbox_not_found")
+
     def read(self, sandbox_id, path, target):
         target = Path(target)
         for attempt in range(3):
@@ -163,15 +172,21 @@ class DeltaCliSandbox:
                 continue
             if rc == 12:
                 raise SandboxTransferError(str(result.get("error")))
-            try:
-                data = self._check(rc, result)
-            except SandboxGone as exc:
-                raise FileNotFoundError(path) from exc
+            error = result.get("error") or {}
+            if rc == 5 and error.get("type") == "not_found" and not self._sandbox_missing(error):
+                raise FileNotFoundError(path)
+            data = self._check(rc, result)
             if data.get("size") == 0 and not data.get("digest_verified"):
                 stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
-                if stat_rc != 0 or not stat_result.get("ok"):
+                stat_error = stat_result.get("error") or {}
+                if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
+                    raise SandboxUnknownState(str(stat_error))
+                if self._sandbox_missing(stat_error):
+                    raise SandboxGone(str(stat_error))
+                if stat_rc == 5 and stat_error.get("type") == "not_found":
                     target.unlink(missing_ok=True)
                     raise FileNotFoundError(path)
+                self._check(stat_rc, stat_result)
             return
 
     def upload(self, sandbox_id, source_dir, target_dir):

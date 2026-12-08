@@ -9,7 +9,15 @@ from types import SimpleNamespace
 import pytest
 
 from ldm_rl.providers.config import load_deploy
-from ldm_rl.sandbox.base import ExecResult, SandboxCreateError, SandboxError, SandboxSpec, SandboxUnknownState
+from ldm_rl.sandbox.base import (
+    ExecResult,
+    SandboxCreateError,
+    SandboxError,
+    SandboxGone,
+    SandboxSpec,
+    SandboxTransferError,
+    SandboxUnknownState,
+)
 from ldm_rl.sandbox.config import Execution, map_image, resolve_profile
 from ldm_rl.sandbox.delta import DeltaCliSandbox
 from ldm_rl.sandbox.layout import agent_command
@@ -146,7 +154,8 @@ def test_layout_commands(monkeypatch, tmp_path, user, readonly):
     assert module.apply(provider, "sid", layout=layout, workspace_seed=None, inputs=tmp_path) == layout
     script = "\n".join(commands)
     if readonly == "permissions":
-        assert "chmod -R a-w" in script and "/workspace/123" in script and "/workspace/delta_logs" in script
+        assert "chmod -R u+rwX /workspace" in script and "chmod -R a+rX,a-w" in script
+        assert "/workspace/123" in script and "/workspace/delta_logs" in script
     else:
         assert "mount -o remount,bind,ro" in script
     if user != "root":
@@ -166,3 +175,55 @@ def test_unsupported_layout_rejected(tmp_path, setting):
 
     with pytest.raises(ValueError):
         apply(None, "sid", layout=setting, workspace_seed=None, inputs=tmp_path)
+
+
+@pytest.mark.parametrize("exc", [FileNotFoundError, SandboxGone, SandboxTransferError])
+@pytest.mark.parametrize("stream", ["out", "err"])
+def test_exec_does_not_hide_output_read_failure(monkeypatch, exc, stream):
+    provider = DeltaCliSandbox()
+    summary = {"rc": 0, "out": 0, "err": 0, stream: 4}
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(data={"result_summary": summary}))
+    def fail(*args):
+        raise exc("output unavailable")
+    monkeypatch.setattr(provider, "read", fail)
+    with pytest.raises(exc):
+        provider.exec("sid", "echo x", timeout_sec=2)
+
+
+def test_timeout_missing_output_only(monkeypatch):
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(11, error={"type": "timeout"}))
+    def missing(*args):
+        raise FileNotFoundError("missing")
+    monkeypatch.setattr(provider, "read", missing)
+    assert provider.exec("sid", "sleep 2", timeout_sec=2).timed_out
+    def gone(*args):
+        raise SandboxGone("gone")
+    monkeypatch.setattr(provider, "read", gone)
+    with pytest.raises(SandboxGone):
+        provider.exec("sid", "sleep 2", timeout_sec=2)
+
+
+@pytest.mark.parametrize("reply,exception", [
+    (response(13, error={"type": "unknown_execution_state"}), SandboxUnknownState),
+    (response(5, error={"type": "sandbox_not_found"}), SandboxGone),
+    (response(5, error={"type": "not_found", "code": "sandbox_not_found"}), SandboxGone),
+    (response(5, error={"type": "not_found"}), FileNotFoundError),
+    (response(7, error={"type": "api"}), SandboxError),
+])
+def test_read_stat_errors(monkeypatch, tmp_path, reply, exception):
+    provider = DeltaCliSandbox()
+    calls = iter([response(data={"size": 0, "digest_verified": False}), reply])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(calls))
+    target = tmp_path / "target"
+    target.touch()
+    with pytest.raises(exception):
+        provider.read("sid", "/path", target)
+    assert target.exists() is (exception is not FileNotFoundError)
+
+
+def test_read_sandbox_gone_propagates(monkeypatch, tmp_path):
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": "sandbox_not_found"}))
+    with pytest.raises(SandboxGone):
+        provider.read("sid", "/path", tmp_path / "target")
