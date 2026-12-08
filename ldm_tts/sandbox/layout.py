@@ -131,6 +131,14 @@ def apply(
         q_user = shlex.quote(user)
         _run(p, sid, f"id -u {q_user} >/dev/null 2>&1 || useradd -m -s /bin/bash {q_user}")
 
+    # Apply writable directories BEFORE read-only lock-down so read-only subtrees always take precedence.
+    for path in writable:
+        q_path = shlex.quote(str(path))
+        if user != "root":
+            _run(p, sid, f"mkdir -p {q_path} && chown -R {shlex.quote(user)} {q_path} && chmod -R u+rwX {q_path}")
+        else:
+            _run(p, sid, f"mkdir -p {q_path}")
+
     if readonly == "permissions":
         ro_paths: list[str] = list(ro_dirs)
         if inputs is not None:
@@ -208,13 +216,6 @@ def apply(
                 f"&& mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}",
             )
 
-    for path in writable:
-        q_path = shlex.quote(str(path))
-        if user != "root":
-            _run(p, sid, f"mkdir -p {q_path} && chown -R {shlex.quote(user)} {q_path} && chmod -R u+rwX {q_path}")
-        else:
-            _run(p, sid, f"mkdir -p {q_path}")
-
     return normalized
 
 
@@ -249,8 +250,10 @@ def put_resource(
         q_parent = shlex.quote(dirs[-1])
         q_dirs = " ".join(shlex.quote(d) for d in dirs)
         q_dirs_rev = " ".join(shlex.quote(d) for d in reversed(dirs))
+        q_dir_err = shlex.quote(f"target path is an existing directory: /workspace/{root}/{clean_rel}")
         cmd = (
             f"set -e; trap 'rm -f {q_stage}' EXIT; "
+            f"if [ -d {q_dest} ]; then echo {q_dir_err} >&2; exit 1; fi; "
             f'for d in {q_dirs}; do if [ -d "$d" ]; then chmod u+w "$d"; fi; done; '
             f"mkdir -p {q_parent}; "
             f"mv -f {q_stage} {q_dest}; "
@@ -268,8 +271,10 @@ def put_resource(
         q_dest = shlex.quote(dest)
         q_parent = shlex.quote(dirs[-1])
         q_dirs = " ".join(shlex.quote(d) for d in dirs)
+        q_dir_err = shlex.quote(f"target path is an existing directory: /workspace/{root}/{clean_rel}")
         cmd = (
             f"set -e; trap 'rm -f {q_stage}' EXIT; "
+            f"if [ -d {q_dest} ]; then echo {q_dir_err} >&2; exit 1; fi; "
             f"mkdir -p {q_parent}; "
             f"mv -f {q_stage} {q_dest}; "
             f"chown root:root {q_dirs} {q_dest}; "
@@ -291,13 +296,22 @@ def agent_command(
     command = f"cd {shlex.quote(cwd)} && {{ {script}\n}}"
     if env is not None:
         assignments = " ".join(f"{key}={shlex.quote(value)}" for key, value in env.items())
-        command = f"env -i {assignments} bash -c {shlex.quote(command)}"
+        exec_argv = f"env -i {assignments} bash -c {shlex.quote(command)}"
     else:
-        command = f"bash -c {shlex.quote(command)}"
+        exec_argv = f"bash -c {shlex.quote(command)}"
     user = layout.get("user", "root")
     if user != "root":
-        command = f"su -s /bin/bash {shlex.quote(str(user))} -c {shlex.quote(command)}"
-    return command
+        q_user = shlex.quote(str(user))
+        if env is None:
+            home_setup = f"h=$(getent passwd {q_user} 2>/dev/null | cut -d: -f6 || true); "
+            exec_argv = f'env "HOME=${{h:-$HOME}}" USER={q_user} LOGNAME={q_user} {exec_argv}'
+        else:
+            home_setup = ""
+        return (
+            f"uid=$(id -u {q_user}) && gid=$(id -g {q_user}) && {{ {home_setup}"
+            f'exec setpriv --reuid="$uid" --regid="$gid" --init-groups --inh-caps=-all -- {exec_argv}; }}'
+        )
+    return exec_argv
 
 
 def capture_env(p: SandboxProvider, sid: str, layout: Mapping[str, Any]) -> dict[str, str]:

@@ -56,13 +56,15 @@ sandbox:
       reasyn: "<local-reasyn-image>"
       atomworld: "<local-atomworld-image>"
       alphabench: "<local-alphabench-image>"
-  # Non-root `ldmagent` is required in both bind_mount and permissions layouts so guest
-  # tool processes cannot bypass read-only mounts via /ldm/ro.
-  layout:
-    user: ldmagent
-    readonly: bind_mount
-    egress: open
-    hide_platform_dirs: false
+  # Layout is omitted by default so load_runtime_config derives it automatically from
+  # provider capabilities: `bind_mount` + `ldmagent` when SYS_ADMIN is listed in caps,
+  # or `permissions` + `ldmagent` when caps is removed. Uncomment to override explicitly
+  # (non-root user is always required so guest tools cannot bypass mounts via /ldm/ro).
+  # layout:
+  #   user: ldmagent
+  #   readonly: bind_mount
+  #   egress: open
+  #   hide_platform_dirs: false
 
 policy_executor:
   backend: sandbox

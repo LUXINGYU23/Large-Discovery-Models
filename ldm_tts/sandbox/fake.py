@@ -76,6 +76,28 @@ class FakeSandboxProvider:
             encoding="utf-8",
         )
         su_script.chmod(0o755)
+        setpriv_script = self._bin_dir / "setpriv"
+        setpriv_script.write_text(
+            "#!/bin/sh\n"
+            'while [ "$#" -gt 0 ]; do\n'
+            '  case "$1" in\n'
+            '    --) shift; exec "$@" ;;\n'
+            '    -*) shift ;;\n'
+            '    *) exec "$@" ;;\n'
+            "  esac\n"
+            "done\n",
+            encoding="utf-8",
+        )
+        setpriv_script.chmod(0o755)
+        id_script = self._bin_dir / "id"
+        id_script.write_text(
+            "#!/bin/sh\n"
+            'if /usr/bin/id "$@" 2>/dev/null; then exit 0; fi\n'
+            'if [ "$1" = "-u" ] || [ "$1" = "-g" ]; then echo 1000; exit 0; fi\n'
+            "exit 1\n",
+            encoding="utf-8",
+        )
+        id_script.chmod(0o755)
 
     def _maybe_fail(self, err: Exception | Callable[..., Any] | None) -> None:
         if err is None:

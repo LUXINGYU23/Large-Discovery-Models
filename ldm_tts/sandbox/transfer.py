@@ -146,7 +146,7 @@ def get_tree(
         size = 0
         skipped: list[str] = []
         try:
-            with tarfile.open(archive, "r:gz") as tar:
+            with tarfile.open(archive, "r:gz", errorlevel=2) as tar:
                 for member in tar:
                     if _HAS_DATA_FILTER:
                         try:

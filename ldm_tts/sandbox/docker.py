@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import re
 import subprocess
 import threading
 import time
@@ -17,10 +19,35 @@ from .base import (
     SandboxGone,
     SandboxSpec,
     SandboxTransferError,
+    begin_create,
+    end_create,
     install_cleanup,
     register,
+    register_if_active,
     unregister,
 )
+
+_MEMORY_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]*)\s*$")
+
+
+def _docker_memory(memory: str) -> str:
+    """Convert Kubernetes/Delta memory units (e.g. '8Gi', '512Mi') to Docker CLI format."""
+    match = _MEMORY_RE.match(str(memory))
+    if not match:
+        raise ValueError(f"invalid memory specification: {memory!r}")
+    amount_str, unit = match.group(1), match.group(2).lower()
+    if unit in {"", "b"}:
+        return f"{amount_str}b" if unit == "b" else amount_str
+    if unit in {"k", "ki", "kb"}:
+        return f"{amount_str}k"
+    if unit in {"m", "mi", "mb"}:
+        return f"{amount_str}m"
+    if unit in {"g", "gi", "gb"}:
+        return f"{amount_str}g"
+    if unit in {"t", "ti", "tb"}:
+        gigs = float(amount_str) * 1024
+        return f"{int(gigs) if gigs.is_integer() else gigs}g"
+    raise ValueError(f"unsupported memory unit in {memory!r}")
 
 
 class DockerSandbox:
@@ -63,27 +90,47 @@ class DockerSandbox:
         return result.stdout
 
     def create(self, spec: SandboxSpec) -> str:
+        if not begin_create():
+            raise SandboxCreateError("process is shutting down", retryable=False)
         name = f"ldmsb-{uuid.uuid4().hex[:12]}"
         args: list[object] = ["run", "-d", "--name", name]
+        if spec.cpu:
+            args += ["--cpus", str(spec.cpu)]
+        if spec.memory:
+            try:
+                mem_arg = _docker_memory(spec.memory)
+            except ValueError as exc:
+                end_create()
+                raise SandboxCreateError(str(exc)) from exc
+            args += ["--memory", mem_arg]
         if "SYS_ADMIN" in self.caps:
             args += ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"]
         for cap in self.caps:
             args += ["--cap-add", cap]
         register(self, name)
         try:
-            result = self._run(*args, spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec)
-        except BaseException:
             try:
-                self.kill(name)
-            except Exception:  # noqa: BLE001
+                result = self._run(*args, spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec)
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    self.kill(name)
                 unregister(self, name)
-            raise
-        unregister(self, name)
-        if result.returncode:
-            raise SandboxCreateError(result.stderr.decode(errors="replace"))
-        sid = result.stdout.decode().strip()
-        register(self, sid)
-        return sid
+                raise
+            if result.returncode:
+                # `docker run -d` can leave a container in `created` state when startup fails.
+                with contextlib.suppress(Exception):
+                    self.kill(name)
+                unregister(self, name)
+                raise SandboxCreateError(result.stderr.decode(errors="replace"))
+            sid = result.stdout.decode().strip()
+            unregister(self, name)
+            if not register_if_active(self, sid):
+                with contextlib.suppress(Exception):
+                    self.kill(sid)
+                raise SandboxCreateError("process is shutting down", retryable=False)
+            return sid
+        finally:
+            end_create()
 
     def working_dir(self, sandbox_id: str) -> str:
         return "/workspace"
