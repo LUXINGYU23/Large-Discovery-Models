@@ -41,8 +41,20 @@ class DockerSandbox:
 
     def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
         start = time.monotonic()
-        with subprocess.Popen([self.docker_bin, "exec", sandbox_id, "bash", "-c", command],
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        if cancel is not None and cancel.is_set():
+            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+        control = f"/ldm/exec/docker-{uuid.uuid4().hex}"
+        self._check(self._run("exec", sandbox_id, "mkdir", "-p", control))
+        script = ("trap 'rm -rf -- \"$1\"' EXIT; "
+                  "printf '%s\\n' \"$$\" > \"$1/pid\"; "
+                  "[ ! -e \"$1/cancelled\" ] || exit 125; bash -c \"$2\"")
+        cleanup = ("if [ -d \"$1\" ]; then touch \"$1/cancelled\" 2>/dev/null || exit 0; "
+                   "if [ -s \"$1/pid\" ]; then read -r pid < \"$1/pid\" || true; "
+                   "[ -z \"$pid\" ] || kill -KILL -- \"-$pid\" 2>/dev/null || true; "
+                   "rm -rf -- \"$1\"; fi; fi")
+        argv = [self.docker_bin, "exec", sandbox_id, "setsid", "--wait", "bash", "-c", script,
+                "ldm-exec", control, command]
+        with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             while True:
                 try:
                     out, err = proc.communicate(timeout=0.1)
@@ -51,8 +63,13 @@ class DockerSandbox:
                     cancelled = cancel is not None and cancel.is_set()
                     expired = time.monotonic() - start >= timeout_sec
                     if cancelled or expired:
-                        proc.kill()
-                        out, err = proc.communicate()
+                        try:
+                            result = self._run("exec", sandbox_id, "bash", "-c", cleanup, "ldm-clean", control,
+                                               timeout=30)
+                            self._check(result)
+                        finally:
+                            proc.kill()
+                            out, err = proc.communicate()
                         return ExecResult(None, out, err, expired and not cancelled, time.monotonic() - start)
 
     def write(self, sandbox_id, path, source):

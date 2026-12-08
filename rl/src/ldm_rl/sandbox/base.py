@@ -128,3 +128,6 @@ def reset_cleanup() -> None:
         if _installed:
             atexit.unregister(cleanup)
             _installed = False
+
+
+install_cleanup()

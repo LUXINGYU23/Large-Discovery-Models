@@ -227,3 +227,27 @@ def test_read_sandbox_gone_propagates(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": "sandbox_not_found"}))
     with pytest.raises(SandboxGone):
         provider.read("sid", "/path", tmp_path / "target")
+
+
+def test_signal_cleanup_with_worker_registration(tmp_path):
+    output = tmp_path / "cleaned"
+    script = '''import os, signal, sys, threading
+from ldm_rl.sandbox.base import register, reset_cleanup, install_cleanup, _signal_handler
+assert signal.getsignal(signal.SIGTERM) is _signal_handler
+reset_cleanup()
+install_cleanup()
+handler = signal.getsignal(signal.SIGTERM)
+install_cleanup()
+assert signal.getsignal(signal.SIGTERM) is handler
+class P:
+ def kill(self, sid):
+  with open(sys.argv[1], "a") as f: f.write(sid)
+p = P()
+t = threading.Thread(target=register, args=(p, "worker"))
+t.start()
+t.join()
+os.kill(os.getpid(), signal.SIGTERM)
+'''
+    proc = subprocess.run([sys.executable, "-c", script, str(output)], check=False)
+    assert proc.returncode == -signal.SIGTERM
+    assert output.read_text() == "worker"
