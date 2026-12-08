@@ -107,8 +107,13 @@ args:
 
 ```bash
 export LDM_HARNESS_RUNTIME_CONFIG=/path/to/my-delta-runtime.yaml
-python scripts/check_task_dependencies.py config/nucleobench/malinois_k562_pilot_base.yaml
-python scripts/run_ldm_tts.py config/nucleobench/malinois_k562_pilot_base.yaml --dry-run
+python scripts/check_task_dependencies.py \
+  config/nucleobench/malinois_k562_pilot_base.yaml \
+  --set args.search-method=ldm_harness_compiled
+python scripts/run_ldm_tts.py \
+  config/nucleobench/malinois_k562_pilot_base.yaml \
+  --set args.search-method=ldm_harness_compiled \
+  --dry-run
 ```
 
 ### Runtime Configuration Schema
@@ -210,10 +215,11 @@ back to `default` if a task-specific entry is absent):
   `synthonbench`, `reasyn`, `atomworld`, `alphabench`.
 - Every remote sandbox image must run its container entrypoint/default user as
   `root` (so `TaskLayout.apply` can configure `/workspace`, create/chown the
-  non-root `ldmagent` user, and drop privileges via `setpriv`/`su` for every
-  agent command) and provide standard POSIX utilities (`bash`, `tar`, `gzip`,
-  `base64`, `stat`, `setpriv` or `su`, `useradd`, `python3`). Images used for
-  `policy_runner` must also include `numpy`.
+  non-root `ldmagent` user, and drop privileges via `setpriv` for every agent
+  command; `ldm_tts/sandbox/layout.py` invokes `setpriv` directly) and provide
+  standard POSIX utilities (`bash`, `tar`, `gzip`, `base64`, `stat`, `setpriv`,
+  `useradd`, `python3`). Images used for `policy_runner` must also include
+  `numpy`.
 
 Each of the six Pi tasks provides a pinned guest recipe under
 `tasks/<task>/resources/harness/image/Dockerfile`:
@@ -339,30 +345,40 @@ and `delta-cli` without requiring local Docker or `/dev/kvm`:
 ```bash
 python scripts/check_task_dependencies.py \
   config/nucleobench/malinois_k562_pilot_base.yaml \
+  --set args.search-method=ldm_harness_compiled \
   --set args.harness-runtime-config=/path/to/my-delta-runtime.yaml
 ```
 
 ### Reaping Orphan Sandboxes From A Ledger
 
 Every `SandboxProvider` wrapped with a ledger records `create` and `kill`
-events (including control-host identity) to `sandbox_ledger.jsonl`. If a
-control process is killed with `SIGKILL` or crashes before cleanup, reap any
-abandoned sandboxes recorded by the current host:
+events (including control-host identity) to `sandbox_ledger.jsonl`. When
+`sandbox.ledger` uses the default template `"{run_dir}/sandbox_ledger.jsonl"`,
+each harness pool writes its own ledger file under the campaign run directory
+(for example `harness/main/sandbox_ledger.jsonl`, per-round fork/branch
+directories under `harness/rounds/round_NNNN/`, and
+`policy_harness/sandbox_ledger.jsonl`). If a control process is killed with
+`SIGKILL` or crashes before cleanup, reap all pool ledgers under a campaign run
+directory for the current host:
 
 ```bash
-python -m ldm_tts.sandbox reap \
-  --ledger /path/to/run/sandbox_ledger.jsonl \
-  --config /path/to/my-delta-runtime.yaml
+find /path/to/campaign_run_dir -name sandbox_ledger.jsonl -exec \
+  python -m ldm_tts.sandbox reap \
+    --ledger {} \
+    --config /path/to/my-delta-runtime.yaml \;
 ```
 
-Pass `--all-hosts` only when intentionally cleaning up sandboxes originally
-created from a different host or container that shares the same ledger file:
+You can also target a single pool ledger directly (`--ledger
+/path/to/pool_dir/sandbox_ledger.jsonl`). Pass `--all-hosts` only when
+intentionally cleaning up sandboxes originally created from a different host or
+container that shares the same ledger file:
 
 ```bash
-python -m ldm_tts.sandbox reap \
-  --ledger /path/to/run/sandbox_ledger.jsonl \
-  --config /path/to/my-delta-runtime.yaml \
-  --all-hosts
+find /path/to/campaign_run_dir -name sandbox_ledger.jsonl -exec \
+  python -m ldm_tts.sandbox reap \
+    --ledger {} \
+    --config /path/to/my-delta-runtime.yaml \
+    --all-hosts \;
 ```
 
 ### Running Tests On Remote Compute (`scripts/remote_run.sh`)

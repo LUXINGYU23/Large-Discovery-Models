@@ -374,9 +374,10 @@ Operational rules for cloud sandboxes (full details in [cloud-sandbox.md](cloud-
 - Copy [`config/sandbox/delta.example.yaml`](../config/sandbox/delta.example.yaml) or [`config/sandbox/docker.example.yaml`](../config/sandbox/docker.example.yaml) outside Git; never hardcode platform image names, private URLs, or credentials in repository files.
 - **Never** map tasks or `policy_runner` to `discovery-bench-*-agent` images containing built-in platform evaluators/scorers.
 - For `sidecar.transport: process`, build the sidecar once with `npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build` (Node.js `>=22.15`).
-- Reap abandoned sandboxes from a run ledger after hard crashes with:
+- Reap abandoned sandboxes across all pool ledgers (`harness/main`, per-round fork/branch directories, and `policy_harness`) after hard crashes with:
   ```bash
-  python -m ldm_tts.sandbox reap --ledger <run_dir>/sandbox_ledger.jsonl --config <runtime.yaml>
+  find <campaign_run_dir> -name sandbox_ledger.jsonl -exec \
+    python -m ldm_tts.sandbox reap --ledger {} --config <runtime.yaml> \;
   ```
 - Run heavy tests on remote SSH hosts or Delta cloud sandboxes with `./scripts/remote_run.sh` (configured via `config/remote.example.yaml`).
 - Validate a cloud sandbox configuration without spending LLM API credits via `python scripts/smoke_cloud_sandbox.py --runtime-config <runtime.yaml>`.
