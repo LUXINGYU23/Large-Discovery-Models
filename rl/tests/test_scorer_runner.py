@@ -130,7 +130,8 @@ def test_sandbox_retries_and_cleanup(error):
     with pytest.raises(ScorerInfraError) as raised:
         runner(provider).run("logical", [], ["cmd"], 1, {})
     assert raised.value.__cause__ is error
-    assert len(provider.specs) == 3 and len({s.key for s in provider.specs}) == 1
+    assert len(provider.specs) == 3
+    assert len({s.key for s in provider.specs}) == (1 if provider.create_error else 3)
     assert provider.killed == ([] if provider.create_error else ["1", "2", "3"])
 
 
@@ -183,6 +184,81 @@ def test_upload_failure_retries_and_cleans_up(monkeypatch, tmp_path):
     with pytest.raises(ScorerInfraError) as raised:
         runner(provider).run("logical", [(source, "/in", True)], ["cmd"], 1, {})
     assert raised.value.__cause__ is failure
+    assert provider.killed == ["1", "2", "3"]
+    assert len({spec.key for spec in provider.specs}) == 3
+
+
+@pytest.mark.parametrize("stage", ["put_tree", "write", "get_tree"])
+@pytest.mark.parametrize("error_type", [FileNotFoundError, OSError])
+def test_os_errors_during_transfer_are_retried(monkeypatch, tmp_path, stage, error_type):
+    provider = FakeSandboxProvider()
+    source = tmp_path / "input"
+    source.mkdir()
+    file = tmp_path / "file"
+    file.write_text("input")
+    error = error_type("missing transfer artifact")
+
+    def fail(*args):
+        raise error
+
+    if stage == "write":
+        monkeypatch.setattr(provider, "write", fail)
+        mounts = [(file, "/input/file", True)]
+    elif stage == "put_tree":
+        monkeypatch.setattr(scorer_module, "put_tree", fail)
+        mounts = [(source, "/input", True)]
+    else:
+        monkeypatch.setattr(scorer_module, "get_tree", fail)
+        mounts = [(source, "/results", False)]
+    with pytest.raises(ScorerInfraError) as raised:
+        runner(provider).run("logical", mounts, ["cmd"], 1, {})
+    assert isinstance(raised.value.__cause__, SandboxTransferError)
+    assert raised.value.__cause__.__cause__ is error
+    assert provider.killed == ["1", "2", "3"]
+    assert len({spec.key for spec in provider.specs}) == 3
+
+
+def test_create_key_reused_until_sid_returned_then_replaced(monkeypatch, tmp_path):
+    provider = FakeSandboxProvider()
+    source = tmp_path / "input"
+    source.mkdir()
+
+    def create(spec):
+        provider.specs.append(spec)
+        if len(provider.specs) != 2:
+            raise SandboxCreateError("retry", retryable=True)
+        return "created"
+
+    def fail_upload(*args):
+        raise SandboxTransferError("upload failed")
+
+    monkeypatch.setattr(provider, "create", create)
+    monkeypatch.setattr(scorer_module, "put_tree", fail_upload)
+    with pytest.raises(ScorerInfraError, match="retry"):
+        runner(provider).run("logical", [(source, "/input", True)], ["cmd"], 1, {})
+    keys = [spec.key for spec in provider.specs]
+    assert keys[0] == keys[1] != keys[2]
+    assert provider.killed == ["created"]
+
+
+def test_adapter_does_not_return_failure_receipt_when_result_download_fails(monkeypatch, tmp_path):
+    provider = FakeSandboxProvider()
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    adapter = CaseAdapter(case, runner(provider))
+
+    def fail(*args):
+        raise FileNotFoundError("result archive missing")
+
+    def score(sandbox, candidate):
+        sandbox.docker([(tmp_path, "/results", False)], ["cmd"], 1)
+        pytest.fail("failed transfer must not return a receipt")
+
+    monkeypatch.setattr(scorer_module, "get_tree", fail)
+    monkeypatch.setattr(adapter_module, "score", score)
+    with pytest.raises(ScorerInfraError, match="result archive missing"):
+        adapter.evaluate({"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
+                          "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
+                          "strat": 1, "mix_depth": 1, "weather": 0})
     assert provider.killed == ["1", "2", "3"]
 
 

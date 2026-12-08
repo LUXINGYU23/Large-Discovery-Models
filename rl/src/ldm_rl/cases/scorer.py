@@ -5,6 +5,7 @@ import os
 import shlex
 import subprocess
 import uuid
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
@@ -96,21 +97,27 @@ class SandboxScorerRunner:
             ready_timeout_sec=int(profile.get("ready_timeout_sec", 600)),
             shared_workspace=False, key=f"scorer-{uuid.uuid4().hex[:16]}",
         )
+        sid = None
         for attempt in range(self.max_retries + 1):
+            if sid is not None:
+                spec = replace(spec, key=f"scorer-{uuid.uuid4().hex[:16]}")
             sid = None
             try:
                 sid = self.provider.create(spec)
-                for local_path, remote_path, readonly in mounts:
-                    local_path = Path(local_path)
-                    if readonly and local_path.is_dir():
-                        put_tree(self.provider, sid, local_path, remote_path)
-                    elif readonly:
-                        self._mkdir(sid, str(PurePosixPath(remote_path).parent))
-                        self.provider.write(sid, remote_path, local_path)
-                    else:
-                        self._mkdir(sid, remote_path)
-                        if local_path.is_dir() and any(local_path.iterdir()):
+                try:
+                    for local_path, remote_path, readonly in mounts:
+                        local_path = Path(local_path)
+                        if readonly and local_path.is_dir():
                             put_tree(self.provider, sid, local_path, remote_path)
+                        elif readonly:
+                            self._mkdir(sid, str(PurePosixPath(remote_path).parent))
+                            self.provider.write(sid, remote_path, local_path)
+                        else:
+                            self._mkdir(sid, remote_path)
+                            if local_path.is_dir() and any(local_path.iterdir()):
+                                put_tree(self.provider, sid, local_path, remote_path)
+                except OSError as exc:
+                    raise SandboxTransferError(str(exc)) from exc
                 assignments = " ".join(shlex.quote(f"{key}={value}") for key, value in env.items())
                 cmd = " ".join(part for part in ("env", assignments, shlex.join(command)) if part)
                 result = self.provider.exec(sid, cmd, timeout_sec=seconds)
@@ -118,9 +125,12 @@ class SandboxScorerRunner:
                     raise TimeoutError("scorer timed out")
                 if result.exit_code is None:
                     raise SandboxUnknownState("scorer execution returned no exit code")
-                for local_path, remote_path, readonly in mounts:
-                    if not readonly:
-                        get_tree(self.provider, sid, remote_path, Path(local_path))
+                try:
+                    for local_path, remote_path, readonly in mounts:
+                        if not readonly:
+                            get_tree(self.provider, sid, remote_path, Path(local_path))
+                except OSError as exc:
+                    raise SandboxTransferError(str(exc)) from exc
                 return result.exit_code
             except SandboxError as exc:
                 if (isinstance(exc, SandboxCreateError) and not exc.retryable

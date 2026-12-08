@@ -116,6 +116,7 @@ def close_group(
         close.receipts = {candidate: {"status": "unknown"} for candidate in close.X_t}
         save()
         candidates = close.X_t
+    first_infra_error = None
     for candidate in candidates:
         if existing:
             close.receipts[candidate] = {"status": "unknown"}
@@ -124,17 +125,18 @@ def close_group(
             receipt = evaluate(candidate)
         except ScorerInfraError as exc:
             close.receipts[candidate] = {"status": "infra_error", "error": f"{type(exc).__name__}: {exc}"}
-            for later in close.X_t[close.X_t.index(candidate) + 1:]:
-                if not existing and close.receipts.get(later) == {"status": "unknown"}:
-                    close.receipts[later] = {"status": "not_started"}
+            if first_infra_error is None:
+                first_infra_error = exc
             save()
-            raise
+            continue
         except Exception as exc:  # noqa: BLE001 - all evaluator errors leave the outcome unknown
             receipt = {"status": "unknown", "error": f"{type(exc).__name__}: {exc}"}
         close.receipts[candidate] = receipt
         if receipt["status"] in ("ok", "succeeded"):
             close.Y_t[candidate] = float(receipt["utility"])
         save()
+    if first_infra_error is not None:
+        raise first_infra_error
     if all(receipt["status"] not in ("unknown", "pending", "infra_error", "not_started") for receipt in close.receipts.values()):
         close.status = "complete"
     save()
