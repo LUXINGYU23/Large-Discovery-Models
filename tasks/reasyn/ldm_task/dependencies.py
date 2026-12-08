@@ -4,8 +4,9 @@ from __future__ import annotations
 import importlib.util
 import shutil
 from pathlib import Path
+from ldm_tts.harness.runtime import HarnessRuntime
 from ldm_tts.registration.dependencies import (
-    configured_value, ok, fail, warn, plan_check_context,
+    arg_value, configured_value, ok, fail, warn, plan_check_context, resolve_task_path,
 )
 
 
@@ -173,15 +174,33 @@ def _provider_checks(task, args, env, cwd):
             )
         )
     if harness:
-        checks.append(
-            (ok if shutil.which("docker") else fail)(
-                task,
-                "harness_container_runtime",
-                "Docker CLI is available; runtime still verifies the daemon and sidecar image."
-                if shutil.which("docker")
-                else "Install Docker and build the shared ldm-pi-harness sidecar image.",
-            )
-        )
+        runtime_args = dict(args)
+        raw_runtime_config = arg_value(args, "harness-runtime-config")
+        if raw_runtime_config:
+            resolved_cfg = resolve_task_path(raw_runtime_config, cwd)
+            if resolved_cfg is not None:
+                runtime_args["harness-runtime-config"] = str(resolved_cfg)
+        try:
+            runtime = HarnessRuntime.from_args(runtime_args, env=env)
+        except ValueError as exc:
+            checks.append(fail(task, "harness_runtime_config", str(exc)))
+        else:
+            if (
+                runtime.is_remote_sandbox
+                or runtime.config.sidecar.transport != "docker"
+                or runtime.config.policy_executor.backend != "docker"
+            ):
+                checks.extend(runtime.check_dependencies(task))
+            else:
+                checks.append(
+                    (ok if shutil.which("docker") else fail)(
+                        task,
+                        "harness_container_runtime",
+                        "Docker CLI is available; runtime still verifies the daemon and sidecar image."
+                        if shutil.which("docker")
+                        else "Install Docker and build the shared ldm-pi-harness sidecar image.",
+                    )
+                )
         resource_root = Path(__file__).resolve().parents[1] / "resources/harness"
         resources = [
             "profiles/molecular_research/AGENTS.md",

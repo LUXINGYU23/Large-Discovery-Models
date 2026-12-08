@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from ldm_tts.harness.research_strategy import configure_research_strategy
+from ldm_tts.harness.runtime import HarnessRuntime, add_runtime_cli_args
 from ldm_tts.transport.openai import WIRE_APIS, REASONING_LEVELS, generation_body
 from .metrics import ORACLES, WIDTH_ONE
 
@@ -81,7 +82,7 @@ def parse_args(argv=None):
     p.add_argument("--acquisition-eta", type=float, default=1.0)
     p.add_argument("--acquisition-z-clip", type=float, default=5.0)
     p.add_argument("--harness-sessions", type=int, default=4)
-    p.add_argument("--harness-sidecar-image", default="ldm-pi-harness:latest")
+    p.add_argument("--harness-sidecar-image", default=None)
     p.add_argument("--harness-docker-host", default="")
     p.add_argument("--harness-container-user", default="auto")
     p.add_argument("--harness-cache-dir", type=Path)
@@ -112,7 +113,13 @@ def parse_args(argv=None):
     p.add_argument("--resume-from", type=Path)
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--harness-research-strategy-config", type=Path)
+    add_runtime_cli_args(p)
     args = p.parse_args(argv)
+    if args.harness_sidecar_image is None:
+        try:
+            args.harness_sidecar_image = HarnessRuntime.from_args(args).config.sidecar.image
+        except ValueError as exc:
+            p.error(str(exc))
     if args.search_method == "auto":
         args.search_method = "baseline" if args.proposal_mode == "baseline" else "ldm"
     if args.proposal_mode == "callable":
