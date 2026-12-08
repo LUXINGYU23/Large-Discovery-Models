@@ -727,3 +727,124 @@ def test_delta_sandbox_kill_failure_reports_nonzero_and_sandbox_id(monkeypatch, 
     assert "sb-123" in captured2.err
     assert "delta-cli sandbox kill sb-123" in captured2.err
     assert sum(1 for c in calls2 if c[1:3] == ["sandbox", "kill"]) == 1
+
+
+def test_delta_sandbox_id_environment():
+    def build(target, sandbox_id="sb with 'quote"):
+        return remote_run.build_delta_remote_script("/work", "abc", 1, True, ["true"], target, sandbox_id)
+
+    script = build({"env": {"OPENSANDBOX_ID": "override"}})
+    assert "export OPENSANDBOX_ID='sb with '\"'\"'quote'" in script
+    assert script.index("export OPENSANDBOX_ID='sb") < script.index("export OPENSANDBOX_ID=override")
+    assert "export CUSTOM_ID=sb" in build({"sandbox_id_env": "CUSTOM_ID"}, "sb")
+    for disabled in (None, ""):
+        assert "OPENSANDBOX_ID" not in build({"sandbox_id_env": disabled})
+    assert "OPENSANDBOX_ID" not in build({}, None)
+    for bad in ("NOT-VALID", 42):
+        with pytest.raises(ValueError, match="sandbox_id_env"):
+            build({"sandbox_id_env": bad})
+
+
+def test_detach_success_and_failure_cleanup(monkeypatch, capsys, tmp_path):
+    calls, uploaded = _install_fake_delta_subprocess(
+        monkeypatch, _json_proc({"ok": True, "data": {"execution_id": "ex-123"}})
+    )
+    rc = remote_run.run_delta_sandbox_target(
+        {"image_name": "image"}, tmp_path, "abc123", _make_args(detach=True), ["echo", "ok"]
+    )
+    assert rc == 0
+    assert capsys.readouterr().out == "HEAD=abc123\nSANDBOX_ID=sb-123\nEXEC_ID=ex-123\n"
+    cmd = next(c for c in calls if c[1:3] == ["sandbox", "run-bg"])
+    assert "--wait" not in cmd and "--cancel-on-timeout" not in cmd
+    assert "export OPENSANDBOX_ID=sb-123" in cmd[cmd.index("--command") + 1]
+    assert not any(c[1:3] == ["sandbox", "kill"] for c in calls)
+    assert not uploaded["path"].exists()
+
+    calls, uploaded = _install_fake_delta_subprocess(
+        monkeypatch, _json_proc({"ok": False, "error": {"type": "failed"}}, returncode=7)
+    )
+    assert remote_run.run_delta_sandbox_target(
+        {"image_name": "image"}, tmp_path, "abc123", _make_args(detach=True), ["true"]
+    ) == 7
+    assert any(c[1:4] == ["sandbox", "kill", "sb-123"] for c in calls)
+    assert not uploaded["path"].exists()
+
+
+@pytest.mark.parametrize("event,stream_rc,expected", [
+    ({"type": "complete", "finished": True, "exit_code": 0}, 0, 0),
+    ({"type": "complete", "finished": True, "exit_code": 7}, 0, 7),
+    ({"type": "complete", "finished": False, "exit_code": 0}, 0, 13),
+    (None, 0, 13),
+    ({"type": "complete", "finished": True, "exit_code": 0}, 6, 6),
+])
+def test_attach_stream(monkeypatch, capsys, event, stream_rc, expected):
+    calls = []
+    lines = ['data: {"type":"stdout","text":"hello\\n"}\n',
+             'data: {"type":"stderr","text":"warning\\n"}\n']
+    if event:
+        lines.append("data: " + json.dumps(event) + "\n")
+
+    class FakeProcess:
+        def __init__(self, cmd, **kwargs):
+            calls.append(cmd)
+            self.stdout = iter(lines)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self):
+            return stream_rc
+
+    monkeypatch.setattr(subprocess, "Popen", FakeProcess)
+    assert remote_run.attach_delta("delta", "sb", "ex") == expected
+    assert calls == [["delta", "sandbox", "logs", "sb", "--execution-id", "ex", "--stream"]]
+    output = capsys.readouterr()
+    assert output.out == f"hello\nREMOTE_RC={expected}\n"
+    assert output.err == "warning\n"
+
+
+def test_control_cli_validation_and_dispatch(monkeypatch, capsys, tmp_path):
+    target = {"driver": "delta_sandbox", "image_name": "image", "max_life": 5}
+    monkeypatch.setattr(remote_run, "resolve_target", lambda **kwargs: ("test", dict(target)))
+    calls = []
+    monkeypatch.setattr(remote_run, "attach_delta", lambda *args: calls.append(args) or 0)
+    monkeypatch.setattr(remote_run, "kill_sandbox", lambda *args: calls.append(args) or True)
+    assert remote_run.main(["--attach", "sb:ex", "--kill-on-finish"]) == 0
+    assert calls.pop() == ("delta-cli", "sb", "ex", True)
+    assert remote_run.main(["--attach", "sb", "--exec-id", "ex"]) == 0
+    assert calls.pop() == ("delta-cli", "sb", "ex", False)
+    assert remote_run.main(["--stop", "sb"]) == 0
+    assert calls.pop() == ("delta-cli", "sb")
+    assert "STOPPED=sb" in capsys.readouterr().out
+    for args in (["--max-life", "0"], ["--detach", "--stop", "sb"],
+                 ["--attach", "sb:ex", "--exec-id", "ex"], ["--exec-id", "ex"]):
+        with pytest.raises(SystemExit):
+            remote_run.main(args)
+    monkeypatch.setattr(remote_run, "resolve_target", lambda **kwargs: ("ssh", {"driver": "ssh"}))
+    for args in (["--detach"], ["--attach", "sb"], ["--stop", "sb"], ["--max-life", "1"]):
+        with pytest.raises(SystemExit):
+            remote_run.main(args)
+
+
+def test_max_life_override(monkeypatch, tmp_path):
+    monkeypatch.setattr(remote_run, "resolve_target", lambda **kwargs: (
+        "test", {"driver": "delta_sandbox", "image_name": "image", "max_life": 5}
+    ))
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: str(tmp_path) if kwargs.get("text") else b"")
+    targets = []
+    monkeypatch.setattr(remote_run, "run_delta_sandbox_target", lambda target, *args: targets.append(target) or 0)
+    assert remote_run.main(["--max-life", "42", "--", "true"]) == 0
+    assert targets[0]["max_life"] == 42
+    argv = remote_run.build_delta_create_argv(targets[0])
+    assert argv[argv.index("--max-life") + 1] == "42"
+
+
+def test_stop_already_gone_and_attach_cleanup(monkeypatch, capsys):
+    monkeypatch.setattr(remote_run, "_run_delta_cli", lambda cmd: (
+        _json_proc({"ok": False, "error": {"code": "already_gone"}}, returncode=5),
+        {"ok": False, "error": {"code": "already_gone"}},
+    ))
+    assert remote_run.kill_sandbox("delta", "sb")
