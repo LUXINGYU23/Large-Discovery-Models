@@ -120,9 +120,12 @@ import base64
 import hashlib
 import json
 import os
+import queue
 import shutil
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 NODE_BIN = os.environ["LDM_SMOKE_NODE_BIN"]
@@ -133,27 +136,61 @@ WEB_BODY = os.environ["LDM_SMOKE_WEB_BODY"]
 RESEARCH_BODY = os.environ["LDM_SMOKE_RESEARCH_BODY"]
 BRANCH_PLACEMENTS = json.loads(os.environ["LDM_SMOKE_BRANCH_PLACEMENTS"])
 
+_send_lock = threading.Lock()
+_seq_lock = threading.Lock()
+_pending_lock = threading.Lock()
+_pending_tools: dict[str, queue.Queue] = {}
+_pending_vals: dict[str, queue.Queue] = {}
+_control_frames: queue.Queue = queue.Queue()
 _tool_seq = 0
 _artifact_root: Path | None = None
 _init_frame: dict = {}
 
 
 def send(frame: dict) -> None:
-    sys.stdout.write(json.dumps(frame, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    line = json.dumps(frame, separators=(",", ":")) + "\n"
+    with _send_lock:
+        sys.stdout.write(line)
+        sys.stdout.flush()
 
 
-def recv() -> dict:
-    line = sys.stdin.readline()
-    if not line:
-        raise EOFError("stdin closed")
-    return json.loads(line)
+def _reader_loop() -> None:
+    for raw in sys.stdin:
+        if not raw.strip():
+            continue
+        frame = json.loads(raw)
+        ftype = frame.get("type")
+        if ftype == "tool_exec_response":
+            tid = frame.get("toolRequestId")
+            with _pending_lock:
+                q = _pending_tools.pop(tid, None)
+            if q is not None:
+                q.put(frame)
+            continue
+        if ftype == "submission_validation_result":
+            vid = frame.get("validationId")
+            with _pending_lock:
+                q = _pending_vals.pop(vid, None)
+            if q is not None:
+                q.put(frame)
+            continue
+        _control_frames.put(frame)
+    _control_frames.put(None)
+    with _pending_lock:
+        for q in list(_pending_tools.values()) + list(_pending_vals.values()):
+            q.put(None)
+        _pending_tools.clear()
+        _pending_vals.clear()
 
 
 def rpc(common: dict, profile_id: str, turn_id: str, op: str, args: dict) -> dict:
     global _tool_seq
-    _tool_seq += 1
-    req_id = f"{common['requestId']}-tool-{_tool_seq:06d}"
+    with _seq_lock:
+        _tool_seq += 1
+        req_id = f"{common['requestId']}-tool-{_tool_seq:06d}"
+    q: queue.Queue = queue.Queue(maxsize=1)
+    with _pending_lock:
+        _pending_tools[req_id] = q
     send({
         "type": "tool_exec_request",
         **common,
@@ -163,7 +200,9 @@ def rpc(common: dict, profile_id: str, turn_id: str, op: str, args: dict) -> dic
         "op": op,
         "args": args,
     })
-    resp = recv()
+    resp = q.get()
+    if resp is None:
+        raise EOFError("stdin closed waiting for tool_exec_response")
     if resp.get("type") != "tool_exec_response" or resp.get("toolRequestId") != req_id:
         raise RuntimeError(f"unexpected tool_exec_response: {resp!r}")
     if not resp.get("ok"):
@@ -189,6 +228,7 @@ process.stdout.write(JSON.stringify(out.details));
 """
     proc = subprocess.run(
         [NODE_BIN, "--input-type=module", "-e", js, EXT_PATH, tool_name, json.dumps(params), str(host_ws)],
+        stdin=subprocess.DEVNULL,
         check=True,
         capture_output=True,
         text=True,
@@ -234,10 +274,14 @@ def validate_submission(
     artifacts: list[dict],
 ) -> tuple[dict, str, str]:
     sub_json, digest = submission_record(submission, artifacts)
+    vid = f"{turn_id}-val-1"
+    q: queue.Queue = queue.Queue(maxsize=1)
+    with _pending_lock:
+        _pending_vals[vid] = q
     send({
         "type": "submission_validation_requested",
         **common,
-        "validationId": f"{turn_id}-val-1",
+        "validationId": vid,
         "profileId": profile_id,
         "turnId": turn_id,
         "attemptIndex": 1,
@@ -246,16 +290,172 @@ def validate_submission(
         "submissionJson": sub_json,
         "submissionDigest": digest,
     })
-    decision = recv()
+    decision = q.get()
+    if decision is None:
+        raise EOFError("stdin closed waiting for submission_validation_result")
     if decision.get("type") != "submission_validation_result" or decision.get("submissionDigest") != digest:
         raise RuntimeError(f"unexpected submission_validation_result: {decision!r}")
     return decision, sub_json, digest
 
 
+def execute_single_turn(common: dict, contract_tool: str, item: dict) -> dict:
+    assert _artifact_root is not None
+    pid = item["profileId"]
+    tid = item["turnId"]
+    rel_ws = f"sessions/{pid}/workspace"
+    host_ws = _artifact_root / rel_ws
+    host_ws.mkdir(parents=True, exist_ok=True)
+
+    rpc(common, pid, tid, "open", {
+        "workspace": rel_ws,
+        "readOnly": ["/workspace/.ldm-resources", "/workspace/.web-evidence"],
+    })
+
+    if contract_tool == "submit_research":
+        ctx_details = run_nucleo_tool(host_ws, "get_task_context", {})
+        hist_details = run_nucleo_tool(host_ws, "get_measured_history", {})
+        for exported in (ctx_details["guest_file"], hist_details["guest_file"]):
+            rel_res = exported["path"].removeprefix("/workspace/.ldm-resources/")
+            raw_res = (host_ws / ".ldm-resources" / rel_res).read_bytes()
+            rpc(common, pid, tid, "put_resource", {
+                "root": ".ldm-resources",
+                "relativePath": rel_res,
+                "dataBase64": base64.b64encode(raw_res).decode("ascii"),
+            })
+        web_host = host_ws / ".web-evidence" / WEB_REL
+        web_host.parent.mkdir(parents=True, exist_ok=True)
+        web_host.write_text(WEB_BODY, encoding="utf-8")
+        rpc(common, pid, tid, "put_resource", {
+            "root": ".web-evidence",
+            "relativePath": WEB_REL,
+            "dataBase64": base64.b64encode(WEB_BODY.encode("utf-8")).decode("ascii"),
+        })
+        ctx_guest = ctx_details["guest_file"]["path"]
+        check_cmd = (
+            f"test -r {ctx_guest} && test -r /workspace/.web-evidence/{WEB_REL} && "
+            f"cat {ctx_guest} && printf '|WEB|' && cat /workspace/.web-evidence/{WEB_REL}"
+        )
+        ex = rpc(common, pid, tid, "exec", {"command": check_cmd, "cwd": "/workspace"})
+        if ex.get("exitCode") != 0:
+            raise RuntimeError(f"main remote exec failed: {ex!r}")
+        out_text = base64.b64decode(ex["outputBase64"]).decode("utf-8", errors="replace")
+        if "mock_utility" not in out_text or WEB_BODY.strip() not in out_text:
+            raise RuntimeError(f"main remote verification mismatch: {out_text[:300]!r}")
+        rpc(common, pid, tid, "write_file", {
+            "path": "/workspace/research.md",
+            "dataBase64": base64.b64encode(RESEARCH_BODY.encode("utf-8")).decode("ascii"),
+        })
+        submission = {"brief": "Exported context and literature notes for 4 branches."}
+        artifacts = []
+    elif contract_tool == "submit_candidates":
+        verify_cmd = (
+            "set -e; "
+            "ls /workspace/.ldm-resources/research/*.json >/dev/null; "
+            f"cat /workspace/.web-evidence/{WEB_REL}; "
+            "printf '|RES|'; "
+            "cat /workspace/research.md"
+        )
+        ex = rpc(common, pid, tid, "exec", {"command": verify_cmd, "cwd": "/workspace"})
+        if ex.get("exitCode") != 0:
+            raise RuntimeError(f"branch {pid} remote verification failed: {ex!r}")
+        out_text = base64.b64decode(ex["outputBase64"]).decode("utf-8", errors="replace")
+        if WEB_BODY.strip() not in out_text or RESEARCH_BODY.strip() not in out_text:
+            raise RuntimeError(f"branch {pid} missing inherited resources: {out_text[:300]!r}")
+
+        msg_json = json.loads(item["message"].split("\n\n", 1)[1])
+        role = msg_json["research_branch"]["role"]
+        start_pos, base = BRANCH_PLACEMENTS[role]
+        designs_payload = {
+            "designs": [
+                {
+                    "placements": [{"start": start_pos, "bases": base}],
+                    "change_summary": f"Branch {role} edit at position {start_pos}->{base}.",
+                    "rationale": f"Role {role} explores editable position {start_pos}.",
+                }
+            ]
+        }
+        rpc(common, pid, tid, "mkdir", {"path": "/workspace/sub"})
+        rpc(common, pid, tid, "write_file", {
+            "path": "/workspace/sub/designs.json",
+            "dataBase64": base64.b64encode(json.dumps(designs_payload).encode("utf-8")).decode("ascii"),
+        })
+        pulled = base64.b64decode(
+            rpc(common, pid, tid, "read_file", {"path": "/workspace/sub/designs.json"})["dataBase64"]
+        )
+        host_designs = host_ws / "sub" / "designs.json"
+        host_designs.parent.mkdir(parents=True, exist_ok=True)
+        host_designs.write_bytes(pulled)
+
+        compiled = run_nucleo_tool(
+            host_ws,
+            "compile_candidate_panel",
+            {"designs_path": "/workspace/sub/designs.json"},
+        )
+        if compiled.get("artifact_path") != "candidates.json" or compiled.get("candidate_count") != 1:
+            raise RuntimeError(f"compile_candidate_panel failed: {compiled!r}")
+
+        cand_bytes = (host_ws / "candidates.json").read_bytes()
+        rpc(common, pid, tid, "write_file", {
+            "path": "/workspace/candidates.json",
+            "dataBase64": base64.b64encode(cand_bytes).decode("ascii"),
+        })
+        submission = {"artifact_path": "candidates.json"}
+        artifacts = [snapshot_remote_artifact(common, pid, tid, "candidates.json", "/artifact_path")]
+    elif contract_tool == "submit_optimization_policy":
+        rpc(common, pid, tid, "write_file", {
+            "path": "/workspace/optimization_policy.py",
+            "dataBase64": base64.b64encode(POLICY_SOURCE.encode("utf-8")).decode("ascii"),
+        })
+        submission = {"action": "replace", "artifact_path": "optimization_policy.py"}
+        artifacts = [
+            snapshot_remote_artifact(common, pid, tid, "optimization_policy.py", "/artifact_path")
+        ]
+    else:
+        raise RuntimeError(f"unsupported contract tool: {contract_tool}")
+
+    decision, sub_json, digest = validate_submission(common, pid, tid, submission, artifacts)
+    session_file = _artifact_root / "sessions" / pid / "session.jsonl"
+    session_file.parent.mkdir(parents=True, exist_ok=True)
+    with session_file.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"turnId": tid, "profileId": pid}) + "\n")
+
+    rpc(common, pid, tid, "sync", {})
+    rpc(common, pid, tid, "release", {"turnId": tid})
+
+    return {
+        "profileId": pid,
+        "sessionId": f"sess-{pid}",
+        "turnId": tid,
+        "roundIndex": item["roundIndex"],
+        "historyFromSeq": item["historyFromSeq"],
+        "historyToSeq": item["historyToSeq"],
+        "historyDigest": item["historyDigest"],
+        "inputDigest": item["inputDigest"],
+        "replayed": False,
+        "submissionStatus": "accepted" if decision["decision"] == "accept" else "rejected",
+        "submissionId": f"{tid}-sub-1",
+        "submissionJson": sub_json,
+        "submissionDigest": digest,
+        "submission": submission,
+        "submittedArtifacts": artifacts,
+        "validationErrors": decision["errors"],
+        "usage": {"providerCalls": 2, "toolCalls": {"bash": 1}, "artifactBytes": 64},
+        "toolBudget": {},
+        "artifacts": {
+            "turn": f"sessions/{pid}/turns/{tid}",
+            "session": session_file.relative_to(_artifact_root).as_posix(),
+        },
+    }
+
+
+reader = threading.Thread(target=_reader_loop, daemon=True)
+reader.start()
 send({"type": "ready", "protocolVersion": "0.5.0"})
 
-for line in sys.stdin:
-    frame = json.loads(line)
+while True:
+    frame = _control_frames.get()
+    if frame is None:
+        break
     common = {
         "requestId": frame["requestId"],
         "protocolVersion": frame["protocolVersion"],
@@ -310,156 +510,14 @@ for line in sys.stdin:
             "manifest": "manifest.json",
         })
     elif ftype == "run_turn":
-        assert _artifact_root is not None
         contract_tool = json.loads(_init_frame["submissionContractJson"])["toolName"]
-        turns_out = []
-        for item in frame["turns"]:
-            pid = item["profileId"]
-            tid = item["turnId"]
-            rel_ws = f"sessions/{pid}/workspace"
-            host_ws = _artifact_root / rel_ws
-            host_ws.mkdir(parents=True, exist_ok=True)
-
-            rpc(common, pid, tid, "open", {
-                "workspace": rel_ws,
-                "readOnly": ["/workspace/.ldm-resources", "/workspace/.web-evidence"],
-            })
-
-            if contract_tool == "submit_research":
-                ctx_details = run_nucleo_tool(host_ws, "get_task_context", {})
-                hist_details = run_nucleo_tool(host_ws, "get_measured_history", {})
-                for exported in (ctx_details["guest_file"], hist_details["guest_file"]):
-                    rel_res = exported["path"].removeprefix("/workspace/.ldm-resources/")
-                    raw_res = (host_ws / ".ldm-resources" / rel_res).read_bytes()
-                    rpc(common, pid, tid, "put_resource", {
-                        "root": ".ldm-resources",
-                        "relativePath": rel_res,
-                        "dataBase64": base64.b64encode(raw_res).decode("ascii"),
-                    })
-                web_host = host_ws / ".web-evidence" / WEB_REL
-                web_host.parent.mkdir(parents=True, exist_ok=True)
-                web_host.write_text(WEB_BODY, encoding="utf-8")
-                rpc(common, pid, tid, "put_resource", {
-                    "root": ".web-evidence",
-                    "relativePath": WEB_REL,
-                    "dataBase64": base64.b64encode(WEB_BODY.encode("utf-8")).decode("ascii"),
-                })
-                ctx_guest = ctx_details["guest_file"]["path"]
-                check_cmd = (
-                    f"test -r {ctx_guest} && test -r /workspace/.web-evidence/{WEB_REL} && "
-                    f"cat {ctx_guest} && printf '|WEB|' && cat /workspace/.web-evidence/{WEB_REL}"
-                )
-                ex = rpc(common, pid, tid, "exec", {"command": check_cmd, "cwd": "/workspace"})
-                if ex.get("exitCode") != 0:
-                    raise RuntimeError(f"main remote exec failed: {ex!r}")
-                out_text = base64.b64decode(ex["outputBase64"]).decode("utf-8", errors="replace")
-                if "mock_utility" not in out_text or WEB_BODY.strip() not in out_text:
-                    raise RuntimeError(f"main remote verification mismatch: {out_text[:300]!r}")
-                rpc(common, pid, tid, "write_file", {
-                    "path": "/workspace/research.md",
-                    "dataBase64": base64.b64encode(RESEARCH_BODY.encode("utf-8")).decode("ascii"),
-                })
-                submission = {"brief": "Exported context and literature notes for 4 branches."}
-                artifacts = []
-            elif contract_tool == "submit_candidates":
-                verify_cmd = (
-                    "set -e; "
-                    "ls /workspace/.ldm-resources/research/*.json >/dev/null; "
-                    f"cat /workspace/.web-evidence/{WEB_REL}; "
-                    "printf '|RES|'; "
-                    "cat /workspace/research.md"
-                )
-                ex = rpc(common, pid, tid, "exec", {"command": verify_cmd, "cwd": "/workspace"})
-                if ex.get("exitCode") != 0:
-                    raise RuntimeError(f"branch {pid} remote verification failed: {ex!r}")
-                out_text = base64.b64decode(ex["outputBase64"]).decode("utf-8", errors="replace")
-                if WEB_BODY.strip() not in out_text or RESEARCH_BODY.strip() not in out_text:
-                    raise RuntimeError(f"branch {pid} missing inherited resources: {out_text[:300]!r}")
-
-                msg_json = json.loads(item["message"].split("\n\n", 1)[1])
-                role = msg_json["research_branch"]["role"]
-                start_pos, base = BRANCH_PLACEMENTS[role]
-                designs_payload = {
-                    "designs": [
-                        {
-                            "placements": [{"start": start_pos, "bases": base}],
-                            "change_summary": f"Branch {role} edit at position {start_pos}->{base}.",
-                            "rationale": f"Role {role} explores editable position {start_pos}.",
-                        }
-                    ]
-                }
-                rpc(common, pid, tid, "mkdir", {"path": "/workspace/sub"})
-                rpc(common, pid, tid, "write_file", {
-                    "path": "/workspace/sub/designs.json",
-                    "dataBase64": base64.b64encode(json.dumps(designs_payload).encode("utf-8")).decode("ascii"),
-                })
-                pulled = base64.b64decode(
-                    rpc(common, pid, tid, "read_file", {"path": "/workspace/sub/designs.json"})["dataBase64"]
-                )
-                host_designs = host_ws / "sub" / "designs.json"
-                host_designs.parent.mkdir(parents=True, exist_ok=True)
-                host_designs.write_bytes(pulled)
-
-                compiled = run_nucleo_tool(
-                    host_ws,
-                    "compile_candidate_panel",
-                    {"designs_path": "/workspace/sub/designs.json"},
-                )
-                if compiled.get("artifact_path") != "candidates.json" or compiled.get("candidate_count") != 1:
-                    raise RuntimeError(f"compile_candidate_panel failed: {compiled!r}")
-
-                cand_bytes = (host_ws / "candidates.json").read_bytes()
-                rpc(common, pid, tid, "write_file", {
-                    "path": "/workspace/candidates.json",
-                    "dataBase64": base64.b64encode(cand_bytes).decode("ascii"),
-                })
-                submission = {"artifact_path": "candidates.json"}
-                artifacts = [snapshot_remote_artifact(common, pid, tid, "candidates.json", "/artifact_path")]
-            elif contract_tool == "submit_optimization_policy":
-                rpc(common, pid, tid, "write_file", {
-                    "path": "/workspace/optimization_policy.py",
-                    "dataBase64": base64.b64encode(POLICY_SOURCE.encode("utf-8")).decode("ascii"),
-                })
-                submission = {"action": "replace", "artifact_path": "optimization_policy.py"}
-                artifacts = [
-                    snapshot_remote_artifact(common, pid, tid, "optimization_policy.py", "/artifact_path")
-                ]
-            else:
-                raise RuntimeError(f"unsupported contract tool: {contract_tool}")
-
-            decision, sub_json, digest = validate_submission(common, pid, tid, submission, artifacts)
-            session_file = _artifact_root / "sessions" / pid / "session.jsonl"
-            session_file.parent.mkdir(parents=True, exist_ok=True)
-            with session_file.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"turnId": tid, "profileId": pid}) + "\n")
-
-            rpc(common, pid, tid, "sync", {})
-            rpc(common, pid, tid, "release", {"turnId": tid})
-
-            turns_out.append({
-                "profileId": pid,
-                "sessionId": f"sess-{pid}",
-                "turnId": tid,
-                "roundIndex": item["roundIndex"],
-                "historyFromSeq": item["historyFromSeq"],
-                "historyToSeq": item["historyToSeq"],
-                "historyDigest": item["historyDigest"],
-                "inputDigest": item["inputDigest"],
-                "replayed": False,
-                "submissionStatus": "accepted" if decision["decision"] == "accept" else "rejected",
-                "submissionId": f"{tid}-sub-1",
-                "submissionJson": sub_json,
-                "submissionDigest": digest,
-                "submission": submission,
-                "submittedArtifacts": artifacts,
-                "validationErrors": decision["errors"],
-                "usage": {"providerCalls": 2, "toolCalls": {"bash": 1}, "artifactBytes": 64},
-                "toolBudget": {},
-                "artifacts": {
-                    "turn": f"sessions/{pid}/turns/{tid}",
-                    "session": session_file.relative_to(_artifact_root).as_posix(),
-                },
-            })
+        turn_items = frame["turns"]
+        if len(turn_items) <= 1:
+            turns_out = [execute_single_turn(common, contract_tool, item) for item in turn_items]
+        else:
+            with ThreadPoolExecutor(max_workers=len(turn_items)) as pool:
+                futures = [pool.submit(execute_single_turn, common, contract_tool, item) for item in turn_items]
+                turns_out = [fut.result() for fut in futures]
         send({"type": "turn_committed", **common, "turns": turns_out})
     elif ftype == "close":
         send({"type": "closed", **common})
@@ -905,8 +963,8 @@ def _build_nucleo_args(runtime_cfg_path: Path, run_dir: Path) -> argparse.Namesp
         "--harness-tool-budget", "web_fetch=0",
         "--policy-tool-budget", "web_search=0",
         "--policy-tool-budget", "web_fetch=0",
-        "--harness-wall-time-seconds", "300",
-        "--harness-response-timeout", "300",
+        "--harness-wall-time-seconds", "600",
+        "--harness-response-timeout", "600",
         "--harness-runtime-config", str(runtime_cfg_path),
         "--out-dir", str(run_dir.parent),
         "--run-name", run_dir.name,

@@ -607,7 +607,12 @@ def _seed_initial_observation(domain: NucleoBenchCandidateDomain) -> Observation
     )
 
 
-def _nucleo_compiled_args(config_path: Path, run_dir: Path) -> argparse.Namespace:
+def _nucleo_compiled_args(
+    config_path: Path,
+    run_dir: Path,
+    *,
+    timeout_seconds: int = 180,
+) -> argparse.Namespace:
     return nucleo_parse_args([
         "--search-method", "ldm_harness_compiled",
         "--proposal-mode", "none",
@@ -621,8 +626,8 @@ def _nucleo_compiled_args(config_path: Path, run_dir: Path) -> argparse.Namespac
         "--harness-tool-budget", "web_fetch=0",
         "--policy-tool-budget", "web_search=0",
         "--policy-tool-budget", "web_fetch=0",
-        "--harness-wall-time-seconds", "180",
-        "--harness-response-timeout", "180",
+        "--harness-wall-time-seconds", str(timeout_seconds),
+        "--harness-response-timeout", str(timeout_seconds),
         "--harness-runtime-config", str(config_path),
         "--out-dir", str(run_dir.parent),
         "--run-name", run_dir.name,
@@ -674,7 +679,7 @@ def test_cloud_sandbox_e2e_nucleobench_1plus3_compiled_policy_and_fault_recovery
     monkeypatch.setattr(HarnessRuntime, "from_args", classmethod(lambda cls, *_a, **_kw: shared_runtime))
 
     run_dir = tmp_path / "campaigns" / "mock_dna" / "ldm_harness_compiled" / "seed_0"
-    args = _nucleo_compiled_args(cfg_path, run_dir)
+    args = _nucleo_compiled_args(cfg_path, run_dir, timeout_seconds=30)
     campaign_runtime = CampaignRuntime.open(
         run_dir,
         task="nucleobench",
@@ -804,13 +809,21 @@ def test_cloud_sandbox_e2e_nucleobench_1plus3_compiled_policy_and_fault_recovery
             round_result_file = policy_root / "rounds" / "round_001" / "result.json"
 
             # Fault 1: PolicyInfraError during SandboxPolicyExecutor -> abort without runtime_fallback!
-            raw_provider.create_error = SandboxCreateError("simulated cloud quota error", retryable=False)
+            # Inject create failure ONLY for SandboxPolicyExecutor (key="policy-...") so the policy
+            # agent opens its tool sandbox, writes optimization_policy.py, and triggers validation.
+            def _fail_policy_exec_create(spec: Any) -> str | None:
+                if str(getattr(spec, "key", "")).startswith("policy-"):
+                    raise SandboxCreateError("simulated cloud quota error", retryable=False)
+                return None
+
+            raw_provider.on_create = _fail_policy_exec_create
             with pytest.raises(PolicyInfraError, match="simulated cloud quota error"):
                 policy_controller.resolve(round_input)
-            raw_provider.create_error = None
+            raw_provider.on_create = None
             assert not round_result_file.exists()
             assert not (policy_root / "active_policy.json").exists()
-            assert raw_provider.sandboxes == {}
+            # Policy agent's open sandbox is cleaned up when ExitStack closes the client.
+        assert raw_provider.sandboxes == {}
 
         # Fault 2: HarnessInfraError from sidecar -> abort without runtime_fallback!
         fail_infra_flag["fail"] = True
