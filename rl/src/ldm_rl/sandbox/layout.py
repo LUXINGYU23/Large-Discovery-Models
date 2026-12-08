@@ -2,6 +2,7 @@
 
 import json
 import shlex
+from pathlib import PurePosixPath
 
 from .base import SandboxError
 from .transfer import platform_exclude_dirs, put_tree
@@ -32,7 +33,7 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
         if source.is_dir():
             put_tree(p, sid, source, target)
         else:
-            _run(p, sid, f"mkdir -p {shlex.quote(str(__import__('pathlib').PurePosixPath(target).parent))}")
+            _run(p, sid, f"mkdir -p {shlex.quote(str(PurePosixPath(target).parent))}")
             p.write(sid, target, source)
     if user != "root":
         u = shlex.quote(user)

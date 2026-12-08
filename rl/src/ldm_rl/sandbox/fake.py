@@ -1,5 +1,6 @@
 """A lightweight local fake for provider consumers."""
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -35,6 +36,8 @@ class FakeSandboxProvider:
 
     def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
         root = self._path(sandbox_id, "/")
+        command = re.sub(r"(?<![\w])/(workspace|ldm|tmp)(?=/|[\s\'\"]|$)",
+                         lambda m: str(root / m.group(1)), command)
         start = time.monotonic()
         if cancel is not None and cancel.is_set():
             return ExecResult(None, b"", b"", False, 0)
