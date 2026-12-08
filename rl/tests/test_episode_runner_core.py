@@ -177,6 +177,8 @@ def _default_pi_script(version="0.85.1", exit_code=0, write_submission=True):
         'LOG_DIR=$(dirname "$(dirname "$SESSION_DIR")")\n'
         'cat > "$LOG_DIR/received_instruction.txt"\n'
         'printf "%s|%s|%s" "$LDM_MODEL_KEY" "$LDM_NUDGE_MAX" "$PI_CODING_AGENT_DIR" > "$LOG_DIR/env_seen.txt"\n'
+        'printf "%s" "${SHLVL-unset}" > "$LOG_DIR/shlvl_seen.txt"\n'
+        "bash -c 'printf \"%s\" \"$SHLVL\"' > \"$LOG_DIR/bash_shlvl.txt\"\n"
         'mkdir -p "$SESSION_DIR"\n'
         'printf \'{"type":"session"}\\n\' > "$SESSION_DIR/s1.jsonl"\n'
         f"{sub_block}"
@@ -290,6 +292,8 @@ def test_sandbox_runner_uploads_files_and_redirects_stdin_outside_agent_command(
     assert (out / "raw/agent/received_instruction.txt").read_text() == task_instruction
     env_seen = (out / "raw/agent/env_seen.txt").read_text()
     assert env_seen.startswith("tok-key|2|") and env_seen.endswith("/tmp/harbor-pi-agent")
+    assert (out / "raw/agent/shlvl_seen.txt").read_text() == "unset"
+    assert (out / "raw/agent/bash_shlvl.txt").read_text() == "1"
     assert (out / "raw/agent/pi/sessions/s1.jsonl").is_file()
     assert (out / "raw/agent/pi.txt").is_file()
     assert (out / "raw/agent/submission/submission.json").is_file()

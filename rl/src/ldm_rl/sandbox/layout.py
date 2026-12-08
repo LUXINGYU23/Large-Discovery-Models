@@ -78,7 +78,10 @@ def agent_command(layout, script, *, cwd, env):
 def capture_env(p, sid, layout):
     script = "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'"
     result = _run(p, sid, agent_command(layout, script, cwd="/workspace", env=None))
-    return json.loads(result.stdout)
+    env = json.loads(result.stdout)
+    for name in ("SHLVL", "PWD", "OLDPWD", "_"):
+        env.pop(name, None)
+    return env
 
 
 class TaskLayout:

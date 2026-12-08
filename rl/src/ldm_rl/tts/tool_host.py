@@ -399,7 +399,7 @@ class RemoteToolHost:
         meta["bytes_in"] = len(command.encode("utf-8"))
 
         shell_cmd = shlex.join([*shell_raw, command])
-        full_cmd = TaskLayout.agent_command(session.layout, f"( {shell_cmd} ) 2>&1", cwd=cwd, env=env)
+        full_cmd = TaskLayout.agent_command(session.layout, f"unset SHLVL; ( {shell_cmd} ) 2>&1", cwd=cwd, env=env)
         try:
             result = self.provider.exec(
                 session.sandbox_id,

@@ -256,6 +256,14 @@ def test_remote_tool_host_all_ops_and_permissions_and_sync(tmp_path):
         assert ex["truncatedHead"] is False
         assert base64.b64decode(ex["outputBase64"]) == b"one\ntwo\nok\n"
 
+        shlvl = host(_req("research_01", "exec", {
+            "command": "printf '%s' \"$SHLVL\"",
+            "cwd": "/workspace",
+            "env": {"PATH": f"{provider.bin_dir}:{os.environ.get('PATH', '')}", "SHLVL": "42"},
+        }))
+        assert shlvl["exitCode"] == 0
+        assert base64.b64decode(shlvl["outputBase64"]) == b"1"
+
         big_out = host(_req("research_01", "exec", {
             "command": "python3 -c \"import sys; sys.stdout.write('A'*1500 + 'TAIL')\"",
             "cwd": "/workspace",

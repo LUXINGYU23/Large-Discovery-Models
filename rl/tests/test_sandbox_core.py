@@ -20,7 +20,7 @@ from ldm_rl.sandbox.base import (
 )
 from ldm_rl.sandbox.config import Execution, map_image, resolve_profile
 from ldm_rl.sandbox.delta import DeltaCliSandbox
-from ldm_rl.sandbox.layout import agent_command
+from ldm_rl.sandbox.layout import agent_command, capture_env
 from ldm_rl.sandbox.ledger import append, reap
 from ldm_rl.sandbox.transfer import platform_exclude_dirs
 
@@ -162,6 +162,15 @@ def test_layout_commands(monkeypatch, tmp_path, user, readonly):
     if user != "root":
         assert "useradd" in script
 
+
+
+def test_capture_env_excludes_transient_shell_variables():
+    environment = {"SHLVL": "4", "PWD": "/workspace", "OLDPWD": "/tmp", "_": "/bin/bash",
+                   "PATH": "/usr/bin", "HOME": "/home/agent", "KEEP": "value"}
+    provider = SimpleNamespace(exec=lambda *a, **kw: ExecResult(
+        0, json.dumps(environment).encode(), b"", False, 0))
+    assert capture_env(provider, "sid", {"user": "root"}) == {
+        "PATH": "/usr/bin", "HOME": "/home/agent", "KEEP": "value"}
 
 def test_agent_environment_replaced():
     command = agent_command({"user": "root"}, "printf '%s' \"${FOO-unset}:${BAR-unset}\"", cwd="/", env={"FOO": "yes"})
