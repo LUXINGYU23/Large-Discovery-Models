@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer, type AddressInfo } from "node:http";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -25,6 +26,10 @@ class SidecarProcess {
 
 	send(frame: Record<string, unknown>): void {
 		this.proc.stdin.write(`${JSON.stringify(frame)}\n`);
+	}
+
+	closeStdin(): void {
+		this.proc.stdin.end();
 	}
 
 	async next(): Promise<Record<string, unknown>> {
@@ -317,6 +322,495 @@ test("sidecar main multiplexes 4-leaf tool_exec_request/response frames over std
 		assert.equal(await sidecar.waitExit(), 0);
 	} finally {
 		sidecar.kill();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("sidecar main does not redact placeholder apiKey='unused' inside tool_exec_request frames", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-main-unused-key-"));
+	const agentsPath = join(root, "AGENTS.md");
+	const artifactRoot = join(root, "artifacts");
+	await writeFile(agentsPath, "# Unused key test\n", "utf8");
+	const agentsSha256 = sha256("# Unused key test\n");
+	const submissionContract = {
+		contractId: "research_brief",
+		toolName: "submit_research",
+		payloadSchema: { type: "object", properties: { brief: { type: "string" } }, required: ["brief"], additionalProperties: false },
+		artifactRules: [],
+		maxValidationAttempts: null,
+	};
+	const submissionContractJson = JSON.stringify(submissionContract);
+	const profileSetSha256 = canonicalSha256([{
+		agentsSha256,
+		profileId: "main_research",
+		skillDirSha256: [],
+	}]);
+
+	let step = 0;
+	const server = createServer((req, res) => {
+		req.resume();
+		req.on("end", () => {
+			step += 1;
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			const emit = (delta: Record<string, unknown>, finishReason: string) => {
+				const c1 = { id: `cmpl-${step}`, object: "chat.completion.chunk", created: 0, model: "fake-model", choices: [{ index: 0, delta, finish_reason: null }] };
+				const c2 = { id: `cmpl-${step}`, object: "chat.completion.chunk", created: 0, model: "fake-model", choices: [{ index: 0, delta: {}, finish_reason: finishReason }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
+				res.end(`data: ${JSON.stringify(c1)}\n\ndata: ${JSON.stringify(c2)}\n\ndata: [DONE]\n\n`);
+			};
+			if (step === 1) {
+				emit({
+					role: "assistant",
+					content: null,
+					tool_calls: [{ index: 0, id: "call_bash", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "printf unused" }) } }],
+				}, "tool_calls");
+			} else if (step === 2) {
+				emit({
+					role: "assistant",
+					content: null,
+					tool_calls: [{ index: 0, id: "call_write", type: "function", function: { name: "write", arguments: JSON.stringify({ path: "unused.txt", content: "unused payload" }) } }],
+				}, "tool_calls");
+			} else if (step === 3) {
+				emit({
+					role: "assistant",
+					content: null,
+					tool_calls: [{ index: 0, id: "call_submit", type: "function", function: { name: "submit_research", arguments: JSON.stringify({ brief: "ok" }) } }],
+				}, "tool_calls");
+			} else {
+				emit({ role: "assistant", content: "Done." }, "stop");
+			}
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+	const port = (server.address() as AddressInfo).port;
+	const sidecar = new SidecarProcess();
+	try {
+		await sidecar.next(); // ready
+		sidecar.send({
+			type: "bootstrap_secret",
+			requestId: "req-1",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-unused",
+			apiKey: "unused",
+			namedSecrets: {},
+		});
+		assert.equal((await sidecar.next()).type, "secret_bootstrapped");
+
+		sidecar.send({
+			type: "initialize",
+			requestId: "req-2",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-unused",
+			artifactRoot,
+			baseUrl: `http://127.0.0.1:${port}`,
+			api: "openai-completions",
+			model: "fake-model",
+			thinking: "off",
+			forceFirstToolCall: false,
+			taskId: "dev_d085",
+			caseId: "dev_d085",
+			seed: 0,
+			submissionContractJson,
+			submissionContractSha256: sha256(submissionContractJson),
+			toolBackend: "remote",
+			profileSetSha256,
+			profiles: [{
+				profileId: "main_research",
+				agentsPath,
+				agentsSha256,
+				skillDirs: [],
+				skillDirSha256: [],
+			}],
+			toolExtensions: [],
+			mcpServers: [],
+			networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
+			limits: { wallTimeSeconds: 60, toolCallBudgets: {} },
+			context7Enabled: false,
+			alignment: {
+				builtinTools: ["read", "bash", "edit", "write"],
+				nativeHistory: true,
+			},
+		});
+		assert.equal((await sidecar.next()).type, "initialized");
+
+		sidecar.send({
+			type: "run_turn",
+			requestId: "req-3",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-unused",
+			turns: [{
+				profileId: "main_research",
+				turnId: "turn-1",
+				roundIndex: 0,
+				historyFromSeq: 0,
+				historyToSeq: 0,
+				historyDigest: "a".repeat(64),
+				inputDigest: "b".repeat(64),
+				message: "run tools",
+				forbiddenQueryTerms: [],
+			}],
+		});
+
+		let sawExecCommand: string | undefined;
+		let sawWritePath: string | undefined;
+		let sawWriteContent: string | undefined;
+		while (true) {
+			const msg = await sidecar.next();
+			if (msg.type === "turn_committed") break;
+			if (msg.type === "provider_authorization_requested") {
+				sidecar.send({
+					type: "provider_authorization_result",
+					requestId: "req-3",
+					protocolVersion: "0.5.0",
+					campaignId: "camp-unused",
+					authorizationId: msg.authorizationId,
+					providerRequestId: msg.providerRequestId,
+					requestDigest: msg.requestDigest,
+					authorized: true,
+				});
+			} else if (msg.type === "submission_validation_requested") {
+				sidecar.send({
+					type: "submission_validation_result",
+					requestId: "req-3",
+					protocolVersion: "0.5.0",
+					campaignId: "camp-unused",
+					validationId: msg.validationId,
+					submissionDigest: msg.submissionDigest,
+					decision: "accept",
+					errors: [],
+				});
+			} else if (msg.type === "tool_exec_request") {
+				const args = msg.args as Record<string, unknown>;
+				if (msg.op === "exec") {
+					sawExecCommand = String(args.command);
+					sidecar.send({
+						type: "tool_exec_response",
+						requestId: "req-3",
+						protocolVersion: "0.5.0",
+						campaignId: "camp-unused",
+						toolRequestId: msg.toolRequestId,
+						ok: true,
+						result: { exitCode: 0, outputBase64: Buffer.from("unused").toString("base64"), timedOut: false },
+					});
+				} else if (msg.op === "write_file") {
+					sawWritePath = String(args.path);
+					sawWriteContent = Buffer.from(String(args.dataBase64), "base64").toString("utf8");
+					sidecar.send({
+						type: "tool_exec_response",
+						requestId: "req-3",
+						protocolVersion: "0.5.0",
+						campaignId: "camp-unused",
+						toolRequestId: msg.toolRequestId,
+						ok: true,
+						result: {},
+					});
+				} else {
+					sidecar.send({
+						type: "tool_exec_response",
+						requestId: "req-3",
+						protocolVersion: "0.5.0",
+						campaignId: "camp-unused",
+						toolRequestId: msg.toolRequestId,
+						ok: true,
+						result: msg.op === "sync" ? { files: 1, bytes: 14, skipped: [] } : {},
+					});
+				}
+			} else {
+				assert.fail(`unexpected frame: ${JSON.stringify(msg)}`);
+			}
+		}
+
+		assert.equal(sawExecCommand, "printf unused");
+		assert.equal(sawWritePath, "/workspace/unused.txt");
+		assert.equal(sawWriteContent, "unused payload");
+
+		sidecar.send({
+			type: "close",
+			requestId: "req-4",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-unused",
+		});
+		assert.equal((await sidecar.next()).type, "closed");
+		assert.equal(await sidecar.waitExit(), 0);
+	} finally {
+		sidecar.kill();
+		server.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("sidecar main exits promptly on stdin EOF while tool RPC is in flight", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-main-eof-"));
+	const agentsPath = join(root, "AGENTS.md");
+	const artifactRoot = join(root, "artifacts");
+	await writeFile(agentsPath, "# EOF test\n", "utf8");
+	const agentsSha256 = sha256("# EOF test\n");
+	const submissionContract = {
+		contractId: "research_brief",
+		toolName: "submit_research",
+		payloadSchema: { type: "object", properties: { brief: { type: "string" } }, required: ["brief"], additionalProperties: false },
+		artifactRules: [],
+		maxValidationAttempts: null,
+	};
+	const submissionContractJson = JSON.stringify(submissionContract);
+	const profileSetSha256 = canonicalSha256([{
+		agentsSha256,
+		profileId: "main_research",
+		skillDirSha256: [],
+	}]);
+	const sidecar = new SidecarProcess();
+	try {
+		await sidecar.next(); // ready
+		sidecar.send({
+			type: "bootstrap_secret",
+			requestId: "req-1",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-eof",
+			apiKey: "unused",
+			namedSecrets: {},
+		});
+		assert.equal((await sidecar.next()).type, "secret_bootstrapped");
+
+		sidecar.send({
+			type: "initialize",
+			requestId: "req-2",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-eof",
+			artifactRoot,
+			baseUrl: "http://127.0.0.1:18900",
+			api: "openai-completions",
+			model: "fake-model",
+			thinking: "off",
+			taskId: "dev_d085",
+			caseId: "dev_d085",
+			seed: 0,
+			submissionContractJson,
+			submissionContractSha256: sha256(submissionContractJson),
+			toolBackend: "remote",
+			profileSetSha256,
+			profiles: [{
+				profileId: "main_research",
+				agentsPath,
+				agentsSha256,
+				skillDirs: [],
+				skillDirSha256: [],
+			}],
+			toolExtensions: [],
+			mcpServers: [],
+			networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
+			limits: { wallTimeSeconds: 60, toolCallBudgets: {} },
+			context7Enabled: false,
+			alignment: {
+				builtinTools: ["read", "bash", "edit", "write"],
+				nativeHistory: true,
+			},
+		});
+		assert.equal((await sidecar.next()).type, "initialized");
+
+		sidecar.send({
+			type: "run_turn",
+			requestId: "req-3",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-eof",
+			turns: [{
+				profileId: "main_research",
+				turnId: "turn-eof",
+				roundIndex: 0,
+				historyFromSeq: 0,
+				historyToSeq: 0,
+				historyDigest: "a".repeat(64),
+				inputDigest: "b".repeat(64),
+				message: "start",
+				forbiddenQueryTerms: [],
+			}],
+		});
+
+		const openReq = await sidecar.next();
+		assert.equal(openReq.type, "tool_exec_request");
+		assert.equal(openReq.op, "open");
+
+		// Close stdin without answering the in-flight tool_exec_request.
+		sidecar.closeStdin();
+		const exited = await Promise.race([
+			sidecar.waitExit(),
+			new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5000)),
+		]);
+		assert.notEqual(exited, "timeout", "sidecar hung on stdin EOF with pending tool RPC");
+		assert.equal(exited, 0);
+	} finally {
+		sidecar.kill();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("sidecar main exits promptly on stdin EOF while sync RPC is in flight without committing", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-main-sync-eof-"));
+	const agentsPath = join(root, "AGENTS.md");
+	const artifactRoot = join(root, "artifacts");
+	await writeFile(agentsPath, "# Sync EOF test\n", "utf8");
+	const agentsSha256 = sha256("# Sync EOF test\n");
+	const submissionContract = {
+		contractId: "research_brief",
+		toolName: "submit_research",
+		payloadSchema: { type: "object", properties: { brief: { type: "string" } }, required: ["brief"], additionalProperties: false },
+		artifactRules: [],
+		maxValidationAttempts: null,
+	};
+	const submissionContractJson = JSON.stringify(submissionContract);
+	const profileSetSha256 = canonicalSha256([{
+		agentsSha256,
+		profileId: "main_research",
+		skillDirSha256: [],
+	}]);
+
+	let step = 0;
+	const server = createServer((req, res) => {
+		req.resume();
+		req.on("end", () => {
+			step += 1;
+			res.writeHead(200, { "Content-Type": "text/event-stream" });
+			const delta = step === 1
+				? {
+					role: "assistant",
+					content: null,
+					tool_calls: [{ index: 0, id: "call_submit", type: "function", function: { name: "submit_research", arguments: JSON.stringify({ brief: "ok" }) } }],
+				}
+				: { role: "assistant", content: "Done." };
+			const finish = step === 1 ? "tool_calls" : "stop";
+			const c1 = { id: `cmpl-${step}`, object: "chat.completion.chunk", created: 0, model: "fake-model", choices: [{ index: 0, delta, finish_reason: null }] };
+			const c2 = { id: `cmpl-${step}`, object: "chat.completion.chunk", created: 0, model: "fake-model", choices: [{ index: 0, delta: {}, finish_reason: finish }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } };
+			res.end(`data: ${JSON.stringify(c1)}\n\ndata: ${JSON.stringify(c2)}\n\ndata: [DONE]\n\n`);
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+	const port = (server.address() as AddressInfo).port;
+	const sidecar = new SidecarProcess();
+	try {
+		await sidecar.next(); // ready
+		sidecar.send({
+			type: "bootstrap_secret",
+			requestId: "req-1",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-sync-eof",
+			apiKey: "unused",
+			namedSecrets: {},
+		});
+		assert.equal((await sidecar.next()).type, "secret_bootstrapped");
+
+		sidecar.send({
+			type: "initialize",
+			requestId: "req-2",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-sync-eof",
+			artifactRoot,
+			baseUrl: `http://127.0.0.1:${port}`,
+			api: "openai-completions",
+			model: "fake-model",
+			thinking: "off",
+			forceFirstToolCall: false,
+			taskId: "dev_d085",
+			caseId: "dev_d085",
+			seed: 0,
+			submissionContractJson,
+			submissionContractSha256: sha256(submissionContractJson),
+			toolBackend: "remote",
+			profileSetSha256,
+			profiles: [{
+				profileId: "main_research",
+				agentsPath,
+				agentsSha256,
+				skillDirs: [],
+				skillDirSha256: [],
+			}],
+			toolExtensions: [],
+			mcpServers: [],
+			networkPolicy: { allowedHosts: [], deniedHosts: [], forbiddenQueryPatterns: [] },
+			limits: { wallTimeSeconds: 60, toolCallBudgets: {} },
+			context7Enabled: false,
+			alignment: {
+				builtinTools: ["read", "bash", "edit", "write"],
+				nativeHistory: true,
+			},
+		});
+		assert.equal((await sidecar.next()).type, "initialized");
+
+		sidecar.send({
+			type: "run_turn",
+			requestId: "req-3",
+			protocolVersion: "0.5.0",
+			campaignId: "camp-sync-eof",
+			turns: [{
+				profileId: "main_research",
+				turnId: "turn-sync-eof",
+				roundIndex: 0,
+				historyFromSeq: 0,
+				historyToSeq: 0,
+				historyDigest: "a".repeat(64),
+				inputDigest: "b".repeat(64),
+				message: "submit now",
+				forbiddenQueryTerms: [],
+			}],
+		});
+
+		while (true) {
+			const msg = await sidecar.next();
+			if (msg.type === "provider_authorization_requested") {
+				sidecar.send({
+					type: "provider_authorization_result",
+					requestId: "req-3",
+					protocolVersion: "0.5.0",
+					campaignId: "camp-sync-eof",
+					authorizationId: msg.authorizationId,
+					providerRequestId: msg.providerRequestId,
+					requestDigest: msg.requestDigest,
+					authorized: true,
+				});
+			} else if (msg.type === "submission_validation_requested") {
+				sidecar.send({
+					type: "submission_validation_result",
+					requestId: "req-3",
+					protocolVersion: "0.5.0",
+					campaignId: "camp-sync-eof",
+					validationId: msg.validationId,
+					submissionDigest: msg.submissionDigest,
+					decision: "accept",
+					errors: [],
+				});
+			} else if (msg.type === "tool_exec_request") {
+				if (msg.op === "sync") {
+					// Close stdin while sync RPC is awaiting host response.
+					sidecar.closeStdin();
+					break;
+				}
+				sidecar.send({
+					type: "tool_exec_response",
+					requestId: "req-3",
+					protocolVersion: "0.5.0",
+					campaignId: "camp-sync-eof",
+					toolRequestId: msg.toolRequestId,
+					ok: true,
+					result: {},
+				});
+			} else {
+				assert.fail(`unexpected frame: ${JSON.stringify(msg)}`);
+			}
+		}
+
+		const exited = await Promise.race([
+			sidecar.waitExit(),
+			new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 5000)),
+		]);
+		assert.notEqual(exited, "timeout", "sidecar hung on stdin EOF during sync RPC");
+		assert.equal(exited, 0);
+		await assert.rejects(readFile(join(artifactRoot, "turns", "turn-sync-eof", "turn_committed.json")), { code: "ENOENT" });
+		const tb = JSON.parse(await readFile(
+			join(artifactRoot, "sessions", "main_research", "turns", "turn-sync-eof", "tool_backend.json"),
+			"utf8",
+		));
+		assert.equal(tb.synced, false);
+		assert.match(tb.error, /stdin closed/);
+	} finally {
+		sidecar.kill();
+		server.close();
 		await rm(root, { recursive: true, force: true });
 	}
 });

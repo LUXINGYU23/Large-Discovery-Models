@@ -23,6 +23,7 @@ let sessionProtocolVersion: string | undefined;
 let pool: PiSessionPool | undefined;
 let redactor = new Redactor([]);
 let closing = false;
+let stdinClosed = false;
 
 type CommandFrame = Exclude<
 	InputFrame,
@@ -131,7 +132,15 @@ class ProviderAuthorizationBroker {
 }
 
 const authorizations = new ProviderAuthorizationBroker();
-const toolExecs = new ToolExecBroker((frame, type, fields) => respondTo(frame, type, fields));
+const toolExecs = new ToolExecBroker((frame, type, fields) => {
+	process.stdout.write(`${JSON.stringify({
+		type,
+		requestId: frame.requestId,
+		protocolVersion: frame.protocolVersion ?? sessionProtocolVersion ?? HARNESS_PROTOCOL_VERSION,
+		campaignId: frame.campaignId,
+		...fields,
+	})}\n`);
+});
 
 function respond(value: unknown): void {
 	process.stdout.write(`${JSON.stringify(redactor.value(value))}\n`);
@@ -208,6 +217,9 @@ async function handle(frame: CommandFrame): Promise<boolean> {
 			apiKey,
 			namedSecrets,
 			(request, signal) => {
+				if (stdinClosed) {
+					return Promise.reject(new Error("harness stdin closed"));
+				}
 				if (!activeCommandFrame) {
 					return Promise.reject(new ProtocolError("invalid_state", "no active sidecar command for tool execution"));
 				}
@@ -233,8 +245,12 @@ async function handle(frame: CommandFrame): Promise<boolean> {
 		if (!pool) throw new ProtocolError("invalid_state", "sidecar is not initialized");
 		const turns = await pool.runTurns(
 			frame.turns,
-			(request) => validations.request(frame, request),
-			(request) => authorizations.request(frame, request),
+			(request) => (stdinClosed
+				? Promise.reject(new Error("harness stdin closed"))
+				: validations.request(frame, request)),
+			(request) => (stdinClosed
+				? Promise.reject(new Error("harness stdin closed"))
+				: authorizations.request(frame, request)),
 		);
 		respondTo(frame, "turn_committed", { turns });
 		return true;
@@ -345,5 +361,10 @@ for await (const line of lines) {
 	});
 }
 
+stdinClosed = true;
+const stdinClosedError = new Error("harness stdin closed");
+validations.rejectAll(stdinClosedError);
+authorizations.rejectAll(stdinClosedError);
+toolExecs.rejectAll(stdinClosedError);
 await activeCommand;
 await close();
