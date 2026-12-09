@@ -30,7 +30,7 @@ The example is a single-host local/SQLite configuration. To use PostgreSQL, chan
 `database` to `url: postgresql://user@host:5432/ldmrl` and set `password_file` to the
 host's credential file. To use S3-compatible storage, change `storage` to a mapping
 with `backend: s3`, `endpoint_url`, `bucket`, `prefix`, `region`, `access_key_file`,
-and `secret_key_file`. These credential fields are paths, not secrets. Install the
+and one credential mode: `access_key_file` plus `secret_key_file`, `access_key_env` plus `secret_key_env` (optionally `session_token_env`), or `credentials_file`. The latter is a JSON credential file supporting refreshable STS credentials. `addressing_style` accepts `virtual` or `path`; `bypass_proxy` adds the endpoint host to proxy exclusions. Credential fields are paths or environment variable names, not secrets. Install the
 corresponding optional backend dependencies and rebuild the derived index and queue
 after switching backends; the stored raw files remain the source of truth.
 

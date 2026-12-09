@@ -2,6 +2,16 @@
 data_root: /path/to/ldm-rl/runs/prod
 providers: /path/to/ldm-rl/config/providers.yaml
 storage: {backend: local}
+# OSS alternative (replace all placeholders):
+# storage:
+#   backend: s3
+#   endpoint_url: https://oss-<region>-internal.aliyuncs.com
+#   bucket: <bucket>
+#   prefix: <prefix>
+#   region: <region>
+#   addressing_style: virtual
+#   credentials_file: /dev/shm/ldmrl-oss.json
+#   # bypass_proxy: true
 database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
 gateway:
   listen: "0.0.0.0:8900"

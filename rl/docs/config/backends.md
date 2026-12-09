@@ -48,3 +48,9 @@ scans all stored snapshot metadata and the target run's artifacts. Index-only
 rows without source files disappear. `queue rebuild --run-id RUN` first deletes
 the target run's task rows and restores them from the stored plans. The library
 functions instead upsert and do not perform these CLI deletions.
+
+## S3 credentials and compatibility
+
+Use exactly one credential mode: `access_key_file` and `secret_key_file` for separate files; `access_key_env` and `secret_key_env` for environment variable names, with optional `session_token_env`; or `credentials_file` for a JSON file containing `access_key_id`, `access_key_secret`, and optional `security_token` and `expiration`. With an expiration, credentials are reloaded as they approach expiry. With no mode, boto3 uses its default credential chain. Paths support `~`.
+
+For OSS, set `addressing_style: virtual` and the appropriate region and endpoint. `bypass_proxy: true` adds the endpoint host to both proxy exclusion variables. The client uses S3 V4 signing and compatible checksum settings. Lists use literal key prefixes; delete operations report failures. `get_tree` extracts over an existing destination rather than clearing it first, so use an empty destination when stale files matter.

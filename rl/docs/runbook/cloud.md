@@ -75,3 +75,18 @@ and provider state after interrupted work. The fake-upstream smoke can be run
 with `bash scripts/smoke_cloud.sh --deploy /path/to/template.yaml` from `rl/`;
 it requires accessible agent and scorer images and does not validate a real
 provider.
+
+## Object storage credentials
+
+Configure the controller with an OSS endpoint, a placeholder bucket and prefix, `addressing_style: virtual`, and `credentials_file: /dev/shm/ldmrl-oss.json`. Probe from the controller image with `python3 scripts/oss_sts.py probe --bucket "$BUCKET"`. If the internal endpoint is reachable, use it; set `bypass_proxy: true` when a proxy is configured. Otherwise use the external endpoint. The probe reports proxy variable names, not values.
+
+Start a detached controller that waits for its credentials, then inject them from the trusted host:
+
+```sh
+out=$(python3 rl/scripts/remote_run.py --remote-config T.json --remote cloud --detach -- \
+  bash -c 'python3 scripts/oss_sts.py wait /dev/shm/ldmrl-oss.json && exec bash scripts/cloud_flow.sh --deploy D.yaml --case C.yaml ...')
+sid=$(sed -n 's/^SANDBOX_ID=//p' <<<"$out")
+python3 rl/scripts/oss_sts.py issue --sandbox "$sid"
+```
+
+For STS, provide `--role-arn "$ARN" --bucket "$BUCKET" --prefix "$PREFIX" --refresh-every 1200` to `issue` and keep that process running on the trusted host. The default policy restricts access to the specified prefix. The credentials file is owner-readable in the controller's memory-backed filesystem, outside `data_root`; do not transfer it to task or scorer sandboxes. Disable shared workspaces. The controller's Pi must use the remote tool backend: a local tool backend could expose the credentials to model commands.
