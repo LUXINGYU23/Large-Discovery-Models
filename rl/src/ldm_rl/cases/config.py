@@ -21,6 +21,7 @@ class CaseConfig:
     public: dict[str, Any]
     campaign: dict[str, Any]
     root: Path = field(repr=False, compare=False)
+    backend: str = "discovery_suite"
 
 
 def load_case(path: str | Path, m: int = 4) -> CaseConfig:

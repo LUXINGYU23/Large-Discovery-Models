@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
 deploy=${LDM_CLOUD_DEPLOY:-}
-if [[ ${1:-} == --deploy && $# == 2 ]]; then deploy=$2; elif (( $# )); then
-  echo "Usage: $0 --deploy TEMPLATE.yaml" >&2; exit 2
-fi
+case_path=src/ldm_rl/cases/dev_d085/case.yaml
+while (( $# )); do
+  case "$1" in
+    --deploy) [[ $# -ge 2 ]] || exit 2; deploy=$2; shift 2 ;;
+    --case) [[ $# -ge 2 ]] || exit 2; case_path=$2; shift 2 ;;
+    *) echo "Usage: $0 --deploy TEMPLATE.yaml [--case PATH]" >&2; exit 2 ;;
+  esac
+done
 [[ -n $deploy ]] || { echo 'A deployment template is required' >&2; exit 2; }
 root=$(mktemp -d "${TMPDIR:-/tmp}/ldmrl-cloud-smoke-XXXXXX")
 echo "SMOKE_DATA=$root"
 mkdir -p "$root/case"
-cp -r src/ldm_rl/cases/dev_d085/public "$root/case/public"
-python - "$root" "$deploy" <<'PY'
+if [[ -d $(dirname "$case_path")/public ]]; then cp -r "$(dirname "$case_path")/public" "$root/case/public"; fi
+python - "$root" "$deploy" "$case_path" <<'PY'
 import secrets, sys
 from pathlib import Path
 import yaml
-root, template = map(Path, sys.argv[1:])
-case = yaml.safe_load(Path('src/ldm_rl/cases/dev_d085/case.yaml').read_text())
+root, template, case_path = map(Path, sys.argv[1:])
+case = yaml.safe_load(case_path.read_text())
 case['campaign']['rounds'] = 2
 (root / 'case/case.yaml').write_text(yaml.safe_dump(case))
 token = root / 'token'
@@ -37,7 +42,10 @@ gateway['url_file'] = str(root / 'gateway-url')
 gateway['access_token_file'] = str(token)
 (root / 'deploy.yaml').write_text(yaml.safe_dump(config))
 PY
-python -m ldm_rl.testing.fake_campaign --port-file "$root/port" --data-root "$root/data" > "$root/fake.log" 2>&1 &
+case_id=$(python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["case_id"])' "$case_path")
+fake_case=d085
+[[ $case_id != d609 ]] || fake_case=d609
+python -m ldm_rl.testing.fake_campaign --case "$fake_case" --port-file "$root/port" --data-root "$root/data" > "$root/fake.log" 2>&1 &
 fake_pid=$!
 cleanup() {
   rc=$?
@@ -70,20 +78,21 @@ bash scripts/cloud_flow.sh --deploy "$root/deploy.yaml" --case "$root/case/case.
   --teacher fake/fake --student fake/fake --run-id pipeline --m 2 --reward all --through-stage reward
 python -m ldm_rl.cli rewards collect --deploy "$root/deploy.yaml" --run-id pipeline
 python -m ldm_rl.cli index export --deploy "$root/deploy.yaml" --table snapshots --output "$root/snapshots.jsonl"
-python - "$root/data" "$root/snapshots.jsonl" "$root/deploy.yaml" <<'PY'
+python - "$root/data" "$root/snapshots.jsonl" "$root/deploy.yaml" "$case_id" <<'PY'
 import json, math, sys
 from pathlib import Path
 from ldm_rl.providers.config import load_deploy
 from ldm_rl.scheduler.backend import CompositeBackend, build_backend
-root, index, deploy_path = map(Path, sys.argv[1:])
+root, index, deploy_path = map(Path, sys.argv[1:4])
+case_id = sys.argv[4]
 backend = build_backend(load_deploy(deploy_path))
 close_backend = backend.by_kind['close'] if isinstance(backend, CompositeBackend) else backend
 expected_scorer = close_backend.execution.scorer
-run = root / 'campaigns/dev_d085/pipeline'
+run = root / f'campaigns/{case_id}/pipeline'
 assert json.loads((run / 'checkpoint.json').read_text())['state']['next_round'] == 2
 assert json.loads((run / 'run.json').read_text())['tool_backend'] == 'remote'
 for name in ('nodes', 'calls', 'leaves', 'rounds'):
-    assert (root / f'tts_export/dev_d085/pipeline/{name}.jsonl').is_file()
+    assert (root / f'tts_export/{case_id}/pipeline/{name}.jsonl').is_file()
 snapshots = [json.loads(line) for line in index.read_text().splitlines()]
 assert snapshots
 rewards = [json.loads(line) for line in (root / 'rewards/pipeline.jsonl').read_text().splitlines()]
@@ -91,9 +100,13 @@ for row in snapshots:
     snapshot = row['snapshot_id']
     records = list((root / 'episodes/pipeline' / snapshot / 'g0').glob('p*-a*/record.json'))
     assert len(records) == 2
+    episode_ids = set()
     for path in records:
         record = json.loads(path.read_text())
         assert record['status'] == 'ok' and record['execution']['runner'] == 'sandbox'
+        assert (path.parent / 'calls.jsonl').read_text().strip()
+        episode_ids.add(record['episode_id'])
+    assert len(episode_ids) == 2
     closed = json.loads((root / 'groups/pipeline' / snapshot / 'g0/close.json').read_text())
     assert closed['status'] == 'complete'
     assert expected_scorer == 'sandbox' and closed['scorer']['runner'] == 'sandbox'
@@ -101,8 +114,10 @@ for row in snapshots:
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
         selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == snapshot]
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
+        assert {r['episode_id'] for r in selected} == episode_ids
     measured = [r for r in rewards if r['type'] == 'measured_attribution' and r['snapshot_id'] == snapshot
                 and r['status'] in ('ok', 'no_measurement')]
+    assert len(measured) == 2 and any(r['status'] == 'ok' for r in measured)
     incumbent = measured[0]['incumbent'] if measured else None
     expected = sum(max(value - incumbent, 0) for value in closed['Y_t'].values()) if incumbent is not None else 0
     assert math.isclose(math.fsum(r['value'] for r in measured), expected, rel_tol=1e-9, abs_tol=1e-12)

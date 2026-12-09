@@ -11,11 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
-from discovery_suite.campaign import CandidateFileDomain, case_metadata
-from discovery_suite.features import ScienceEncoder
-from discovery_suite.numerics import environment as numerical_environment
-from discovery_suite.scoring import score
-from discovery_suite.selection import ScienceGPSelector
 from ldm_tts.contracts import Candidate, CandidateRejection, RawProposal
 from ldm_tts.optimization.gp import RBFGPSurrogate
 from ldm_tts.optimization.records import BOObservation
@@ -32,6 +27,32 @@ class CaseAdapter:
     def __init__(self, case: CaseConfig, scorer: ScorerRunner | None = None):
         self.case = case
         self.scorer = scorer or LocalDockerScorer()
+        if case.backend == "d609":
+            from .d609.plugin import D609Domain, D609Encoder
+            from .gp import HybridGPSelector
+
+            self.domain, self.encoder = D609Domain(), D609Encoder()
+            gp, selection = case.bo["gp"], case.bo["selector"]
+            if (case.bo["encoder"]["name"] != "D609PeptideEncoder"
+                    or case.bo["encoder"]["version"] != self.encoder.version
+                    or gp["kernel"] != "additive_cat_matern52"):
+                raise ValueError("unsupported D609 configuration")
+            self.selector = HybridGPSelector(
+                objective_name=case.metric, direction=case.direction,
+                categorical_dims=gp["categorical_dims"], continuous_dims=range(*gp["continuous_dims_range"]),
+                feature_version=self.encoder.version, pool_size=selection["pool_size"],
+                seed=selection["seed"], beta=selection["beta"], name=selection["name"],
+                feature_scale_floor=gp["feature_scale_floor"], min_training_observations=gp["min_fit"])
+            return
+        if case.backend != "discovery_suite":
+            raise ValueError(f"unsupported case backend {case.backend!r}")
+        from discovery_suite.campaign import CandidateFileDomain
+        from discovery_suite.features import ScienceEncoder
+        from discovery_suite.scoring import score as ds_score
+        from discovery_suite.selection import ScienceGPSelector
+
+        global score
+        score = ds_score
         # Development configurations retain the DS case ID after the dev_ prefix.
         self.ds_id = case.case_id.removeprefix("dev_").upper()
         self.domain = CandidateFileDomain(self.ds_id)
@@ -155,7 +176,12 @@ class CaseAdapter:
                     feature=self.encoder.encode(candidate),
                 )
             )
+        self.fit_selector(history)
+
+    def fit_selector(self, history):
         self.selector.fit(history)
+        if self.case.backend == "d609":
+            return
         gp = self.case.bo["gp"]
         self.selector.gp = RBFGPSurrogate(
             self.selector.history,
@@ -182,7 +208,9 @@ class CaseAdapter:
         }
         if self.encoder.candidate_format is not None:
             result["candidate_format"] = self.encoder.candidate_format
-        if gp.ready:
+        if gp.ready and self.case.backend == "d609":
+            result.update(gp.snapshot_fields())
+        elif gp.ready:
             result.update(
                 x_mean=gp.x_mean.tolist(),
                 x_scale=gp.x_std.tolist(),
@@ -209,6 +237,8 @@ class CaseAdapter:
         return [by_id[key] for key in result.selected_candidate_ids]
 
     def _docker(self, mounts, command, seconds):
+        from discovery_suite.numerics import environment as numerical_environment
+
         env = {
             "OMP_NUM_THREADS": "4",
             "MKL_NUM_THREADS": "4",
@@ -222,8 +252,30 @@ class CaseAdapter:
             min(seconds, self.case.scorer["timeout_sec"]), env,
         )
 
+    def native_files(self, payload):
+        if self.case.backend == "d609":
+            return self.domain.native_files(payload)
+        from discovery_suite.campaign import native_files
+
+        return native_files(payload, self.domain.case)
+
+    def task_spec(self, *, bo_pool_size, seed):
+        if self.case.backend == "d609":
+            from .d609.plugin import d609_task_spec
+
+            return d609_task_spec(self.case, bo_pool_size=bo_pool_size, seed=seed)
+        from discovery_suite.campaign import candidate_task_spec
+
+        return candidate_task_spec(self.ds_id, bo_pool_size=bo_pool_size, seed=seed)
+
     def evaluate(self, candidate):
         candidate = self._candidate(candidate)
+        if self.case.backend == "d609":
+            from .d609.plugin import d609_evaluate
+
+            return d609_evaluate(self.case, self.scorer, candidate)
+        from discovery_suite.campaign import case_metadata
+
         metadata = case_metadata(self.ds_id)
         metadata["scorer_argv"] = self.case.scorer["argv"]
         sandbox = SimpleNamespace(
