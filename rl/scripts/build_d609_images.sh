@@ -127,17 +127,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-DOCKER_BUILD_NET_ARGS=()
-DOCKER_PROXY_BUILD_ARGS=()
-for var in HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy; do
-    if [[ -n "${!var:-}" ]]; then
-        DOCKER_PROXY_BUILD_ARGS+=(--build-arg "${var}=${!var}")
-        if [[ "${!var}" == *"127.0.0.1"* || "${!var}" == *"localhost"* ]]; then
-            DOCKER_BUILD_NET_ARGS=(--network=host)
-        fi
-    fi
-done
-
 DOCKER_MIRROR_BUILD_ARGS=()
 for var in DEBIAN_MIRROR NPM_REGISTRY UV_INDEX_URL UV_PYTHON_INSTALL_MIRROR NODE_IMAGE; do
     if [[ -n "${!var:-}" ]]; then
@@ -210,8 +199,6 @@ build_agent() {
     docker rm -f "$container" >/dev/null
 
     DOCKER_BUILDKIT=1 docker build --pull=false \
-        "${DOCKER_BUILD_NET_ARGS[@]}" \
-        "${DOCKER_PROXY_BUILD_ARGS[@]}" \
         "${DOCKER_MIRROR_BUILD_ARGS[@]}" \
         --build-arg "BASE_IMAGE=${BLACKBOX_IMAGE}" \
         -t "$AGENT_IMAGE" \
@@ -378,8 +365,6 @@ build_controller() {
     fi
 
     DOCKER_BUILDKIT=1 docker build --pull=false \
-        "${DOCKER_BUILD_NET_ARGS[@]}" \
-        "${DOCKER_PROXY_BUILD_ARGS[@]}" \
         "${DOCKER_MIRROR_BUILD_ARGS[@]}" \
         "${extra_ctx_args[@]}" \
         --build-arg "LDM_RL_COMMIT=${commit}" \
