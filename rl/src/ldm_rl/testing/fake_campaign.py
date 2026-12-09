@@ -35,8 +35,24 @@ async def response(request):
         start = 1.25 if 'Round 1 of 2' in content else 0.5
         base = {'model_weights': [1, 1, 1], 'memory': 1, 'penetration': 1, 'surface_share': 0,
                 'mix': 1, 'wind_power': 1, 'strat': 1, 'mix_depth': 1, 'weather': 0}
+        if request.app['case'] == 'd609':
+            # The counter is shared by all requests to produce distinct synthetic peptides.
+            number = request.app['counter']
+            request.app['counter'] += 1
+            alphabet = 'AGNQST'
+            peptides = []
+            for offset in range(2):
+                value = number * 2 + offset
+                chars = []
+                for _ in range(11):
+                    chars.append(alphabet[value % len(alphabet)])
+                    value //= len(alphabet)
+                peptides.append({'peptide_11': ''.join(chars)})
+            payloads = peptides
+        else:
+            payloads = [{**base, 'model_share': start + i * 0.25} for i in range(2)]
         calls = [{'name': 'write', 'arguments': {'path': f'c{i}.json',
-                  'content': json.dumps({**base, 'model_share': start + i * 0.25})}} for i in range(2)]
+                  'content': json.dumps(payloads[i])}} for i in range(2)]
         calls.append({'name': 'submit_candidates', 'arguments': {'candidates': ['c0.json', 'c1.json']}})
         turn = {'function_calls': calls}
     result = _response(turn, body.get('model', 'fake'))
@@ -51,10 +67,13 @@ async def response(request):
 parser = argparse.ArgumentParser(description='Fake Responses upstream for d085 campaigns')
 parser.add_argument('--port-file', type=Path, required=True)
 parser.add_argument('--data-root', type=Path, required=True)
+parser.add_argument('--case', choices=['d085', 'd609'], default='d085')
 parser.add_argument('--listen', default='0.0.0.0')
 args = parser.parse_args()
 app = web.Application()
 app['data_root'] = args.data_root
+app['case'] = args.case
+app['counter'] = 0
 app.router.add_post('/v1/responses', response)
 sock = socket.socket()
 sock.bind((args.listen, 0))

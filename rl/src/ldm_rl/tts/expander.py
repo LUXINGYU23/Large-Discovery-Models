@@ -3,7 +3,6 @@
 import json
 import shutil
 
-from discovery_suite.campaign import native_files
 from ldm_tts.contracts import RawProposal
 from ldm_tts.engine.expansion import ExpansionResult
 from ldm_tts.engine.run_store import atomic_json_write
@@ -65,7 +64,7 @@ class TeacherTreeExpander:
         public_history = []
         inline_limit = case.candidate.get("history_inline_max_bytes", 65536)
         for row in history:
-            files = native_files(row["candidate"], self.adapter.domain.case)
+            files = self.adapter.native_files(row["candidate"])
             if len(files) > 1 or sum(len(data) for data in files.values()) > inline_limit:
                 paths = []
                 for name, data in files.items():

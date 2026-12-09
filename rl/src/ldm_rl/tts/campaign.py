@@ -1,7 +1,6 @@
 """Run a teacher campaign with the shared LDM engine."""
 
 import json
-import math
 import os
 import subprocess
 from datetime import UTC, datetime
@@ -10,12 +9,10 @@ from types import SimpleNamespace
 from urllib.request import ProxyHandler, Request, build_opener
 
 import yaml
-from discovery_suite.campaign import candidate_task_spec
 from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
 from ldm_tts.contracts import EvaluationResult
 from ldm_tts.contracts.evaluation import EvaluationPaused
 from ldm_tts.engine.run_store import atomic_json_write
-from ldm_tts.optimization.gp import RBFGPSurrogate
 
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
@@ -54,14 +51,7 @@ class _Selector:
         return self.adapter.selector.describe()
 
     def fit(self, history):
-        selector, case = self.adapter.selector, self.adapter.case
-        selector.fit(history)
-        gp = case.bo["gp"]
-        selector.gp = RBFGPSurrogate(
-            selector.history, feature_version=self.adapter.encoder.version,
-            lengthscale=math.sqrt(self.adapter.encoder.dimension),
-            feature_scale_floor=gp["feature_scale_floor"], min_training_observations=gp["min_fit"],
-        )
+        self.adapter.fit_selector(history)
 
     def select(self, *args, **kwargs):
         return self.adapter.selector.select(*args, **kwargs)
@@ -343,7 +333,7 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             rounds, n, k = case.campaign["rounds"], case.candidate["submit_max"], case.bo["selector"]["k"]
             budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k,
                                     target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
-            task_spec = candidate_task_spec(adapter.ds_id, bo_pool_size=case.bo["selector"]["pool_size"], seed=seed)
+            task_spec = adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed)
             recipe = CampaignRecipe(task_spec=task_spec, expander=expander, candidate_domain=adapter.domain,
                                     evaluator=_Evaluator(adapter, run_dir), selector=_Selector(adapter),
                                     surrogate_encoder=adapter.encoder)

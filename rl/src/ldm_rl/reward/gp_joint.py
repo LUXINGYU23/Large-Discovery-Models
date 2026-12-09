@@ -2,12 +2,7 @@
 
 import numpy as np
 
-
-def _rbf(left, right, lengthscale):
-    left_sq = np.sum(left * left, axis=1)[:, None]
-    right_sq = np.sum(right * right, axis=1)[None, :]
-    distance_sq = np.maximum(left_sq + right_sq - 2.0 * left @ right.T, 0.0)
-    return np.exp(-0.5 * distance_sq / (lengthscale * lengthscale))
+from ldm_rl.cases.gp import kernel_matrix
 
 
 def gp_joint(gp: dict, features) -> tuple[np.ndarray, np.ndarray]:
@@ -23,10 +18,11 @@ def gp_joint(gp: dict, features) -> tuple[np.ndarray, np.ndarray]:
     x = np.asarray(features, dtype=float)
     xz = (x - np.asarray(gp["x_mean"])) / np.asarray(gp["x_scale"])
     train = np.asarray(gp["training_features"])
-    cross = _rbf(xz, train, gp["lengthscale"])
+    spec = gp.get("kernel") or {"type": "rbf", "lengthscale": gp["lengthscale"]}
+    cross = kernel_matrix(xz, train, spec)
     projected = np.linalg.solve(np.asarray(gp["cholesky"]), cross.T)
     mean = gp["target_mean"] + (cross @ np.asarray(gp["alpha"])) * gp["target_scale"]
-    cov_z = _rbf(xz, xz, gp["lengthscale"]) - projected.T @ projected
+    cov_z = kernel_matrix(xz, xz, spec) - projected.T @ projected
     diagonal = np.diag_indices_from(cov_z)
     cov_z[diagonal] = np.maximum(cov_z[diagonal], 1.0e-9)
     # Identical query features represent the same latent variable, including
