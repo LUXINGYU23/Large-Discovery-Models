@@ -13,6 +13,7 @@ def storage(request, tmp_path):
     if request.param == "local":
         yield LocalStorage(tmp_path / "data")
         return
+    subprefix = "pytest-" + uuid.uuid4().hex
     if request.param == "s3cfg":
         raw = os.environ.get("LDMRL_TEST_S3_CONFIG")
         if not raw:
@@ -22,28 +23,28 @@ def storage(request, tmp_path):
             pytest.fail("S3 test configuration prefix must contain test")
         pytest.importorskip("boto3")
         pytest.importorskip("zstandard")
-        config["prefix"] = config["prefix"].rstrip("/") + "/pytest-" + uuid.uuid4().hex
+        parent_prefix = config["prefix"].rstrip("/")
+        config["prefix"] = parent_prefix + "/" + subprefix
         store = S3Storage(**config)
+        parent = S3Storage(config["endpoint_url"], config["bucket"], prefix=parent_prefix, client=store.client)
+    else:
+        endpoint = os.environ.get("LDMRL_TEST_S3")
+        if not endpoint:
+            pytest.skip("LDMRL_TEST_S3 is not configured")
+        boto3 = pytest.importorskip("boto3")
+        pytest.importorskip("zstandard")
+        client = boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1",
+                              aws_access_key_id="ldmrl-dev", aws_secret_access_key="ldmrl-dev-secret")
+        bucket = "ldmrl-store-tests"
+        existing = [item["Name"] for item in client.list_buckets()["Buckets"]]
+        if bucket not in existing:
+            client.create_bucket(Bucket=bucket)
+        parent = S3Storage(endpoint, bucket, prefix="tests", client=client)
+        store = S3Storage(endpoint, bucket, prefix="tests/" + subprefix, client=client)
+    try:
         yield store
-        store.delete_tree("tree")
-        store.delete_tree("tree2")
-        store.delete_tree("snapshots")
-        return
-    endpoint = os.environ.get("LDMRL_TEST_S3")
-    if not endpoint:
-        pytest.skip("LDMRL_TEST_S3 is not configured")
-    boto3 = pytest.importorskip("boto3")
-    pytest.importorskip("zstandard")
-    client = boto3.client("s3", endpoint_url=endpoint, region_name="us-east-1",
-                          aws_access_key_id="ldmrl-dev", aws_secret_access_key="ldmrl-dev-secret")
-    bucket = "ldmrl-store-tests"
-    existing = [item["Name"] for item in client.list_buckets()["Buckets"]]
-    if bucket not in existing:
-        client.create_bucket(Bucket=bucket)
-    store = S3Storage(endpoint, bucket, prefix="tests", client=client)
-    store.delete_tree("tree")
-    yield store
-    store.delete_tree("tree")
+    finally:
+        parent.delete_tree(subprefix)
 
 
 def test_tree_roundtrip_and_direct_files(storage, tmp_path):
@@ -89,20 +90,21 @@ def test_migrated_snapshot_is_discoverable(storage, tmp_path):
     storage.delete_tree("snapshots/case/old/r1")
 
 
-def test_prefix_isolation(storage, tmp_path):
-    storage.write_bytes("tree/x", b"inside")
-    storage.write_bytes("tree2/x", b"sibling")
-    storage.delete_tree("tree")
-    assert storage.read_bytes("tree2/x") == b"sibling"
+def test_prefix_isolation(storage):
+    root = "iso-" + uuid.uuid4().hex
+    subject = root + "/subject"
     if isinstance(storage, S3Storage):
-        sibling = storage.prefix + "-sibling/x"
-        storage.client.put_object(Bucket=storage.bucket, Key=sibling, Body=b"outside")
-        try:
-            assert all("sibling" not in key for key in storage.list(""))
-        finally:
-            storage.client.delete_object(Bucket=storage.bucket, Key=sibling)
+        scoped = S3Storage("https://unused.invalid", storage.bucket,
+                           prefix=storage.prefix + "/" + subject, client=storage.client)
     else:
-        sibling = LocalStorage(tmp_path / "other")
-        sibling.write_bytes("outside", b"outside")
-        assert "outside" not in storage.list("")
-    storage.delete_tree("tree2")
+        scoped = LocalStorage(storage.root / subject)
+    try:
+        scoped.write_bytes("tree/x", b"inside")
+        scoped.write_bytes("tree2/x", b"sibling")
+        storage.write_bytes(root + "/subject-sibling/x", b"outside")
+        scoped.delete_tree("tree")
+        assert scoped.read_bytes("tree2/x") == b"sibling"
+        assert scoped.list("") == ["tree2/x"]
+        assert storage.read_bytes(root + "/subject-sibling/x") == b"outside"
+    finally:
+        storage.delete_tree(root)

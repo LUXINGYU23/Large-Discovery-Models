@@ -130,3 +130,32 @@ def test_bypass_proxy_and_injected_client(monkeypatch):
     assert __import__("os").environ["no_proxy"] == __import__("os").environ["NO_PROXY"]
     client = SimpleNamespace()
     assert make_store(client=client, bypass_proxy=True).client is client
+
+
+def test_directory_markers_are_hidden_and_deleted_raw():
+    class Client:
+        def __init__(self):
+            self.objects = {".foo/tree/", ".foo/tree/sub/", ".foo/tree/sub/file", ".foo/tree2/keep"}
+            self.batches = []
+        def get_paginator(self, name):
+            return self
+        def paginate(self, **kwargs):
+            return [{"Contents": [{"Key": key} for key in sorted(self.objects)
+                                  if key.startswith(kwargs["Prefix"])]}]
+        def head_object(self, **kwargs):
+            from botocore.exceptions import ClientError
+            if kwargs["Key"] not in self.objects:
+                raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+            return {}
+        def delete_objects(self, **kwargs):
+            keys = [obj["Key"] for obj in kwargs["Delete"]["Objects"]]
+            self.batches.append(keys)
+            self.objects.difference_update(keys)
+            return {}
+    client = Client()
+    store = make_store(prefix=".foo", client=client)
+    assert store.list("tree/") == ["tree/sub/file"]
+    store.delete_tree("tree")
+    assert set(client.batches[0]) == {".foo/tree/", ".foo/tree/sub/", ".foo/tree/sub/file"}
+    assert client.objects == {".foo/tree2/keep"}
+    assert store.list("") == ["tree2/keep"]

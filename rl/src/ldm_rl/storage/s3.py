@@ -116,7 +116,8 @@ class S3Storage:
     def list(self, prefix):
         base = self.prefix + "/" if self.prefix else ""
         pages = self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self._list_prefix(prefix))
-        return sorted(obj["Key"][len(base):] for page in pages for obj in page.get("Contents", []))
+        return sorted(obj["Key"][len(base):] for page in pages for obj in page.get("Contents", [])
+                      if not obj["Key"].endswith("/"))
 
     def put_tree(self, prefix, local_dir, plain=()):
         import zstandard
@@ -145,12 +146,14 @@ class S3Storage:
 
     def delete_tree(self, prefix):
         base = prefix.rstrip("/") + "/"
-        keys = [key for key in self.list(base)]
+        pages = self.client.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=self._list_prefix(base))
+        keys = [obj["Key"] for page in pages for obj in page.get("Contents", [])]
         if self.exists(prefix):
-            keys.append(prefix)
+            keys.append(self._key(prefix))
         for start in range(0, len(keys), 1000):
             resp = self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [
-                {"Key": self._key(key)} for key in keys[start:start + 1000]
+                {"Key": key} for key in keys[start:start + 1000]
             ], "Quiet": True})
             if resp.get("Errors"):
                 raise RuntimeError(f"delete_objects failed for {len(resp['Errors'])} keys: {resp['Errors'][:3]}")

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -130,13 +131,11 @@ def issue(args):
         print(f"refreshed {args.out or args.sandbox_path}, mode={'sts' if args.role_arn else 'static'}, "
               f"expires={payload.get('expiration') or 'none'}", flush=True)
 
-    refresh()
     if args.refresh_every is None:
+        refresh()
         return 0
     failures = 0
-    delay = args.refresh_every
     while True:
-        time.sleep(delay)
         try:
             refresh()
             failures, delay = 0, args.refresh_every
@@ -146,6 +145,7 @@ def issue(args):
             if failures >= 3:
                 return 1
             delay = 60
+        time.sleep(delay)
 
 
 def wait(path, timeout):
@@ -194,6 +194,10 @@ def probe(bucket, region, timeout):
     return 0
 
 
+def _terminate(signum, frame):
+    raise SystemExit(143)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="command", required=True)
@@ -224,7 +228,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.command == "issue":
-            return issue(args)
+            previous = signal.signal(signal.SIGTERM, _terminate)
+            try:
+                return issue(args)
+            finally:
+                signal.signal(signal.SIGTERM, previous)
         if args.command == "wait":
             return wait(args.path, args.timeout)
         return probe(args.bucket, args.region, args.timeout)

@@ -127,3 +127,52 @@ def test_probe(monkeypatch, capsys):
     lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert lines[0] == {"proxy_env": ["NO_PROXY"]}
     assert len(lines) == 3 and all(line["mode"] == "direct" for line in lines[1:])
+
+
+@pytest.mark.parametrize("failure_stage", ["issue", "write"])
+def test_initial_refresh_retry_and_failure_reset(monkeypatch, tmp_path, failure_stage):
+    monkeypatch.setenv("LDMRL_OSS_ACCESS_KEY_ID", "example-ak")
+    monkeypatch.setenv("LDMRL_OSS_ACCESS_KEY_SECRET", "example-secret")
+    outcomes = iter([False, False, True, False, False, False])
+    calls, delays = [], []
+    def assume(args, source):
+        calls.append("issue")
+        if failure_stage == "issue" and not next(outcomes):
+            raise OSError("temporary failure")
+        return {"access_key_id": "temporary", "access_key_secret": "temporary-secret"}
+    original_write = oss.write_credentials
+    def write(args, payload):
+        if failure_stage == "write" and not next(outcomes):
+            raise OSError("temporary failure")
+        original_write(args, payload)
+    monkeypatch.setattr(oss, "assume_role", assume)
+    monkeypatch.setattr(oss, "write_credentials", write)
+    monkeypatch.setattr(oss.time, "sleep", delays.append)
+    assert oss.main(["issue", "--role-arn", "example-role", "--no-policy", "--out", str(tmp_path / "creds"),
+                     "--refresh-every", "1200"]) == 1
+    assert len(calls) == 6
+    assert delays == [60, 60, 1200, 60, 60]
+    assert json.loads((tmp_path / "creds").read_text())["access_key_id"] == "temporary"
+
+
+def test_sigterm_during_transfer_removes_local_credentials(monkeypatch, tmp_path):
+    import os
+    import signal
+
+    monkeypatch.setenv("LDMRL_OSS_ACCESS_KEY_ID", "example-ak")
+    monkeypatch.setenv("LDMRL_OSS_ACCESS_KEY_SECRET", "example-secret")
+    monkeypatch.setattr(oss.tempfile, "tempdir", str(tmp_path))
+    files = []
+    previous = signal.getsignal(signal.SIGTERM)
+    def run(command, **kwargs):
+        path = Path(command[command.index("--source") + 1])
+        files.append(path)
+        assert path.exists() and path.stat().st_mode & 0o777 == 0o600
+        os.kill(os.getpid(), signal.SIGTERM)
+        pytest.fail("SIGTERM handler did not exit")
+    monkeypatch.setattr(oss.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        oss.main(["issue", "--sandbox", "sandbox-id"])
+    assert exc.value.code == 143
+    assert files and not files[0].exists()
+    assert signal.getsignal(signal.SIGTERM) == previous
