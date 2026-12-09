@@ -48,3 +48,59 @@ def test_selector_sign_exclusion_and_kb_determinism():
     assert first == selector.select(candidates, vectors, count=3)
     assert len(set(first.selected_candidate_ids)) == 3
     assert all(math.isfinite(p.scalar_mean) for p in first.predictions)
+
+
+def test_d609_joint_posterior_matches_marginals():
+    import json
+
+    from ldm_tts.contracts import RawProposal
+
+    from ldm_rl.cases.d609.plugin import D609Domain, D609Encoder
+
+    domain, encoder = D609Domain(), D609Encoder()
+    sequences = ('SSSSSSSSSSS', 'TSSSSSSSSSS', 'NSSSSSSSSSS', 'QSSSSSSSSSS', 'GSSSSSSSSSS')
+    candidates = [domain.admit(RawProposal(json.dumps({'peptide_11': seq}), 'test')) for seq in sequences]
+    features = [encoder.encode(c) for c in candidates]
+    history = [BOObservation(c.candidate_id, (float(i - 2),), features[i]) for i, c in enumerate(candidates[:4])]
+    gp = AdditiveGPSurrogate(history, categorical_dims=range(11), continuous_dims=range(11, 236),
+                             feature_version=encoder.version)
+    assert gp.ready
+    queries = [features[0].values, features[4].values, features[4].values]
+    mean, covariance = gp_joint({'available': True, **gp.snapshot_fields()}, queries)
+    for i, vector in enumerate(queries):
+        prediction = gp.predict_record(str(i), vector)
+        assert abs(prediction.scalar_mean - mean[i]) < 1e-10
+        assert abs(prediction.scalar_std ** 2 - covariance[i, i]) < 1e-10
+    assert covariance[1, 2] == covariance[1, 1]
+
+
+def test_kb_hallucination_changes_second_pick_and_deduplicates():
+    selector = HybridGPSelector(objective_name='score', direction='maximize', categorical_dims=[0],
+                                continuous_dims=[1], feature_version='v', pool_size=10, beta=4)
+    candidates = [SimpleNamespace(candidate_id=key) for key in ('a', 'a', 'b', 'c')]
+    vectors = {key: SurrogateVector((0., 0.), 'v', key, {'representable': True}) for key in ('a', 'b', 'c')}
+    cold = selector.select(candidates, vectors, count=4)
+    assert len(cold.selected_candidate_ids) == len(set(cold.selected_candidate_ids)) == 3
+    selector.fit(observations())
+    grid = [(float(cat), float(value)) for cat in (0, 1) for value in np.linspace(-2, 8, 21)]
+    mean, covariance = gp_joint({'available': True, **selector.gp.snapshot_fields()}, grid)
+    scores = mean + selector.beta * np.sqrt(np.diag(covariance))
+    noise = selector.gp.kernel['noise'] * selector.gp.y_std ** 2
+    pair = None
+    for i in range(len(grid)):
+        for j in range(len(grid)):
+            denom = covariance[i, i] + noise
+            second_i = mean[i] + selector.beta * math.sqrt(max(covariance[i, i] - covariance[i, i] ** 2 / denom, 0))
+            second_j = mean[j] + selector.beta * math.sqrt(max(covariance[j, j] - covariance[j, i] ** 2 / denom, 0))
+            if scores[i] > scores[j] + 1e-8 and second_j > second_i + 1e-8:
+                pair = grid[i], grid[j]
+                break
+        if pair:
+            break
+    assert pair is not None
+    vectors = {key: SurrogateVector(pair[0] if key in ('a', 'b') else pair[1], 'v', key,
+                                    {'representable': True}) for key in ('a', 'b', 'c')}
+    selector.name = 'ucb_topk'
+    assert selector.select(candidates, vectors, count=2).selected_candidate_ids == ('a', 'b')
+    selector.name = 'ucb_kb'
+    assert selector.select(candidates, vectors, count=2).selected_candidate_ids == ('a', 'c')

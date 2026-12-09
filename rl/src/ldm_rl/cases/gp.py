@@ -162,7 +162,8 @@ class HybridGPSelector:
     def select(self, candidates, representations, *, count=1, round_idx=0):
         if count < 1:
             raise ValueError("selection count must be positive")
-        candidates = sorted(candidates, key=lambda c: c.candidate_id)
+        by_id = {candidate.candidate_id: candidate for candidate in candidates}
+        candidates = [by_id[key] for key in sorted(by_id)]
         if len(candidates) > self.pool_size:
             import random
 
