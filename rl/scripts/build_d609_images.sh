@@ -174,19 +174,21 @@ BUILT_REFS=()
 
 build_agent() {
     echo "=== [1/3] Building ${AGENT_IMAGE} (flattened from ${AGENT_BASE}) ==="
-    local cid_dir cid_file container
-    cid_dir=$(mktemp -d)
-    CLEANUP_DIRS+=("$cid_dir")
-    cid_file="${cid_dir}/container.cid"
+    local container_name="ldmrl-d609-flatten-${TAG}-$$-${RANDOM}"
+    CLEANUP_CONTAINERS+=("$container_name")
 
-    docker run --network=none --cidfile "$cid_file" --entrypoint "" "$AGENT_BASE" rm -rf /opt/bench
-    container=$(cat "$cid_file")
-    CLEANUP_CONTAINERS+=("$container")
+    docker run --name "$container_name" --network=none --entrypoint "" "$AGENT_BASE" rm -rf /opt/bench
 
     local changes=()
-    local variable
+    local variable env_key
     while IFS= read -r variable; do
-        [[ -z "$variable" ]] || changes+=(--change "ENV ${variable}")
+        [[ -z "$variable" ]] && continue
+        env_key="${variable%%=*}"
+        case "$env_key" in
+            PATH|LANG|LC_*|PYTHON*|OPENBLAS_NUM_THREADS|OMP_NUM_THREADS|MKL_NUM_THREADS|DEBIAN_FRONTEND)
+                changes+=(--change "ENV ${variable}")
+                ;;
+        esac
     done < <(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$AGENT_BASE")
 
     local workdir cmd
@@ -195,8 +197,8 @@ build_agent() {
     [[ -n "$workdir" ]] && changes+=(--change "WORKDIR ${workdir}")
     [[ -n "$cmd" && "$cmd" != "null" ]] && changes+=(--change "CMD ${cmd}")
 
-    docker export "$container" | docker import "${changes[@]}" - "$BLACKBOX_IMAGE" >/dev/null
-    docker rm -f "$container" >/dev/null
+    docker export "$container_name" | docker import "${changes[@]}" - "$BLACKBOX_IMAGE" >/dev/null
+    docker rm -f "$container_name" >/dev/null
 
     DOCKER_BUILDKIT=1 docker build --pull=false \
         "${DOCKER_MIRROR_BUILD_ARGS[@]}" \
@@ -226,13 +228,40 @@ verify_agent() {
 
     assert_no_proxy_env_in_image "$AGENT_IMAGE"
 
+    local img_env_line img_env_key
+    while IFS= read -r img_env_line; do
+        [[ -z "$img_env_line" ]] && continue
+        img_env_key="${img_env_line%%=*}"
+        case "$img_env_key" in
+            PATH|LANG|LC_*|PYTHON*|OPENBLAS_NUM_THREADS|OMP_NUM_THREADS|MKL_NUM_THREADS|DEBIAN_FRONTEND|TMPDIR|UV_CACHE_DIR|XDG_CACHE_HOME|XDG_CONFIG_HOME|XDG_DATA_HOME)
+                ;;
+            *)
+                echo "ERROR: unexpected ENV key in ${AGENT_IMAGE}: ${img_env_key}" >&2
+                exit 1
+                ;;
+        esac
+    done < <(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$AGENT_IMAGE")
+
     docker run --rm --network=none "$AGENT_IMAGE" bash -euo pipefail -c '
         test ! -e /opt/bench
         test ! -e /opt/mm
         test ! -e /opt/faspr
 
+        while IFS= read -r env_line; do
+            [[ -z "$env_line" ]] && continue
+            env_key="${env_line%%=*}"
+            case "$env_key" in
+                PATH|LANG|LC_*|PYTHON*|OPENBLAS_NUM_THREADS|OMP_NUM_THREADS|MKL_NUM_THREADS|DEBIAN_FRONTEND|TMPDIR|UV_CACHE_DIR|XDG_CACHE_HOME|XDG_CONFIG_HOME|XDG_DATA_HOME|HOME|HOSTNAME|PWD|SHLVL|TERM|_)
+                    ;;
+                *)
+                    echo "ERROR: unexpected runtime env var in agent container: ${env_key}" >&2
+                    exit 1
+                    ;;
+            esac
+        done < <(env)
+
         python3 - <<PY
-import importlib.util, shutil, sys
+import importlib.util, shutil
 
 forbidden_mods = ["openmm", "simtk", "pdbfixer", "parmed", "ambertools", "faspr"]
 found_mods = [m for m in forbidden_mods if importlib.util.find_spec(m) is not None]
@@ -243,12 +272,19 @@ found_bins = [b for b in forbidden_bins if shutil.which(b) is not None]
 assert not found_bins, f"forbidden executables on PATH: {found_bins}"
 PY
 
-        leaked=$(find /opt /workspace /app /root /home /usr/local -maxdepth 6 \
-            \( -name "score.py" -o -name "benchmark.json" -o -name "verify.py" -o -name "verifier.py" \) \
-            2>/dev/null || true)
-        if [[ -n "$leaked" ]]; then
-            echo "ERROR: forbidden verifier files found: $leaked" >&2
-            exit 1
+        scan_dirs=()
+        for d in /opt /workspace /app /root /home /usr/local /tmp /var/tmp; do
+            [[ -e "$d" ]] && scan_dirs+=("$d")
+        done
+        if [[ ${#scan_dirs[@]} -gt 0 ]]; then
+            leaked=$(find "${scan_dirs[@]}" \
+                \( -name "score.py" -o -name "benchmark.json" -o -name "verify.py" -o -name "verifier.py" \
+                   -o -name "incumbent.json" -o -name "reference.json" -o -name "public_spec.json" \
+                   -o -name "mdm2_3eqs.pdb" -o -name "mdmx_3eqy.pdb" \))
+            if [[ -n "$leaked" ]]; then
+                echo "ERROR: forbidden benchmark/verifier files found: $leaked" >&2
+                exit 1
+            fi
         fi
 
         pi_ver=$(pi --version | tr -d "[:space:]")
@@ -284,8 +320,45 @@ build_scorer() {
 }
 
 verify_scorer() {
-    echo "=== Verifying ${SCORER_IMAGE} (non-root 65534:65534, read-only, network=none) ==="
+    echo "=== Verifying ${SCORER_IMAGE} (non-root 65534:65534, read-only, network=none, /input & /output contract) ==="
     assert_no_proxy_env_in_image "$SCORER_IMAGE"
+
+    local probe_dir
+    probe_dir=$(mktemp -d)
+    CLEANUP_DIRS+=("$probe_dir")
+    chmod 0755 "$probe_dir"
+    mkdir -p "${probe_dir}/valid_out" "${probe_dir}/invalid_out"
+    chmod 0777 "${probe_dir}/valid_out" "${probe_dir}/invalid_out"
+    printf '%s\n' '{"peptide_11":"AAADDDKKKAA"}' > "${probe_dir}/valid_candidate.json"
+    printf '%s\n' '{"peptide_11":"CCCCCCCCCCC"}' > "${probe_dir}/invalid_candidate.json"
+    chmod 0444 "${probe_dir}/valid_candidate.json" "${probe_dir}/invalid_candidate.json"
+
+    local valid_stdout invalid_stdout
+    valid_stdout=$(docker run --rm \
+        --user 65534:65534 \
+        --network=none \
+        --read-only \
+        --tmpfs /tmp:rw,size=512m \
+        --cpus=1 \
+        --memory=4g \
+        -v "${probe_dir}/valid_candidate.json:/input/candidate.json:ro" \
+        -v "${probe_dir}/valid_out:/output:rw" \
+        "$SCORER_IMAGE" \
+        python3 /opt/bench/ldm_grade.py /input/candidate.json /output/report.json)
+    [[ -z "$valid_stdout" ]] || { echo "ERROR: ldm_grade.py polluted stdout: $valid_stdout" >&2; exit 1; }
+
+    invalid_stdout=$(docker run --rm \
+        --user 65534:65534 \
+        --network=none \
+        --read-only \
+        --tmpfs /tmp:rw,size=512m \
+        --cpus=1 \
+        --memory=4g \
+        -v "${probe_dir}/invalid_candidate.json:/input/candidate.json:ro" \
+        -v "${probe_dir}/invalid_out:/output:rw" \
+        "$SCORER_IMAGE" \
+        python3 /opt/bench/ldm_grade.py /input/candidate.json /output/report.json)
+    [[ -z "$invalid_stdout" ]] || { echo "ERROR: ldm_grade.py polluted stdout on invalid: $invalid_stdout" >&2; exit 1; }
 
     docker run --rm \
         --user 65534:65534 \
@@ -294,35 +367,31 @@ verify_scorer() {
         --tmpfs /tmp:rw,size=512m \
         --cpus=1 \
         --memory=4g \
+        -v "${probe_dir}/valid_out:/valid_out:ro" \
+        -v "${probe_dir}/invalid_out:/invalid_out:ro" \
         "$SCORER_IMAGE" \
         bash -euo pipefail -c '
+            py_path=$(command -v python3)
+            [[ "$py_path" == "/opt/mm/bin/python3" ]] || { echo "ERROR: default PATH python3 is ${py_path}, expected /opt/mm/bin/python3" >&2; exit 1; }
             for cmd in tar gzip base64; do
                 command -v "$cmd" >/dev/null || { echo "ERROR: missing required command: $cmd" >&2; exit 1; }
             done
 
-            printf "%s\n" "{\"peptide_11\":\"AAADDDKKKAA\"}" > /tmp/valid.json
-            printf "%s\n" "{\"peptide_11\":\"CCCCCCCCCCC\"}" > /tmp/invalid.json
-
-            valid_stdout=$(/opt/mm/bin/python3 /opt/bench/ldm_grade.py /tmp/valid.json /tmp/valid_report.json)
-            [[ -z "$valid_stdout" ]] || { echo "ERROR: ldm_grade.py polluted stdout: $valid_stdout" >&2; exit 1; }
-
-            invalid_stdout=$(/opt/mm/bin/python3 /opt/bench/ldm_grade.py /tmp/invalid.json /tmp/invalid_report.json)
-            [[ -z "$invalid_stdout" ]] || { echo "ERROR: ldm_grade.py polluted stdout on invalid: $invalid_stdout" >&2; exit 1; }
-
-            /opt/mm/bin/python3 - <<PY
+            python3 - <<PY
 import json, math, struct, sys
 sys.path.insert(0, "/opt/bench")
 import score
 
-valid_report = json.loads(open("/tmp/valid_report.json", encoding="utf-8").read())
+valid_report = json.loads(open("/valid_out/report.json", encoding="utf-8").read())
 assert valid_report["status"] == "succeeded", f"unexpected valid status: {valid_report}"
 obj = valid_report["metrics"]["objective"]
 assert isinstance(obj, float) and math.isfinite(obj), f"non-finite objective: {obj!r}"
+allowed_detail_keys = {"feasible", "dG_mdm2_kcal", "dG_mdmx_kcal", "dG_minimax_kcal", "elapsed_s"}
+assert set(valid_report["details"]) <= allowed_detail_keys, f"unexpected detail keys: {valid_report}"
 assert valid_report["details"]["feasible"] is True, f"missing feasible detail: {valid_report}"
 assert "dG_mdm2_kcal" in valid_report["details"] and "dG_mdmx_kcal" in valid_report["details"], (
     f"missing per-target energies: {valid_report}"
 )
-assert "reward" not in valid_report["details"] and "reward_unclipped" not in valid_report["details"]
 
 direct = score.grade({"peptide_11": "AAADDDKKKAA"})
 assert direct.get("feasible") is True
@@ -331,7 +400,7 @@ assert obj == direct_obj and struct.pack("!d", obj) == struct.pack("!d", direct_
     f"objective mismatch: wrapper={obj!r} direct={direct_obj!r}"
 )
 
-invalid_report = json.loads(open("/tmp/invalid_report.json", encoding="utf-8").read())
+invalid_report = json.loads(open("/invalid_out/report.json", encoding="utf-8").read())
 assert invalid_report["status"] == "invalid", f"unexpected invalid status: {invalid_report}"
 assert invalid_report["metrics"] == {}, f"non-empty invalid metrics: {invalid_report}"
 assert invalid_report.get("error"), f"missing invalid error: {invalid_report}"
@@ -341,7 +410,7 @@ invalid_status = invalid_report["status"]
 dg_mdm2 = valid_report["details"]["dG_mdm2_kcal"]
 dg_mdmx = valid_report["details"]["dG_mdmx_kcal"]
 print(
-    f"SCORER_PROBE_OK: valid_status={valid_status} "
+    f"SCORER_PROBE_OK: python3=/opt/mm/bin/python3 valid_status={valid_status} "
     f"objective={obj} dG_mdm2_kcal={dg_mdm2} dG_mdmx_kcal={dg_mdmx} "
     f"bit_exact_match=True invalid_status={invalid_status}"
 )
@@ -410,7 +479,14 @@ PY
         fi
 
         test ! -e /opt/bench
+        test ! -e /opt/ldm-rl/rl/tests
         test ! -e /root/.delta-infra
+        for cfg in /opt/ldm-rl/rl/config/*; do
+            case "$(basename "$cfg")" in
+                deploy.example.yaml|providers.example.yaml|remote.example.yaml) ;;
+                *) echo "ERROR: unexpected file in /opt/ldm-rl/rl/config: $cfg" >&2; exit 1 ;;
+            esac
+        done
         if find /root /home -maxdepth 3 -name ".delta-infra" 2>/dev/null | grep -q .; then
             echo "ERROR: .delta-infra found in controller image" >&2
             exit 1
@@ -437,20 +513,25 @@ PY
 export_images() {
     local out_dir="$1"
     mkdir -p "$out_dir"
-    local sums_file="${out_dir}/SHA256SUMS.txt"
-    : > "$sums_file"
 
-    local manifest_tmp
-    manifest_tmp=$(mktemp)
-    CLEANUP_DIRS+=("$manifest_tmp")
+    local staging_dir="${out_dir}/.staging.$$"
+    CLEANUP_DIRS+=("$staging_dir")
+    rm -rf "$staging_dir"
+    mkdir -p "$staging_dir"
+
+    local sums_file="${staging_dir}/SHA256SUMS.txt"
+    local manifest_tmp="${staging_dir}/.manifest.tsv"
+    local manifest_file="${staging_dir}/manifest.json"
+    : > "$sums_file"
     : > "$manifest_tmp"
 
+    local exported_archives=()
     local i name ref archive_name archive_path image_id uncompressed_size archive_size sha256
     for i in "${!BUILT_REFS[@]}"; do
         name="${BUILT_NAMES[$i]}"
         ref="${BUILT_REFS[$i]}"
         archive_name="${name}-${TAG}.tar.gz"
-        archive_path="${out_dir}/${archive_name}"
+        archive_path="${staging_dir}/${archive_name}"
         echo "=== Exporting ${ref} -> ${archive_path} ==="
         docker save "$ref" | gzip -c > "$archive_path"
         image_id=$(docker image inspect --format '{{.Id}}' "$ref")
@@ -460,9 +541,10 @@ export_images() {
         printf '%s  %s\n' "$sha256" "$archive_name" >> "$sums_file"
         printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
             "$ref" "$image_id" "$uncompressed_size" "$archive_name" "$archive_size" "$sha256" >> "$manifest_tmp"
+        exported_archives+=("$archive_name")
     done
 
-    python3 - "$manifest_tmp" "${out_dir}/manifest.json" <<'PY'
+    python3 - "$manifest_tmp" "$manifest_file" <<'PY'
 import json, sys
 from pathlib import Path
 
@@ -485,7 +567,20 @@ Path(sys.argv[2]).write_text(
     encoding="utf-8",
 )
 PY
-    echo "Export complete: ${sums_file} and ${out_dir}/manifest.json"
+    rm -f "$manifest_tmp"
+
+    echo "=== Verifying staged archive checksums ==="
+    (cd "$staging_dir" && sha256sum -c SHA256SUMS.txt)
+
+    # Atomically publish staged archives and metadata into out_dir (same filesystem).
+    for archive_name in "${exported_archives[@]}"; do
+        mv -f "${staging_dir}/${archive_name}" "${out_dir}/${archive_name}"
+    done
+    mv -f "$sums_file" "${out_dir}/SHA256SUMS.txt"
+    mv -f "$manifest_file" "${out_dir}/manifest.json"
+    rmdir "$staging_dir"
+
+    echo "Export complete: ${out_dir}/SHA256SUMS.txt and ${out_dir}/manifest.json"
 }
 
 if [[ $BUILD_AGENT -eq 1 ]]; then
