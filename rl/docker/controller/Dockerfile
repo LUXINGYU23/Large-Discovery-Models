@@ -19,7 +19,7 @@ RUN npm run build \
     && node -e "const v = require('./node_modules/@earendil-works/pi-coding-agent/package.json').version; if (v !== '0.85.1') { console.error('unexpected pi version:', v); process.exit(1); }"
 
 FROM ${NODE_IMAGE}
-ARG DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian
+ARG DEBIAN_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/debian
 ARG UV_INDEX_URL=https://mirrors.aliyun.com/pypi/simple
 ARG NPM_REGISTRY=https://registry.npmjs.org
 ARG UV_PYTHON_INSTALL_MIRROR=""
