@@ -100,9 +100,13 @@ for row in snapshots:
     snapshot = row['snapshot_id']
     records = list((root / 'episodes/pipeline' / snapshot / 'g0').glob('p*-a*/record.json'))
     assert len(records) == 2
+    episode_ids = set()
     for path in records:
         record = json.loads(path.read_text())
         assert record['status'] == 'ok' and record['execution']['runner'] == 'sandbox'
+        assert (path.parent / 'calls.jsonl').read_text().strip()
+        episode_ids.add(record['episode_id'])
+    assert len(episode_ids) == 2
     closed = json.loads((root / 'groups/pipeline' / snapshot / 'g0/close.json').read_text())
     assert closed['status'] == 'complete'
     assert expected_scorer == 'sandbox' and closed['scorer']['runner'] == 'sandbox'
@@ -110,8 +114,10 @@ for row in snapshots:
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
         selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == snapshot]
         assert len(selected) == 2 and all(r['value'] is not None and math.isfinite(r['value']) for r in selected)
+        assert {r['episode_id'] for r in selected} == episode_ids
     measured = [r for r in rewards if r['type'] == 'measured_attribution' and r['snapshot_id'] == snapshot
                 and r['status'] in ('ok', 'no_measurement')]
+    assert len(measured) == 2 and any(r['status'] == 'ok' for r in measured)
     incumbent = measured[0]['incumbent'] if measured else None
     expected = sum(max(value - incumbent, 0) for value in closed['Y_t'].values()) if incumbent is not None else 0
     assert math.isclose(math.fsum(r['value'] for r in measured), expected, rel_tol=1e-9, abs_tol=1e-12)

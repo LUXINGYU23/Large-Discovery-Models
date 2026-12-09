@@ -138,7 +138,7 @@ def d609_task_spec(case, *, bo_pool_size, seed):
         response_spaces=(response,),
         acquisition=AcquisitionSpec(name=case.bo["selector"]["name"], objective_names=(case.metric,),
                                     score_direction="maximize", selection_rule="highest utility UCB",
-                                    parameters={"pool_size": bo_pool_size, "seed": seed}),
+                                    parameters={"pool_size": bo_pool_size, "seed": case.bo["selector"]["seed"]}),
         reservoir=ReservoirSpec(name="peptides", expansions=(ReservoirExpansionSpec(
             name="emit", action_kind="emit_candidate", response_space="candidate", produces_candidates=True),),
             candidate_validator="d609", deduplication_key="canonical_key", max_size=bo_pool_size),
@@ -160,9 +160,15 @@ def d609_evaluate(case, scorer, candidate):
                 "OPENMM_CPU_THREADS", "TORCH_NUM_THREADS")}
             rc = scorer.run(case.images["scorer"], [(cand_path, "/input/candidate.json", True),
                             (out_dir, "/output", False)], argv, case.scorer["timeout_sec"], env)
-            if rc != 0:
+            report_path = out_dir / "report.json"
+            if rc != 0 and not report_path.is_file():
                 raise ValueError(f"scorer exited {rc}")
-            receipt = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+            receipt = json.loads(report_path.read_text(encoding="utf-8"))
+            if rc != 0:
+                receipt["scorer_exit_code"] = rc
+                if receipt["status"] == "succeeded":
+                    receipt["status"] = "failed"
+                    receipt["error"] = f"scorer exited {rc} after reporting success"
             if receipt["status"] == "succeeded":
                 value = float(receipt["metrics"][case.metric])
                 if not math.isfinite(value):

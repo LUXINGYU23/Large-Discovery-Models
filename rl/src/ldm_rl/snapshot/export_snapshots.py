@@ -88,7 +88,8 @@ def export_snapshots(run_dir, out_dir, *, ctx=None):
         rounds, k = run["rounds"], run["k"]
     else:
         checkpoint = _read(run_dir / "checkpoint.json")
-        case_id = "dev_" + checkpoint["task"].removeprefix("discovery_").lower()
+        raw_task = checkpoint["task"].removeprefix("discovery_").lower()
+        case_id = raw_task if (_CASES / raw_task / "case.yaml").is_file() else "dev_" + raw_task
     case = load_case(_CASES / case_id / "case.yaml")
     if not tts:
         version, rounds, k = case.version, case.campaign["rounds"], case.bo["selector"]["k"]

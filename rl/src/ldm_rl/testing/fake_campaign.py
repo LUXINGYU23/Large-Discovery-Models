@@ -9,6 +9,18 @@ from aiohttp import web
 from ldm_rl.testing.fake_model import _events, _response
 
 
+def d609_peptide(index):
+    """Encode a unique counter as a hydrophilic synthetic peptide."""
+    alphabet = 'GNQST'
+    if not 0 <= index < len(alphabet) ** 11:
+        raise ValueError('synthetic peptide counter exhausted')
+    chars = []
+    for _ in range(11):
+        chars.append(alphabet[index % len(alphabet)])
+        index //= len(alphabet)
+    return ''.join(chars)
+
+
 async def response(request):
     body = await request.json()
     model = body.get('model')
@@ -39,16 +51,7 @@ async def response(request):
             # The counter is shared by all requests to produce distinct synthetic peptides.
             number = request.app['counter']
             request.app['counter'] += 1
-            alphabet = 'AGNQST'
-            peptides = []
-            for offset in range(2):
-                value = number * 2 + offset
-                chars = []
-                for _ in range(11):
-                    chars.append(alphabet[value % len(alphabet)])
-                    value //= len(alphabet)
-                peptides.append({'peptide_11': ''.join(chars)})
-            payloads = peptides
+            payloads = [{'peptide_11': d609_peptide(number * 2 + offset)} for offset in range(2)]
         else:
             payloads = [{**base, 'model_share': start + i * 0.25} for i in range(2)]
         calls = [{'name': 'write', 'arguments': {'path': f'c{i}.json',
@@ -64,19 +67,24 @@ async def response(request):
     await stream.write_eof()
     return stream
 
-parser = argparse.ArgumentParser(description='Fake Responses upstream for d085 campaigns')
-parser.add_argument('--port-file', type=Path, required=True)
-parser.add_argument('--data-root', type=Path, required=True)
-parser.add_argument('--case', choices=['d085', 'd609'], default='d085')
-parser.add_argument('--listen', default='0.0.0.0')
-args = parser.parse_args()
-app = web.Application()
-app['data_root'] = args.data_root
-app['case'] = args.case
-app['counter'] = 0
-app.router.add_post('/v1/responses', response)
-sock = socket.socket()
-sock.bind((args.listen, 0))
-sock.listen()
-args.port_file.write_text(str(sock.getsockname()[1]))
-web.run_app(app, sock=sock, print=None, access_log=None)
+def main():
+    parser = argparse.ArgumentParser(description='Fake Responses upstream for campaigns')
+    parser.add_argument('--port-file', type=Path, required=True)
+    parser.add_argument('--data-root', type=Path, required=True)
+    parser.add_argument('--case', choices=['d085', 'd609'], default='d085')
+    parser.add_argument('--listen', default='0.0.0.0')
+    args = parser.parse_args()
+    app = web.Application()
+    app['data_root'] = args.data_root
+    app['case'] = args.case
+    app['counter'] = 0
+    app.router.add_post('/v1/responses', response)
+    sock = socket.socket()
+    sock.bind((args.listen, 0))
+    sock.listen()
+    args.port_file.write_text(str(sock.getsockname()[1]))
+    web.run_app(app, sock=sock, print=None, access_log=None)
+
+
+if __name__ == '__main__':
+    main()
