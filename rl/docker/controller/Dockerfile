@@ -55,14 +55,13 @@ RUN set -eu; \
 
 WORKDIR /opt/ldm-rl
 
-# Copy only explicit source trees to exclude .git, .venv, credentials, tmp/, and private data.
+# Copy only explicit source trees and example configs to exclude .git, .venv, tests, credentials, tmp/, and private data.
 COPY pyproject.toml README.md LICENSE /opt/ldm-rl/
 COPY ldm_tts /opt/ldm-rl/ldm_tts
 COPY rl/pyproject.toml rl/README.md /opt/ldm-rl/rl/
 COPY rl/src /opt/ldm-rl/rl/src
-COPY rl/config /opt/ldm-rl/rl/config
+COPY rl/config/deploy.example.yaml rl/config/providers.example.yaml rl/config/remote.example.yaml /opt/ldm-rl/rl/config/
 COPY rl/scripts /opt/ldm-rl/rl/scripts
-COPY rl/tests /opt/ldm-rl/rl/tests
 COPY rl/docker /opt/ldm-rl/rl/docker
 COPY rl/tools/pi_normalize/package.json rl/tools/pi_normalize/package-lock.json rl/tools/pi_normalize/normalize.mjs /opt/ldm-rl/rl/tools/pi_normalize/
 COPY harnesses/pi/package.json harnesses/pi/package-lock.json harnesses/pi/tsconfig.json harnesses/pi/policy_runner.py /opt/ldm-rl/harnesses/pi/

@@ -40,11 +40,15 @@ def test_feasible_candidate_preserves_raw_objective_and_redirects_stdout(tmp_pat
         print("noisy openmm log that must not pollute stdout")
         return {
             "feasible": True,
-            "objective": -2.3063,
+            "objective": -3.25,
             "reward": 0.0,
-            "reward_unclipped": -5.46406,
-            "dG_mdm2_kcal": -10.1229,
-            "dG_mdmx_kcal": -2.3063,
+            "reward_unclipped": -4.5,
+            "anchor": -99.0,
+            "incumbent_score_target": -88.0,
+            "dG_mdm2_kcal": -12.5,
+            "dG_mdmx_kcal": -3.25,
+            "dG_minimax_kcal": -3.25,
+            "elapsed_s": 4.2,
             "limiting_target": "MDMX",
             "net_charge": 0,
             "gravy": -1.2,
@@ -60,13 +64,48 @@ def test_feasible_candidate_preserves_raw_objective_and_redirects_stdout(tmp_pat
 
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["status"] == "succeeded"
-    assert report["metrics"] == {"objective": -2.3063}
-    assert report["details"]["feasible"] is True
-    assert report["details"]["dG_mdm2_kcal"] == -10.1229
-    assert report["details"]["dG_mdmx_kcal"] == -2.3063
-    assert report["details"]["limiting_target"] == "MDMX"
-    assert "reward" not in report["details"]
-    assert "reward_unclipped" not in report["details"]
+    assert report["metrics"] == {"objective": -3.25}
+    assert report["details"] == {
+        "feasible": True,
+        "dG_mdm2_kcal": -12.5,
+        "dG_mdmx_kcal": -3.25,
+        "dG_minimax_kcal": -3.25,
+        "elapsed_s": 4.2,
+    }
+
+
+def test_details_whitelist_rejects_unknown_and_non_numeric_fields(tmp_path, monkeypatch):
+    grade_mod = _load_entrypoint()
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(json.dumps({"peptide_11": "AAADDDKKKAA"}), encoding="utf-8")
+    report_path = tmp_path / "report.json"
+
+    def fake_grade(_payload):
+        return {
+            "feasible": True,
+            "objective": -5.5,
+            "anchor": -42.0,
+            "incumbent_score_target": -50.0,
+            "secret_reference": "do-not-leak",
+            "reward": 0.0,
+            "reward_unclipped": -1.2,
+            "dG_mdm2_kcal": -11.0,
+            "dG_mdmx_kcal": float("nan"),
+            "dG_minimax_kcal": True,
+            "elapsed_s": "not-a-number",
+        }
+
+    _install_fake_score(monkeypatch, fake_grade)
+    rc = grade_mod.run_grade(candidate, report_path, bench_dir=tmp_path / "missing_bench")
+
+    assert rc == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["status"] == "succeeded"
+    assert report["metrics"] == {"objective": -5.5}
+    assert report["details"] == {
+        "feasible": True,
+        "dG_mdm2_kcal": -11.0,
+    }
 
 
 @pytest.mark.parametrize(

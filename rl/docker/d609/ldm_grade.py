@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_BENCH_DIR = Path("/opt/bench")
-_EXCLUDED_DETAIL_KEYS = frozenset({"feasible", "objective", "reward", "reward_unclipped"})
+_ALLOWED_NUMERIC_DETAIL_KEYS = (
+    "dG_mdm2_kcal",
+    "dG_mdmx_kcal",
+    "dG_minimax_kcal",
+    "elapsed_s",
+)
 
 
 def _reject_constant(token: str) -> Any:
@@ -74,13 +79,15 @@ def write_report_atomic(report_path: Path, report: dict[str, Any]) -> None:
 
 def _extract_details(result: dict[str, Any]) -> dict[str, Any]:
     details: dict[str, Any] = {"feasible": True}
-    for key, value in result.items():
-        if key in _EXCLUDED_DETAIL_KEYS:
+    for key in _ALLOWED_NUMERIC_DETAIL_KEYS:
+        if key not in result:
             continue
-        if value is None or isinstance(value, (bool, int, str)):
-            details[key] = value
-        elif isinstance(value, float) and math.isfinite(value):
-            details[key] = value
+        value = result[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        num = float(value)
+        if math.isfinite(num):
+            details[key] = num
     return details
 
 
