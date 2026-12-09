@@ -336,11 +336,14 @@ assert invalid_report["status"] == "invalid", f"unexpected invalid status: {inva
 assert invalid_report["metrics"] == {}, f"non-empty invalid metrics: {invalid_report}"
 assert invalid_report.get("error"), f"missing invalid error: {invalid_report}"
 
+valid_status = valid_report["status"]
+invalid_status = invalid_report["status"]
+dg_mdm2 = valid_report["details"]["dG_mdm2_kcal"]
+dg_mdmx = valid_report["details"]["dG_mdmx_kcal"]
 print(
-    f"SCORER_PROBE_OK: valid_status={valid_report[\"status\"]} "
-    f"objective={obj} dG_mdm2_kcal={valid_report[\"details\"][\"dG_mdm2_kcal\"]} "
-    f"dG_mdmx_kcal={valid_report[\"details\"][\"dG_mdmx_kcal\"]} "
-    f"bit_exact_match=True invalid_status={invalid_report[\"status\"]}"
+    f"SCORER_PROBE_OK: valid_status={valid_status} "
+    f"objective={obj} dG_mdm2_kcal={dg_mdm2} dG_mdmx_kcal={dg_mdmx} "
+    f"bit_exact_match=True invalid_status={invalid_status}"
 )
 PY
         '
