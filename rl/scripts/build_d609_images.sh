@@ -156,6 +156,25 @@ assert_no_proxy_env_in_image() {
     fi
 }
 
+resolve_buildkit_base_ref() {
+    local ref="$1"
+    local fallback_tag="$2"
+    if [[ "$ref" != sha256:* ]]; then
+        printf '%s\n' "$ref"
+        return 0
+    fi
+    local existing_tag
+    existing_tag=$(docker image inspect --format '{{if .RepoTags}}{{index .RepoTags 0}}{{end}}' "$ref")
+    if [[ -n "$existing_tag" ]]; then
+        printf '%s\n' "$existing_tag"
+        return 0
+    fi
+    # Tagging an untagged sha256 image lets BuildKit resolve it locally without pulling.
+    # Intentionally do not untag on cleanup so an otherwise untagged base image is never deleted.
+    docker tag "$ref" "$fallback_tag"
+    printf '%s\n' "$fallback_tag"
+}
+
 BLACKBOX_IMAGE="ldmrl-d609-blackbox:${TAG}"
 AGENT_IMAGE="ldmrl-d609-agent:${TAG}"
 SCORER_IMAGE="ldmrl-d609-scorer:${TAG}"
@@ -166,16 +185,13 @@ BUILT_REFS=()
 
 build_agent() {
     echo "=== [1/3] Building ${AGENT_IMAGE} (flattened from ${AGENT_BASE}) ==="
-    local stage_image="ldmrl-d609-blackbox-stage:${TAG}-$$"
-    CLEANUP_IMAGES+=("$stage_image")
+    local cid_dir cid_file container
+    cid_dir=$(mktemp -d)
+    CLEANUP_DIRS+=("$cid_dir")
+    cid_file="${cid_dir}/container.cid"
 
-    docker build --pull=false -t "$stage_image" -f - "${RL_ROOT}/docker/d609" <<DOCKERFILE
-FROM ${AGENT_BASE}
-RUN rm -rf /opt/bench
-DOCKERFILE
-
-    local container
-    container=$(docker create "$stage_image")
+    docker run --network=none --cidfile "$cid_file" --entrypoint "" "$AGENT_BASE" rm -rf /opt/bench
+    container=$(cat "$cid_file")
     CLEANUP_CONTAINERS+=("$container")
 
     local changes=()
@@ -192,7 +208,6 @@ DOCKERFILE
 
     docker export "$container" | docker import "${changes[@]}" - "$BLACKBOX_IMAGE" >/dev/null
     docker rm -f "$container" >/dev/null
-    docker image rm -f "$stage_image" >/dev/null
 
     DOCKER_BUILDKIT=1 docker build --pull=false \
         "${DOCKER_BUILD_NET_ARGS[@]}" \
@@ -269,8 +284,10 @@ PY
 
 build_scorer() {
     echo "=== [2/3] Building ${SCORER_IMAGE} (from ${SCORER_BASE}) ==="
+    local scorer_base_ref
+    scorer_base_ref=$(resolve_buildkit_base_ref "$SCORER_BASE" "ldmrl-d609-scorer-base:${TAG}")
     DOCKER_BUILDKIT=1 docker build --pull=false \
-        --build-arg "BASE_IMAGE=${SCORER_BASE}" \
+        --build-arg "BASE_IMAGE=${scorer_base_ref}" \
         -t "$SCORER_IMAGE" \
         -f "${RL_ROOT}/docker/d609/scorer.Dockerfile" \
         "${RL_ROOT}/docker/d609"
