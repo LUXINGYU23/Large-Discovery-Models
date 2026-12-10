@@ -9,7 +9,7 @@ from .transfer import platform_exclude_dirs, put_tree
 
 
 def _run(p, sid, command):
-    result = p.exec(sid, command, timeout_sec=600)
+    result = p.exec(sid, command, timeout_sec=60)
     if result.exit_code != 0:
         raise SandboxError(result.stderr.decode(errors="replace"))
     return result
@@ -27,38 +27,48 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
         raise ValueError("gateway_only egress is not supported by this layout")
     if layout.get("hide_platform_dirs", False):
         raise ValueError("hide_platform_dirs is not supported by this layout")
-    _run(p, sid, "mkdir -p /ldm /workspace /workspace/inputs /workspace/.ldm-resources")
+    initial_dirs = ["/ldm", "/ldm/transfer", "/workspace", "/workspace/inputs", "/workspace/.ldm-resources"]
+    for target, source in (extra or {}).items():
+        if not source.is_dir():
+            parent = str(PurePosixPath(target).parent)
+            if parent not in initial_dirs:
+                initial_dirs.append(parent)
+    _run(p, sid, "mkdir -p " + " ".join(shlex.quote(d) for d in initial_dirs))
     if workspace_seed is not None:
-        put_tree(p, sid, workspace_seed, "/workspace")
-    put_tree(p, sid, inputs, "/workspace/inputs")
+        put_tree(p, sid, workspace_seed, "/workspace", ensure_transfer_dir=False)
+    put_tree(p, sid, inputs, "/workspace/inputs", ensure_transfer_dir=False)
     for target, source in (extra or {}).items():
         if source.is_dir():
-            put_tree(p, sid, source, target)
+            put_tree(p, sid, source, target, ensure_transfer_dir=False)
         else:
-            _run(p, sid, f"mkdir -p {shlex.quote(str(PurePosixPath(target).parent))}")
             p.write(sid, target, source)
+    steps = []
     if user != "root":
         u = shlex.quote(user)
-        _run(p, sid, f"id -u {u} >/dev/null 2>&1 || useradd -m -s /bin/bash {u}")
+        steps.append(f"{{ id -u {u} >/dev/null 2>&1 || useradd -m -s /bin/bash {u}; }}")
     if readonly == "permissions":
         paths = ["/workspace/inputs", "/workspace/.ldm-resources", *(extra or {}).keys()]
         quoted = " ".join(shlex.quote(path) for path in paths)
-        _run(p, sid, f"chown -R {shlex.quote(user)} /workspace && chmod -R u+rwX /workspace "
-                     f"&& chown root:root /workspace && chmod 1777 /workspace "
-                     f"&& chown -R root:root {quoted} "
-                     f"&& chmod -R a+rX,a-w {quoted} && chown root:root /ldm && chmod 0700 /ldm")
+        steps.append(
+            f"chown -R {shlex.quote(user)} /workspace && chmod -R u+rwX /workspace "
+            f"&& chown root:root /workspace && chmod 1777 /workspace "
+            f"&& chown -R root:root {quoted} "
+            f"&& chmod -R a+rX,a-w {quoted} && chown root:root /ldm && chmod 0700 /ldm"
+        )
         platform = platform_exclude_dirs(p.working_dir(sid))
         for path in platform:
             full = "/workspace/" + path[2:]
             q = shlex.quote(full)
-            _run(p, sid, f"if [ -e {q} ]; then chown -R root:root {q} && chmod 0700 {q}; fi")
+            steps.append(f"if [ -e {q} ]; then chown -R root:root {q} && chmod 0700 {q}; fi")
     else:
         for path in ("/workspace/inputs", "/workspace/.ldm-resources", *(extra or {}).keys()):
             q = shlex.quote(path)
-            _run(p, sid, f"mount --bind {q} {q} && mount -o remount,bind,ro {q}")
+            steps.append(f"mount --bind {q} {q} && mount -o remount,bind,ro {q}")
     for path in writable:
         q = shlex.quote(path)
-        _run(p, sid, f"mkdir -p {q} && chown -R {shlex.quote(user)} {q}")
+        steps.append(f"mkdir -p {q} && chown -R {shlex.quote(user)} {q}")
+    if steps:
+        _run(p, sid, " && ".join(steps))
     return layout
 
 

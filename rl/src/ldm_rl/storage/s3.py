@@ -65,6 +65,8 @@ class S3Storage:
                     os.environ[name] = merged
             config = Config(signature_version="s3v4", request_checksum_calculation="when_required",
                             response_checksum_validation="when_required",
+                            retries={"max_attempts": 5, "mode": "standard"},
+                            connect_timeout=15, read_timeout=60,
                             **({"s3": {"addressing_style": addressing_style}} if addressing_style else {}))
             kwargs = {"endpoint_url": endpoint_url, "region_name": region, "config": config}
             if credentials_file:

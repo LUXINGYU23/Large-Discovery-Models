@@ -71,6 +71,32 @@ class DeltaCliSandbox:
         return result.returncode, data
 
     @staticmethod
+    def _is_network_error(rc, result):
+        error = result.get("error") or {}
+        return rc == 6 or error.get("type") == "network"
+
+    @staticmethod
+    def _is_pre_connect_network_error(rc, result):
+        if not DeltaCliSandbox._is_network_error(rc, result):
+            return False
+        message = str((result.get("error") or {}).get("message") or "").lower()
+        return any(token in message for token in ("dial tcp", "lookup ", "no such host"))
+
+    def _call_retry(self, args, *, timeout=120, attempts=3, retry_on=None, cancel=None):
+        predicate = retry_on or self._is_network_error
+        for attempt in range(attempts):
+            rc, result = self._call(args, timeout=timeout, cancel=cancel)
+            if rc is None or attempt == attempts - 1 or not predicate(rc, result):
+                return rc, result
+            delay = 0.5 * (attempt + 1)
+            if cancel is not None:
+                if cancel.wait(delay):
+                    return None, {}
+            else:
+                time.sleep(delay)
+        raise AssertionError("unreachable")
+
+    @staticmethod
     def _check(rc, result):
         if result.get("ok") and rc == 0:
             return result.get("data") or {}
@@ -98,14 +124,17 @@ class DeltaCliSandbox:
                 return sid
             error = result.get("error") or {}
             serialized = json.dumps(error).upper()
-            retryable = bool((error.get("details") or {}).get("retryable")) or "NOT CACHED" in serialized
+            retryable = (bool((error.get("details") or {}).get("retryable"))
+                         or "NOT CACHED" in serialized
+                         or self._is_network_error(rc, result))
             if "TIER_" in serialized or "SUBACCOUNT_" in serialized:
                 retryable = False
             if not retryable or attempt == 2:
                 raise SandboxCreateError(str(error), retryable=retryable)
+            time.sleep(0.5 * (attempt + 1))
 
     def working_dir(self, sandbox_id):
-        rc, result = self._call(["working-directory", sandbox_id])
+        rc, result = self._call_retry(["working-directory", sandbox_id])
         return self._check(rc, result)["path"]
 
     def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
@@ -121,12 +150,19 @@ class DeltaCliSandbox:
                 "--timeout", max(1, int(timeout_sec)), "--format", "json"]
         if timeout_sec > 60:
             args += ["--wait", "--cancel-on-timeout"]
-        rc, result = self._call(args, timeout=timeout_sec + 60, cancel=cancel)
+        rc, result = self._call_retry(
+            args,
+            timeout=timeout_sec + 60,
+            retry_on=self._is_pre_connect_network_error,
+            cancel=cancel,
+        )
         if rc is None:
             return ExecResult(None, b"", b"", False, time.monotonic() - start)
         error = result.get("error") or {}
         data = result.get("data") or {}
         if rc == 13 or error.get("type") == "unknown_execution_state":
+            raise SandboxUnknownState(str(error))
+        if self._is_network_error(rc, result) and not self._is_pre_connect_network_error(rc, result):
             raise SandboxUnknownState(str(error))
         timed_out = rc == 11 or error.get("type") == "timeout" or (rc == 8 and data.get("exit_code") == -1)
         if not timed_out:
@@ -154,7 +190,7 @@ class DeltaCliSandbox:
         return ExecResult(None if timed_out else summary["rc"], *outputs, timed_out, time.monotonic() - start)
 
     def write(self, sandbox_id, path, source):
-        rc, result = self._call(["write", sandbox_id, "--path", path, "--source", source])
+        rc, result = self._call_retry(["write", sandbox_id, "--path", path, "--source", source])
         self._check(rc, result)
 
     @staticmethod
@@ -168,13 +204,14 @@ class DeltaCliSandbox:
         target = Path(target)
         for attempt in range(3):
             rc, result = self._call(["read", sandbox_id, "--path", path, "--output", target])
-            if rc == 12 and attempt < 2:
+            if (rc == 12 or self._is_network_error(rc, result)) and attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
                 continue
             if rc == 12:
                 raise SandboxTransferError(str(result.get("error")))
             data = self._check(rc, result)
             if data.get("size") == 0 and not data.get("digest_verified"):
-                stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
+                stat_rc, stat_result = self._call_retry(["stat", sandbox_id, "--path", path])
                 stat_error = stat_result.get("error") or {}
                 if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
                     raise SandboxUnknownState(str(stat_error))
@@ -195,7 +232,7 @@ class DeltaCliSandbox:
         get_tree(self, sandbox_id, source, target)
 
     def expose(self, sandbox_id, port):
-        rc, result = self._call(["expose", sandbox_id, "--port", port])
+        rc, result = self._call_retry(["expose", sandbox_id, "--port", port])
         return self._check(rc, result)["public_url"]
 
     def kill(self, sandbox_id):
@@ -211,4 +248,5 @@ class DeltaCliSandbox:
             except SandboxError:
                 if attempt == 3:
                     raise
+                time.sleep(0.5 * (attempt + 1))
         unregister(self, sandbox_id)

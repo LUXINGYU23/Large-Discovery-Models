@@ -90,7 +90,8 @@ RUN if [ -f /tmp/extrabin/delta-cli ]; then \
     && rm -rf /tmp/extrabin
 
 ENV PATH="/opt/ldm-rl/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
-    LDM_RL_COMMIT="${LDM_RL_COMMIT}"
+    LDM_RL_COMMIT="${LDM_RL_COMMIT}" \
+    RES_OPTIONS="ndots:1"
 
 RUN python3 --version | grep -q '^Python 3\.12\.' \
     && node --version | grep -q '^v24\.' \

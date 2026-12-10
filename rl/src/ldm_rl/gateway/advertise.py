@@ -5,17 +5,24 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from aiohttp import web
 
 
-def expose(cli_bin, sandbox_id, port):
-    result = subprocess.run(
-        [cli_bin, 'sandbox', 'expose', sandbox_id, '--port', str(port)],
-        check=True, capture_output=True, text=True,
-    )
-    return json.loads(result.stdout)['data']['public_url']
+def expose(cli_bin, sandbox_id, port, *, attempts=3):
+    for attempt in range(attempts):
+        try:
+            result = subprocess.run(
+                [cli_bin, 'sandbox', 'expose', sandbox_id, '--port', str(port)],
+                check=True, capture_output=True, text=True,
+            )
+            return json.loads(result.stdout)['data']['public_url']
+        except (subprocess.CalledProcessError, ValueError, KeyError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.5 * (attempt + 1))
 
 
 def publish_url(app, deploy, port, expose_callback=expose):

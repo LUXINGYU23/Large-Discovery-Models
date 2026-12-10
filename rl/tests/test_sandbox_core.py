@@ -153,6 +153,7 @@ def test_layout_commands(monkeypatch, tmp_path, user, readonly):
             module.apply(provider, "sid", layout=layout, workspace_seed=None, inputs=tmp_path)
         return
     assert module.apply(provider, "sid", layout=layout, workspace_seed=None, inputs=tmp_path) == layout
+    assert len(commands) <= 2
     script = "\n".join(commands)
     if readonly == "permissions":
         assert "chmod -R u+rwX /workspace" in script and "chmod -R a+rX,a-w" in script

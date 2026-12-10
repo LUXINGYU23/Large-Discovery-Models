@@ -118,6 +118,8 @@ def test_sandbox_mounts_environment_and_nonzero(monkeypatch, tmp_path):
     assert provider.writes == [("1", "/in/candidate", file)]
     assert [x[3] for x in uploads] == ["/input", "/initial"]
     assert [x[2:] for x in downloads] == [("/initial", directory), ("/results", output)]
+    mkdir_cmds = [cmd for cmd in provider.commands if cmd[1].startswith("mkdir -p ")]
+    assert len(mkdir_cmds) == 1 and mkdir_cmds[0][2] <= 60
     assert provider.commands[-1][1:] == ("env 'X=a b' python 'a b'", 100)
     assert provider.killed == ["1"]
 

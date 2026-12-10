@@ -442,7 +442,7 @@ class RemoteToolHost:
         else:
             full_cmd = agent_cmd
         try:
-            result = self.provider.exec(session.sandbox_id, full_cmd, timeout_sec=300, cancel=cancel)
+            result = self.provider.exec(session.sandbox_id, full_cmd, timeout_sec=60, cancel=cancel)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", op, path, str(exc)) from exc
         if result.timed_out or result.exit_code != 0:

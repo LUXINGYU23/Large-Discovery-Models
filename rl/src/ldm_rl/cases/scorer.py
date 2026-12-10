@@ -105,17 +105,25 @@ class SandboxScorerRunner:
             try:
                 sid = self.provider.create(spec)
                 try:
+                    dirs: list[str] = []
+                    for local_path, remote_path, readonly in mounts:
+                        lp = Path(local_path)
+                        if readonly and not lp.is_dir():
+                            parent = str(PurePosixPath(remote_path).parent)
+                            if parent not in dirs:
+                                dirs.append(parent)
+                        elif not readonly and remote_path not in dirs:
+                            dirs.append(remote_path)
+                    if dirs:
+                        self._mkdir(sid, *dirs)
                     for local_path, remote_path, readonly in mounts:
                         local_path = Path(local_path)
                         if readonly and local_path.is_dir():
                             put_tree(self.provider, sid, local_path, remote_path)
                         elif readonly:
-                            self._mkdir(sid, str(PurePosixPath(remote_path).parent))
                             self.provider.write(sid, remote_path, local_path)
-                        else:
-                            self._mkdir(sid, remote_path)
-                            if local_path.is_dir() and any(local_path.iterdir()):
-                                put_tree(self.provider, sid, local_path, remote_path)
+                        elif local_path.is_dir() and any(local_path.iterdir()):
+                            put_tree(self.provider, sid, local_path, remote_path)
                 except OSError as exc:
                     raise SandboxTransferError(str(exc)) from exc
                 assignments = " ".join(shlex.quote(f"{key}={value}") for key, value in env.items())
@@ -144,8 +152,9 @@ class SandboxScorerRunner:
                         pass
         raise AssertionError("unreachable")
 
-    def _mkdir(self, sid: str, path: str) -> None:
-        result = self.provider.exec(sid, f"mkdir -p {shlex.quote(path)}", timeout_sec=600)
+    def _mkdir(self, sid: str, *paths: str) -> None:
+        quoted = " ".join(shlex.quote(path) for path in paths)
+        result = self.provider.exec(sid, f"mkdir -p {quoted}", timeout_sec=60)
         if result.exit_code != 0:
             raise SandboxTransferError(result.stderr.decode(errors="replace"))
 

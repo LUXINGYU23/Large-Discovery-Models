@@ -126,3 +126,46 @@ def test_executable_cli_cancel_terminates_child(cli):
     finally:
         cancel.set()
         thread.join(timeout=3)
+
+
+def test_transient_network_retries_and_post_connect_unknown(monkeypatch, tmp_path):
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", lambda _: None)
+    calls = []
+
+    def make_responder(sequence):
+        it = iter(sequence)
+
+        def fake_call(args, **kw):
+            calls.append(args[0])
+            return next(it)
+
+        return fake_call
+
+    net_dns = (6, {"ok": False, "error": {"type": "network", "message": "dial tcp: lookup api: i/o timeout"}})
+    net_sse = (6, {"ok": False, "error": {"type": "network", "message": "read SSE stream: context deadline exceeded"}})
+
+    monkeypatch.setattr(provider, "_call", make_responder([
+        net_dns, (0, {"ok": True, "data": {"sandbox_id": "s1"}}),
+        net_dns, (0, {"ok": True, "data": {"path": "/workspace"}}),
+        net_dns, (0, {"ok": True, "data": {}}),
+        net_dns, (0, {"ok": True, "data": {"public_url": "http://pub"}}),
+        net_dns, (0, {"ok": True, "data": {"result_summary": {"rc": 0, "out": 0, "err": 0}}}),
+        net_sse,
+    ]))
+
+    assert provider.create(SandboxSpec("img", 1, "1Gi")) == "s1"
+    assert provider.working_dir("s1") == "/workspace"
+    provider.write("s1", "/a", tmp_path / "a")
+    assert provider.expose("s1", 8900) == "http://pub"
+    assert provider.exec("s1", "true", timeout_sec=10).exit_code == 0
+    with pytest.raises(SandboxUnknownState):
+        provider.exec("s1", "true", timeout_sec=10)
+    assert calls == [
+        "create", "create",
+        "working-directory", "working-directory",
+        "write", "write",
+        "expose", "expose",
+        "run", "run",
+        "run",
+    ]

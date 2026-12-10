@@ -10,19 +10,20 @@ from pathlib import Path, PurePosixPath
 from .base import SandboxTransferError
 
 
-def _exec(p, sid, command):
-    result = p.exec(sid, command, timeout_sec=600)
+def _exec(p, sid, command, *, timeout_sec=60):
+    result = p.exec(sid, command, timeout_sec=timeout_sec)
     if result.exit_code != 0:
         raise SandboxTransferError(result.stderr.decode(errors="replace"))
 
 
-def put_tree(p, sid, local_dir, remote_dir, *, owner=None, mode=None):
+def put_tree(p, sid, local_dir, remote_dir, *, owner=None, mode=None, ensure_transfer_dir=True):
     remote_tar = f"/ldm/transfer/{uuid.uuid4().hex}.tar"
     with tempfile.TemporaryDirectory() as temp:
         archive = Path(temp) / "tree.tar"
         with tarfile.open(archive, "w") as tar:
             tar.add(local_dir, arcname=".", recursive=True)
-        _exec(p, sid, "mkdir -p /ldm/transfer")
+        if ensure_transfer_dir:
+            _exec(p, sid, "mkdir -p /ldm/transfer")
         p.write(sid, remote_tar, archive)
         dest = shlex.quote(str(remote_dir))
         cmd = f"mkdir -p {dest} && tar -xf {shlex.quote(remote_tar)} -C {dest}"
@@ -34,7 +35,7 @@ def put_tree(p, sid, local_dir, remote_dir, *, owner=None, mode=None):
         _exec(p, sid, cmd)
 
 
-def get_tree(p, sid, remote_dir, local_dir, *, exclude=()):
+def get_tree(p, sid, remote_dir, local_dir, *, exclude=(), cleanup=True):
     remote_tar = f"/ldm/transfer/{uuid.uuid4().hex}.tar"
     exclusions = " ".join(f"--exclude={shlex.quote(x)}" for x in exclude)
     _exec(p, sid, f"mkdir -p /ldm/transfer && tar -cf {shlex.quote(remote_tar)} {exclusions} "
@@ -48,7 +49,8 @@ def get_tree(p, sid, remote_dir, local_dir, *, exclude=()):
         try:
             p.read(sid, remote_tar, archive)
         finally:
-            _exec(p, sid, f"rm -f {shlex.quote(remote_tar)}")
+            if cleanup:
+                _exec(p, sid, f"rm -f {shlex.quote(remote_tar)}")
         files = size = 0
         skipped = []
         with tarfile.open(archive) as tar:
