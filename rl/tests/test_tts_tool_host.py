@@ -903,3 +903,71 @@ def test_tts_commits_from_git(monkeypatch, tmp_path):
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0, stdout="revision\n"))
     assert campaign_module._code_commit() == "revision"
     assert transport._git_commit(tmp_path) == "revision"
+
+
+def test_batch_evaluator_parallel_and_resume_replays_saved_receipts(tmp_path):
+    from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
+    from ldm_tts.contracts import RawProposal
+    from ldm_tts.contracts.evaluation import BatchCandidateEvaluator, EvaluationPaused
+    from ldm_tts.engine.expansion import ExpansionResult
+
+    case = load_case(Path("src/ldm_rl/cases/d609/case.yaml"))
+    adapter = CaseAdapter(case)
+    peptides = [
+        json.dumps({"peptide_11": seq}, separators=(",", ":"))
+        for seq in ("GNQSTGNQSTG", "NGQSTGNQSTG", "QNGSTGNQSTG", "SNGQTGNQSTG")
+    ]
+    fail_key = adapter._candidate(peptides[2]).canonical_key
+    calls = []
+    calls_lock = threading.Lock()
+    active = [0]
+    peak = [0]
+    fail_third = [True]
+
+    def fake_evaluate(candidate):
+        with calls_lock:
+            calls.append(candidate.canonical_key)
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        try:
+            time.sleep(0.05)
+            if fail_third[0] and candidate.canonical_key == fail_key:
+                raise ScorerInfraError("transient cloud scorer failure")
+            score = -10.0 - peptides.index(candidate.payload)
+            pub = {"status": "succeeded", "reason": None, "metrics": {"objective": score}}
+            return pub, {"status": "succeeded", "metrics": {"objective": score}, "public_receipt": pub}
+        finally:
+            with calls_lock:
+                active[0] -= 1
+
+    adapter.evaluate = fake_evaluate
+
+    class StaticExpander:
+        def expand(self, request):
+            return ExpansionResult(proposals=tuple(RawProposal(p, "tts_leaf") for p in peptides))
+
+    run_dir = tmp_path / "run"
+    ev = campaign_module._BatchEvaluator(adapter, run_dir, max_workers=4)
+    assert isinstance(ev, BatchCandidateEvaluator)
+    budget = CampaignBudget(rounds=1, reservoir_size=4, batch_size=4, target_observations=4, max_empty_reservoir_rounds=1)
+    recipe = CampaignRecipe(
+        task_spec=adapter.task_spec(bo_pool_size=4, seed=0),
+        expander=StaticExpander(),
+        candidate_domain=adapter.domain,
+        evaluator=ev,
+        selector=campaign_module._Selector(adapter),
+        surrogate_encoder=adapter.encoder,
+    )
+
+    with pytest.raises(EvaluationPaused, match="transient cloud scorer failure"):
+        run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=False), recipe)
+
+    assert peak[0] >= 2
+    saved_lines = [json.loads(line) for line in (run_dir / "receipts/r1.jsonl").read_text().splitlines()]
+    assert len(saved_lines) == 3
+
+    fail_third[0] = False
+    result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=True), recipe)
+    assert result.engine.state.next_round == 1
+    assert len(result.engine.state.observations) == 4
+    assert len(calls) == 5  # 4 initial + 1 retry of failed candidate only

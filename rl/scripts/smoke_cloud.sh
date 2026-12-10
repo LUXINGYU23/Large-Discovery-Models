@@ -21,6 +21,9 @@ import yaml
 root, template, case_path = map(Path, sys.argv[1:])
 case = yaml.safe_load(case_path.read_text())
 case['campaign']['rounds'] = 2
+case['candidate']['submit_max'] = min(case['candidate']['submit_max'], 4)
+case['bo']['selector']['pool_size'] = min(case['bo']['selector']['pool_size'], 16)
+case['bo']['selector']['k'] = min(case['bo']['selector']['k'], 2)
 (root / 'case/case.yaml').write_text(yaml.safe_dump(case))
 token = root / 'token'
 token.touch(mode=0o600)

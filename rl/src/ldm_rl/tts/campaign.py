@@ -3,6 +3,8 @@
 import json
 import os
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +62,7 @@ class _Selector:
 class _Evaluator:
     def __init__(self, adapter, run_dir):
         self.adapter, self.run_dir = adapter, Path(run_dir)
+        self._lock = threading.Lock()
 
     def _round_index(self) -> int:
         budget = json.loads((self.run_dir / "budget.json").read_text(encoding="utf-8"))
@@ -95,10 +98,10 @@ class _Evaluator:
         metrics = {k: v for k, v in (row.get("metrics") or {}).items() if k in metric_keys}
         return {"status": status, "reason": reason, "metrics": metrics}
 
-    def evaluate(self, candidate):
-        round_index = self._round_index()
+    def _evaluate_one(self, candidate, round_index: int) -> EvaluationResult:
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
-        saved = self._saved_receipt(path, candidate.canonical_key)
+        with self._lock:
+            saved = self._saved_receipt(path, candidate.canonical_key)
         if saved is not None:
             public = self._public_from_receipt(saved)
         else:
@@ -106,16 +109,58 @@ class _Evaluator:
                 public, private = self.adapter.evaluate(candidate)
             except ScorerInfraError as exc:
                 raise EvaluationPaused(str(exc)) from exc
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as out:
-                out.write(
-                    json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n"
-                )
+            line = json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n"
+            with self._lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as out:
+                    out.write(line)
         status = public["status"]
         if public["reason"] == "timeout":
             status = "timed_out"
         return EvaluationResult(candidate.candidate_id, status, metrics=public["metrics"],
                                 metadata={"public_receipt": public})
+
+    def evaluate(self, candidate):
+        return self._evaluate_one(candidate, self._round_index())
+
+
+class _BatchEvaluator(_Evaluator):
+    def __init__(self, adapter, run_dir, *, max_workers: int):
+        super().__init__(adapter, run_dir)
+        self.max_workers = max(1, int(max_workers))
+
+    def evaluate_batch(self, candidates):
+        items = list(candidates)
+        if not items:
+            return []
+        round_index = self._round_index()
+        workers = min(self.max_workers, len(items))
+        if workers <= 1:
+            return [self._evaluate_one(c, round_index) for c in items]
+        results = [None] * len(items)
+        paused = None
+        fatal = None
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [(idx, cand, pool.submit(self._evaluate_one, cand, round_index))
+                       for idx, cand in enumerate(items)]
+            for idx, cand, fut in futures:
+                try:
+                    results[idx] = fut.result()
+                except EvaluationPaused as exc:
+                    if paused is None:
+                        paused = exc
+                except TimeoutError as exc:
+                    results[idx] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
+                except Exception as exc:  # noqa: BLE001 - isolate single-candidate errors within batch
+                    results[idx] = EvaluationResult(cand.candidate_id, "failed", error=str(exc))
+                except BaseException as exc:
+                    if fatal is None:
+                        fatal = exc
+        if fatal is not None:
+            raise fatal
+        if paused is not None:
+            raise paused
+        return results
 
 
 def _gateway(url, method, path, body=None):
@@ -334,8 +379,11 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k,
                                     target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
             task_spec = adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed)
+            scorer_workers = max(1, int(((ctx.deploy.get("scheduler") or {}).get("slots") or {}).get("scorer", 1)))
+            evaluator = (_BatchEvaluator(adapter, run_dir, max_workers=scorer_workers)
+                         if scorer_workers > 1 else _Evaluator(adapter, run_dir))
             recipe = CampaignRecipe(task_spec=task_spec, expander=expander, candidate_domain=adapter.domain,
-                                    evaluator=_Evaluator(adapter, run_dir), selector=_Selector(adapter),
+                                    evaluator=evaluator, selector=_Selector(adapter),
                                     surrogate_encoder=adapter.encoder)
             try:
                 result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume,

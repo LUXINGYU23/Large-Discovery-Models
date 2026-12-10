@@ -3,7 +3,7 @@ version: "1"
 backend: d609
 metric: objective
 direction: minimize
-candidate: {format: json, suffixes: [".json"], max_bytes: 262144, submit_max: 4}
+candidate: {format: json, suffixes: [".json"], max_bytes: 262144, submit_max: 32}
 images:
   scorer: ldmrl-d609-scorer:v1
   agent: ldmrl-d609-agent:v1
@@ -19,11 +19,11 @@ bo:
     continuous_dims_range: [11, 236]
     feature_scale_floor: 0.2
     min_fit: 2
-  selector: {name: ucb_kb, beta: 2.0, pool_size: 16, k: 2, seed: 0}
+  selector: {name: ucb_kb, beta: 2.0, pool_size: 128, k: 32, seed: 0}
 reward: {utility: improvement_over_incumbent}
 public:
   instruction: public/task.md
   files: [public_spec.json, mdm2_3eqs.pdb, mdmx_3eqy.pdb]
   metric_keys: [objective]
   failure_reasons: [invalid_candidate, scorer_failed, timeout]
-campaign: {rounds: 20, leaves: 4}
+campaign: {rounds: 10, leaves: 4}
