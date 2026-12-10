@@ -1,5 +1,6 @@
 """Delta CLI sandbox provider."""
 
+import base64
 import json
 import os
 import shlex
@@ -143,9 +144,16 @@ class DeltaCliSandbox:
             self._counter += 1
             path = f"/ldm/exec/{uuid.uuid4().hex}-{self._counter}"
         q = shlex.quote(path)
-        shell = (f"mkdir -p {q}; ( {command}\n) >{q}/out 2>{q}/err; rc=$?; "
-                 f"printf '{{\"rc\":%d,\"out\":%d,\"err\":%d}}\\n' \"$rc\" "
-                 f"\"$(stat -c %s {q}/out)\" \"$(stat -c %s {q}/err)\"")
+        shell = (
+            f"mkdir -p {q}; ( {command}\n) >{q}/out 2>{q}/err; rc=$?; "
+            f"os=$(stat -c %s {q}/out); es=$(stat -c %s {q}/err); ob=''; eb=''; "
+            f"if command -v base64 >/dev/null 2>&1; then "
+            f"[ \"$os\" -gt 0 ] && [ \"$os\" -le 4096 ] && ob=$(base64 {q}/out | tr -d '\\n'); "
+            f"[ \"$es\" -gt 0 ] && [ \"$es\" -le 4096 ] && eb=$(base64 {q}/err | tr -d '\\n'); "
+            f"fi; "
+            f"printf '{{\"rc\":%d,\"out\":%d,\"err\":%d,\"out_b64\":\"%s\",\"err_b64\":\"%s\"}}\\n' "
+            f"\"$rc\" \"$os\" \"$es\" \"$ob\" \"$eb\""
+        )
         args = ["run" if timeout_sec <= 60 else "run-bg", sandbox_id, "--command", shell,
                 "--timeout", max(1, int(timeout_sec)), "--format", "json"]
         if timeout_sec > 60:
@@ -176,7 +184,10 @@ class DeltaCliSandbox:
         outputs = []
         with tempfile.TemporaryDirectory() as temp:
             for name in ("out", "err"):
-                if timed_out or summary.get(name, 0):
+                inline = summary.get(f"{name}_b64")
+                if not timed_out and isinstance(inline, str) and inline:
+                    outputs.append(base64.b64decode(inline))
+                elif timed_out or summary.get(name, 0):
                     target = Path(temp) / name
                     try:
                         self.read(sandbox_id, f"{path}/{name}", target)

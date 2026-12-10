@@ -169,3 +169,23 @@ def test_transient_network_retries_and_post_connect_unknown(monkeypatch, tmp_pat
         "run", "run",
         "run",
     ]
+
+
+def test_exec_inlines_small_output_without_read(monkeypatch):
+    import base64
+
+    provider = DeltaCliSandbox()
+    b64 = base64.b64encode(b'{"ok": true}').decode("ascii")
+    monkeypatch.setattr(
+        provider, "_call",
+        lambda *a, **kw: (0, {"ok": True, "data": {"result_summary": {
+            "rc": 0, "out": 12, "err": 0, "out_b64": b64, "err_b64": "",
+        }}}),
+    )
+
+    def fail_read(*args):
+        raise AssertionError("read should not be called when output is inlined")
+
+    monkeypatch.setattr(provider, "read", fail_read)
+    res = provider.exec("s1", "echo hi", timeout_sec=10)
+    assert (res.exit_code, res.stdout, res.stderr) == (0, b'{"ok": true}', b"")
