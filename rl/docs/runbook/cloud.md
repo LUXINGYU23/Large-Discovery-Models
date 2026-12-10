@@ -1,92 +1,303 @@
-# Cloud sandbox runbook
+# Cloud sandbox runbook (Delta Infra)
 
-Choose the execution backend in the deployment configuration; the case stays the
-same. The [sandbox configuration](../config/sandbox.md) describes the provider,
-profile, image mapping and layout fields. For local execution use `local_docker`;
-that path uses Docker, Harbor and Gondolin. A `composite` backend routes campaign,
-episode and close independently to local or sandbox backends. A pure cloud
-configuration uses `type: sandbox`, a Delta CLI provider and task and scorer
-profiles. Confirm that the gateway is reachable from every episode sandbox;
-network reachability determines which mixed routes are practical.
+This runbook covers end-to-end deployment and operation on Delta Infra
+unprivileged cloud sandboxes (no Docker daemon, no KVM, no `CAP_SYS_ADMIN`).
+For object storage and STS setup, see the [Aliyun OSS and STS guide](oss.md).
+For schema details, see [sandbox configuration](../config/sandbox.md) and
+[deployment configuration](../config/deploy.md).
 
-A sandbox campaign can run its Pi sidecar as a process and use the remote tool
-backend. Each tool turn runs in a task sandbox, while the controller retains the
-research tree. Configure the logical case images for both agent and scorer. The
-agent image must contain no evaluator or hidden references; the scorer image is
-never an agent image. Disable shared workspaces on task and scorer sandboxes.
-For Delta, use a non-root agent with `readonly: permissions`, `egress: open` and
-`hide_platform_dirs: false`. This layout cannot enforce network isolation;
-arrange external restrictions appropriate to the deployment.
+## Architecture
 
-## Controller and gateway
+A full cloud deployment splits execution across three unprivileged container
+images plus an external object store (Aliyun OSS):
 
-Provide Python 3.12 or newer, Node and the Pi sidecar dependencies on the
-controller, plus the Delta CLI and its credentials. Install dependencies during
-controller setup. Prepare a deployment file and provider credentials in protected
-files accessible to the controller; do not put credentials in the case, image,
-command line, logs, or repository. Keep a persistent copy of run artifacts
-outside disposable controller storage.
+1. **Controller sandbox (`ldmrl-controller:v1`)**:
+   - Runs the recording gateway (`0.0.0.0:8900`, advertised via
+     `sandbox_expose` and protected by a random path token `/k/<token>`).
+   - Runs the scheduler, SQLite index, sandbox ledger, Pi sidecar as a bare
+     Node process (`ProcessTransport`), `RemoteToolHost`, and `DeltaCliSandbox`.
+   - Holds short-lived credentials in memory-backed `/dev/shm` (`0600`) only.
+2. **Agent sandbox (`<case>-agent:v1`, e.g. `ldmrl-d609-agent:v1`)**:
+   - Runs as non-root `ldmagent` with `readonly: permissions`, `egress: open`,
+     and `hide_platform_dirs: false`.
+   - Single-layer flattened with all evaluator code and hidden references
+     removed. Receives **zero** API keys, Delta tokens, or OSS credentials.
+   - Serves both TTS Route B remote tool turns (`open` / `exec` / file ops /
+     `sync`) and Student episodes (`EpisodeRunner`).
+3. **Scorer sandbox (`<case>-scorer:v1`, e.g. `ldmrl-d609-scorer:v1`)**:
+   - Black-box ground-truth evaluator. Only receives `/input/candidate.json`
+     and returns `/output/report.json`. Never used as an agent image and holds
+     zero credentials.
 
-Use `gateway.advertise.mode: sandbox_expose`, the provider name, the controller
-sandbox ID environment variable, and the listening port. Set `local_url` for the
-controller and `url_file` for the published address. Set `access_token_file` to
-a randomly generated, owner-readable file. The exposed gateway is publicly
-reachable; guard it with the token and protect the URL and logs. See the
-[gateway runbook](gateway.md). A static reachable address may be used where the
-controller has one.
+All child sandboxes are ephemeral and destroyed immediately upon completion
+(`RemoteToolHost.close()` for TTS leaves, `SandboxScorerRunner.run()` `finally`
+block for scorers, and `cloud_flow.sh` `sandbox reap` on exit).
 
-`remote_run.py` can launch a committed snapshot on a configured Delta target.
-Supply an external target configuration and controller bootstrap; for example:
+## 1. Prerequisites on the trusted control host
+
+1. **Install and authenticate `delta-cli`**:
+   - Authenticate `delta-cli` so `~/.delta-infra/config.json` exists with mode
+     `0600`.
+   - Verify account access and CPU-only images:
+
+     ```sh
+     delta-cli usage
+     delta-cli sandbox images --cpu-only
+     ```
+
+2. **Build and register the three custom images**:
+   - Build images on a Docker host with `rl/scripts/build_d609_images.sh`
+     (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and
+     `ldmrl-controller:v1`, verified by built-in probes and `SHA256SUMS`).
+   - Upload the tarballs to the platform registry (or hand off via an OSS
+     staging prefix) so all three appear in `delta-cli sandbox images` with
+     `cpu_only=True`.
+3. **Prepare secrets outside the repository** (all `0600` on the trusted host):
+   - `~/.delta-infra/config.json` — Delta CLI credentials
+   - `~/.config/ldm-rl/aliyun_oss.json` — Aliyun RAM user key (`sts:AssumeRole`
+     only; see [oss.md](oss.md))
+   - `~/.config/ldm-rl/<provider>_api_key` — upstream model provider key (for
+     example `deepseek_api_key`)
+
+   Never place credentials in git, case directories, Docker images, command
+   arguments, or logs.
+
+## 2. Deployment configuration template (`deploy.yaml`)
+
+Create a `deploy.yaml` inside the controller working directory (outside git)
+with placeholders replaced:
+
+```yaml
+data_root: /tmp/ldmrl-run/data
+providers: /tmp/ldmrl-run/providers.yaml
+storage:
+  backend: s3
+  endpoint_url: https://oss-<region>.aliyuncs.com
+  bucket: <BUCKET>
+  prefix: rl_test/<RUN_ID>
+  region: <region>
+  addressing_style: virtual
+  credentials_file: /dev/shm/ldmrl-oss.json
+database:
+  url: "sqlite:///{data_root}/index/ldmrl.sqlite"
+scheduler:
+  backend: {type: sandbox, profile: task-cpu}
+  slots: {episode: 4, campaign: 1, scorer: 8}
+  duty_cycle: 1.0
+  lease_sec: 600
+  heartbeat_sec: 30
+  retry_backoff_sec: 5
+  throttle_ratio: 0.2
+sandbox:
+  providers:
+    cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false}
+  profiles:
+    task-cpu:
+      provider: cloud
+      cpu: 2
+      memory: 4Gi
+      gpu: 0
+      max_life_min: 45
+      ready_timeout_sec: 300
+    scorer-cpu:
+      provider: cloud
+      cpu: 2
+      memory: 4Gi
+      gpu: 0
+      max_life_min: 20
+      ready_timeout_sec: 300
+  images:
+    cloud:
+      ldmrl-d609-agent:v1: ldmrl-d609-agent:v1
+      ldmrl-d609-scorer:v1: ldmrl-d609-scorer:v1
+  layout:
+    user: ldmagent
+    readonly: permissions
+    egress: open
+    hide_platform_dirs: false
+  runtime:
+    pi: {mode: image}
+  scorer_profile: scorer-cpu
+  ledger: "{data_root}/sandbox/ledger.jsonl"
+tts:
+  sidecar:
+    transport: process
+    harness_dir: /opt/ldm-rl/harnesses/pi
+    node: node
+  tool_backend: remote
+gateway:
+  listen: "0.0.0.0:8900"
+  local_url: "http://127.0.0.1:8900"
+  advertise:
+    mode: sandbox_expose
+    provider: cloud
+    sandbox_id_env: OPENSANDBOX_ID
+    port: 8900
+  state_dir: "{data_root}/gateway"
+  url_file: /tmp/ldmrl-run/gateway-url
+  access_token_file: /dev/shm/gw-token
+```
+
+Key settings:
+
+- **`scheduler.slots.scorer`**: controls parallel cloud scorer sandboxes during
+  TTS evaluation (`BatchCandidateEvaluator` runs up to `slots.scorer` concurrent
+  `ldmrl-d609-scorer:v1` sandboxes, writing durable per-candidate receipts to
+  `receipts/r<t>.jsonl` so interrupted batches replay without re-scoring).
+- **`max_life_min`**: set `task-cpu` above the agent profile `wall_time_sec`
+  (30 minutes → `max_life_min: 45`) and set the controller's `--max-life` above
+  the expected campaign wall time (for example `240` minutes for a 10-round
+  campaign).
+- **`shared_workspace: false`**: always disable shared workspaces on controller,
+  agent, and scorer sandboxes so `/dev/shm` and `/workspace` never leak across
+  sandboxes.
+- **`gateway.access_token_file`**: generate a random URL-safe token in
+  `/dev/shm/gw-token` (`0600`). Because `sandbox_expose` publishes a public URL,
+  every request must carry `/k/<token>`. Protect gateway URLs and logs.
+
+See `rl/config/providers.example.yaml` and [providers.md](../config/providers.md)
+for `providers.yaml` (point `auth.key_file` to `/dev/shm/<provider>_api_key`).
+
+## 3. Step-by-step cloud launch workflow
+
+### Step 1 — Create the controller sandbox
+
+```sh
+CREATE_OUT=$(delta-cli sandbox create \
+  --image-name ldmrl-controller:v1 \
+  --cpu 4 --memory 8Gi --gpu 0 \
+  --max-life 240 \
+  --shared-workspace=false \
+  --ready-timeout 300)
+CONTROLLER_SID=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["data"]["sandbox_id"])' "$CREATE_OUT")
+```
+
+### Step 2 — Inject runtime credentials into controller `/dev/shm` (`0600`)
+
+```sh
+delta-cli sandbox write "$CONTROLLER_SID" \
+  --path /dev/shm/delta-infra-config.json \
+  --source "$HOME/.delta-infra/config.json"
+
+delta-cli sandbox write "$CONTROLLER_SID" \
+  --path /dev/shm/deepseek_api_key \
+  --source "$HOME/.config/ldm-rl/deepseek_api_key"
+
+delta-cli sandbox run "$CONTROLLER_SID" --format json --timeout 30 --command 'set -euo pipefail
+chmod 600 /dev/shm/delta-infra-config.json /dev/shm/deepseek_api_key
+mkdir -p "$HOME/.delta-infra"
+ln -sf /dev/shm/delta-infra-config.json "$HOME/.delta-infra/config.json"
+'
+```
+
+### Step 3 — Start prefix-scoped OSS STS auto-refresh on the control host
+
+```sh
+python3 -u rl/scripts/oss_sts.py issue \
+  --sandbox "$CONTROLLER_SID" \
+  --cli-bin delta-cli \
+  --role-arn "acs:ram::<ACCOUNT_ID>:role/<ROLE_NAME>" \
+  --bucket "<BUCKET>" \
+  --prefix "rl_test" \
+  --duration 3600 \
+  --refresh-every 1200 &
+STS_PID=$!
+```
+
+### Step 4 — Verify with a `$0` fake-upstream cloud smoke (optional)
+
+Before spending provider tokens on a new image or cluster, run the official
+scripted-upstream smoke inside the controller:
+
+```sh
+delta-cli sandbox run-bg "$CONTROLLER_SID" --wait --cancel-on-timeout --timeout 1200 --format json --command '
+cd /opt/ldm-rl/rl
+bash scripts/smoke_cloud.sh --case src/ldm_rl/cases/d609/case.yaml --deploy /tmp/d609-cloud.yaml
+'
+```
+
+`smoke_cloud.sh` overrides rounds/pool/batch to small values (`rounds=2`,
+`submit_max <= 4`, `pool_size <= 16`, `k <= 2`), validates remote TTS,
+`sandbox_expose` gateway, cloud episodes, cloud scoring, and all three reward
+types, reaps sandboxes, and prints `SMOKE_CLOUD_OK`.
+
+### Step 5 — Launch the real cloud pipeline
+
+For multi-hour runs, launch `scripts/cloud_flow.sh` detached (`setsid`) inside
+the controller so a transient control-host disconnect never cancels the run:
+
+- **TTS sampling + snapshot export only** (`--through-stage export`):
+
+  ```sh
+  bash scripts/cloud_flow.sh \
+    --deploy /tmp/ldmrl-run/deploy.yaml \
+    --case src/ldm_rl/cases/d609/case.yaml \
+    --teacher deepseek/deepseek-v4-flash \
+    --student deepseek/deepseek-v4-flash \
+    --run-id "<RUN_ID>" \
+    --m 2 --reward all --through-stage export
+  ```
+
+- **Full RL data production** (TTS + export + Student episodes + Group Close +
+  all 3 rewards): change `--through-stage export` to `--through-stage reward`.
+
+Alternatively, `remote_run.py` can launch a committed snapshot against a
+configured `delta_sandbox` target (`--detach` / `--attach` / `--stop`):
 
 ```sh
 python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote cloud --slot cloud --detach -- \
   bash scripts/cloud_flow.sh --deploy /path/to/deploy.yaml --case /path/to/case.yaml \
     --teacher provider/model --student provider/model --run-id example --m 2 --reward all --through-stage reward
-python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote cloud --attach SANDBOX_ID:EXEC_ID --kill-on-finish
-# If it must be stopped separately:
-python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote cloud --stop SANDBOX_ID
 ```
 
-The referenced configuration and credentials must exist inside the controller,
-not only on the initiating host. `cloud_flow.sh` waits for the gateway URL,
-runs the pipeline and stops the gateway and reaps orphaned task sandboxes on
-exit. Reap after an interrupted controller with `python -m ldm_rl.cli sandbox
-reap --deploy /path/to/deploy.yaml`, using the same ledger and provider
-configuration. If the controller has been destroyed, use a new controller with
-the same ledger and provider configuration and add `--all-hosts` to reap entries
-from the old host, after confirming no other controller shares that ledger.
-Check `delta-cli sandbox list --status running` and reconcile any remaining
-sandboxes with their provider IDs.
+## 4. Monitoring, reaping, and cleanup
 
-## Pi runtime and troubleshooting
+- **Active sandboxes**: `delta-cli sandbox list --status running` (expect at most
+  `1 + leaves` during TTS expansion or `1 + slots.scorer` during batch scoring).
+- **Progress inside controller**: inspect
+  `data/campaigns/<case>/<run_id>/checkpoint.json` (`state.next_round`,
+  `observations`), `receipts/r*.jsonl`, `gateway/index.jsonl`, and
+  `data/sandbox/ledger.jsonl`.
+- **Reap orphaned sandboxes**: `cloud_flow.sh` runs `sandbox reap` on exit.
+  After an interrupted controller, run:
 
-`image` expects Pi in the task image. `bundle` uploads a gzip-compressed runtime
-archive; `bootstrap` runs the configured installation command in each task
-sandbox. Ensure the controller's process sidecar has a compatible Node runtime
-and its dependencies installed separately.
+  ```sh
+  python -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.yaml
+  ```
 
-If a gateway URL is never published, check listener startup, the controller ID,
-CLI authentication and expose support. If a task cannot reach the gateway,
-check routing and proxy exclusions on both sides. Permissions failures require a
-non-root agent and root-owned read-only inputs; do not silently substitute a
-writable layout. Some minimal images omit utilities such as `free`; install
-needed tools or record that a probe is unavailable. Inspect the sandbox ledger
-and provider state after interrupted work. The fake-upstream smoke can be run
-with `bash scripts/smoke_cloud.sh --deploy /path/to/template.yaml` from `rl/`;
-it requires accessible agent and scorer images and does not validate a real
-provider.
+  If the old controller was destroyed, pass `--all-hosts` from a new controller
+  sharing the same ledger (only after confirming no other live controller shares
+  that ledger), and reconcile with `delta-cli sandbox list --status running`.
+- **Teardown**: once the run finishes and OSS outputs are verified, stop the
+  local `oss_sts.py` refresher (`kill "$STS_PID"`) and destroy the controller
+  sandbox (`delta-cli sandbox kill "$CONTROLLER_SID"`). Confirm
+  `delta-cli sandbox list --status running` shows zero leftover sandboxes from
+  your run.
 
-## Object storage credentials
+## 5. Performance and troubleshooting
 
-Configure the controller with an OSS endpoint, a placeholder bucket and prefix, `addressing_style: virtual`, and `credentials_file: /dev/shm/ldmrl-oss.json`. Probe from the controller image with `python3 scripts/oss_sts.py probe --bucket "$BUCKET"`. If the internal endpoint is reachable, use it; set `bypass_proxy: true` when a proxy is configured. Otherwise use the external endpoint. The probe reports proxy variable names, not values.
-
-Start a detached controller that waits for its credentials, then inject them from the trusted host:
-
-```sh
-out=$(python3 rl/scripts/remote_run.py --remote-config T.json --remote cloud --detach -- \
-  bash -c 'python3 scripts/oss_sts.py wait /dev/shm/ldmrl-oss.json && exec bash scripts/cloud_flow.sh --deploy D.yaml --case C.yaml ...')
-sid=$(sed -n 's/^SANDBOX_ID=//p' <<<"$out")
-python3 rl/scripts/oss_sts.py issue --sandbox "$sid"
-```
-
-For STS, provide `--role-arn "$ARN" --bucket "$BUCKET" --prefix "$PREFIX" --refresh-every 1200` to `issue` and keep that process running on the trusted host. The default policy restricts access to the specified prefix. The credentials file is owner-readable in the controller's memory-backed filesystem, outside `data_root`; do not transfer it to task or scorer sandboxes. Disable shared workspaces. The controller's Pi must use the remote tool backend: a local tool backend could expose the credentials to model commands.
+- **Fast sync exec & inline small outputs**: `DeltaCliSandbox` uses synchronous
+  `delta-cli sandbox run` for commands with `timeout_sec <= 60` (layout setup,
+  tar transfer, directory creation, remote file tools) and inlines small
+  `stdout`/`stderr` (`<= 4096 B`) in `result_summary` to avoid extra `read`
+  round-trips. Commands with `timeout_sec > 60` (scorer and long agent commands)
+  use `run-bg --wait --cancel-on-timeout`.
+- **Transient network retries**: idempotent `delta-cli` calls (`create` with
+  `--idempotency-key`, `working-directory`, `write`, `read`, `stat`, `expose`,
+  `kill`) and pre-connect `exec` DNS/TCP dial failures automatically retry up to
+  3 times. Post-connect network interruptions during `exec` raise
+  `SandboxUnknownState` rather than blindly re-executing.
+- **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
+  `options ndots:5` into `/etc/resolv.conf`, causing external lookups
+  (`delta-cli`, OSS, provider APIs) to try multiple search domains first.
+  `ldmrl-controller:v1` sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
+  glibc/Python clients. Because `delta-cli` is a static Go binary that reads
+  `/etc/resolv.conf` directly, ask cluster infra to configure
+  `dnsConfig.options: [{name: ndots, value: "1"}]` (and ensure all CoreDNS
+  replicas are healthy) if `delta-cli` calls show multi-second DNS stalls.
+- **Gateway reachability**: if `gateway-url` is not published, verify
+  `OPENSANDBOX_ID` is set in the controller environment, `delta-cli` auth works,
+  and `sandbox expose` is enabled for the account.
+- **Permissions layout**: `readonly: permissions` requires a non-root agent user
+  (`ldmagent`) and root-owned `/workspace/inputs`; never silently weaken to a
+  writable layout.

@@ -9,3 +9,9 @@ runs/
 .env*
 DONE_*.md
 BLOCKED_*.md
+secrets/
+*api_key*
+aliyun_oss*.json
+ldmrl-oss*.json
+config/*.yaml
+!config/*.example.yaml

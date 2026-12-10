@@ -21,6 +21,6 @@ The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and 
 ## Where to go next
 
 - [Documentation by task](docs/index.md), including configuration, operations and data contracts.
-- [Cloud runbook](docs/runbook/cloud.md) and [sandbox configuration](docs/config/sandbox.md) for cloud sandboxes, remote TTS tools, `scripts/smoke_cloud.sh` and `scripts/cloud_flow.sh`.
+- [Cloud runbook (Delta Infra)](docs/runbook/cloud.md), [Aliyun OSS & STS guide](docs/runbook/oss.md) and [sandbox configuration](docs/config/sandbox.md) for cloud sandboxes, remote TTS tools, `scripts/smoke_cloud.sh`, `scripts/cloud_flow.sh` and `scripts/oss_sts.py`.
 - [Architecture](docs/architecture.md), [reward design](docs/rewards.md) and [training data contract](docs/data/contracts.md).
 - `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` contain verification and operational tools.

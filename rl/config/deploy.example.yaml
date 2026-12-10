@@ -2,10 +2,10 @@
 data_root: /path/to/ldm-rl/runs/prod
 providers: /path/to/ldm-rl/config/providers.yaml
 storage: {backend: local}
-# OSS alternative (replace all placeholders):
+# Aliyun OSS alternative (see rl/docs/runbook/oss.md; replace all placeholders):
 # storage:
 #   backend: s3
-#   endpoint_url: https://oss-<region>-internal.aliyuncs.com
+#   endpoint_url: https://oss-<region>.aliyuncs.com
 #   bucket: <bucket>
 #   prefix: <prefix>
 #   region: <region>
