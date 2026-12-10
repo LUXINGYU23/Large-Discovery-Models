@@ -77,16 +77,25 @@ def test_sandbox_transfer_cleanup(monkeypatch):
             local_paths.append(path)
             assert path.stat().st_mode & 0o777 == 0o600
             assert json.loads(path.read_text())["access_key_secret"] == "secret-value"
+        if command[2] == "run":
+            return subprocess.CompletedProcess(command, 0, '{"ok": true, "data": {"exit_code": 0}}', "")
         return subprocess.CompletedProcess(command, 0, '{"ok": true}', "")
     monkeypatch.setattr(oss.subprocess, "run", run)
     args = SimpleNamespace(out=None, cli_bin="delta-cli", sandbox="sandbox-id", sandbox_path="/tmp/credentials")
     oss.write_credentials(args, {"access_key_id": "key-value", "access_key_secret": "secret-value"})
     assert calls[0][-2:] == ["--mode", "600"]
     assert calls[0][calls[0].index("--path") + 1] == "/tmp/credentials.tmp"
-    assert calls[1][-1] == "/tmp/credentials.tmp=/tmp/credentials"
+    assert calls[1][2] == "run" and calls[1][-1] == "mv -f /tmp/credentials.tmp /tmp/credentials"
     assert all("secret-value" not in arg and "key-value" not in arg for command in calls for arg in command)
     assert all(not path.exists() for path in local_paths)
     monkeypatch.setattr(oss.subprocess, "run", lambda *args, **kwargs: subprocess.CompletedProcess([], 0, '{"ok":false}', ""))
+    with pytest.raises(RuntimeError):
+        oss.write_credentials(args, {"access_key_id": "key-value", "access_key_secret": "secret-value"})
+    monkeypatch.setattr(
+        oss.subprocess, "run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(
+            cmd, 0, '{"ok": true, "data": {"exit_code": 1}}' if cmd[2] == "run" else '{"ok": true}', ""),
+    )
     with pytest.raises(RuntimeError):
         oss.write_credentials(args, {"access_key_id": "key-value", "access_key_secret": "secret-value"})
 

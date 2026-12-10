@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import os
+import shlex
 import signal
 import socket
 import subprocess
@@ -95,16 +96,20 @@ def write_credentials(args, payload):
         if target:
             os.replace(name, target)
         else:
+            tmp_remote = args.sandbox_path + ".tmp"
             commands = [
-                [args.cli_bin, "sandbox", "write", args.sandbox, "--path", args.sandbox_path + ".tmp",
+                [args.cli_bin, "sandbox", "write", args.sandbox, "--path", tmp_remote,
                  "--source", name, "--mode", "600"],
-                [args.cli_bin, "sandbox", "mv", args.sandbox, "--entry",
-                 args.sandbox_path + ".tmp=" + args.sandbox_path],
+                [args.cli_bin, "sandbox", "run", args.sandbox, "--format", "json", "--timeout", "30",
+                 "--command", f"mv -f {shlex.quote(tmp_remote)} {shlex.quote(args.sandbox_path)}"],
             ]
             for command in commands:
                 result = subprocess.run(command, capture_output=True, text=True, check=False)
                 try:
-                    ok = json.loads(result.stdout).get("ok")
+                    envelope = json.loads(result.stdout)
+                    ok = bool(envelope.get("ok"))
+                    if ok and command[2] == "run":
+                        ok = (envelope.get("data") or {}).get("exit_code") == 0
                 except (ValueError, AttributeError):
                     ok = False
                 if result.returncode or not ok:
