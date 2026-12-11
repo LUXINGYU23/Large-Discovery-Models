@@ -83,3 +83,68 @@ def test_snapshot_publishes_to_index_and_storage(tmp_path):
     assert row["parent_snapshot_id"] == "dev_d085/run/r0"
     assert storage.exists("snapshots/dev_d085/run/r1/meta.json")
     assert not (root / "snapshots/index.jsonl").exists()
+
+
+def test_shared_s3_and_index_reject_conflicting_parent_across_empty_caches(tmp_path):
+    import io
+    from types import SimpleNamespace
+
+    botocore_exc = pytest.importorskip("botocore.exceptions")
+    pytest.importorskip("zstandard")
+
+    from ldm_rl.index import SqliteIndex
+    from ldm_rl.storage import S3Storage
+
+    class MemoryS3Client:
+        def __init__(self):
+            self.objects = {}
+
+        def head_object(self, Bucket, Key):
+            if (Bucket, Key) not in self.objects:
+                raise botocore_exc.ClientError({"Error": {"Code": "404"}}, "HeadObject")
+            return {}
+
+        def get_object(self, Bucket, Key):
+            if (Bucket, Key) not in self.objects:
+                raise botocore_exc.ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
+
+        def put_object(self, Bucket, Key, Body):
+            self.objects[(Bucket, Key)] = Body if isinstance(Body, bytes) else Body.read()
+
+    storage = S3Storage("http://mem", "bucket", client=MemoryS3Client())
+    index = SqliteIndex(tmp_path / "shared-index.sqlite")
+    snap_rel = Path("snapshots/dev_d085/run/r1")
+
+    cache1 = tmp_path / "controller-1"
+    ctx1 = SimpleNamespace(data_root=cache1, index=index, storage=storage)
+    make_snapshot(adapter(), observations()[:2], 1, 20, cache1 / snap_rel,
+                  parent_snapshot_id="dev_d085/parent-a/r0", ctx=ctx1)
+
+    # Second controller with empty local cache must not overwrite with a different parent.
+    cache2 = tmp_path / "controller-2"
+    ctx2 = SimpleNamespace(data_root=cache2, index=index, storage=storage)
+    with pytest.raises(ValueError, match="different parent"):
+        make_snapshot(adapter(), observations()[:1], 1, 20, cache2 / snap_rel,
+                      parent_snapshot_id="dev_d085/parent-b/r0", ctx=ctx2)
+    assert not (cache2 / snap_rel / "meta.json").exists()
+    assert index.query("snapshots", {"snapshot_id": "dev_d085/run/r1"})[0]["parent_snapshot_id"] == (
+        "dev_d085/parent-a/r0"
+    )
+    remote_history = json.loads(storage.read_bytes("snapshots/dev_d085/run/r1/visible/history.json"))
+    assert len(remote_history["observations"]) == 2
+
+    # Even with an empty index, storage-level meta.json blocks conflicting parent overwrite.
+    cache3 = tmp_path / "controller-3"
+    empty_index = SqliteIndex(tmp_path / "empty-index.sqlite")
+    ctx3 = SimpleNamespace(data_root=cache3, index=empty_index, storage=storage)
+    with pytest.raises(ValueError, match="different parent"):
+        make_snapshot(adapter(), observations()[:1], 1, 20, cache3 / snap_rel,
+                      parent_snapshot_id="dev_d085/parent-b/r0", ctx=ctx3)
+
+    # Matching parent on a fresh local cache restores the original 2-observation snapshot from storage.
+    cache4 = tmp_path / "controller-4"
+    ctx4 = SimpleNamespace(data_root=cache4, index=index, storage=storage)
+    restored = make_snapshot(adapter(), observations()[:1], 1, 20, cache4 / snap_rel,
+                             parent_snapshot_id="dev_d085/parent-a/r0", ctx=ctx4)
+    assert len(json.loads((restored / "visible/history.json").read_text())["observations"]) == 2

@@ -15,31 +15,70 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
                   parent_snapshot_id=None, ctx=None):
     """Materialize prior history and preserve separately supplied private receipts."""
     out_dir = Path(out_dir).resolve()
-
-    def publish():
-        if ctx:
-            root, index, storage = Path(ctx.data_root).resolve(), ctx.index, ctx.storage
-        else:
-            ancestor = next((p for p in out_dir.parents if p.name == "snapshots"), None)
-            if ancestor is None:
-                return out_dir
-            root = ancestor.parent
-            index, storage = SqliteIndex(root / "index/ldmrl.sqlite"), LocalStorage(root)
+    if ctx:
+        root, index, storage = Path(ctx.data_root).resolve(), ctx.index, ctx.storage
         key = out_dir.relative_to(root).as_posix()
         if not key.startswith("snapshots/"):
             raise ValueError("snapshot must be inside data_root/snapshots")
-        meta = json.loads((out_dir / "meta.json").read_text())
-        fields = ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
+        snapshot_id = key.removeprefix("snapshots/")
+    else:
+        ancestor = next((p for p in out_dir.parents if p.name == "snapshots"), None)
+        if ancestor is None:
+            root = index = storage = key = snapshot_id = None
+        else:
+            root = ancestor.parent
+            index, storage = SqliteIndex(root / "index/ldmrl.sqlite"), LocalStorage(root)
+            key = out_dir.relative_to(root).as_posix()
+            snapshot_id = key.removeprefix("snapshots/")
+
+    fields = ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
+
+    def index_row(meta):
+        return {"snapshot_id": snapshot_id, **{name: meta[name] for name in fields if name in meta}}
+
+    def check_existing_remote():
+        if index is None:
+            return None
+        rows = index.query("snapshots", {"snapshot_id": snapshot_id})
+        if rows and rows[0].get("parent_snapshot_id") != parent_snapshot_id:
+            raise ValueError(f"snapshot already exists with a different parent: {snapshot_id}")
+        meta_key = f"{key}/meta.json"
+        if storage.exists(meta_key):
+            remote_meta = json.loads(storage.read_bytes(meta_key).decode("utf-8"))
+            if remote_meta.get("parent_snapshot_id") != parent_snapshot_id:
+                raise ValueError(f"snapshot already exists with a different parent: {snapshot_id}")
+            return remote_meta
+        return None
+
+    def publish():
+        if index is None:
+            return out_dir
+        meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
         storage.put_tree(key, out_dir, plain=tuple(p.relative_to(out_dir).as_posix()
-                                                  for p in out_dir.rglob("*") if p.is_file()))
-        index.upsert("snapshots", [{"snapshot_id": key.removeprefix("snapshots/"),
-                                   **{name: meta[name] for name in fields if name in meta}}])
+                                                   for p in out_dir.rglob("*") if p.is_file()))
+        index.upsert("snapshots", [index_row(meta)])
         return out_dir
+
     if (out_dir / "meta.json").is_file():
-        existing = json.loads((out_dir / "meta.json").read_text())
+        existing = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
         if existing.get("parent_snapshot_id") != parent_snapshot_id:
             raise ValueError(f"snapshot already exists with a different parent: {out_dir}")
+        check_existing_remote()
         return publish()
+
+    remote_meta = check_existing_remote()
+    if remote_meta is not None:
+        if storage.exists(f"{key}/_tree.tar.zst"):
+            storage.get_tree(key, out_dir)
+            index.upsert("snapshots", [index_row(remote_meta)])
+            return out_dir
+        try:
+            storage.get_tree(key, out_dir)
+        except Exception:
+            pass
+        else:
+            index.upsert("snapshots", [index_row(remote_meta)])
+            return out_dir
     case = case_adapter.case
     history = [item for item in observations if item["round"] < round]
     k = case.bo["selector"]["k"]
@@ -50,8 +89,10 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
         state = json.loads(state_path.read_text())
         state.update(rounds_total=rounds_total, remaining_evaluations=remaining)
         _json(state_path, state)
-        meta = json.loads((out_dir / "meta.json").read_text())
+        meta = json.loads((out_dir / "meta.json").read_text(encoding="utf-8"))
         meta.update(source_run=out_dir.parent.name, remaining_evaluations=remaining)
+        if parent_snapshot_id is not None:
+            meta["parent_snapshot_id"] = parent_snapshot_id
         _json(out_dir / "meta.json", meta)
         return publish()
 
