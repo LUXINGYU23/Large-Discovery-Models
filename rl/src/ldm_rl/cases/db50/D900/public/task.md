@@ -7,7 +7,7 @@ Design a fuel-optimal **26-dimensional Multi-Gravity-Assist trajectory with 1 De
 This is the exact **ESA Advanced Concepts Team (ACT) GTOP `Messenger (Full)`** astrodynamics problem, famous as one of the hardest continuous global optimization benchmarks in aerospace engineering due to its chaotic multi-revolution Lambert arcs, resonant Mercury flyby phase locking, and deep funnel structure.
 
 ## Decision Variables (`trajectory_params`: length 26)
-Write `/workspace/candidate.json` with a single key `"trajectory_params"` (array of 26 finite floats strictly within the box bounds in `/workspace/public_spec.json`):
+Write `/workspace/candidate.json` with a single key `"trajectory_params"` (array of 26 finite floats strictly within the box bounds in `/workspace/inputs/public/public_spec.json`):
 - `[0]` `t0_mjd2000` ∈ `[1900.0, 2200.0]`: Launch epoch (MJD2000 days)
 - `[1]` `v_inf_km_s` ∈ `[3.0, 4.05]`: Hyperbolic excess launch speed (km/s)
 - `[2..3]` `u_launch, v_launch` ∈ `[0, 1]`: Launch velocity spherical direction parameters
@@ -23,5 +23,5 @@ The hidden external verifier propagates the exact heliocentric Keplerian/Lambert
 - **Reward `1.0`** corresponds to the hidden published ESA ACT world-record frontier.
 
 ## Requirements
-- Read exact bounds and baseline payload from `/workspace/public_spec.json`.
+- Read exact bounds and baseline payload from `/workspace/inputs/public/public_spec.json`.
 - Output strictly valid JSON to `/workspace/candidate.json` (no NaN/Inf, no duplicate keys, no extra keys).

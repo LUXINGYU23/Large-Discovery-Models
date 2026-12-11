@@ -1,5 +1,5 @@
 Design a 24-hour pump schedule for the published Florianópolis hydraulic benchmark. Read the specification below (mirrored at `/workspace/inputs/public/public_spec.json` when mounted). Write one candidate JSON object to /workspace/candidate.json. Minimize cost while satisfying the stated hydraulic constraints.
-The two-round black-box protocol accepts an object with a candidates array of eight complete designs per round. An individual candidate can also be replayed directly. The host returns all eight observations before the next round.
+Write one UTF-8 JSON file per candidate containing **one single pump-schedule object** directly (keys `B1`..`B6`, `B2b`); do **not** wrap designs in a `{"candidates": [...]}` array envelope. Submit multiple separate single-design `.json` files via `submit_candidates`.
 
 ## Public Specification & Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
 *(Mirrored at `/workspace/inputs/public/public_spec.json` when mounted; full specification and verified starter design included below for blank-container self-containment.)*

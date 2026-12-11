@@ -48,6 +48,127 @@ FORBIDDEN_NAMES = frozenset({
 FORBIDDEN_PARTS = frozenset({"_verifier_refs", "verifier_env", "tests"})
 
 _OPT_BENCH_RE = re.compile(r"/opt/bench/([A-Za-z0-9_./-]+)")
+_WORKSPACE_REF_RE = re.compile(r"/workspace/([A-Za-z0-9_./-]+)")
+_WORKSPACE_KEEP_PREFIXES = ("inputs/", "candidate.json", "candidates")
+
+_BATCH_ENVELOPE_FORBIDDEN_RE = re.compile(
+    r"(?:sole field\s+`?candidates`?"
+    r"|single (?:key|field)\s+`?candidates`?"
+    r"|one field,\s+`?candidates`?"
+    r"|containing only\s+`?candidates`?"
+    r"|candidates array of\s+(?:eight|32)"
+    r"|array of (?:exactly )?32 (?:objects|candidates)"
+    r"|list of (?:exactly )?32 plans"
+    r'|use\s+`?\{"candidates"\s*:\s*\[)',
+    re.IGNORECASE,
+)
+
+# Exact per-task replacements removing legacy batch {"candidates": [...]} instructions
+# so every task.md explicitly specifies ldm-rl's single-candidate-per-file submission contract.
+_SUBMISSION_REWRITES: dict[str, tuple[tuple[str, str], ...]] = {
+    "D901": (
+        (
+            "For this round, write exactly 32 designs to `/workspace/candidate.json`. "
+            "Use a JSON object with the single key `candidates` containing an array of 32 objects "
+            "in the format shown above. Each design has the single key `sites` containing its 61 site IDs.",
+            "For each candidate you submit in this round, write a separate UTF-8 JSON file containing "
+            "**one single candidate object** in the format shown above—sole key `sites` containing "
+            "61 distinct site IDs in 1..79 (for example `{\"sites\": [...]}`). Do **not** wrap designs "
+            "inside a `{\"candidates\": [...]}` array envelope; submit multiple separate single-candidate "
+            "`.json` files via `submit_candidates`.",
+        ),
+    ),
+    "D903": (
+        (
+            "For this round, write exactly 32 candidates to `/workspace/candidate.json` in an object "
+            "with one field, `candidates`. Its value is an array of plans in the format shown above. "
+            "Each plan has one field, `starts`, mapping every job ID to one integer day. The order of "
+            "job IDs is arbitrary. The evaluation protocol supports 20 rounds of 32. Within a round all "
+            "candidates are submitted together before any feedback.",
+            "For each candidate you submit in this round, write a separate UTF-8 JSON file containing "
+            "**one single plan object** in the format shown above—sole field `starts`, mapping every "
+            "required job ID to one integer start day (for example `{\"starts\": {...}}`). The order of "
+            "job IDs is arbitrary. Do **not** wrap plans inside a `{\"candidates\": [...]}` array envelope "
+            "(ignore any legacy `\"round\"` batch schema in `public_spec.json`); submit multiple separate "
+            "single-candidate `.json` files via `submit_candidates`.",
+        ),
+    ),
+    "D916": (
+        (
+            "Write /workspace/candidate.json as one JSON object with the sole field candidates, "
+            "a list of exactly 32 plans. Each plan has exactly two fields.",
+            "For each candidate you submit, write a separate UTF-8 JSON file containing **one single plan "
+            "object** directly (do **not** wrap plans inside a `{\"candidates\": [...]}` envelope; submit "
+            "multiple separate single-candidate `.json` files via `submit_candidates`). Each plan object "
+            "has exactly two fields.",
+        ),
+        (
+            "Malformed JSON or a wrong batch envelope yields one rejection. "
+            "A bad plan in a well-formed batch loses its own slot.",
+            "Malformed JSON, a wrapped `{\"candidates\": [...]}` envelope, or an invalid plan is rejected.",
+        ),
+    ),
+    "D934": (
+        (
+            "Write `/workspace/candidate.json` as a JSON object containing only `candidates`, an array "
+            "of exactly 32 candidates. Each candidate is an object containing only `order`, a list with "
+            "each integer from 1 through 100 exactly once. One failed candidate loses its own slot. "
+            "A malformed batch is rejected. In a full experiment there are 20 rounds. Submit the current round only.",
+            "For each candidate you submit, write a separate UTF-8 JSON file containing **one single "
+            "candidate object** directly—sole key `order`, a list with each integer from 1 through 100 "
+            "exactly once (for example `{\"order\": [...]}`). Do **not** wrap candidates inside a "
+            "`{\"candidates\": [...]}` array envelope (ignore any legacy batch `\"candidates\"` schema "
+            "in `public_spec.json`); submit multiple separate single-candidate `.json` files via "
+            "`submit_candidates`.",
+        ),
+    ),
+    "D525": (
+        (
+            "Write UTF-8 JSON to `/workspace/candidate.json`. To submit one design, use "
+            "`{\"sequence\":\"<full sequence>\"}`. To submit a round, use "
+            "`{\"candidates\":[{\"sequence\":\"<full sequence>\"}, ...]}` and include exactly eight "
+            "distinct new designs. The placeholder and ellipsis stand for your actual bases and remaining "
+            "entries. Use the documented keys only. When a suite runner explicitly requests separate "
+            "files, write one single-design object per requested slot.",
+            "Write one UTF-8 JSON file per candidate containing **one single design object** directly: "
+            "`{\"sequence\":\"<full sequence>\"}`. Use the documented `sequence` key only and do **not** "
+            "wrap designs in a `{\"candidates\": [...]}` array envelope; submit multiple separate "
+            "single-design `.json` files via `submit_candidates`.",
+        ),
+    ),
+    "D560": (
+        (
+            "The two-round black-box protocol accepts an object with a candidates array of eight "
+            "complete designs per round. An individual candidate can also be replayed directly. "
+            "The host returns all eight observations before the next round.",
+            "Write one UTF-8 JSON file per candidate containing **one single pump-schedule object** "
+            "directly (keys `B1`..`B6`, `B2b`); do **not** wrap designs in a `{\"candidates\": [...]}` "
+            "array envelope. Submit multiple separate single-design `.json` files via `submit_candidates`.",
+        ),
+    ),
+    "D562": (
+        (
+            "Submit a JSON object with times_min and methanol_pct in /workspace/candidate.json for "
+            "individual evaluation, or a candidates array of exactly eight complete designs for a round. "
+            "The external evaluator returns the observations after all eight submissions. Each interface "
+            "has two rounds. A rejected submission consumes its slot.",
+            "Write one UTF-8 JSON file per candidate containing **one single JSON object** with "
+            "`times_min` and `methanol_pct` directly (do **not** wrap designs in a "
+            "`{\"candidates\": [...]}` array envelope); submit multiple separate single-design `.json` "
+            "files via `submit_candidates`.",
+        ),
+    ),
+    "D564": (
+        (
+            "Submit one complete design as JSON to /workspace/candidate.json or a batch with the single "
+            "field candidates containing eight complete designs. Feedback is returned by the independent "
+            "verifier after a round. Each interface has two rounds. Every submitted design consumes one slot.",
+            "Write one UTF-8 JSON file per candidate containing **one single complete design JSON object** "
+            "with sole field `salt_M` directly (do **not** wrap designs in a `{\"candidates\": [...]}` "
+            "array envelope); submit multiple separate single-design `.json` files via `submit_candidates`.",
+        ),
+    ),
+}
 
 _UPSTREAM_PY312_AGENTS = frozenset({"D794", "D802"})
 
@@ -121,6 +242,7 @@ TASKS_50: list[dict[str, Any]] = [
         "encoder_params": {
             "mode": "unsigned_ids",
             "key": "sites",
+            "id_start": 1,
             "universe_size": 79,
             "min_count": 61,
             "max_count": 61,
@@ -224,7 +346,7 @@ TASKS_50: list[dict[str, Any]] = [
             "outer_keys": ["ISS1", "ISS2", "ISS3"],
             "scalar_keys": ["damping", "stiffness"],
             "filters_key": "filters",
-            "max_filters": 2,
+            "max_filters": 3,
         },
     },
     {
@@ -676,34 +798,95 @@ def _download_task_public(task_id: str, out_dir: Path, token: str, siblings: lis
 
 
 def rewrite_public_paths(pub_dir: Path) -> list[str]:
-    """Rewrite /opt/bench/<file> to /workspace/inputs/public/<file> and verify every target exists."""
+    """Rewrite /opt/bench/<file> and /workspace/<public_file> to /workspace/inputs/public/<file>."""
     rewritten_refs: list[str] = []
     for path in sorted(pub_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in (".md", ".json", ".txt", ".yaml", ".yml"):
             continue
         raw = path.read_text(encoding="utf-8")
-        if "/opt/bench" not in raw:
-            continue
+        updated = raw
 
-        def _replace(match: re.Match[str]) -> str:
-            rel = match.group(1)
-            suffix = ""
-            while rel and not (pub_dir / rel).is_file() and rel[-1] in ".,;:!?)":
-                suffix = rel[-1] + suffix
-                rel = rel[:-1]
-            if not rel or not (pub_dir / rel).is_file():
-                raise FileNotFoundError(
-                    f"dangling /opt/bench/{match.group(1)} reference in {path}; not found in {pub_dir}"
-                )
-            rewritten_refs.append(rel)
-            return f"/workspace/inputs/public/{rel}{suffix}"
-
-        updated = _OPT_BENCH_RE.sub(_replace, raw)
         if "/opt/bench" in updated:
-            raise ValueError(f"residual /opt/bench reference remains in {path}")
+            def _replace_opt_bench(match: re.Match[str]) -> str:
+                rel = match.group(1)
+                suffix = ""
+                while rel and not (pub_dir / rel).is_file() and rel[-1] in ".,;:!?)":
+                    suffix = rel[-1] + suffix
+                    rel = rel[:-1]
+                if not rel or not (pub_dir / rel).is_file():
+                    raise FileNotFoundError(
+                        f"dangling /opt/bench/{match.group(1)} reference in {path}; not found in {pub_dir}"
+                    )
+                rewritten_refs.append(rel)
+                return f"/workspace/inputs/public/{rel}{suffix}"
+
+            updated = _OPT_BENCH_RE.sub(_replace_opt_bench, updated)
+            if "/opt/bench" in updated:
+                raise ValueError(f"residual /opt/bench reference remains in {path}")
+
+        if "/workspace/" in updated:
+            def _replace_workspace(match: re.Match[str]) -> str:
+                raw_rel = match.group(1)
+                if raw_rel.startswith(_WORKSPACE_KEEP_PREFIXES):
+                    return match.group(0)
+                rel = raw_rel
+                suffix = ""
+                while rel and not (pub_dir / rel).is_file() and rel[-1] in ".,;:!?)":
+                    suffix = rel[-1] + suffix
+                    rel = rel[:-1]
+                if rel and (pub_dir / rel).is_file():
+                    rewritten_refs.append(rel)
+                    return f"/workspace/inputs/public/{rel}{suffix}"
+                return match.group(0)
+
+            updated = _WORKSPACE_REF_RE.sub(_replace_workspace, updated)
+
         if updated != raw:
             path.write_text(updated, encoding="utf-8")
     return sorted(set(rewritten_refs))
+
+
+def sanitize_submission_instructions(task_id: str, pub_dir: Path) -> bool:
+    """Rewrite legacy multi-candidate {"candidates":[...]} task.md rules to single-candidate files."""
+    task_md = pub_dir / "task.md"
+    raw = task_md.read_text(encoding="utf-8")
+    updated = raw
+    changed = False
+    for old, new in _SUBMISSION_REWRITES.get(task_id, ()):
+        if old in updated:
+            updated = updated.replace(old, new)
+            changed = True
+        elif new not in updated:
+            raise ValueError(f"expected submission snippet not found in {task_md} for {task_id}")
+    match = _BATCH_ENVELOPE_FORBIDDEN_RE.search(updated)
+    if match:
+        raise ValueError(
+            f"unreconciled batch-envelope wording {match.group(0)!r} remains in {task_md} for {task_id}"
+        )
+    if updated != raw:
+        task_md.write_text(updated, encoding="utf-8")
+    return changed
+
+
+def resolve_baseline_path(
+    task_id: str,
+    *,
+    baselines_dir: Path | None = None,
+    hf_cache_dir: Path | None = None,
+) -> Path | None:
+    """Locate baseline.json from --baselines-dir or fall back to --hf-cache-dir _verifier_refs."""
+    if baselines_dir is not None:
+        candidate = baselines_dir / f"{task_id}.json"
+        if candidate.is_file():
+            return candidate
+    if hf_cache_dir is not None:
+        candidate = hf_cache_dir / "final/tasks" / task_id / "tests/_verifier_refs/baseline.json"
+        if not candidate.is_file():
+            raise FileNotFoundError(
+                f"missing baseline reference {candidate} under --hf-cache-dir for {task_id}"
+            )
+        return candidate
+    return None
 
 
 def _contains_exact(obj: Any, target: Any) -> bool:
@@ -831,6 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
 
     registry_tasks: list[dict[str, Any]] = []
     total_rewrites = 0
+    total_sanitized = 0
     for task in TASKS_50:
         tid = task["task_id"]
         task_dir = args.out_dir / tid
@@ -840,6 +1024,8 @@ def main(argv: list[str] | None = None) -> int:
 
         rewritten = rewrite_public_paths(pub_dir)
         total_rewrites += len(rewritten)
+        if sanitize_submission_instructions(tid, pub_dir):
+            total_sanitized += 1
 
         public_files = sorted(
             p.relative_to(pub_dir).as_posix()
@@ -857,7 +1043,9 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8",
         )
 
-        baseline_path = (args.baselines_dir / f"{tid}.json") if args.baselines_dir else None
+        baseline_path = resolve_baseline_path(
+            tid, baselines_dir=args.baselines_dir, hf_cache_dir=args.hf_cache_dir
+        )
         embedded, embed_mode = detect_baseline_embedding(pub_dir, baseline_path)
         registry_tasks.append({
             "task_id": tid,
@@ -913,7 +1101,7 @@ def main(argv: list[str] | None = None) -> int:
         f"{registry['counts']['final51']} final51 / {registry['counts']['final_new']} final_new, "
         f"baseline_embedded={registry['counts']['baseline_embedded']}/50 "
         f"(exact_dict={registry['counts']['baseline_embedded_exact_dict']}), "
-        f"rewritten_refs={total_rewrites}"
+        f"rewritten_refs={total_rewrites}, sanitized_instructions={total_sanitized}"
     )
     return 0
 

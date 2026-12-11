@@ -17,4 +17,4 @@ Every candidate is solved in full 3D time-domain Maxwell's equations by the comp
 - **Hard constraints**: feed probe `>= 2.0 mm` inside main patch; every etched slot `>= 1.5 mm` from feed probe; all parasitic strips within `[-34, +34] mm`; passive `max |S11| <= 1.05`.
 - **Baseline (`S0`)**: `score = 0.9197 dB` (reward `0.0`).
 
-Read exact bounds from `/workspace/public_spec.json` and write strictly valid JSON to `/workspace/candidate.json`.
+Read exact bounds from `/workspace/inputs/public/public_spec.json` and write strictly valid JSON to `/workspace/candidate.json`.

@@ -350,9 +350,9 @@ def _synthetic_subset(case, params, spec, index):
     starter = _starter_from_spec(spec)
     if mode == "unsigned_ids":
         key = params["key"]
-        id_min = params.get("id_min", 1)
+        id_min = params.get("id_start", params.get("id_min", 1))
         universe = params.get("universe_size", 79)
-        id_max = min(params.get("id_max", universe), universe - 1) if id_min >= 1 else universe - 1
+        id_max = id_min + universe - 1
         base = list(starter[key]) if (starter and key in starter) else list(range(id_min, id_min + params.get("min_count", 61)))
         if index == 0:
             return {key: base}

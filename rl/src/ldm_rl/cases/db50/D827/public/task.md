@@ -6,7 +6,7 @@ Design smooth, bandwidth-limited 4 GS/s arbitrary waveform generator (AWG) micro
 In realistic superconducting hardware operating in the straddling regime ($|\Delta| < |\alpha|$, with $\alpha_1/2\pi = -310\text{ MHz}$, $\alpha_2/2\pi = -330\text{ MHz}$, $\Delta_1/2\pi = +150\text{ MHz}$, $g/2\pi = 12\text{ MHz}$), fast 40 ns gates suffer from severe $|11\rangle \leftrightarrow |20\rangle / |02\rangle$ leakage, dressed $ZZ$ crosstalk, and AC-Stark single-qubit phase errors. Suppressing coherent errors AND leakage across all 5 hardware noise points simultaneously requires precise coordinated multi-channel pulse shaping (`u1x, u1y, u2x, u2y, dz1`).
 
 ## Design Specification
-Read `/workspace/public_spec.json` for exact Hamiltonian parameters, sampling grid, noise ensemble, and baseline pulse:
+Read `/workspace/inputs/public/public_spec.json` for exact Hamiltonian parameters, sampling grid, noise ensemble, and baseline pulse:
 - **5 AWG control channels × 12 sine harmonics = 60 continuous parameters**:
   $$u_m(t_n) = \sum_{k=1}^{12} c_{m,k} \sin\!\left(\frac{\pi k t_n}{T_g}\right), \qquad t_n = (n + 0.5)\,\Delta t,\; n = 0,\dots,159,\; \Delta t = 0.25\text{ ns}$$
   - `u1x`, `u1y`: in-phase & quadrature (DRAG) microwave drives on Transmon 1 (`MHz`)

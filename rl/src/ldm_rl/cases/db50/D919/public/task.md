@@ -7,7 +7,7 @@ Co-design all **32 continuous transistor dimensions, bias mirrors, inductive-deg
 - `SS` (`125 °C`, `VDD = 1.62 V`, `vth0 = 0.43 V`, `u0 = 0.037 m²/V·s`)
 
 ## Decision Variables (`lna_params`: length 32)
-Write `/workspace/candidate.json` with a single key `"lna_params"` (array of 32 finite floats strictly within the box bounds in `/workspace/public_spec.json`).
+Write `/workspace/candidate.json` with a single key `"lna_params"` (array of 32 finite floats strictly within the box bounds in `/workspace/inputs/public/public_spec.json`).
 
 ## Hard Constraints (must hold simultaneously across ALL 3 PVT corners)
 1. **In-band Forward Gain (`5.15–5.85 GHz`)**: $\min |S_{21}| \ge 18.0\text{ dB}$

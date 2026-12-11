@@ -19,4 +19,4 @@ Co-design the **body/leg morphology**, **closed-loop IMU roll/pitch/yaw balance 
   6. Minimum forward progress `dist_x >= 0.60 m`
 - **Baseline (`S0`)**: `score = 0.2911` (`dist_x = 0.604 m`, `CoT = 5.974`, reward `0.0`).
 
-Read `/workspace/public_spec.json` for exact bounds and write strictly valid JSON to `/workspace/candidate.json`.
+Read `/workspace/inputs/public/public_spec.json` for exact bounds and write strictly valid JSON to `/workspace/candidate.json`.

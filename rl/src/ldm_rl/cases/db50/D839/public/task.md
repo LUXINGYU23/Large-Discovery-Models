@@ -12,7 +12,7 @@ Optimize **40 structural and seismic-retrofit variables** across an 8-story, 2-b
 4. **No P-Delta collapse**: all 3 nonlinear dynamic time-history analyses must converge cleanly to $t = 11.0\text{ s}$.
 
 ## Baseline & Output Format
-See `/workspace/public_spec.json` for geometry, cost law, bounds, and the feasible baseline (`baseline_score = 2.3208%`).
+See `/workspace/inputs/public/public_spec.json` for geometry, cost law, bounds, and the feasible baseline (`baseline_score = 2.3208%`).
 Write your candidate JSON to `/workspace/candidate.json` with exact keys:
 ```json
 {"col_ext_scale": [...8...], "col_int_scale": [...8...], "beam_scale": [...8...], "viscous_damper_c": [...8...], "brb_fy_mn": [...8...]}

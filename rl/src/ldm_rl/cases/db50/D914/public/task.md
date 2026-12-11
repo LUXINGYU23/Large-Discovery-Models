@@ -8,9 +8,9 @@ All catalytic and structural disulfide sites (`S160`, `D206`, `H237`, `Y87`, `M1
 ## Objective & Hard Biophysical Constraints
 - **Objective (maximize)**: Thermostability energy gain `ddG_gain = E_WT - E_mut` [EvoEF2 REU], evaluated via 3D side-chain repacking (`BuildMutant`) + full structural stability scoring (`ComputeStability`).
 - **Hard constraints**:
-  1. `"sequence_36"` is a 36-character uppercase string over the 20 canonical amino acids (`ACDEFGHIKLMNPQRSTVWY`) corresponding to the 36 ordered positions in `/workspace/public_spec.json`.
+  1. `"sequence_36"` is a 36-character uppercase string over the 20 canonical amino acids (`ACDEFGHIKLMNPQRSTVWY`) corresponding to the 36 ordered positions in `/workspace/inputs/public/public_spec.json`.
   2. Substitution budget: at most **18 substitutions** from wild-type (`n_mut <= 18`).
   3. Biophysical charge neutrality: net formal charge shift `|net_charge(mut) - net_charge(WT)| <= 2` (`D/E = -1`, `K/R = +1`).
 - **Baseline (`S0`)**: Wild-type `6EQE` (`ddG_gain = 0.0 REU`, `E_WT = -1401.0200 REU`, reward `0.0`).
 
-Read the exact 36 residue indices and wild-type sequence from `/workspace/public_spec.json` and write strictly valid JSON `{"sequence_36": "..."}` to `/workspace/candidate.json`.
+Read the exact 36 residue indices and wild-type sequence from `/workspace/inputs/public/public_spec.json` and write strictly valid JSON `{"sequence_36": "..."}` to `/workspace/candidate.json`.

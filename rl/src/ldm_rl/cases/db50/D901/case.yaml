@@ -29,6 +29,7 @@ bo:
     params:
       mode: unsigned_ids
       key: sites
+      id_start: 1
       universe_size: 79
       min_count: 61
       max_count: 61

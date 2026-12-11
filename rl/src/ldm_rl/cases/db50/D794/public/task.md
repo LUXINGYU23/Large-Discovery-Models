@@ -39,5 +39,5 @@ Using ConStellaration's verbatim normalized infinity-norm constraint violation (
 
 ## Baseline & Reference
 
-`/workspace/public_spec.json` provides a feasible published `(7, 13)` `n_field_periods=3` QI stellarator baseline (`baseline_candidate`) achieving `baseline_score = 7.527051` (`feasibility = 0.000000`).
+`/workspace/inputs/public/public_spec.json` provides a feasible published `(7, 13)` `n_field_periods=3` QI stellarator baseline (`baseline_candidate`) achieving `baseline_score = 7.527051` (`feasibility = 0.000000`).
 The published `(7, 13)` ConStellaration leaderboard reference achieves `incumbent_score = 13.658474`.

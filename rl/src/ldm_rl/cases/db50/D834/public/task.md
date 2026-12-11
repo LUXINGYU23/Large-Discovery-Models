@@ -17,7 +17,7 @@ $$J = 10^4 \cdot \left(0.40\,C_D(0.55) + 0.25\,C_D(0.85) + 0.20\,C_D(1.15) + 0.1
 5. **Full convergence**: all 5 $C_L$ flight points ($0.55, 0.85, 1.15, 0.20, 1.45$) must converge cleanly.
 
 ## Baseline & Output Format
-See `/workspace/public_spec.json` for exact CST equations, cosine $x$-grid, bounds, and the feasible baseline (`baseline_score = 76.4400` drag counts).
+See `/workspace/inputs/public/public_spec.json` for exact CST equations, cosine $x$-grid, bounds, and the feasible baseline (`baseline_score = 76.4400` drag counts).
 Write your candidate JSON to `/workspace/candidate.json` with exact keys:
 ```json
 {"cst_upper": [...16 floats...], "cst_lower": [...16 floats...]}

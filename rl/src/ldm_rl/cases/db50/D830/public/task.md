@@ -6,7 +6,7 @@ Solve a **120-dimensional mixed-integer preventive $N-1$ Security-Constrained AC
 Real independent system operators (ISOs) must dispatch generators economically while guaranteeing that the grid survives **any single critical transmission line outage** ($N-1$ security) without thermal cascading or voltage collapse. Under stressed peak loading, naive minimum-cost dispatch overloads multiple $N-1$ corridors above `128%` emergency thermal limits; conversely, naive minimum-loss security dispatch costs `$193,447.65/hr`. Reaching the true economic $N-1$-secure frontier requires jointly optimizing generator active-power merit order, reactive voltage setpoints (`gen_vm_pu`, `slack_vm_pu`), and discrete transformer tap ratios (`trafo_tap_pos`) across the full nonlinear AC Newton-Raphson power flow equations and all 6 monitored $N-1$ contingencies (`lines 29, 128, 2, 30, 85, 126`).
 
 ## Design Specification
-Read `/workspace/public_spec.json` for exact generator bounds `[p_min_mw, p_max_mw]`, quadratic fuel cost coefficients `(c0, c1, c2)`, slack bus limits, contingency corridor endpoints, and the baseline security dispatch:
+Read `/workspace/inputs/public/public_spec.json` for exact generator bounds `[p_min_mw, p_max_mw]`, quadratic fuel cost coefficients `(c0, c1, c2)`, slack bus limits, contingency corridor endpoints, and the baseline security dispatch:
 - **`gen_p_mw`** (`53 floats`): active power output of generators `0..52` within `[p_min_mw, p_max_mw]`.
 - **`gen_vm_pu`** (`53 floats in [0.94, 1.06]`): generator bus voltage setpoints (p.u.).
 - **`slack_vm_pu`** (`float in [0.94, 1.06]`): slack bus (`bus 68`) voltage setpoint (p.u.).

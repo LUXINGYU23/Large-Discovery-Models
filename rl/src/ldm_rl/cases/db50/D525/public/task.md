@@ -6,7 +6,7 @@ Read the target in dot-bracket notation, the published SAMFEO baseline sequence,
 
 ## Submission
 
-Write UTF-8 JSON to `/workspace/candidate.json`. To submit one design, use `{"sequence":"<full sequence>"}`. To submit a round, use `{"candidates":[{"sequence":"<full sequence>"}, ...]}` and include exactly eight distinct new designs. The placeholder and ellipsis stand for your actual bases and remaining entries. Use the documented keys only. When a suite runner explicitly requests separate files, write one single-design object per requested slot.
+Write one UTF-8 JSON file per candidate containing **one single design object** directly: `{"sequence":"<full sequence>"}`. Use the documented `sequence` key only and do **not** wrap designs in a `{"candidates": [...]}` array envelope; submit multiple separate single-design `.json` files via `submit_candidates`.
 
 The standard discovery budget is 20 rounds of eight designs. A runner can set a shorter evaluation horizon. Commit the whole round before requesting feedback. Use designs from prior rounds as starting points and submit new sequences. The best legal design determines the round result. Earlier slots break exact ties. A round with zero legal designs is invalid.
 

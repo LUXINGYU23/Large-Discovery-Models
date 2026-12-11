@@ -12,4 +12,4 @@ The starting layout costs 0.05620536095968027 EUR/kWh. The published target (`in
 {"sites": [1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18, 19, 20, 22, 23, 24, 26, 28, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 43, 45, 47, 49, 50, 52, 53, 54, 55, 57, 58, 59, 60, 62, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78]}
 ```
 
-For this round, write exactly 32 designs to `/workspace/candidate.json`. Use a JSON object with the single key `candidates` containing an array of 32 objects in the format shown above. Each design has the single key `sites` containing its 61 site IDs.
+For each candidate you submit in this round, write a separate UTF-8 JSON file containing **one single candidate object** in the format shown above—sole key `sites` containing 61 distinct site IDs in 1..79 (for example `{"sites": [...]}`). Do **not** wrap designs inside a `{"candidates": [...]}` array envelope; submit multiple separate single-candidate `.json` files via `submit_candidates`.
