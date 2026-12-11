@@ -7,6 +7,7 @@ name = "ldm-rl"
 version = "0.0.1"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "large-discovery-models",
     "numpy>=1.26",
     "pyyaml>=6.0",
     "aiohttp>=3.9",
@@ -33,3 +34,6 @@ postgres = ["psycopg[binary]>=3.1"]
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
 ignore = ["E731", "E741"]
+
+[tool.uv.sources]
+large-discovery-models = { path = "..", editable = true }
