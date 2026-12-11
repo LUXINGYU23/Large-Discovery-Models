@@ -8,6 +8,15 @@ from ldm_tts.contracts import AcquisitionSpec
 from ldm_tts.optimization.records import BOObservation, BOPrediction, BOSelectionResult
 
 
+def _cat_mismatch(left, right):
+    if left.shape[0] * right.shape[0] * left.shape[1] <= 5_000_000:
+        return np.mean(left[:, None, :] != right[None, :, :], axis=2)
+    mismatch = np.zeros((len(left), len(right)))
+    for dim in range(left.shape[1]):
+        mismatch += left[:, None, dim] != right[None, :, dim]
+    return mismatch / left.shape[1]
+
+
 def kernel_matrix(left: np.ndarray, right: np.ndarray, spec: dict) -> np.ndarray:
     left, right = np.asarray(left, dtype=float), np.asarray(right, dtype=float)
     kind = spec["type"]
@@ -16,8 +25,10 @@ def kernel_matrix(left: np.ndarray, right: np.ndarray, spec: dict) -> np.ndarray
                    for c in spec["components"])
     if kind == "tanimoto":
         dot = left @ right.T
-        denom = np.sum(left * left, axis=1)[:, None] + np.sum(right * right, axis=1)[None, :] - dot
-        return np.divide(dot, denom, out=np.ones_like(dot), where=denom > 1e-12)
+        left_sq = np.sum(left * left, axis=1)[:, None]
+        right_sq = np.sum(right * right, axis=1)[None, :]
+        denom = left_sq + right_sq - dot
+        return np.divide(dot, denom, out=np.where((left_sq == 0) & (right_sq == 0), 1.0, 0.0), where=denom > 0)
     if kind == "ard_matern52":
         scales = np.asarray(spec["lengthscales"], dtype=float)
         left, right = left / scales, right / scales
@@ -25,14 +36,7 @@ def kernel_matrix(left: np.ndarray, right: np.ndarray, spec: dict) -> np.ndarray
     else:
         lengthscale = float(spec["lengthscale"])
     if kind == "categorical":
-        if left.shape[0] * right.shape[0] * left.shape[1] <= 5_000_000:
-            mismatch = np.mean(left[:, None, :] != right[None, :, :], axis=2)
-        else:
-            mismatch = np.zeros((len(left), len(right)))
-            for dim in range(left.shape[1]):
-                mismatch += left[:, None, dim] != right[None, :, dim]
-            mismatch /= left.shape[1]
-        return np.exp(-mismatch / lengthscale)
+        return np.exp(-_cat_mismatch(left, right) / lengthscale)
     left_sq = np.sum(left * left, axis=1)[:, None]
     right_sq = np.sum(right * right, axis=1)[None, :]
     d2 = np.maximum(left_sq + right_sq - 2.0 * left @ right.T, 0.0)
@@ -42,6 +46,24 @@ def kernel_matrix(left: np.ndarray, right: np.ndarray, spec: dict) -> np.ndarray
         r = np.sqrt(d2) / lengthscale
         return (1 + np.sqrt(5.0) * r + 5.0 / 3.0 * r * r) * np.exp(-np.sqrt(5.0) * r)
     raise ValueError(f"unknown kernel type {kind!r}")
+
+
+def _fast_gp_dict(gp):
+    return {"available": True, "x_mean": gp.x_mean, "x_scale": gp.x_std,
+            "training_features": gp.Xz, "alpha": gp.alpha, "cholesky": gp.L,
+            "_l_inv": gp.L_inv, "target_mean": gp.y_mean, "target_scale": gp.y_std,
+            "kernel": gp.kernel}
+
+
+def _predict(gp, vector):
+    xz = (np.asarray(vector, dtype=float)[None, :] - gp.x_mean) / gp.x_std
+    cross = kernel_matrix(xz, gp.Xz, gp.kernel)
+    projected = gp.L_inv @ cross.T
+    # Every component has unit diagonal, including the zero-vector Tanimoto kernel.
+    prior = sum(component["weight"] for component in gp.kernel["components"])
+    mean = gp.y_mean + float((cross @ gp.alpha)[0]) * gp.y_std
+    std = math.sqrt(max(prior - float((projected * projected).sum()), 1e-9)) * gp.y_std
+    return mean, std
 
 
 class AdditiveGPSurrogate:
@@ -116,22 +138,21 @@ class AdditiveGPSurrogate:
             {"type": "categorical", "dims": self.categorical_dims, "lengthscale": lc, "weight": w},
             {"type": "matern52", "dims": self.continuous_dims, "lengthscale": lr, "weight": 1 - w},
         ], "noise": noise}
+        self.L_inv = np.linalg.solve(self.L, eye)
         self.ready, self.fit_status = True, "fitted"
 
     def predict_record(self, candidate_id, vector, *, beta=1.0):
         if self.ready:
-            xz = (np.asarray(vector, dtype=float)[None, :] - self.x_mean) / self.x_std
-            cross = kernel_matrix(xz, self.Xz, self.kernel)
-            projected = np.linalg.solve(self.L, cross.T)
-            prior = kernel_matrix(xz, xz, self.kernel)[0, 0]
-            mean = self.y_mean + float((cross @ self.alpha)[0]) * self.y_std
-            std = math.sqrt(max(prior - float((projected * projected).sum()), 1e-9)) * self.y_std
+            mean, std = _predict(self, vector)
         else:
             scores = [o.scalar_score for o in self.observations]
             mean = float(np.mean(scores)) if scores else 0.0
             std = max(float(np.std(scores)), 0.25) if scores else 0.25
         return BOPrediction.scalar(candidate_id, mean=mean, std=std,
                                    acquisition_score=mean + beta * std)
+
+    def _fast_gp_dict(self):
+        return _fast_gp_dict(self)
 
     def snapshot_fields(self):
         return {"x_mean": self.x_mean.tolist(), "x_scale": self.x_std.tolist(),
@@ -193,7 +214,7 @@ class HybridGPSelector:
         vectors = [representations[c.candidate_id].values for c in candidates]
         if not vectors:
             return BOSelectionResult(())
-        means, cov = gp_joint({"available": True, **self.gp.snapshot_fields()}, vectors)
+        means, cov = gp_joint(self.gp._fast_gp_dict(), vectors)
         predictions = tuple(BOPrediction.scalar(c.candidate_id, mean=means[i],
                             std=math.sqrt(cov[i, i]),
                             acquisition_score=means[i] + self.beta * math.sqrt(cov[i, i]))
@@ -205,8 +226,9 @@ class HybridGPSelector:
             chosen.append(candidates[best].candidate_id)
             remaining.remove(best)
             if self.name == "ucb_kb":
-                denom = cov[best, best] + self.gp.kernel["noise"] * self.gp.y_std ** 2
-                cov -= np.outer(cov[:, best], cov[best, :]) / denom
+                denom = max(float(cov[best, best]), 0.0) + max(self.gp.kernel["noise"] * self.gp.y_std ** 2, 0.0)
+                if denom > 0.0:
+                    cov -= np.outer(cov[:, best], cov[best, :]) / denom
         return BOSelectionResult(tuple(chosen), predictions=predictions)
 
 
@@ -287,10 +309,47 @@ class ModularGPSurrogate:
             return {"type": "additive", "components": parts, "noise": float(np.exp(p[-1]))}
 
         eye = np.eye(len(self.X))
+        blocks = []
+        for kind, dims_ in components:
+            sub = self.Xz[:, dims_]
+            if kind == "tan":
+                data = kernel_matrix(sub, sub, {"type": "tanimoto"})
+            elif kind == "cat":
+                data = _cat_mismatch(sub, sub)
+            elif kind == "cont":
+                sq = np.sum(sub * sub, axis=1)
+                data = np.sqrt(np.maximum(sq[:, None] + sq[None, :] - 2 * sub @ sub.T, 0))
+            else:
+                # Each scale applies to a dimension or a group of dimensions.
+                scale_groups = [[d] for d in dims_] if kind == "ard" else groups
+                data = np.stack([np.sum((self.Xz[:, None, g] - self.Xz[None, :, g]) ** 2, axis=2)
+                                 for g in scale_groups])
+            blocks.append((kind, data))
 
         def objective(p, fit=False):
             spec = spec_for(p)
-            kernel = kernel_matrix(self.Xz, self.Xz, spec)
+            offset = 0
+            kernel = np.zeros_like(eye)
+            for (kind, data), part in zip(blocks, spec["components"], strict=True):
+                if kind == "tan":
+                    block = data
+                elif kind == "cat":
+                    block = np.exp(-data / part["lengthscale"])
+                    offset += 1
+                else:
+                    if kind == "cont":
+                        r = data / part["lengthscale"]
+                        offset += 1
+                    else:
+                        count = len(data)
+                        d2 = np.tensordot(np.exp(-2 * p[offset:offset + count]), data, axes=(0, 0))
+                        r = np.sqrt(np.maximum(d2, 0))
+                        offset += count
+                    block = (1 + np.sqrt(5.0) * r + 5.0 / 3.0 * r * r) * np.exp(-np.sqrt(5.0) * r)
+                kernel += part["weight"] * block
+            if fit:
+                # Serialize exactly the same kernel used for posterior reconstruction.
+                kernel = kernel_matrix(self.Xz, self.Xz, spec)
             for jitter in (1e-8, 1e-7, 1e-6, 1e-5):
                 try:
                     chol = np.linalg.cholesky(kernel + (spec["noise"] + jitter) * eye)
@@ -321,19 +380,20 @@ class ModularGPSurrogate:
                         best, value = trial, score
             step *= 0.5
         _, self.L, self.alpha, self.kernel = objective(best, True)
+        self.L_inv = np.linalg.solve(self.L, eye)
         self.ready, self.fit_status = True, "fitted"
 
     def predict_record(self, candidate_id, vector, *, beta=1.0):
         if self.ready:
-            from ldm_rl.reward.gp_joint import gp_joint
-
-            mean, cov = gp_joint({"available": True, **self.snapshot_fields()}, [vector])
-            mean, std = float(mean[0]), math.sqrt(float(cov[0, 0]))
+            mean, std = _predict(self, vector)
         else:
             scores = [o.scalar_score for o in self.observations]
             mean = float(np.mean(scores)) if scores else 0.0
             std = max(float(np.std(scores)), 0.25) if scores else 0.25
         return BOPrediction.scalar(candidate_id, mean=mean, std=std, acquisition_score=mean + beta * std)
+
+    def _fast_gp_dict(self):
+        return _fast_gp_dict(self)
 
     def snapshot_fields(self):
         return {"x_mean": self.x_mean.tolist(), "x_scale": self.x_std.tolist(),
@@ -398,7 +458,7 @@ class ModularGPSelector:
         from ldm_rl.reward.qei import joint_samples
 
         vectors = [representations[c.candidate_id].values for c in candidates]
-        means, cov = gp_joint({"available": True, **self.gp.snapshot_fields()}, vectors)
+        means, cov = gp_joint(self.gp._fast_gp_dict(), vectors)
         initial_std = np.sqrt(np.maximum(np.diag(cov), 0))
         scores = None
         remaining, chosen = list(range(len(candidates))), []
@@ -426,8 +486,9 @@ class ModularGPSelector:
             chosen.append(best)
             remaining.remove(best)
             if self.name in ("ucb_kb", "ei_kb"):
-                denom = cov[best, best] + self.gp.kernel["noise"] * self.gp.y_std ** 2
-                cov -= np.outer(cov[:, best], cov[best, :]) / denom
+                denom = max(float(cov[best, best]), 0.0) + max(self.gp.kernel["noise"] * self.gp.y_std ** 2, 0.0)
+                if denom > 0.0:
+                    cov -= np.outer(cov[:, best], cov[best, :]) / denom
         predictions = tuple(BOPrediction.scalar(c.candidate_id, mean=float(means[i]), std=float(initial_std[i]),
                                                 acquisition_score=float(scores[i]))
                             for i, c in enumerate(candidates))

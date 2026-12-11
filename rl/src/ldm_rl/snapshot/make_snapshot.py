@@ -1,104 +1,54 @@
 """Construct a round-start snapshot from completed observations."""
-
 import json
 from pathlib import Path
 
+from ldm_rl._util import incumbent_of, publish_snapshot, read_json, write_json, write_visible_dir
 from ldm_rl.index import SqliteIndex
 from ldm_rl.storage import LocalStorage
 
 
-def _json(path, value):
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
-def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None,
-                  parent_snapshot_id=None, ctx=None):
+def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, private_receipts=None, parent_snapshot_id=None, ctx=None):
     """Materialize prior history and preserve separately supplied private receipts."""
     out_dir = Path(out_dir).resolve()
-
     def publish():
         if ctx:
             root, index, storage = Path(ctx.data_root).resolve(), ctx.index, ctx.storage
         else:
-            ancestor = next((p for p in out_dir.parents if p.name == "snapshots"), None)
-            if ancestor is None:
+            if (ancestor := next((p for p in out_dir.parents if p.name == "snapshots"), None)) is None:
                 return out_dir
-            root = ancestor.parent
-            index, storage = SqliteIndex(root / "index/ldmrl.sqlite"), LocalStorage(root)
-        key = out_dir.relative_to(root).as_posix()
-        if not key.startswith("snapshots/"):
+            root, index, storage = ancestor.parent, SqliteIndex(ancestor.parent / "index/ldmrl.sqlite"), LocalStorage(ancestor.parent)
+        if not (key := out_dir.relative_to(root).as_posix()).startswith("snapshots/"):
             raise ValueError("snapshot must be inside data_root/snapshots")
-        meta = json.loads((out_dir / "meta.json").read_text())
-        fields = ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
-        storage.put_tree(key, out_dir, plain=tuple(p.relative_to(out_dir).as_posix()
-                                                  for p in out_dir.rglob("*") if p.is_file()))
-        index.upsert("snapshots", [{"snapshot_id": key.removeprefix("snapshots/"),
-                                   **{name: meta[name] for name in fields if name in meta}}])
+        publish_snapshot(out_dir, storage, index, key.removeprefix("snapshots/"))
         return out_dir
     if (out_dir / "meta.json").is_file():
-        existing = json.loads((out_dir / "meta.json").read_text())
-        if existing.get("parent_snapshot_id") != parent_snapshot_id:
+        if read_json(out_dir / "meta.json").get("parent_snapshot_id") != parent_snapshot_id:
             raise ValueError(f"snapshot already exists with a different parent: {out_dir}")
         return publish()
-    case = case_adapter.case
-    history = [item for item in observations if item["round"] < round]
-    k = case.bo["selector"]["k"]
-    remaining = (rounds_total - round) * k
+    case, history = case_adapter.case, [item for item in observations if item["round"] < round]
+    remaining = (rounds_total - round) * case.bo["selector"]["k"]
     if round == 0:
         case_adapter.r0_snapshot(out_dir)
-        state_path = out_dir / "visible/state.json"
-        state = json.loads(state_path.read_text())
-        state.update(rounds_total=rounds_total, remaining_evaluations=remaining)
-        _json(state_path, state)
-        meta = json.loads((out_dir / "meta.json").read_text())
-        meta.update(source_run=out_dir.parent.name, remaining_evaluations=remaining)
-        _json(out_dir / "meta.json", meta)
+        write_json(out_dir / "visible/state.json", {**read_json(out_dir / "visible/state.json"), "rounds_total": rounds_total, "remaining_evaluations": remaining})
+        write_json(out_dir / "meta.json", {**read_json(out_dir / "meta.json"), "source_run": out_dir.parent.name, "remaining_evaluations": remaining})
         return publish()
-
-    visible, private = out_dir / "visible", out_dir / "private"
-    (visible / "public").mkdir(parents=True)
-    (visible / "history").mkdir()
-    private.mkdir()
-    view = case_adapter.public_view()
-    (visible / "task.md").write_text(view["instruction"], encoding="utf-8")
-    for source in view["files"]:
-        target = visible / "public" / source.relative_to(case.root / "public")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(source.read_bytes())
-    public_history = []
     sign = 1 if case.direction == "maximize" else -1
-    for item in history:
-        metrics = {key: value for key, value in item.get("metrics", {}).items()
-                   if key in case.public["metric_keys"]}
-        public = {key: item[key] for key in ("candidate_id", "round", "status", "candidate")}
-        public["reason"] = item.get("reason") if item.get("reason") in case.public["failure_reasons"] else None
-        public["metrics"] = metrics
-        if item["status"] == "succeeded":
-            public["utility"] = sign * float(metrics[case.metric])
-        public_history.append(public)
-    _json(visible / "state.json", {
-        "case_id": case.case_id, "metric": case.metric, "direction": case.direction,
-        "round": round, "rounds_total": rounds_total, "remaining_evaluations": remaining,
-        "submit_max_candidates": case.candidate["submit_max"],
-    })
-    _json(visible / "history.json", {"observations": public_history})
+    public_history = [
+        {**{k: item[k] for k in ("candidate_id", "round", "status", "candidate")},
+         "reason": item.get("reason") if item.get("reason") in case.public["failure_reasons"] else None,
+         "metrics": (m := {k: v for k, v in item.get("metrics", {}).items() if k in case.public["metric_keys"]}),
+         **({"utility": sign * float(m[case.metric])} if item["status"] == "succeeded" else {})}
+        for item in history
+    ]
+    write_visible_dir(out_dir / "visible", case_adapter, round_idx=round, rounds_total=rounds_total, history=public_history)
+    (private := out_dir / "private").mkdir(parents=True, exist_ok=True)
     receipts = history if private_receipts is None else private_receipts
-    (private / "receipts.jsonl").write_text(
-        "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in receipts), encoding="utf-8"
-    )
-    _json(private / "scorer.json", {"image": case.images["scorer"], **case.scorer})
+    (private / "receipts.jsonl").write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in receipts), encoding="utf-8")
+    write_json(private / "scorer.json", {"image": case.images["scorer"], **case.scorer})
     case_adapter.fit_gp(history)
-    gp = case_adapter.gp_snapshot()
-    _json(private / "gp.json", gp)
-    successful = [item for item in public_history if item["status"] == "succeeded"]
-    best = max(successful, key=lambda item: item["utility"]) if successful else None
-    _json(private / "incumbent.json", {"I_t": best["utility"] if best else None,
-                                       "candidate_id": best["candidate_id"] if best else None})
-    meta = {
-        "case_id": case.case_id, "case_version": case.version, "source_run": out_dir.parent.name,
-        "round": round, "gp_available": gp["available"], "remaining_evaluations": remaining,
-    }
-    if parent_snapshot_id is not None:
-        meta["parent_snapshot_id"] = parent_snapshot_id
-    _json(out_dir / "meta.json", meta)
+    write_json(private / "gp.json", gp := case_adapter.gp_snapshot())
+    write_json(private / "incumbent.json", incumbent_of(public_history))
+    write_json(out_dir / "meta.json", {"case_id": case.case_id, "case_version": case.version, "source_run": out_dir.parent.name, "round": round,
+                                       "gp_available": gp["available"], "remaining_evaluations": remaining,
+                                       **({"parent_snapshot_id": parent_snapshot_id} if parent_snapshot_id is not None else {})})
     return publish()

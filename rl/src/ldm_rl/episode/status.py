@@ -4,97 +4,52 @@ import gzip
 import json
 from pathlib import Path
 
+from ldm_rl._util import read_json, read_jsonl
 from ldm_rl.normalize import classify_call, normalize_responses
 from ldm_rl.tools.calls import successful_response
 
 
-def _context_overflow(proxy_dir, entry):
-    response = proxy_dir / f"{entry['seq']}.response.bin"
-    if not response.is_file():
-        return False
+def _overflow(proxy, entry):
     try:
-        raw = response.read_bytes()
-        body = json.loads(gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw)
-    except (ValueError, UnicodeDecodeError):
+        raw = (proxy / f"{entry['seq']}.response.bin").read_bytes()
+        return (json.loads(gzip.decompress(raw) if raw.startswith(b"\x1f\x8b") else raw).get("error") or {}).get("code") == "context_length_exceeded"
+    except (OSError, ValueError, UnicodeDecodeError):
         return False
-    return (body.get("error") or {}).get("code") == "context_length_exceeded"
 
-
-def _successful(proxy, entry):
-    return successful_response(entry.get("status"), entry.get("error"), proxy / f"{entry['seq']}.response.bin")
-
-
-def classify(episode_dir: Path, *, call_results: dict | None = None,
-             wall_sec: float | None = None, throttle_ratio: float = 0.2,
-             context_window: int = 0) -> tuple[str, str | None]:
-    episode_dir = Path(episode_dir)
-    submission_dir = episode_dir / "raw/agent/submission"
-    submission = submission_dir / "submission.json"
-    if submission.is_file():
-        files = json.loads(submission.read_text())
-        if all((submission_dir / item["file"]).is_file() for item in files):
-            return "ok", None
-
-    exec_path = episode_dir / "raw/exec.json"
-    if exec_path.is_file():
-        data = json.loads(exec_path.read_text())
-        exception_type = data.get("exception_type") or ""
-        finished = bool(data.get("finished"))
+def classify(episode_dir: Path, *, call_results: dict | None = None, wall_sec: float | None = None, throttle_ratio: float = 0.2, context_window: int = 0, expected_calls: int | None = None) -> tuple[str, str | None]:
+    ep, sub_dir = Path(episode_dir), Path(episode_dir) / "raw/agent/submission"
+    entries = sorted(read_jsonl((proxy := ep / "raw/proxy") / "index.jsonl"), key=lambda e: e["seq"])
+    if call_results is None and any(e.get("api") for e in entries):
+        replayed = normalize_responses([{"id": e["seq"], "api": e["api"], "model": e["model"], "context_window": context_window, "status": e["status"], "content_type": e.get("response_content_type"), "response_path": str((proxy / f"{e['seq']}.response.bin").resolve())}
+                                        for e in entries if e.get("api") and e.get("status") is not None and (e.get("outcome") == "ok" or (proxy / f"{e['seq']}.response.bin").is_file())])
+        call_results = {e["seq"]: classify_call(e, replayed.get(e["seq"], {}).get("message"), replayed.get(e["seq"], {}).get("overflow", False), replay_error=replayed.get(e["seq"], {}).get("replay_error")) for e in entries}
+    outcomes = [call_results.get(e["seq"], "provider_error") if call_results is not None else ("context_overflow" if _overflow(proxy, e) else "throttled" if e.get("outcome") == "throttled" else "completed" if successful_response(e.get("status"), e.get("error"), proxy / f"{e['seq']}.response.bin") else "provider_error") for e in entries]
+    if "replay_error" in outcomes or (call_results is not None and "replay_error" in call_results.values()):
+        return "infra_failure", "normalize_error"
+    if expected_calls is not None and len(entries) < expected_calls:
+        return "infra_failure", "missing_capture"
+    if (sub := sub_dir / "submission.json").is_file() and all((sub_dir / x["file"]).is_file() for x in read_json(sub)):
+        if not entries:
+            return "infra_failure", "missing_capture"
+        return "ok", None
+    if (exec_path := ep / "raw/exec.json").is_file():
+        d = read_json(exec_path)
+        exc_type, finished = d.get("exception_type") or "", bool(d.get("finished"))
     else:
-        results = list((episode_dir / "harbor").glob("*/*/result.json"))
-        if len(results) != 1:
+        if len(results := list((ep / "harbor").glob("*/*/result.json"))) != 1:
             return "infra_failure", "env_error"
-        result = json.loads(results[0].read_text())
-        exception = result.get("exception_info") or {}
-        exception_type = exception.get("exception_type") or ""
-        finished = bool((result.get("agent_execution") or {}).get("finished_at"))
-    if exception_type and exception_type != "AgentTimeoutError" and not exception_type.startswith("Verifier"):
+        res = read_json(results[0])
+        exc_type, finished = (res.get("exception_info") or {}).get("exception_type") or "", bool((res.get("agent_execution") or {}).get("finished_at"))
+    if exc_type and exc_type != "AgentTimeoutError" and not exc_type.startswith("Verifier"):
         return "infra_failure", "env_error"
-
-    proxy = episode_dir / "raw/proxy"
-    index = proxy / "index.jsonl"
-    entries = sorted((json.loads(line) for line in index.read_text().splitlines()), key=lambda e: e["seq"]) \
-        if index.is_file() else []
-    if call_results is None and any(entry.get("api") for entry in entries):
-        items = [{"id": entry["seq"], "api": entry["api"], "model": entry["model"],
-                  "context_window": context_window, "status": entry["status"],
-                  "content_type": entry.get("response_content_type"),
-                  "response_path": str((proxy / f"{entry['seq']}.response.bin").resolve())}
-                 for entry in entries if entry.get("api") and entry.get("status") is not None
-                 and (proxy / f"{entry['seq']}.response.bin").is_file()]
-        replayed = normalize_responses(items)
-        call_results = {entry["seq"]: classify_call(entry, replayed.get(entry["seq"], {}).get("message"),
-                                                   replayed.get(entry["seq"], {}).get("overflow", False))
-                        for entry in entries}
-
-    def outcome(entry):
-        if call_results is not None:
-            return call_results.get(entry["seq"], "provider_error")
-        if _context_overflow(proxy, entry):
-            return "context_overflow"
-        if entry.get("outcome") == "throttled":
-            return "throttled"
-        return "completed" if _successful(proxy, entry) else "provider_error"
-
-    outcomes = [outcome(entry) for entry in entries]
     if outcomes and outcomes[0] == "context_overflow":
         return "infra_failure", "prompt_too_long"
     if outcomes and outcomes[-1] == "throttled":
         return "infra_failure", "throttled"
-    if not any(value in ("completed", "truncated") for value in outcomes):
+    if not any(v in ("completed", "truncated") for v in outcomes) or outcomes[-1] == "provider_error":
         return "infra_failure", "provider_error"
-    if outcomes[-1] == "provider_error":
-        return "infra_failure", "provider_error"
-    if exception_type == "AgentTimeoutError":
-        queue_wait = sum(entry.get("queue_wait_sec", 0) for entry in entries)
-        if wall_sec and queue_wait / wall_sec >= throttle_ratio:
-            return "infra_failure", "throttled"
-        return "policy_failure", "timeout"
+    if exc_type == "AgentTimeoutError":
+        return ("infra_failure", "throttled") if wall_sec and sum(e.get("queue_wait_sec", 0) for e in entries) / wall_sec >= throttle_ratio else ("policy_failure", "timeout")
     if outcomes[-1] == "context_overflow":
         return "policy_failure", "context_overflow"
-    attempts = submission_dir / "attempts"
-    if attempts.is_dir() and any(attempts.iterdir()):
-        return "policy_failure", "rejected"
-    if not exception_type and finished:
-        return "policy_failure", "no_submission"
-    return "infra_failure", "unknown"
+    return ("policy_failure", "rejected") if (att := sub_dir / "attempts").is_dir() and any(att.iterdir()) else (("policy_failure", "no_submission") if not exc_type and finished else ("infra_failure", "unknown"))

@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8,<9", "ruff>=0.6"]
+dev = ["pytest>=8,<9", "ruff>=0.6", "hypothesis>=6.100", "z3-solver>=4.12", "boto3>=1.36", "zstandard>=0.22"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ldm_rl"]

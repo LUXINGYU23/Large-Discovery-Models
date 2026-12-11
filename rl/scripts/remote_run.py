@@ -192,6 +192,10 @@ export UV_PROJECT_ENVIRONMENT={q_venv}
   {shlex.quote(uv_bin)} sync --inexact --project "$snapshot/rl" --python {shlex.quote(python_bin)} --group dev --no-install-project
 ) 8>{q_lock}
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
+export npm_config_cache={q_npm}
+if [ -f "$snapshot/rl/tools/pi_normalize/package-lock.json" ]; then
+  npm ci --prefix "$snapshot/rl/tools/pi_normalize" --no-audit --no-fund
+fi
 '''
     snapshot_glob = shlex.quote(f'{slot}-') + '[0-9a-f]' * 8 + '-??????'
     cuda_export = '' if cuda_visible is None else f' CUDA_VISIBLE_DEVICES={shlex.quote(str(cuda_visible))}'

@@ -6,51 +6,21 @@ from pathlib import Path
 
 from aiohttp import web
 
+from ldm_rl._util import open_storage
+from ldm_rl.providers import config as provider_config
+
+from . import advertise
+from .server import create_app
+
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--deploy', type=Path, required=True)
-    args = parser.parse_args()
-    from ldm_rl.providers.config import load_deploy, load_providers
-
-    from .server import create_app
-
-    deploy = load_deploy(args.deploy)
-    providers = load_providers(Path(deploy['providers']))
-    storage_config = dict(deploy['storage'])
-    backend = storage_config.pop('backend')
-    if backend == 'local':
-        try:
-            from ldm_rl.storage import LocalStorage
-        except ModuleNotFoundError as exc:
-            if exc.name != 'ldm_rl.storage':
-                raise
-            # The local backend's put_tree is a no-op for this directory.
-            storage = None
-        else:
-            storage = LocalStorage(Path(deploy['data_root']))
-    elif backend == 's3':
-        from ldm_rl.storage import S3Storage
-
-        storage = S3Storage(**storage_config)
-    else:
-        raise ValueError(f'Unknown storage backend: {backend}')
-    host, port = deploy['gateway']['listen'].rsplit(':', 1)
-    config = deploy['gateway']
-    mode = (config.get('advertise') or {}).get('mode', 'static')
-    url = config['url'] if mode == 'static' else config.get('url') or config.get('local_url') or ''
-    app = create_app(providers, deploy['data_root'], config['state_dir'], url, storage,
-                     access_token_file=config.get('access_token_file'))
-    if config.get('url_file') or mode != 'static':
-        from .advertise import serve
-
-        try:
-            asyncio.run(serve(app, deploy, host.strip('[]'), int(port)))
-        except KeyboardInterrupt:
-            pass
-    else:
-        web.run_app(app, host=host.strip('[]'), port=int(port), access_log=None)
-
-
-if __name__ == '__main__':
+    (p := argparse.ArgumentParser(description=__doc__)).add_argument("--deploy", type=Path, required=True)
+    deploy = provider_config.load_deploy(p.parse_args().deploy)
+    cfg, (host, port), mode = deploy["gateway"], deploy["gateway"]["listen"].rsplit(":", 1), (deploy["gateway"].get("advertise") or {}).get("mode", "static")
+    app = create_app(provider_config.load_providers(Path(deploy["providers"])), deploy["data_root"], cfg["state_dir"], cfg["url"] if mode == "static" else cfg.get("url") or cfg.get("local_url") or "", open_storage(deploy["storage"], Path(deploy["data_root"])), access_token_file=cfg.get("access_token_file"))
+    try:
+        asyncio.run(advertise.serve(app, deploy, host.strip("[]"), int(port))) if (cfg.get("url_file") or mode != "static") else web.run_app(app, host=host.strip("[]"), port=int(port), access_log=None)
+    except KeyboardInterrupt:
+        pass
+if __name__ == "__main__":
     main()

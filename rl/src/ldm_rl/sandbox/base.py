@@ -1,63 +1,50 @@
 """Provider protocol and process-local sandbox cleanup."""
-
 import atexit
+import math
 import signal
 import threading
-from dataclasses import dataclass
+from dataclasses import make_dataclass
 from pathlib import Path
 from typing import Protocol
 
 
-@dataclass(frozen=True)
-class SandboxSpec:
-    image: str
-    cpu: int
-    memory: str
-    gpu: int = 0
-    gpu_mem: int | None = None
-    gpu_type: str | None = None
-    max_life_min: int = 60
-    ready_timeout_sec: int = 600
-    shared_workspace: bool = False
-    key: str = ""
+def _from_profile(cls, profile: dict, image: str, *, min_life_min: int = 0, shared_workspace: bool = False, key: str = ""):
+    gm = profile.get("gpu_mem")
+    return cls(image, int(profile.get("cpu", 4)), str(profile.get("memory", "8Gi")), int(profile.get("gpu", 0)),
+               int(gm) if gm is not None else None, profile.get("gpu_type"),
+               max(int(profile.get("max_life_min", 60)), math.ceil(min_life_min)),
+               int(profile.get("ready_timeout_sec", 600)), shared_workspace, key)
 
-
-@dataclass
-class ExecResult:
-    exit_code: int | None
-    stdout: bytes
-    stderr: bytes
-    timed_out: bool
-    duration_sec: float
-
+SandboxSpec = make_dataclass("SandboxSpec", [
+    ("image", str), ("cpu", int), ("memory", str), ("gpu", int, 0), ("gpu_mem", int | None, None),
+    ("gpu_type", str | None, None), ("max_life_min", int, 60), ("ready_timeout_sec", int, 600),
+    ("shared_workspace", bool, False), ("key", str, ""),
+], frozen=True, namespace={"__module__": __name__, "from_profile": classmethod(_from_profile)})
+ExecResult = make_dataclass("ExecResult", [
+    ("exit_code", int | None), ("stdout", bytes), ("stderr", bytes), ("timed_out", bool), ("duration_sec", float),
+], namespace={"__module__": __name__})
 
 class SandboxError(Exception):
     pass
-
 
 class SandboxCreateError(SandboxError):
     def __init__(self, message: str, retryable: bool = False):
         super().__init__(message)
         self.retryable = retryable
 
-
 class SandboxGone(SandboxError):
     pass
-
 
 class SandboxUnknownState(SandboxError):
     pass
 
-
 class SandboxTransferError(SandboxError):
     pass
-
 
 class SandboxProvider(Protocol):
     def create(self, spec: SandboxSpec) -> str: ...
     def working_dir(self, sandbox_id: str) -> str: ...
-    def exec(self, sandbox_id: str, command: str, *, timeout_sec: float,
-             cancel: threading.Event | None = None) -> ExecResult: ...
+    def exec(self, sandbox_id: str, command: str, *, timeout_sec: float, cancel: threading.Event | None = None) -> ExecResult: ...
     def write(self, sandbox_id: str, path: str, source: Path) -> None: ...
     def read(self, sandbox_id: str, path: str, target: Path) -> None: ...
     def upload(self, sandbox_id: str, source_dir: Path, target_dir: str) -> None: ...
@@ -65,12 +52,7 @@ class SandboxProvider(Protocol):
     def expose(self, sandbox_id: str, port: int) -> str: ...
     def kill(self, sandbox_id: str) -> None: ...
 
-
-_lock = threading.RLock()
-_live: dict[tuple[int, str], tuple[SandboxProvider, str]] = {}
-_installed = False
-_previous = {}
-
+_lock, _live, _installed, _previous = threading.RLock(), {}, False, {}
 
 def cleanup() -> None:
     with _lock:
@@ -81,16 +63,13 @@ def cleanup() -> None:
         except Exception:
             pass
 
-
 def _signal_handler(signum, frame):
     cleanup()
-    previous = _previous.get(signum)
-    if callable(previous):
-        previous(signum, frame)
-    elif previous == signal.SIG_DFL:
+    if callable(prev := _previous.get(signum)):
+        prev(signum, frame)
+    elif prev == signal.SIG_DFL:
         signal.signal(signum, signal.SIG_DFL)
         signal.raise_signal(signum)
-
 
 def install_cleanup() -> None:
     global _installed
@@ -100,21 +79,18 @@ def install_cleanup() -> None:
             _installed = True
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
-                if signal.getsignal(sig) is not _signal_handler:
-                    _previous[sig] = signal.getsignal(sig)
+                if (cur := signal.getsignal(sig)) is not _signal_handler:
+                    _previous[sig] = cur
                     signal.signal(sig, _signal_handler)
-
 
 def register(provider: SandboxProvider, sid: str) -> None:
     install_cleanup()
     with _lock:
         _live[(id(provider), sid)] = (provider, sid)
 
-
 def unregister(provider: SandboxProvider, sid: str) -> None:
     with _lock:
         _live.pop((id(provider), sid), None)
-
 
 def reset_cleanup() -> None:
     global _installed
@@ -128,6 +104,5 @@ def reset_cleanup() -> None:
         if _installed:
             atexit.unregister(cleanup)
             _installed = False
-
 
 install_cleanup()

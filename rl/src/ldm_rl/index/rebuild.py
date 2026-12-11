@@ -1,126 +1,70 @@
 """Rebuild derived rows from data-root relative files."""
 import json
-from pathlib import PurePosixPath
 
 from .queue import Task
 from .schema import columns
 
-
-def _json(storage, key, default=None):
-    return json.loads(storage.read_bytes(key)) if storage.exists(key) else default
-
-
-def _row(table, *sources):
-    values = {}
-    for source in sources:
-        values.update(source or {})
-    return {key: values[key] for key in columns(table) if key in values}
-
-
-def group_close_fields(close):
-    """Map a persisted group closure to its derived index fields."""
-    return {"state": "closed" if close["status"] == "complete" else "closing",
-            "pool_size": len(close["C_t"]), "selected": close["X_t"],
-            "receipts_ok": sum(receipt.get("status") == "succeeded"
-                               for receipt in close["receipts"].values())}
+_json = lambda st, k, default=None, known=None: json.loads(st.read_bytes(k)) if (k in known if known is not None else st.exists(k)) else default
+def _row(table, *srcs):
+    vals = {k: v for s in srcs for k, v in (s or {}).items()}
+    return {k: vals[k] for k in columns(table) if k in vals}
+group_close_fields = lambda close: {"state": "closed" if close["status"] == "complete" else "closing", "pool_size": len(close["C_t"]),
+                                    "selected": close["X_t"], "receipts_ok": sum(r.get("status") == "succeeded" for r in close["receipts"].values())}
 
 
 def rebuild_index(storage, index, run_id):
-    """Upsert rows from stored artifacts. Return counts per table; safe to repeat."""
-    counts = {name: 0 for name in ("snapshots", "episodes", "groups", "rewards", "campaigns")}
-    keys = storage.list("")
+    """Upsert rows from stored artifacts in batched table passes; safe to repeat."""
+    tables = ("snapshots", "episodes", "groups", "rewards", "campaigns")
+    batches, keys = {name: [] for name in tables}, storage.list("")
+    known, ep_prefix, grp_prefix = set(keys), f"episodes/{run_id}/", f"groups/{run_id}/"
     for key in keys:
-        parts = PurePosixPath(key).parts
         if key.startswith("snapshots/") and key.endswith("/meta.json"):
-            meta = _json(storage, key)
-            snapshot_id = key[len("snapshots/"):-len("/meta.json")]
-            index.upsert("snapshots", [_row("snapshots", meta, {"snapshot_id": snapshot_id})])
-            counts["snapshots"] += 1
-        elif key.startswith(f"episodes/{run_id}/") and key.endswith("/record.json"):
-            base = key[:-len("/record.json")]
-            record = _json(storage, key)
-            spec = _json(storage, base + "/spec.json", {})
-            segment = parts[-2]
-            if ".interrupted-" in segment:
-                continue
-            snapshot_id = "/".join(parts[2:-3])
-            fallback = {"episode_id": base, "run_id": run_id, "snapshot_id": snapshot_id,
-                        "group_id": parts[-3], "case_id": parts[2] if len(parts) > 2 else None}
-            endpoint = spec.get("endpoint") or {}
-            record_fields = {name: record.get(name) for name in ("episode_id", "status", "failure") if name in record}
-            row = _row("episodes", fallback, endpoint, spec, record.get("versions"), record.get("usage"), record_fields)
-            index.upsert("episodes", [row])
-            counts["episodes"] += 1
-        elif key.startswith(f"groups/{run_id}/") and key.endswith("/group.json"):
-            snapshot_id = "/".join(parts[2:-2])
-            group_id = parts[-2]
-            close = _json(storage, key[:-len("group.json")] + "close.json", {})
-            fallback = {"run_id": run_id, "snapshot_id": snapshot_id, "group_id": group_id,
-                        "case_id": parts[2], "state": "closed" if close.get("status") == "complete" else "sampling"}
-            derived = group_close_fields(close) if close else {}
-            index.upsert("groups", [_row("groups", fallback, _json(storage, key), derived)])
-            counts["groups"] += 1
-        elif key.startswith(f"groups/{run_id}/") and key.endswith("/rewards.jsonl"):
-            for line in storage.read_bytes(key).decode().splitlines():
-                if line.strip():
-                    index.upsert("rewards", [_row("rewards", {"run_id": run_id}, json.loads(line))])
-                    counts["rewards"] += 1
-        elif key.startswith("campaigns/") and key.endswith("/run.json") and len(parts) == 4:
-            case_id, campaign_run = parts[1:3]
-            if campaign_run != run_id:
-                continue
-            run = _json(storage, key)
-            checkpoint = _json(storage, key[:-len("run.json")] + "checkpoint.json", {})
-            next_round = checkpoint.get("next_round", (checkpoint.get("state") or {}).get("next_round"))
-            fallback = {"case_id": case_id, "run_id": campaign_run, "next_round": next_round}
-            index.upsert("campaigns", [_row("campaigns", fallback, run)])
-            counts["campaigns"] += 1
-    # Older data roots used a run-level reward file.
-    old_rewards = f"rewards/{run_id}.jsonl"
-    if not counts["rewards"] and storage.exists(old_rewards):
-        for line in storage.read_bytes(old_rewards).decode().splitlines():
-            if line.strip():
-                index.upsert("rewards", [_row("rewards", {"run_id": run_id}, json.loads(line))])
-                counts["rewards"] += 1
-    return counts
-
+            batches["snapshots"].append(_row("snapshots", _json(storage, key, known=known), {"snapshot_id": key[10:-10]}))
+        elif key.startswith(ep_prefix) and key.endswith("/record.json") and ".interrupted-" not in (parts := key.split("/"))[-2]:
+            base, rec = key[:-12], _json(storage, key, known=known)
+            spec = _json(storage, base + "/spec.json", {}, known=known)
+            fb = {"episode_id": base, "run_id": run_id, "snapshot_id": "/".join(parts[2:-3]), "group_id": parts[-3], "case_id": parts[2] if len(parts) > 2 else None}
+            batches["episodes"].append(_row("episodes", fb, spec.get("endpoint") or {}, spec, rec.get("versions"), rec.get("usage"), {k: rec[k] for k in ("episode_id", "status", "failure") if k in rec}))
+        elif key.startswith(grp_prefix) and key.endswith("/group.json"):
+            parts, close = key.split("/"), _json(storage, key[:-10] + "close.json", {}, known=known)
+            fb = {"run_id": run_id, "snapshot_id": "/".join(parts[2:-2]), "group_id": parts[-2], "case_id": parts[2], "state": "closed" if close.get("status") == "complete" else "sampling"}
+            batches["groups"].append(_row("groups", fb, _json(storage, key, known=known), group_close_fields(close) if close else {}))
+        elif key.startswith(grp_prefix) and key.endswith("/rewards.jsonl"):
+            batches["rewards"].extend(_row("rewards", {"run_id": run_id}, json.loads(ln)) for ln in storage.read_bytes(key).decode().splitlines() if ln.strip())
+        elif key.startswith("campaigns/") and key.endswith("/run.json") and len(parts := key.split("/")) == 4 and parts[2] == run_id:
+            cp = _json(storage, key[:-8] + "checkpoint.json", {}, known=known)
+            nr = cp.get("next_round", (cp.get("state") or {}).get("next_round"))
+            batches["campaigns"].append(_row("campaigns", {"case_id": parts[1], "run_id": run_id, "next_round": nr}, _json(storage, key, known=known)))
+    if not batches["rewards"] and ((old := f"rewards/{run_id}.jsonl") in known or storage.exists(old)):
+        batches["rewards"].extend(_row("rewards", {"run_id": run_id}, json.loads(ln)) for ln in storage.read_bytes(old).decode().splitlines() if ln.strip())
+    for name in tables:
+        if batches[name]:
+            index.upsert(name, batches[name])
+    return {name: len(batches[name]) for name in tables}
 
 def rebuild_queue(storage, queue, run_id, tasks):
-    """Restore planned tasks against their completion artifacts.
-
-    The caller supplies its plan because unfinished work has no completion file.
-    Existing task IDs are preserved by put; use an empty queue for a full rebuild.
-    """
+    """Restore planned tasks against their completion artifacts."""
     rebuilt = []
     for task in tasks:
         if task.run_id != run_id:
             continue
-        payload = task.payload
-        result = None
+        payload, result = task.payload, None
         if task.kind == "episode":
-            suffix = task.task_id.removeprefix("episode:")
-            record = _json(storage, f"episodes/{suffix}/record.json")
-            if record is not None:
-                result = {"status": record.get("status"), "failure": record.get("failure")}
+            if (rec := _json(storage, f"episodes/{task.task_id.removeprefix('episode:')}/record.json")) is not None:
+                result = {"status": rec.get("status"), "failure": rec.get("failure")}
         elif task.kind == "close":
-            suffix = task.task_id.removeprefix("close:")
-            close = _json(storage, f"groups/{suffix}/close.json")
-            reward_key = f"groups/{suffix}/rewards.jsonl"
-            if close and close.get("status") == "complete" and storage.exists(reward_key):
-                rows = [json.loads(line) for line in storage.read_bytes(reward_key).decode().splitlines() if line.strip()]
-                required = set(payload.get("reward_types", []))
-                if required <= {row["type"] for row in rows}:
+            suf = task.task_id.removeprefix("close:")
+            close, rkey = _json(storage, f"groups/{suf}/close.json"), f"groups/{suf}/rewards.jsonl"
+            if close and close.get("status") == "complete" and storage.exists(rkey):
+                rows = [json.loads(ln) for ln in storage.read_bytes(rkey).decode().splitlines() if ln.strip()]
+                if set(payload.get("reward_types", [])) <= {r["type"] for r in rows}:
                     result = {"status": "complete", "failure": None}
         elif task.kind == "campaign":
-            suffix = task.task_id.removeprefix("campaign:")
-            checkpoint = _json(storage, f"campaigns/{suffix}/checkpoint.json", {})
-            run = _json(storage, f"campaigns/{suffix}/run.json", {})
-            next_round = checkpoint.get("next_round", (checkpoint.get("state") or {}).get("next_round", 0))
-            rounds = run.get("rounds", payload.get("rounds"))
-            if rounds is not None and next_round >= rounds:
+            suf = task.task_id.removeprefix("campaign:")
+            cp, run = _json(storage, f"campaigns/{suf}/checkpoint.json", {}), _json(storage, f"campaigns/{suf}/run.json", {})
+            nr, rounds = cp.get("next_round", (cp.get("state") or {}).get("next_round", 0)), run.get("rounds", payload.get("rounds"))
+            if rounds is not None and nr >= rounds:
                 result = {"status": "completed", "failure": None}
-        data = vars(task).copy()
-        data.update(state="done" if result else "pending", result=result, lease_owner=None, lease_until=None)
-        rebuilt.append(Task(**data))
+        rebuilt.append(Task(**{**vars(task), "state": "done" if result else "pending", "result": result, "lease_owner": None, "lease_until": None}))
     queue.put(rebuilt)
     return rebuilt

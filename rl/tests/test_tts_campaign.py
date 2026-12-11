@@ -462,7 +462,8 @@ def test_campaign_registers_route_and_persists_checkpoints(tmp_path, monkeypatch
     assert checkpoints == [1]
     assert requests[0][2]["record_prefix"] == f"campaigns/{case.case_id}/run1/gateway"
     assert requests[0][2]["output_cap"] == 1234
-    assert requests[-1][:2] == ("DELETE", "/_routes/campaign-dev_d085-run1")
+    assert requests[-1][0] == "DELETE" and requests[-1][1].split("?", 1)[0] == "/_routes/campaign-dev_d085-run1"
+    assert "lease_token=" in requests[-1][1]
     assert ctx.index.query("campaigns")[0]["state"] == "completed"
 
 

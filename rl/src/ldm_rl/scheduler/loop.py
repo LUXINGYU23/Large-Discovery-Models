@@ -1,60 +1,59 @@
 """Lease individual tasks, maintain heartbeats and schedule one infrastructure retry."""
-
 import fcntl
+import logging
 import math
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from copy import deepcopy
 
 from ldm_rl.index import Task
 
 from .backend import TaskResult
 
+logger = logging.getLogger(__name__)
+
 
 class Scheduler:
     def __init__(self, queue, backend, ctx, gateway_status, *, worker_id=None):
-        self.queue, self.backend, self.ctx = queue, backend, ctx
-        self.gateway_status = gateway_status
-        self.worker_id = worker_id or uuid.uuid4().hex
-        self.config = ctx.deploy["scheduler"]
-        self.capacity = backend.slots()
+        self.queue, self.backend, self.ctx, self.gateway_status = queue, backend, ctx, gateway_status
+        self.worker_id, self.config, self.capacity = worker_id or uuid.uuid4().hex, ctx.deploy["scheduler"], backend.slots()
         self.lock_path = ctx.data_root / "index" / "scheduler.lock"
         self.lock_path.parent.mkdir(parents=True, exist_ok=True)
-
+    def _gateway_providers(self):
+        try:
+            return (self.gateway_status() or {}).get("providers", {})
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("gateway_status check failed, pausing new provider leases: %s", exc)
+            return None
     def provider_free(self):
-        inflight = self.queue.inflight()
-        status = self.gateway_status().get("providers", {})
-        free = {}
-        for name, provider in self.ctx.providers.items():
-            cap = provider.limits.get("max_inflight")
-            cap = math.floor(cap / self.config["duty_cycle"]) if cap is not None else 2**31
-            state = status.get(name, {})
-            free[name] = max(0, cap - inflight.get(name, 0))
-            if state.get("queued", 0) or (state.get("cooldown_until") or 0) > time.time():
-                free[name] = 0
+        if (status := self._gateway_providers()) is None:
+            return dict.fromkeys(self.ctx.providers, 0)
+        inflight, free = self.queue.inflight(), {}
+        for name, prov in self.ctx.providers.items():
+            cap = math.floor(c / self.config["duty_cycle"]) if (c := prov.limits.get("max_inflight")) is not None else 2**31
+            st = status.get(name, {})
+            free[name] = 0 if st.get("queued", 0) or (st.get("cooldown_until") or 0) > time.time() else max(0, cap - inflight.get(name, 0))
         return free
-
     def retry_completed(self, run_id):
+        retries, status, fetched = [], None, False
         for task in self.queue.list(run_id, kind="episode", state="done"):
-            if task.attempt or task.result.get("status") != "infra_failure" or task.result.get("failure") not in {
-                "env_error", "provider_error", "throttled"
-            }:
+            res = task.result or {}
+            if task.attempt or res.get("status") != "infra_failure" or res.get("failure") not in {"env_error", "provider_error", "throttled"}:
                 continue
             payload = deepcopy(task.payload)
-            payload["spec"]["attempt"] = 1
-            retry_id = task.task_id.rsplit("-a", 1)[0] + "-a1"
-            not_before = time.time() + self.config["retry_backoff_sec"]
-            if task.result["failure"] == "throttled":
-                state = self.gateway_status().get("providers", {}).get(task.provider, {})
-                not_before = max(not_before, state.get("cooldown_until") or 0)
-            self.queue.put([Task(retry_id, "episode", task.run_id, task.provider, payload,
-                                 attempt=1, not_before=not_before)])
-
+            payload["spec"]["attempt"], not_before = 1, time.time() + self.config["retry_backoff_sec"]
+            if res["failure"] == "throttled":
+                if not fetched:
+                    status, fetched = self._gateway_providers(), True
+                if status is not None:
+                    not_before = max(not_before, status.get(task.provider, {}).get("cooldown_until") or 0)
+            retries.append(Task(task.task_id.rsplit("-a", 1)[0] + "-a1", "episode", task.run_id, task.provider, payload, attempt=1, not_before=not_before))
+        if retries:
+            self.queue.put(retries)
     def run(self, run_id, reconcile=lambda: None, *, allow_close=True):
-        running = {}
-        heartbeat = time.monotonic()
-        max_workers = sum(self.backend.slots().values())
+        running, lost, heartbeat = {}, set(), time.monotonic()
+        poll_sec, max_workers = float(self.config.get("poll_sec", 0.05)), max(1, sum(self.backend.slots().values()))
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             while True:
                 self.retry_completed(run_id)
@@ -64,45 +63,53 @@ class Scheduler:
                         continue
                     try:
                         result = future.result()
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001
                         result = TaskResult(task.task_id, "failed", {"error": str(exc)})
-                    if task.kind in ("close", "campaign") and result.state == "done" and result.result.get("status") == "pending":
-                        self.queue.release(task.task_id, self.worker_id,
-                                           time.time() + self.config["retry_backoff_sec"])
-                    else:
-                        self.queue.finish(task.task_id, self.worker_id, result.state, result.result)
-                    del running[future]
-                now = time.monotonic()
-                if now - heartbeat >= self.config["heartbeat_sec"]:
-                    for task in running.values():
-                        if not self.queue.heartbeat(task.task_id, self.worker_id, self.config["lease_sec"]):
-                            raise RuntimeError(f"lost lease for {task.task_id}")
+                    try:
+                        if future in lost:
+                            continue
+                        if result.state == "done" and result.result.get("status") == "pending":
+                            delay = max(float(self.config["retry_backoff_sec"]), 0.05 if task.kind == "episode" else 0.0)
+                            self.queue.release(task.task_id, task.lease_owner, time.time() + delay)
+                        else:
+                            self.queue.finish(task.task_id, task.lease_owner, result.state, result.result)
+                    except ValueError as exc:
+                        if "lease is no longer held" not in str(exc):
+                            raise
+                        logger.warning("skipping completion for detached task %s: %s", task.task_id, exc)
+                    finally:
+                        lost.discard(future)
+                        del running[future]
+                if (now := time.monotonic()) - heartbeat >= self.config["heartbeat_sec"]:
+                    for future, task in list(running.items()):
+                        if not future.done() and future not in lost and not self.queue.heartbeat(task.task_id, task.lease_owner, self.config["lease_sec"]):
+                            logger.warning("lost lease for %s; detaching from local worker", task.task_id)
+                            lost.add(future)
+                            if callable(cancel := getattr(self.backend, "cancel", None)):
+                                try:
+                                    cancel(task.task_id)
+                                except Exception as exc:  # noqa: BLE001
+                                    logger.warning("cancel failed for %s: %s", task.task_id, exc)
                     heartbeat = now
-                # Subtract submitted work: the backend may not have started its thread yet.
-                free = dict(self.capacity)
-                for task in running.values():
-                    free[task.kind] -= 1
+                free = {k: v - sum(t.kind == k for t in running.values()) for k, v in self.capacity.items()}
                 if not allow_close:
                     free["close"] = 0
-                # Serialize admission across local schedulers so the inflight snapshot is fresh.
-                with self.lock_path.open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
-                    index = getattr(self.queue, "index", None)
-                    if index is not None:
-                        active = {kind: 0 for kind in free}
-                        for row in index.query("tasks", {"state": "leased"}):
-                            if row["lease_until"] and row["lease_until"] > time.time() and row["kind"] in active:
-                                active[row["kind"]] += 1
-                        for kind in free:
-                            free[kind] = min(free[kind], max(0, self.capacity[kind] - active[kind]))
-                    leased = self.queue.lease(self.worker_id, free, self.provider_free(), self.config["lease_sec"])
-                for task in leased:
-                    running[pool.submit(self.backend.run, task, self.ctx)] = task
-                tasks = [task for task in self.queue.list(run_id) if allow_close or task.kind != "close"]
-                if not running and all(task.state in {"done", "failed"} for task in tasks):
+                if any(v > 0 for v in free.values()):
+                    with self.lock_path.open("a") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        if (index := getattr(self.queue, "index", None)) is not None:
+                            active, now_wall = dict.fromkeys(free, 0), time.time()
+                            for row in index.query("tasks", {"state": "leased"}):
+                                if row["lease_until"] and row["lease_until"] > now_wall and row["kind"] in active:
+                                    active[row["kind"]] += 1
+                            free = {k: min(free[k], max(0, self.capacity[k] - active[k])) for k in free}
+                        leased = self.queue.lease(f"{self.worker_id}:{uuid.uuid4().hex}", free, self.provider_free(), self.config["lease_sec"], exclude_task_ids={t.task_id for t in running.values()})
+                    for task in leased:
+                        running[pool.submit(self.backend.run, task, self.ctx)] = task
+                if not running and all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if allow_close or t.kind != "close"):
                     self.retry_completed(run_id)
                     reconcile()
-                    if all(task.state in {"done", "failed"} for task in self.queue.list(run_id)
-                           if allow_close or task.kind != "close"):
+                    if all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if allow_close or t.kind != "close"):
                         return
-                time.sleep(1)
+                timeout = min(poll_sec, max(0.01, self.config["heartbeat_sec"] - (time.monotonic() - heartbeat)))
+                wait(running, timeout=timeout, return_when=FIRST_COMPLETED) if running else time.sleep(timeout)

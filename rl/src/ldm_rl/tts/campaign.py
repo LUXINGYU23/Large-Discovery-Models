@@ -1,14 +1,14 @@
 """Run a teacher campaign with the shared LDM engine."""
-
 import json
 import os
 import subprocess
 import threading
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.error import HTTPError
 
 import yaml
 from ldm_tts.campaign import CampaignBudget, CampaignRecipe, CampaignRequest, run_campaign
@@ -16,9 +16,10 @@ from ldm_tts.contracts import EvaluationResult
 from ldm_tts.contracts.evaluation import EvaluationPaused
 from ldm_tts.engine.run_store import atomic_json_write
 
+from ldm_rl._util import code_commit, gateway_json, read_json, read_jsonl, replay_exchanges
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
-from ldm_rl.normalize import normalize_responses
+from ldm_rl.episode.run_episode import _CANCEL_TOKEN, EpisodeBusyError, EpisodeCancelledError
 from ldm_rl.profile import load_profile
 from ldm_rl.providers.config import resolve
 from ldm_rl.sandbox.config import build_provider, load_sandbox_config, resolve_profile
@@ -27,83 +28,36 @@ from ldm_rl.tts.expander import TeacherTreeExpander
 from ldm_rl.tts.runtime import TeacherPi
 from ldm_rl.tts.transport import DockerTransport, ProcessTransport
 
-
-def _now():
-    return datetime.now(UTC).isoformat()
-
-
-def _code_commit():
-    if commit := os.environ.get("LDM_RL_COMMIT") or os.environ.get("LDMRL_CODE_COMMIT"):
-        return commit
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
-            capture_output=True, text=True, check=False,
-        )
-    except FileNotFoundError:
-        return "unknown"
-    return result.stdout.strip() if result.returncode == 0 else "unknown"
+_code_commit, _now = code_commit, lambda: datetime.now(UTC).isoformat()
+_gateway = lambda url, method, path, body=None: gateway_json(method, url.rstrip("/") + path, body, timeout=60)
 
 
 class _Selector:
     def __init__(self, adapter):
         self.adapter = adapter
-
-    def describe(self):
-        return self.adapter.selector.describe()
-
-    def fit(self, history):
-        self.adapter.fit_selector(history)
-
-    def select(self, *args, **kwargs):
-        return self.adapter.selector.select(*args, **kwargs)
-
+    describe = lambda self: self.adapter.selector.describe()
+    fit = lambda self, history: self.adapter.fit_selector(history)
+    select = lambda self, *a, **kw: self.adapter.selector.select(*a, **kw)
 
 class _Evaluator:
-    def __init__(self, adapter, run_dir):
-        self.adapter, self.run_dir = adapter, Path(run_dir)
-        self._lock = threading.Lock()
-
-    def _round_index(self) -> int:
-        budget = json.loads((self.run_dir / "budget.json").read_text(encoding="utf-8"))
-        return int(budget["metadata"]["engine_active_selection"]["round_idx"])
-
-    def evaluation_attempt_usage_key(self, candidate) -> str:
-        return f"r{self._round_index() + 1}:{candidate.canonical_key}"
-
-    def _saved_receipt(self, path: Path, candidate_key: str) -> dict | None:
-        if not path.is_file():
-            return None
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            row = json.loads(line)
-            if row.get("candidate_id") == candidate_key:
-                return row
-        return None
-
-    def _public_from_receipt(self, row: dict) -> dict:
-        if isinstance(row.get("public_receipt"), dict):
-            return row["public_receipt"]
-        status = row.get("status", "failed")
-        if status == "succeeded":
-            reason = None
-        elif status == "invalid":
-            reason = "invalid_candidate"
-        elif isinstance(row.get("error"), str) and row["error"].startswith("TimeoutError:"):
-            reason = "timeout"
-        else:
-            reason = "scorer_failed"
-        metric_keys = set(self.adapter.case.public["metric_keys"])
-        metrics = {k: v for k, v in (row.get("metrics") or {}).items() if k in metric_keys}
-        return {"status": status, "reason": reason, "metrics": metrics}
-
+    def __init__(self, adapter, run_dir, *, max_workers: int = 1):
+        self.adapter, self.run_dir, self.max_workers, self._lock = adapter, Path(run_dir), max(1, int(max_workers)), threading.Lock()
+        if self.max_workers > 1:
+            self.evaluate_batch = self._evaluate_batch
+    _round_index = lambda self: int(read_json(self.run_dir / "budget.json")["metadata"]["engine_active_selection"]["round_idx"])
+    evaluation_attempt_usage_key = lambda self, cand: f"r{self._round_index() + 1}:{cand.canonical_key}"
+    evaluate = lambda self, cand: self._evaluate_one(cand, self._round_index())
     def _evaluate_one(self, candidate, round_index: int) -> EvaluationResult:
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
         with self._lock:
-            saved = self._saved_receipt(path, candidate.canonical_key)
+            saved = next((r for r in read_jsonl(path) if r.get("candidate_id") == candidate.canonical_key), None)
         if saved is not None:
-            public = self._public_from_receipt(saved)
+            if isinstance(saved.get("public_receipt"), dict):
+                public = saved["public_receipt"]
+            else:
+                st, err, keys = saved.get("status", "failed"), saved.get("error"), set(self.adapter.case.public["metric_keys"])
+                reason = None if st == "succeeded" else "invalid_candidate" if st == "invalid" else "timeout" if isinstance(err, str) and err.startswith("TimeoutError:") else "scorer_failed"
+                public = {"status": st, "reason": reason, "metrics": {k: v for k, v in (saved.get("metrics") or {}).items() if k in keys}}
         else:
             try:
                 public, private = self.adapter.evaluate(candidate)
@@ -114,280 +68,170 @@ class _Evaluator:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a", encoding="utf-8") as out:
                     out.write(line)
-        status = public["status"]
-        if public["reason"] == "timeout":
-            status = "timed_out"
-        return EvaluationResult(candidate.candidate_id, status, metrics=public["metrics"],
-                                metadata={"public_receipt": public})
-
-    def evaluate(self, candidate):
-        return self._evaluate_one(candidate, self._round_index())
-
-
-class _BatchEvaluator(_Evaluator):
-    def __init__(self, adapter, run_dir, *, max_workers: int):
-        super().__init__(adapter, run_dir)
-        self.max_workers = max(1, int(max_workers))
-
-    def evaluate_batch(self, candidates):
+        return EvaluationResult(candidate.candidate_id, "timed_out" if public["reason"] == "timeout" else public["status"],
+                                metrics=public["metrics"], metadata={"public_receipt": public})
+    def _evaluate_batch(self, candidates):
         items = list(candidates)
-        if not items:
-            return []
-        round_index = self._round_index()
-        workers = min(self.max_workers, len(items))
-        if workers <= 1:
-            return [self._evaluate_one(c, round_index) for c in items]
-        results = [None] * len(items)
-        paused = None
-        fatal = None
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [(idx, cand, pool.submit(self._evaluate_one, cand, round_index))
-                       for idx, cand in enumerate(items)]
-            for idx, cand, fut in futures:
+        if len(items) <= 1 or self.max_workers <= 1:
+            return [self._evaluate_one(c, self._round_index()) for c in items] if items else []
+        r_idx, results, paused, fatal = self._round_index(), [None] * len(items), None, None
+        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(items))) as pool:
+            for i, cand, fut in [(i, c, pool.submit(self._evaluate_one, c, r_idx)) for i, c in enumerate(items)]:
                 try:
-                    results[idx] = fut.result()
+                    results[i] = fut.result()
                 except EvaluationPaused as exc:
-                    if paused is None:
-                        paused = exc
+                    paused = paused or exc
                 except TimeoutError as exc:
-                    results[idx] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
-                except Exception as exc:  # noqa: BLE001 - isolate single-candidate errors within batch
-                    results[idx] = EvaluationResult(cand.candidate_id, "failed", error=str(exc))
+                    results[i] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
+                except Exception as exc:
+                    results[i] = EvaluationResult(cand.candidate_id, "failed", error=str(exc))
                 except BaseException as exc:
-                    if fatal is None:
-                        fatal = exc
+                    fatal = fatal or exc
         if fatal is not None:
             raise fatal
         if paused is not None:
             raise paused
         return results
 
-
-def _gateway(url, method, path, body=None):
-    data = json.dumps(body).encode() if body is not None else None
-    request = Request(url.rstrip("/") + path, data=data, method=method,
-                      headers={"Content-Type": "application/json"})
-    with build_opener(ProxyHandler({})).open(request, timeout=60) as response:
-        return json.load(response)
-
-
-def _resolve_tts_modes(execution, deploy):
-    tts = deploy.get("tts") or {}
-    sidecar_cfg = tts.get("sidecar") if isinstance(tts.get("sidecar"), dict) else {}
-    tool_backend = (
-        (execution.tts_tools if execution is not None and execution.tts_tools else None)
-        or tts.get("tool_backend")
-        or "gondolin"
-    )
-    sidecar_mode = (
-        (execution.tts_sidecar if execution is not None and execution.tts_sidecar else None)
-        or sidecar_cfg.get("transport")
-        or tts.get("sidecar_transport")
-        or "docker"
-    )
-    if tool_backend not in {"gondolin", "remote"}:
-        raise ValueError(f"unsupported tts tool_backend: {tool_backend!r}")
-    if sidecar_mode not in {"docker", "process"}:
-        raise ValueError(f"unsupported tts sidecar transport: {sidecar_mode!r}")
-    return tool_backend, sidecar_mode, tts, sidecar_cfg
-
+_BatchEvaluator = _Evaluator
 
 def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=False):
     """Run or resume a teacher campaign through its registered gateway route."""
-    execution = getattr(ctx, "execution", None)
-    tool_backend, sidecar_mode, tts, sidecar_cfg = _resolve_tts_modes(execution, ctx.deploy)
-    if sidecar_mode == "process":
-        run_dir = Path(os.path.abspath(os.fspath(run_dir)))
-        data_root = Path(os.path.abspath(os.fspath(ctx.data_root)))
-    else:
-        run_dir = Path(run_dir).resolve()
-        data_root = Path(ctx.data_root).resolve()
+    execution, tts = getattr(ctx, "execution", None), ctx.deploy.get("tts") or {}
+    sc = tts.get("sidecar") if isinstance(tts.get("sidecar"), dict) else {}
+    tool_backend = getattr(execution, "tts_tools", None) or tts.get("tool_backend") or "gondolin"
+    sidecar_mode = getattr(execution, "tts_sidecar", None) or sc.get("transport") or tts.get("sidecar_transport") or "docker"
+    if tool_backend not in {"gondolin", "remote"} or sidecar_mode not in {"docker", "process"}:
+        raise ValueError(f"unsupported tts configuration: tool_backend={tool_backend!r}, sidecar={sidecar_mode!r}")
+    norm = (lambda p: Path(os.path.abspath(os.fspath(p)))) if sidecar_mode == "process" else (lambda p: Path(p).resolve())
+    run_dir, data_root = norm(run_dir), norm(ctx.data_root)
     try:
         prefix = run_dir.relative_to(data_root).as_posix()
     except ValueError:
         prefix = run_dir.resolve().relative_to(data_root.resolve()).as_posix()
     run_dir.mkdir(parents=True, exist_ok=True)
-    provider, model = resolve(ctx.providers, teacher_ref)
-    commit = _code_commit()
-
-    cpus, guest_memory_mb, sidecar_cpu_overhead, sidecar_memory_overhead_mb = 4, 8192, 1, 1024
-    sidecar_resources = {
-        "cpus": case.campaign["leaves"] * cpus + sidecar_cpu_overhead,
-        "memory_mb": case.campaign["leaves"] * guest_memory_mb + sidecar_memory_overhead_mb,
-        "cpu_overhead": sidecar_cpu_overhead,
-        "memory_overhead_mb": sidecar_memory_overhead_mb,
-    }
+    provider, model, commit = *resolve(ctx.providers, teacher_ref), _code_commit()
+    sidecar_resources = {"cpus": case.campaign["leaves"] * 4 + 1, "memory_mb": case.campaign["leaves"] * 8192 + 1024, "cpu_overhead": 1, "memory_overhead_mb": 1024}
     if sidecar_mode == "docker":
-        sidecar = sidecar_cfg.get("image") or tts["sidecar_image"]
-        image_id = subprocess.check_output(
-            ["docker", "image", "inspect", "--format", "{{.Id}}", sidecar], text=True
-        ).strip()
-        transport = DockerTransport(
-            sidecar,
-            run_dir,
-            sidecar_resources=sidecar_resources,
-            tool_backend=tool_backend,
-            guest_cache=tts.get("guest_cache"),
-            image_id=image_id,
-        )
-        profile = load_profile()
+        sidecar = sc.get("image") or tts["sidecar_image"]
+        image_id = subprocess.check_output(["docker", "image", "inspect", "--format", "{{.Id}}", sidecar], text=True).strip()
+        transport, profile = DockerTransport(sidecar, run_dir, sidecar_resources=sidecar_resources, tool_backend=tool_backend, guest_cache=tts.get("guest_cache"), image_id=image_id), load_profile()
     else:
-        sidecar = None
-        image_id = None
-        local_url = (ctx.deploy.get("gateway") or {}).get("local_url")
-        transport = ProcessTransport(
-            run_dir,
-            harness_dir=sidecar_cfg.get("harness_dir") or tts.get("harness_dir"),
-            node=sidecar_cfg.get("node") or tts.get("node") or "node",
-            local_url=local_url,
-            code_commit=commit,
-        )
-        frozen_profile = transport.resources() / "profile.yaml"
-        profile = (
-            yaml.safe_load(frozen_profile.read_text(encoding="utf-8"))
-            if frozen_profile.is_file()
-            else load_profile()
-        )
-    sidecar_identity = transport.identity()
-
-    sandbox_provider = sandbox_profile = sandbox_provider_name = sandbox_profile_name = None
+        sidecar = image_id = None
+        transport = ProcessTransport(run_dir, harness_dir=sc.get("harness_dir") or tts.get("harness_dir"), node=sc.get("node") or tts.get("node") or "node",
+                                     local_url=(ctx.deploy.get("gateway") or {}).get("local_url"), code_commit=commit)
+        profile = yaml.safe_load(fp.read_text(encoding="utf-8")) if (fp := transport.resources() / "profile.yaml").is_file() else load_profile()
+    sidecar_id, sb_provider, sb_profile, sb_provider_name, sb_profile_name = transport.identity(), None, None, None, None
     if tool_backend == "remote":
-        sandbox_cfg = load_sandbox_config(ctx.deploy)
-        sandbox_profile_name = (
-            (execution.profile if execution is not None and execution.profile else None)
-            or tts.get("sandbox_profile")
-            or sandbox_cfg.get("default_profile")
-        )
-        if not sandbox_profile_name:
-            profiles_map = sandbox_cfg.get("profiles") or {}
-            if len(profiles_map) == 1:
-                sandbox_profile_name = next(iter(profiles_map))
-        if not sandbox_profile_name:
+        sb_cfg = load_sandbox_config(ctx.deploy)
+        sb_profile_name = getattr(execution, "profile", None) or tts.get("sandbox_profile") or sb_cfg.get("default_profile")
+        if not sb_profile_name and len(pm := sb_cfg.get("profiles") or {}) == 1:
+            sb_profile_name = next(iter(pm))
+        if not sb_profile_name:
             raise ValueError("sandbox profile is required when tool_backend is 'remote'")
-        sandbox_profile = resolve_profile(sandbox_profile_name, ctx.deploy)
-        sandbox_provider_name = sandbox_profile["provider"]
-        sandbox_provider = build_provider(sandbox_provider_name, ctx.deploy)
-
-    route = f"campaign-{case.case_id}-{run_dir.name}"
-    spec = {"route": route, "provider": provider.id, "model": model.id,
-            "record_prefix": f"{prefix}/gateway", "record": "index",
-            "output_cap": model.max_output_tokens, "start_seq": 1,
-            "tags": {"run_id": run_dir.name, "kind": "campaign", "task_id": case.case_id}}
-    endpoint = SimpleNamespace(base_url=_gateway(ctx.gateway_url, "POST", "/_routes", spec)["base_url"], model=model.id)
-    adapter = CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy))
-    metadata_path = run_dir / "run.json"
+        sb_profile = resolve_profile(sb_profile_name, ctx.deploy)
+        sb_provider_name, sb_provider = sb_profile["provider"], build_provider(sb_profile["provider"], ctx.deploy)
+    route, lease_token = f"campaign-{case.case_id}-{run_dir.name}", uuid.uuid4().hex
+    lease_sec = (ctx.deploy.get("scheduler") or {}).get("lease_sec")
+    spec = {"route": route, "provider": provider.id, "model": model.id, "record_prefix": f"{prefix}/gateway", "record": "index",
+            "output_cap": model.max_output_tokens, "start_seq": 1, "lease_token": lease_token,
+            "tags": {"run_id": run_dir.name, "kind": "campaign", "task_id": case.case_id, "lease_id": lease_token}}
+    if lease_sec is not None:
+        spec["lease_sec"] = float(lease_sec)
+    try:
+        endpoint = SimpleNamespace(base_url=_gateway(ctx.gateway_url, "POST", "/_routes", spec)["base_url"], model=model.id, api_key=lease_token)
+    except HTTPError as exc:
+        if exc.code == 409:
+            raise EpisodeBusyError(f"campaign route already active on gateway: {route}") from exc
+        raise
+    token, route_closed = _CANCEL_TOKEN.get(), threading.Event()
+    def _close_route(force=False):
+        if not route_closed.is_set():
+            route_closed.set()
+            try:
+                if force:
+                    gateway_json("DELETE", f"{ctx.gateway_url.rstrip('/')}/_routes/{route}?lease_token={lease_token}&force=1", timeout=5.0)
+                else:
+                    _gateway(ctx.gateway_url, "DELETE", f"/_routes/{route}?lease_token={lease_token}")
+            except HTTPError as exc:
+                if exc.code not in (403, 404):
+                    raise
+    if token is not None:
+        token.add_hook(lambda: _close_route(force=True))
+    adapter, meta_path = CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy)), run_dir / "run.json"
     if resume:
-        metadata = json.loads(metadata_path.read_text())
-        metadata.pop("stop_reason", None)
-        metadata.pop("stop_round", None)
-        metadata.update(tool_backend=tool_backend, sidecar=sidecar_identity, sidecar_image=image_id)
+        metadata = {k: v for k, v in read_json(meta_path).items() if k not in ("stop_reason", "stop_round")}
+        metadata.update(tool_backend=tool_backend, sidecar=sidecar_id, sidecar_image=image_id)
     else:
         metadata = {
-            "case_id": case.case_id, "case_version": case.version, "profile_version": profile["version"],
-            "selector": case.bo["selector"], "seed": seed, "sidecar_image": image_id,
-            "sidecar": sidecar_identity, "tool_backend": tool_backend, "sandbox": None,
-            "guest_image": case.images.get("task_image") if tool_backend == "gondolin" else None,
-            "model": model.id, "provider": provider.id, "api": provider.api,
-            "reasoning_visibility": model.reasoning_visibility,
-            "gateway_route": route,
+            "case_id": case.case_id, "case_version": case.version, "profile_version": profile["version"], "selector": case.bo["selector"],
+            "seed": seed, "sidecar_image": image_id, "sidecar": sidecar_id, "tool_backend": tool_backend, "sandbox": None,
+            "guest_image": case.images.get("task_image") if tool_backend == "gondolin" else None, "model": model.id, "provider": provider.id,
+            "api": provider.api, "reasoning_visibility": model.reasoning_visibility, "gateway_route": route,
             "guest": tts.get("guest_label", "same-source") if tool_backend == "gondolin" else tts.get("guest_label"),
-            "base_url": provider.base_url, "rounds": case.campaign["rounds"],
-            "n": case.candidate["submit_max"], "k": case.bo["selector"]["k"],
-            "thinking": model.thinking, "context_window": model.context_window,
-            "started_at": _now(), "code_commit": commit,
-            "threads": {name: os.environ.get(name) for name in
-                        ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS")},
-        }
-
-    usage_cache = {}
-
-    def sync(state="running"):
-        checkpoint = run_dir / "checkpoint.json"
-        next_round = json.loads(checkpoint.read_text())["state"]["next_round"] if checkpoint.exists() else 0
-        index_path = run_dir / "gateway/index.jsonl"
-        gateway_rows = [json.loads(line) for line in index_path.read_text().splitlines() if line.strip()] \
-            if index_path.exists() else []
-        by_id = {row["client_request_id"]: row for row in gateway_rows if row.get("client_request_id")}
-        pending = []
-        for sidecar_index in (run_dir / "harness").rglob("provider_index.jsonl"):
-            for line in sidecar_index.read_text().splitlines():
-                entry = json.loads(line)
-                request_id = entry.get("requestId")
-                if entry.get("type") != "provider_exchange" or request_id in usage_cache or request_id not in by_id:
-                    continue
-                row = by_id[request_id]
-                response = sidecar_index.parent / entry["response"]["artifact"]
-                if row.get("status") is None or not 200 <= row["status"] < 300 or not response.is_file():
-                    continue
-                pending.append({"id": request_id, "api": provider.api, "model": model.id,
-                                "context_window": model.context_window, "status": row["status"],
-                                "content_type": row.get("response_content_type", "text/event-stream"),
-                                "response_path": str(response)})
-        for request_id, normalized in normalize_responses(pending).items():
-            usage_cache[request_id] = normalized["message"].get("usage") or {}
-        input_tokens = sum(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0)
-                           for u in usage_cache.values())
-        output_tokens = sum(u.get("output", 0) for u in usage_cache.values())
-        metadata.update(state=state, next_round=next_round, calls=len(gateway_rows),
-                        input_tokens=input_tokens, output_tokens=output_tokens)
-        atomic_json_write(metadata_path, metadata)
+            "base_url": provider.base_url, "rounds": case.campaign["rounds"], "n": case.candidate["submit_max"], "k": case.bo["selector"]["k"],
+            "thinking": model.thinking, "context_window": model.context_window, "started_at": _now(), "code_commit": commit,
+            "threads": {k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "TORCH_NUM_THREADS")}}
+    usage_cache, replay_errors, last_round, state = {}, set(), -1, "failed"
+    def sync(st="running", *, pull_gateway=False):
+        if token is not None and token.cancelled:
+            return
+        gw_dir = run_dir / "gateway"
+        if (pull_gateway or not (gw_dir / "index.jsonl").is_file()) and hasattr(ctx.storage, "exists") and hasattr(ctx.storage, "get_tree"):
+            gw_prefix = f"{prefix}/gateway"
+            if ctx.storage.exists(f"{gw_prefix}/_tree.tar.zst") or ctx.storage.exists(f"{gw_prefix}/index.jsonl"):
+                ctx.storage.get_tree(gw_prefix, gw_dir)
+        ckpt, gw_rows = run_dir / "checkpoint.json", read_jsonl(gw_dir / "index.jsonl")
+        by_id = {r["client_request_id"]: r for r in gw_rows if r.get("client_request_id")}
+        pending = [{"seq": rid, "response_file": str(si.parent / e["response"]["artifact"]), "status": by_id[rid]["status"],
+                    "content_type": by_id[rid].get("response_content_type", "text/event-stream")}
+                   for si in (run_dir / "harness").rglob("provider_index.jsonl") for e in read_jsonl(si)
+                   if e.get("type") == "provider_exchange" and (rid := e.get("requestId")) not in usage_cache and rid in by_id
+                   and by_id[rid].get("status") is not None and 200 <= by_id[rid]["status"] < 300]
+        for rid, nr in replay_exchanges(run_dir, pending, api=provider.api, model_id=model.id, context_window=model.context_window).items():
+            if not nr.get("replay_error") and isinstance(nr.get("message"), dict):
+                usage_cache[rid] = nr["message"].get("usage") or {}
+                replay_errors.discard(rid)
+            else:
+                replay_errors.add(rid)
+        in_tok = sum(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0) for u in usage_cache.values())
+        metadata.update(state=st, next_round=read_json(ckpt)["state"]["next_round"] if ckpt.exists() else 0,
+                        calls=len(gw_rows), input_tokens=in_tok, output_tokens=sum(u.get("output", 0) for u in usage_cache.values()),
+                        replay_errors=sorted(replay_errors))
+        atomic_json_write(meta_path, metadata)
         ctx.storage.put_tree(prefix, run_dir, plain=("run.json", "checkpoint.json"))
-        fields = ("case_id", "provider", "api", "model", "reasoning_visibility", "rounds", "next_round",
-                  "state", "calls", "input_tokens", "output_tokens", "profile_version", "code_commit")
+        fields = ("case_id", "provider", "api", "model", "reasoning_visibility", "rounds", "next_round", "state", "calls", "input_tokens", "output_tokens", "profile_version", "code_commit")
         ctx.index.upsert("campaigns", [{"run_id": run_dir.name, **{k: metadata[k] for k in fields if k in metadata}}])
-
-    last_round = -1
-
-    def hook(runtime):
-        nonlocal last_round
-        checkpoint = runtime.checkpoint
-
-        def save(state):
+    def hook(rt):
+        ckpt = rt.checkpoint
+        def save(st):
             nonlocal last_round
-            path = checkpoint(state)
-            current = state.get("next_round", 0)
-            if current > last_round:
-                last_round = current
+            if token is not None and token.cancelled:
+                raise EpisodeCancelledError(f"campaign lease lost during run: {run_dir}")
+            path = ckpt(st)
+            if (cur := st.get("next_round", 0)) > last_round:
+                last_round = cur
                 sync()
             return path
-        runtime.checkpoint = save
-
-    state = "failed"
+        rt.checkpoint = save
     try:
-        with TeacherPi(
-            case, profile, endpoint, run_dir, provider=provider, model=model, seed=seed,
-            sidecar_image=sidecar, guest_dir=tts.get("guest_dir"), guest_cache=tts.get("guest_cache"),
-            task_id=tts.get("guest_task_id", "discovery_suite"),
-            transport=transport, tool_backend=tool_backend,
-            sandbox_provider=sandbox_provider, sandbox_profile=sandbox_profile,
-            sandbox_provider_name=sandbox_provider_name, sandbox_profile_name=sandbox_profile_name,
-            deploy=ctx.deploy,
-        ) as runtime:
+        with TeacherPi(case, profile, endpoint, run_dir, provider=provider, model=model, seed=seed, sidecar_image=sidecar,
+                       guest_dir=tts.get("guest_dir"), guest_cache=tts.get("guest_cache"), task_id=tts.get("guest_task_id", "discovery_suite"),
+                       transport=transport, tool_backend=tool_backend, sandbox_provider=sb_provider, sandbox_profile=sb_profile,
+                       sandbox_provider_name=sb_provider_name, sandbox_profile_name=sb_profile_name, deploy=ctx.deploy) as runtime:
             guest_obj = getattr(runtime, "guest", None)
-            remote_env = getattr(runtime, "remote_environment", None)
-            metadata.update(
-                sidecar_resources=runtime.sidecar_resources,
-                alignment=runtime.alignment,
-                guest_image=guest_obj.image_ref if guest_obj is not None else None,
-                tool_backend=tool_backend,
-                sidecar=sidecar_identity,
-                sandbox=remote_env,
-            )
-            atomic_json_write(metadata_path, metadata)
-            expander = TeacherTreeExpander(runtime, adapter)
+            metadata.update(sidecar_resources=runtime.sidecar_resources, alignment=runtime.alignment,
+                            guest_image=guest_obj.image_ref if guest_obj is not None else None,
+                            tool_backend=tool_backend, sidecar=sidecar_id, sandbox=getattr(runtime, "remote_environment", None))
+            atomic_json_write(meta_path, metadata)
             rounds, n, k = case.campaign["rounds"], case.candidate["submit_max"], case.bo["selector"]["k"]
-            budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k,
-                                    target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
-            task_spec = adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed)
-            scorer_workers = max(1, int(((ctx.deploy.get("scheduler") or {}).get("slots") or {}).get("scorer", 1)))
-            evaluator = (_BatchEvaluator(adapter, run_dir, max_workers=scorer_workers)
-                         if scorer_workers > 1 else _Evaluator(adapter, run_dir))
-            recipe = CampaignRecipe(task_spec=task_spec, expander=expander, candidate_domain=adapter.domain,
-                                    evaluator=evaluator, selector=_Selector(adapter),
-                                    surrogate_encoder=adapter.encoder)
+            workers = max(1, int(((ctx.deploy.get("scheduler") or {}).get("slots") or {}).get("scorer", 1)))
+            recipe = CampaignRecipe(task_spec=adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed),
+                                    expander=TeacherTreeExpander(runtime, adapter), candidate_domain=adapter.domain,
+                                    evaluator=_Evaluator(adapter, run_dir, max_workers=workers), selector=_Selector(adapter), surrogate_encoder=adapter.encoder)
+            budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k, target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
             try:
-                result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume,
-                                                      runtime_hook=hook), recipe)
+                result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume, runtime_hook=hook), recipe)
             except MainNoBrief as exc:
                 metadata.update(stop_reason="main_no_brief", stop_round=exc.round_index)
                 state = "stopped_main_no_brief"
@@ -396,10 +240,13 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
                 state = "paused_evaluation"
                 raise
             state = "completed" if result.engine.state.next_round >= rounds else "stopped"
+            if token is not None and token.cancelled:
+                raise EpisodeCancelledError(f"campaign lease lost before completion: {run_dir}")
             return result
     finally:
         try:
-            _gateway(ctx.gateway_url, "DELETE", "/_routes/" + route)
+            _close_route(force=bool(token is not None and token.cancelled))
         finally:
-            metadata["ended_at"] = _now()
-            sync(state)
+            if token is None or not token.cancelled:
+                metadata["ended_at"] = _now()
+                sync(state, pull_gateway=True)

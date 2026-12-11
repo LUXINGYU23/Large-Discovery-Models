@@ -75,7 +75,7 @@ class LocalDockerScorer:
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
             "--tmpfs", tmpfs_spec,
             "--tmpfs", "/workspace:rw,size=128m,mode=1777",
-            "--user", f"{os.getuid()}:{os.getgid()}",
+            "--user", "65534:65534" if resources is not None else f"{os.getuid()}:{os.getgid()}",
         ]
         if shm_mb > 0:
             args.append(f"--shm-size={shm_mb}m")

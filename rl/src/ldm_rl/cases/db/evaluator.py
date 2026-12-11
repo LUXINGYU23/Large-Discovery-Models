@@ -46,6 +46,10 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 cand_path, out_dir = root / "candidate.json", root / "out"
                 cand_path.write_bytes(cand_bytes)
                 out_dir.mkdir()
+                if isinstance(scorer, LocalDockerScorer):
+                    root.chmod(0o755)
+                    cand_path.chmod(0o644)
+                    out_dir.chmod(0o777)
                 argv = [
                     arg.replace("{candidate}", "/input/candidate.json").replace("{report}", "/output/report.json")
                     for arg in case.scorer["argv"]

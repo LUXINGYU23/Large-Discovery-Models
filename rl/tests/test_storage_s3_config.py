@@ -159,3 +159,21 @@ def test_directory_markers_are_hidden_and_deleted_raw():
     assert set(client.batches[0]) == {".foo/tree/", ".foo/tree/sub/", ".foo/tree/sub/file"}
     assert client.objects == {".foo/tree2/keep"}
     assert store.list("") == ["tree2/keep"]
+
+
+def test_open_storage_forwards_deployment_credentials(tmp_path, monkeypatch):
+    from ldm_rl._util import open_storage
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    ak, sk = tmp_path / "ak", tmp_path / "sk"
+    ak.write_text("file-ak")
+    sk.write_text("file-sk")
+    config = {"backend": "s3", "endpoint_url": "https://oss-example.invalid", "bucket": "example-bucket", "region": "example-region"}
+    store = open_storage({**config, "access_key_file": str(ak), "secret_key_file": str(sk)}, tmp_path)
+    assert store.client._request_signer._credentials.access_key == "file-ak"
+    monkeypatch.setenv("CUSTOM_AK", "env-ak")
+    monkeypatch.setenv("CUSTOM_SK", "env-sk")
+    monkeypatch.setenv("CUSTOM_TOKEN", "token")
+    store = open_storage({**config, "access_key_env": "CUSTOM_AK", "secret_key_env": "CUSTOM_SK", "session_token_env": "CUSTOM_TOKEN"}, tmp_path)
+    credentials = store.client._request_signer._credentials
+    assert (credentials.access_key, credentials.secret_key, credentials.token) == ("env-ak", "env-sk", "token")

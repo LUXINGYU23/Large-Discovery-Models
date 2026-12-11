@@ -578,11 +578,29 @@ def test_run_episode_with_sandbox_runner_end_to_end_and_resume(tmp_path, monkeyp
     monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
     monkeypatch.setattr(run_module, "_register", lambda *args: ("route1", "http://gw:8900/r/route1", "gw"))
     closed = []
-    monkeypatch.setattr(run_module, "_close", lambda *args: closed.append(args))
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://stale:1"), 7, "g", 0)
+    out_dir = episode_dir(tmp_path, spec)
+
+    def fake_close(*args):
+        closed.append(args)
+        proxy = out_dir / "raw/proxy"
+        proxy.mkdir(parents=True, exist_ok=True)
+        (proxy / "1.request.json").write_text('{"max_output_tokens":128}')
+        (proxy / "1.response.bin").write_bytes(b"response")
+        (proxy / "index.jsonl").write_text(json.dumps({
+            "seq": 1, "status": 200, "outcome": "ok",
+            "t_start": "2026-01-01T00:00:00+00:00", "t_end": "2026-01-01T00:00:01+00:00",
+        }) + "\n")
+        return {"calls": 1, "attempts": 1, "queue_wait_sec": 0.0}
+
+    monkeypatch.setattr(run_module, "_close", fake_close)
     monkeypatch.setattr(run_module, "_code_commit", lambda: "abc123")
     monkeypatch.setattr(CaseAdapter, "__init__", lambda self, case: None)
     monkeypatch.setattr(CaseAdapter, "admit", lambda *args: [{"canonical_id": "c0"}])
-    monkeypatch.setattr(run_module, "normalize_responses", lambda items: {})
+    monkeypatch.setattr(
+        run_module, "normalize_responses",
+        lambda items: {1: {"message": {"stopReason": "stop", "model": "fake-model", "content": [], "usage": {"input": 1, "output": 1, "totalTokens": 2}}, "overflow": False}},
+    )
 
     _make_snapshot(tmp_path)
     provider, _ = _make_model_and_provider()
@@ -590,7 +608,6 @@ def test_run_episode_with_sandbox_runner_end_to_end_and_resume(tmp_path, monkeyp
         tmp_path, provider,
         layout={"user": "ldmagent", "readonly": "permissions", "egress": "open"},
     )
-    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://stale:1"), 7, "g", 0)
     record = run_module.run_episode(spec, _make_case(), PROFILE_DIR, ctx)
 
     assert record.status == "ok"

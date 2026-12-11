@@ -1,101 +1,37 @@
-"""Export per-call and per-leaf records from a TTS campaign directory.
-
-Paths in the exported tables are relative to the data root.
-Only rounds with a durable leaves.json and fork-plan.json are exported.
-"""
+"""Export per-call and per-leaf records from a TTS campaign directory."""
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
 
-from ldm_rl.tools.calls import build_call_row, next_dialogue_request, successful_response
-
-
-def _read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _jsonl(path):
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-
-
-def _exchanges(turn_dir):
-    entries = [entry for entry in _jsonl(turn_dir / "provider_index.jsonl")
-               if entry["type"] == "provider_exchange"]
-    return sorted(entries, key=lambda entry: int(entry["requestId"].rsplit("-provider-", 1)[1]))
+from ldm_rl._util import read_json, read_jsonl
+from ldm_rl.tools.calls import ReplayError, build_call_row, next_dialogue_request, successful_response
 
 
 def _calls(turn_dir, node_id, compaction_as_action, next_turn=None, *, run, data_root, gateway):
-    rows = []
-    entries = _exchanges(turn_dir)
-    continuation = _exchanges(next_turn) if next_turn else []
-    for i, entry in enumerate(entries):
-        request = turn_dir / entry["request"]["artifact"]
-        response = turn_dir / entry["response"]["artifact"]
-        status = entry["response"].get("status")
-        if run.get("api"):
-            if status is None or not 200 <= status < 300 or entry.get("error") or not response.is_file():
-                continue
-        elif not successful_response(status, entry.get("error"), response):
+    ex = lambda d: sorted((e for e in read_jsonl(d / "provider_index.jsonl") if e["type"] == "provider_exchange"), key=lambda e: int(e["requestId"].rsplit("-provider-", 1)[1]))
+    rows, entries, cont, api = [], ex(turn_dir), ex(next_turn) if next_turn else [], run.get("api")
+    for i, e in enumerate(entries):
+        req, resp, st = turn_dir / e["request"]["artifact"], turn_dir / e["response"]["artifact"], e["response"].get("status")
+        if not ((st is not None and 200 <= st < 300 and not e.get("error") and resp.is_file()) if api else successful_response(st, e.get("error"), resp)):
             continue
-        next_request = next_dialogue_request(
-            [turn_dir / later["request"]["artifact"] for later in entries[i + 1:]]
-            + [next_turn / later["request"]["artifact"] for later in continuation], api=run.get("api")
-        )
-        request_id = entry["requestId"]
-        seq = int(request_id.rsplit("-provider-", 1)[1])
-        index_row = gateway.get(request_id, {})
-        row = build_call_row(
-            call_id=f"{node_id}/{request_id}", node_id=node_id, seq=seq,
-            request_path=request, response_path=response, compaction_as_action=compaction_as_action,
-            next_request_path=next_request, data_root=data_root, index_row=index_row,
-            api=run.get("api"), provider=run.get("provider"), model=run.get("model"),
-            reasoning_visibility=run.get("reasoning_visibility"), context_window=run.get("context_window", 0),
-        )
-        if run.get("api") and row["stop_reason"] not in ("stop", "tool_use", "length"):
-            continue
-        rows.append(row)
-    return sorted(rows, key=lambda row: row["seq"])
+        next_req = next_dialogue_request([turn_dir / x["request"]["artifact"] for x in entries[i + 1:]] + [next_turn / x["request"]["artifact"] for x in cont], api=api)
+        rid = e["requestId"]
+        row = build_call_row(call_id=f"{node_id}/{rid}", node_id=node_id, seq=int(rid.rsplit("-provider-", 1)[1]), request_path=req, response_path=resp,
+                             compaction_as_action=compaction_as_action, next_request_path=next_req, data_root=data_root, index_row=gateway.get(rid, {}), api=api,
+                             provider=run.get("provider"), model=run.get("model"), reasoning_visibility=run.get("reasoning_visibility"), context_window=run.get("context_window", 0))
+        if not (api and row["stop_reason"] not in ("stop", "tool_use", "length")):
+            rows.append(row)
+    return sorted(rows, key=lambda r: r["seq"])
 
-
-def _sum_usage(calls):
-    def add(total, value):
-        for key, item in value.items():
-            if isinstance(item, dict):
-                add(total.setdefault(key, {}), item)
-            elif isinstance(item, (int, float)) and not isinstance(item, bool):
-                total[key] = total.get(key, 0) + item
-
-    total = {}
-    for call in calls:
-        add(total, call["usage"])
-    return total
-
-
-def _pool(leaves):
-    pool = {}
-    for leaf in leaves:
-        for admission in leaf["admission"]:
-            if admission["reason"] is None:
-                pool.setdefault(admission["canonical_id"], []).append(
-                    {"leaf_id": leaf["leaf_id"], "ordinal": admission["ordinal"]}
-                )
-    return [{"canonical_id": key, "sources": sources} for key, sources in pool.items()]
-
-
-def _selected(events, round_index):
-    round_events = [event for event in events if event.get("iteration") == round_index]
-    selections = [event for event in round_events if event["event_type"] == "candidates_selected"]
-    if selections:
-        return selections[-1]["payload"]["selected_candidate_ids"]
-    reservoirs = [event for event in round_events if event["event_type"] == "reservoir_built"]
-    if reservoirs and not reservoirs[-1]["payload"]["candidate_ids"]:
-        return []
-    return None
-
+def _add_usage(tot: dict, val: dict) -> dict:
+    for k, v in val.items():
+        if isinstance(v, dict):
+            _add_usage(tot.setdefault(k, {}), v)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            tot[k] = tot.get(k, 0) + v
+    return tot
 
 def export_tts_tree(run_dir, out_dir, *, compaction_as_action=True, data_root=None, ctx=None):
     """Write nodes, calls, leaves and rounds JSONL from durable completed leaf batches."""
@@ -103,72 +39,56 @@ def export_tts_tree(run_dir, out_dir, *, compaction_as_action=True, data_root=No
     if data_root is None and ctx is None:
         data_root = run_dir.parent.parent.parent if run_dir.parent.parent.name == "campaigns" else run_dir.parent
     data_root = Path(ctx.data_root if ctx else data_root).resolve()
-    def key(path):
-        return Path(path).relative_to(data_root).as_posix()
-    run = _read_json(run_dir / "run.json")
-    gateway = {row["client_request_id"]: row for row in _jsonl(run_dir / "gateway/index.jsonl")
-               if row.get("client_request_id")}
-    events = _jsonl(run_dir / "events.jsonl")
-    nodes, calls, leaves, rounds = [], [], [], []
-    branch_root = run_dir / "harness" / "branches"
-    main_session = run_dir / "harness" / "main" / "sessions" / "main_research"
-    for root in sorted(branch_root.glob("round_*/")):
-        if not (root / "leaves.json").exists() or not (root / "fork-plan.json").exists():
+    key = lambda p: Path(p).relative_to(data_root).as_posix()
+    run, events = read_json(run_dir / "run.json"), read_jsonl(run_dir / "events.jsonl")
+    gw = {r["client_request_id"]: r for r in read_jsonl(run_dir / "gateway/index.jsonl") if r.get("client_request_id")}
+    nodes, calls, leaves, rounds, main_sess = [], [], [], [], run_dir / "harness/main/sessions/main_research"
+    node_row = lambda nid, kind, r, pid, snap, cur, role, rule, sess, tid, st, fail, res: {
+        "node_id": nid, "kind": kind, "round": r, "parent_node_id": pid, "snapshot_dir": key(snap), "history_cursor": cur,
+        "role": role, "selection_rule": rule, "session_dir": key(sess), "turn_id": tid, "status": st, "failure": fail, "resumed": res}
+    for root in sorted((run_dir / "harness/branches").glob("round_*/")):
+        if not ((root / "leaves.json").exists() and (root / "fork-plan.json").exists()):
             continue
-        batch = _read_json(root / "leaves.json")
-        plan = _read_json(root / "fork-plan.json")
-        round_index = batch["round"]
-        main_id = batch["main_node_id"]
-        main = next(node for node in plan["main_nodes"] if node["node_id"] == main_id)
-        main_turn_id = f"main_round_{round_index + 1:04d}"
-        main_turn = main_session / "turns" / main_turn_id
-        main_commit = _read_json(run_dir / "harness" / "main" / "turns" / main_turn_id / "turn_committed.json")
-        nodes.append({
-            "node_id": main_id, "kind": "main", "round": round_index,
-            "parent_node_id": main["parent_id"], "snapshot_dir": key(root / "fork-source"),
-            "history_cursor": batch["history_cursor"], "role": "main", "selection_rule": None,
-            "session_dir": key(main_session), "turn_id": main_turn_id,
-            "status": "ok", "failure": None, "resumed": main_commit.get("replayed", False),
-        })
-        next_main = main_session / "turns" / f"main_round_{round_index + 2:04d}"
-        calls.extend(_calls(main_turn, main_id, compaction_as_action, next_main, run=run, data_root=data_root, gateway=gateway))
-        assignments = {item["profile_id"]: item for item in plan["assignments"]}
-        for leaf in batch["leaves"]:
-            leaf_id, profile, turn_id = leaf["leaf_id"], leaf["profile_id"], leaf["turn_id"]
-            parent_id = assignments[profile]["parent_id"]
-            session = root / "sessions" / profile
-            turn = session / "turns" / turn_id
-            node_calls = _calls(turn, leaf_id, compaction_as_action, run=run, data_root=data_root, gateway=gateway)
-            calls.extend(node_calls)
-            nodes.append({
-                "node_id": leaf_id, "kind": "leaf", "round": round_index,
-                "parent_node_id": parent_id, "snapshot_dir": key(root / "fork-sources" / profile),
-                "history_cursor": batch["history_cursor"], "role": leaf["role"],
-                "selection_rule": leaf["node_selection_rule"], "session_dir": key(session),
-                "turn_id": turn_id, "status": leaf["status"], "failure": leaf["failure"],
-                "resumed": leaf["resumed"],
-            })
-            leaves.append({
-                "leaf_id": leaf_id, "round": round_index, "parent_node_id": parent_id,
-                "role": leaf["role"], "status": leaf["status"], "failure": leaf["failure"],
-                "resumed": leaf["resumed"],
-                "submission": [{**item, "file": key(turn / item["file"])} for item in leaf["submission"]],
-                "admission": leaf["admission"], "n_calls": len(node_calls), "usage": _sum_usage(node_calls),
-            })
-        gp = run_dir / "gp" / f"r{round_index}.json"
-        rounds.append({
-            "round": round_index, "case_id": run["case_id"], "case_version": run["case_version"],
-            "profile_version": run["profile_version"], "inputs_dir": key(run_dir / "inputs" / f"r{round_index}"),
-            "gp_path": key(gp), "gp_available": _read_json(gp)["available"],
-            "pool": _pool(batch["leaves"]), "selected": _selected(events, round_index),
-            "selector": run["selector"], "receipts_path": key(run_dir / "receipts" / f"r{round_index + 1}.jsonl"),
-            "incumbent_before": plan["incumbent"],
-        })
+        batch, plan = read_json(root / "leaves.json"), read_json(root / "fork-plan.json")
+        r_idx, main_id, mtid = batch["round"], batch["main_node_id"], f"main_round_{batch['round'] + 1:04d}"
+        main = next(n for n in plan["main_nodes"] if n["node_id"] == main_id)
+        mcommit = read_json(run_dir / "harness/main/turns" / mtid / "turn_committed.json")
+        m_status, m_failure = "ok", None
+        try:
+            mc = _calls(main_sess / "turns" / mtid, main_id, compaction_as_action, main_sess / "turns" / f"main_round_{r_idx + 2:04d}", run=run, data_root=data_root, gateway=gw)
+            calls.extend(mc)
+        except ReplayError:
+            m_status, m_failure = "infra_failure", "normalize_error"
+        nodes.append(node_row(main_id, "main", r_idx, main["parent_id"], root / "fork-source", batch["history_cursor"], "main", None, main_sess, mtid, m_status, m_failure, mcommit.get("replayed", False)))
+        asgn, pool = {x["profile_id"]: x for x in plan["assignments"]}, {}
+        for lf in batch["leaves"]:
+            lid, prof, tid, pid = lf["leaf_id"], lf["profile_id"], lf["turn_id"], asgn[lf["profile_id"]]["parent_id"]
+            sess, turn = root / "sessions" / prof, root / "sessions" / prof / "turns" / tid
+            lf_status, lf_failure = lf["status"], lf["failure"]
+            try:
+                nc = _calls(turn, lid, compaction_as_action, run=run, data_root=data_root, gateway=gw)
+                calls.extend(nc)
+            except ReplayError:
+                nc, lf_status, lf_failure = [], "infra_failure", "normalize_error"
+            usage: dict = {}
+            for c in nc:
+                _add_usage(usage, c["usage"])
+            nodes.append(node_row(lid, "leaf", r_idx, pid, root / "fork-sources" / prof, batch["history_cursor"], lf["role"], lf["node_selection_rule"], sess, tid, lf_status, lf_failure, lf["resumed"]))
+            leaves.append({"leaf_id": lid, "round": r_idx, "parent_node_id": pid, "role": lf["role"], "status": lf_status, "failure": lf_failure, "resumed": lf["resumed"],
+                           "admission": lf["admission"], "n_calls": len(nc), "submission": [{**x, "file": key(turn / x["file"])} for x in lf["submission"]], "usage": usage})
+            for adm in lf["admission"]:
+                if adm["reason"] is None:
+                    pool.setdefault(adm["canonical_id"], []).append({"leaf_id": lid, "ordinal": adm["ordinal"]})
+        gp, revs = run_dir / "gp" / f"r{r_idx}.json", [e for e in events if e.get("iteration") == r_idx]
+        sels, res_ev = [e for e in revs if e["event_type"] == "candidates_selected"], [e for e in revs if e["event_type"] == "reservoir_built"]
+        selected = sels[-1]["payload"]["selected_candidate_ids"] if sels else ([] if res_ev and not res_ev[-1]["payload"]["candidate_ids"] else None)
+        rounds.append({"round": r_idx, "case_id": run["case_id"], "case_version": run["case_version"], "profile_version": run["profile_version"],
+                       "inputs_dir": key(run_dir / "inputs" / f"r{r_idx}"), "gp_path": key(gp), "gp_available": read_json(gp)["available"],
+                       "pool": [{"canonical_id": k, "sources": v} for k, v in pool.items()], "selected": selected,
+                       "selector": run["selector"], "receipts_path": key(run_dir / "receipts" / f"r{r_idx + 1}.jsonl"), "incumbent_before": plan["incumbent"]})
     out_dir.mkdir(parents=True, exist_ok=True)
-    for name, rows in (("nodes", nodes), ("calls", calls), ("leaves", leaves), ("rounds", rounds)):
-        with (out_dir / f"{name}.jsonl").open("w", encoding="utf-8") as stream:
-            for row in rows:
-                stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+    tables = (("nodes", nodes), ("calls", calls), ("leaves", leaves), ("rounds", rounds))
+    for name, rows in tables:
+        (out_dir / f"{name}.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
     if ctx:
-        ctx.storage.put_tree(key(out_dir), out_dir, plain=tuple(f"{name}.jsonl" for name in
-                             ("nodes", "calls", "leaves", "rounds")))
+        ctx.storage.put_tree(key(out_dir), out_dir, plain=tuple(f"{n}.jsonl" for n, _ in tables))

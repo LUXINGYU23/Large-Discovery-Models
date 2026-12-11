@@ -945,6 +945,19 @@ def test_ssh_rl_only_uses_gzip_scoped_archive(monkeypatch, tmp_path):
         compressed=True,
     )
     assert 'tar -xzf - -C "$snapshot"' in script
+    assert 'npm ci' not in script
+    full_script = remote_run.build_ssh_script(
+        target={"work_root": "/work/ldm"},
+        sha="0123456789abcdef",
+        slot="drun",
+        threads=4,
+        timeout=600,
+        no_venv=False,
+        command=["true"],
+        ds_path_remote="/work/ldm/cache/ds/tag1",
+        compressed=True,
+    )
+    assert 'npm ci --prefix "$snapshot/rl/tools/pi_normalize"' in full_script
     popens = []
 
     class FakeArchive:
