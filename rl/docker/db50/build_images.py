@@ -7,10 +7,13 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +28,30 @@ NAMES = {
 
 def run(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def docker_run(args, **kwargs):
+    """Remove the uniquely named container even if its Docker client times out."""
+    name = f"ldmrl-db50-probe-{uuid.uuid4().hex}"
+    try:
+        return run(["docker", "run", "--name", name, *args], **kwargs)
+    finally:
+        try:
+            run(["docker", "rm", "-f", name], capture_output=True, text=True, timeout=30)
+        except subprocess.CalledProcessError as exc:
+            if "no such container" not in (exc.stderr or "").lower():
+                raise RuntimeError(f"failed to remove probe container {name}") from exc
+
+
+def source_commit():
+    # remote_run exports this for snapshots created by git archive (which have no .git).
+    commit = os.environ.get("LDM_RL_COMMIT", "")
+    if not commit:
+        commit = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                     capture_output=True, text=True).stdout.strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{40}", commit):
+        raise RuntimeError("LDM_RL_COMMIT must identify a full Git commit")
+    return commit
 
 
 def fetch_if_missing(cache, tasks):
@@ -91,6 +118,8 @@ def docker_build(selector, tag, cache, tasks, delta):
             dockerfile = ROOT / "rl/docker/controller/Dockerfile"
             context = ROOT
         cmd = ["docker", "build", "-f", str(dockerfile), "-t", image]
+        if selector == "controller":
+            cmd += ["--build-arg", f"LDM_RL_COMMIT={source_commit()}"]
         for key in ("DEBIAN_MIRROR", "UV_INDEX_URL", "NPM_REGISTRY", "NODE_IMAGE", "UV_PYTHON_INSTALL_MIRROR"):
             if os.environ.get(key):
                 cmd += ["--build-arg", f"{key}={os.environ[key]}"]
@@ -110,13 +139,15 @@ def assert_no_proxy(image):
         raise RuntimeError(f"proxy environment in image {image}")
 
 
-def verify_basic(selector, image):
+def verify_basic(selector, image, delta=None):
     assert_no_proxy(image)
     if selector == "agent":
         program = "test ! -e /opt/bench && test ! -e /opt/db_tasks && test ! -e /root/.delta-infra && test -z \"$(find /opt /workspace -name _verifier_refs -print -quit)\" && test $(pi --version) = 0.85.1 && python -c 'import numpy, scipy, pandas, sklearn, rdkit, networkx'"
     else:
-        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && test ! -e /root/.delta-infra && python3 -c 'import importlib.util; assert importlib.util.find_spec(\"discovery_suite\") is None; from rdkit import Chem; assert Chem.MolToSmiles(Chem.MolFromSmiles(\"CCO\")) == \"CCO\"'"
-    run(["docker", "run", "--rm", "--network=none", image, "sh", "-ec", program])
+        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && test ! -e /root/.delta-infra && python3 /opt/ldm-rl/rl/docker/db50/controller_probe.py"
+        if delta:
+            program += " --expect-delta-cli"
+    docker_run(["--network=none", image, "sh", "-ec", program])
 
 
 def atomic_json(path, value):
@@ -149,9 +180,9 @@ def verify_scorer(image, tasks, cache, out):
                 report = output / "report.json"
                 report.unlink(missing_ok=True)
                 candidate = "/invalid.json" if kind == "invalid" else f"/refs/{kind}.json"
-                command = ["docker", "run", "--rm", "--user", "65534:65534", "--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=2g", "--cpus=1", "-v", f"{refs}:/refs:ro", "-v", f"{invalid}:/invalid.json:ro", "-v", f"{output}:/output:rw", image, "python3", "/opt/bench/ldm_grade.py", "--task", task, candidate, "/output/report.json"]
+                command = ["--user", "65534:65534", "--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=2g", "--cpus=1", "-v", f"{refs}:/refs:ro", "-v", f"{invalid}:/invalid.json:ro", "-v", f"{output}:/output:rw", image, "python3", "/opt/bench/ldm_grade.py", "--task", task, candidate, "/output/report.json"]
                 started = time.monotonic()
-                run(command, timeout=1800)
+                docker_run(command, timeout=1800)
                 elapsed = time.monotonic() - started
                 receipt = json.loads(report.read_text(encoding="utf-8"))
                 expected = "invalid" if kind == "invalid" else "succeeded"
@@ -165,15 +196,15 @@ def verify_scorer(image, tasks, cache, out):
                         raise RuntimeError(f"{task} {kind}: objective {objective} differs from anchor {anchor}")
                     measured[kind] = objective
                 rows.append({"task": task, "candidate": kind, "status": expected, "objective": measured.get(kind), "elapsed_s": elapsed})
-            if config["direction"] == "minimize" and measured["incumbent"] > measured["baseline"]:
+            if config["direction"] == "minimize" and measured["incumbent"] >= measured["baseline"]:
                 raise RuntimeError(f"{task}: incumbent has wrong direction")
-            if config["direction"] == "maximize" and measured["incumbent"] < measured["baseline"]:
+            if config["direction"] == "maximize" and measured["incumbent"] <= measured["baseline"]:
                 raise RuntimeError(f"{task}: incumbent has wrong direction")
     atomic_json(out, {"image": image, "results": rows})
 
 
 def revisions(image):
-    result = run(["docker", "run", "--rm", "--network=none", image, "sh", "-c", "for f in /opt/build-revisions/*; do [ -f \"$f\" ] && printf '%s %s\\n' \"${f##*/}\" \"$(cat \"$f\")\"; done; :"], capture_output=True, text=True)
+    result = docker_run(["--network=none", image, "sh", "-c", "for f in /opt/build-revisions/*; do [ -f \"$f\" ] && printf '%s %s\\n' \"${f##*/}\" \"$(cat \"$f\")\"; done; :"], capture_output=True, text=True)
     return dict(line.split() for line in result.stdout.splitlines())
 
 
@@ -236,10 +267,14 @@ def main():
                 output = (args.export_dir or Path.cwd()) / f"oracle_probe_{pack}.json"
                 verify_scorer(image, tasks, args.hf_cache_dir, output)
             else:
-                verify_basic(selector, image)
+                verify_basic(selector, image, args.delta_cli)
         if args.export_dir:
             export_image(image, args.export_dir)
 
 
 if __name__ == "__main__":
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
     main()

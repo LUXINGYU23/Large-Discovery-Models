@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Check optional DB50 case configurations and an embedded Delta CLI."""
+
+import argparse
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+
+def verify_cases(case_root, manifest_path, load_case):
+    if not case_root.exists():
+        return
+    tasks = json.loads(manifest_path.read_text(encoding="utf-8"))["tasks"]
+    files = {path.parent.name: path for path in case_root.glob("D[0-9][0-9][0-9]/case.yaml")}
+    if len(tasks) != 50 or set(files) != set(tasks):
+        raise ValueError("DB50 case configurations do not match the 50 scorer tasks")
+    for task, path in sorted(files.items()):
+        case = load_case(path)
+        if case.case_id.upper() != task:
+            raise ValueError(f"DB50 case ID mismatch: {task}")
+
+
+def verify_delta():
+    result = subprocess.run(["delta-cli", "--version"], check=True, capture_output=True,
+                            text=True, timeout=30)
+    if not (result.stdout.strip() or result.stderr.strip()):
+        raise ValueError("delta-cli --version produced no version")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--expect-delta-cli", action="store_true")
+    args = parser.parse_args()
+    if importlib.util.find_spec("discovery_suite") is not None:
+        raise RuntimeError("discovery_suite leaked into controller image")
+    from rdkit import Chem
+
+    if Chem.MolToSmiles(Chem.MolFromSmiles("CCO")) != "CCO":
+        raise RuntimeError("RDKit smoke check failed")
+    from ldm_rl.cases.config import load_case
+
+    image_root = Path("/opt/ldm-rl/rl")
+    verify_cases(image_root / "src/ldm_rl/cases/db50",
+                 image_root / "docker/db50/scorer_manifest.json", load_case)
+    if args.expect_delta_cli:
+        verify_delta()
+
+
+if __name__ == "__main__":
+    main()

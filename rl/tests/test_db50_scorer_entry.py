@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+import subprocess
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,6 +23,7 @@ def load(name):
 grade = load("ldm_grade")
 prepare = load("prepare_task_payloads")
 build = load("build_images")
+controller_probe = load("controller_probe")
 
 
 def test_manifest():
@@ -47,6 +49,10 @@ def test_manifest():
     assert tasks["D304"]["venv_python"] != tasks["D766"]["venv_python"]
     assert tasks["D533"]["venv_python"] != tasks["D830"]["venv_python"]
     assert tasks["D049"]["objective_key"] == "guaranteed_gain_W_m2"
+    assert tasks["D049"]["oracle_anchors"]["baseline_objective"] == -13.42859347
+    assert tasks["D049"]["oracle_anchors"]["incumbent_objective"] == 0.0
+    assert tasks["D218"]["oracle_anchors"]["baseline_objective"] == 0.3325824521
+    assert tasks["D218"]["oracle_anchors"]["incumbent_objective"] == 0.702135751
     assert tasks["D560"]["oracle_anchors"]["baseline_objective"] == 2997.08
     assert tasks["D562"]["oracle_anchors"]["incumbent_objective"] == 153123
 
@@ -176,3 +182,173 @@ def test_cached_payloads_match_rewrite_manifest():
                 if prefix in text:
                     found.add((str(file.relative_to(payload)), prefix))
         assert found == declared, task
+
+
+def test_s6_uses_bookworm_openmpi_package():
+    dockerfile = (DB50 / "scorer_s6_fusion_jax.Dockerfile").read_text()
+    assert "libopenmpi3 " in dockerfile
+    assert "libopenmpi40" not in dockerfile
+
+
+@pytest.mark.parametrize("failure", [None, "timeout", "error", "interrupt", "termination"])
+def test_docker_probe_always_removes_its_named_container(monkeypatch, failure):
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append(args)
+        if args[1] == "run":
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(args, 1)
+            if failure == "error":
+                raise subprocess.CalledProcessError(1, args)
+            if failure == "interrupt":
+                raise KeyboardInterrupt()
+            if failure == "termination":
+                raise SystemExit(143)
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(build, "run", fake_run)
+    expected = {"timeout": subprocess.TimeoutExpired, "error": subprocess.CalledProcessError,
+                "interrupt": KeyboardInterrupt, "termination": SystemExit}
+    if failure is None:
+        build.docker_run(["--network=none", "example", "true"])
+    else:
+        with pytest.raises(expected[failure]):
+            build.docker_run(["--network=none", "example", "true"], timeout=1)
+    assert calls[0][:3] == ["docker", "run", "--name"]
+    assert calls[0][3].startswith("ldmrl-db50-probe-")
+    assert calls[1] == ["docker", "rm", "-f", calls[0][3]]
+
+
+def test_docker_probe_names_are_unique(monkeypatch):
+    calls = []
+    monkeypatch.setattr(build, "run", lambda args, **kw: calls.append(args) or SimpleNamespace(stdout=""))
+    build.docker_run(["image"])
+    build.docker_run(["image"])
+    assert calls[0][3] != calls[2][3]
+
+
+def test_docker_probe_reports_cleanup_failure(monkeypatch):
+    def fake_run(args, **kwargs):
+        if args[1] == "rm":
+            raise subprocess.CalledProcessError(1, args, stderr="daemon unavailable")
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(build, "run", fake_run)
+    with pytest.raises(RuntimeError, match="failed to remove probe container"):
+        build.docker_run(["image"])
+
+
+@pytest.mark.parametrize("direction,baseline,incumbent,passes", [
+    ("maximize", 0, 0, False), ("minimize", 0, 0, False),
+    ("maximize", -1, 0, True), ("minimize", 1, 0, True),
+    ("maximize", 1, 0, False), ("minimize", -1, 0, False),
+])
+def test_oracle_requires_strict_improvement(monkeypatch, tmp_path, direction, baseline, incumbent, passes):
+    refs = tmp_path / "cache/final/tasks/D049/tests/_verifier_refs"
+    refs.mkdir(parents=True)
+    for name in ("baseline", "incumbent"):
+        (refs / f"{name}.json").write_text("{}")
+    config = {"direction": direction, "oracle_anchors": {"baseline_objective": None,
+              "incumbent_objective": None, "rtol": 1e-6, "atol": 1e-6}}
+
+    def fake_docker(args, **kwargs):
+        output = next(item.removesuffix(":/output:rw") for item in args if item.endswith(":/output:rw"))
+        candidate = args[-2]
+        if candidate == "/invalid.json":
+            result = {"status": "invalid", "metrics": {}}
+        else:
+            value = baseline if candidate.endswith("/baseline.json") else incumbent
+            result = {"status": "succeeded", "metrics": {"objective": value}}
+        (Path(output) / "report.json").write_text(json.dumps(result))
+
+    monkeypatch.setattr(build, "assert_no_proxy", lambda _: None)
+    monkeypatch.setattr(build, "docker_run", fake_docker)
+    if passes:
+        build.verify_scorer("image", {"D049": config}, tmp_path / "cache", tmp_path / "oracle.json")
+        assert (tmp_path / "oracle.json").is_file()
+    else:
+        with pytest.raises(RuntimeError, match="wrong direction"):
+            build.verify_scorer("image", {"D049": config}, tmp_path / "cache", tmp_path / "oracle.json")
+
+
+@pytest.mark.parametrize("task", ["D049", "D218"])
+def test_oracle_rejects_always_zero_scorer(monkeypatch, tmp_path, task):
+    refs = tmp_path / "cache/final/tasks" / task / "tests/_verifier_refs"
+    refs.mkdir(parents=True)
+    for name in ("baseline", "incumbent"):
+        (refs / f"{name}.json").write_text("{}")
+    config = json.loads((DB50 / "scorer_manifest.json").read_text())["tasks"][task]
+
+    def fake_docker(args, **kwargs):
+        output = next(item.removesuffix(":/output:rw") for item in args if item.endswith(":/output:rw"))
+        receipt = {"status": "succeeded", "metrics": {"objective": 0.0}}
+        (Path(output) / "report.json").write_text(json.dumps(receipt))
+
+    monkeypatch.setattr(build, "assert_no_proxy", lambda _: None)
+    monkeypatch.setattr(build, "docker_run", fake_docker)
+    with pytest.raises(RuntimeError, match="differs from anchor"):
+        build.verify_scorer("image", {task: config}, tmp_path / "cache", tmp_path / "oracle.json")
+
+
+def test_controller_build_embeds_git_head(monkeypatch, tmp_path):
+    commands = []
+    sha = "a" * 40
+    monkeypatch.delenv("LDM_RL_COMMIT", raising=False)
+
+    def fake_run(args, **kwargs):
+        commands.append(args)
+        return SimpleNamespace(stdout=sha + "\n")
+
+    monkeypatch.setattr(build, "run", fake_run)
+    binary = tmp_path / "delta-cli"
+    binary.write_text("test")
+    build.docker_build("controller", "v1", tmp_path, {}, binary)
+    assert commands[0][0] == "git"
+    assert f"LDM_RL_COMMIT={sha}" in commands[1]
+    assert "--build-context" in commands[1]
+    monkeypatch.setenv("LDM_RL_COMMIT", "unknown")
+    with pytest.raises(RuntimeError, match="full Git commit"):
+        build.source_commit()
+    monkeypatch.setenv("LDM_RL_COMMIT", "b" * 40)
+    assert build.source_commit() == "b" * 40
+
+
+def test_controller_probe_checks_all_configurations(tmp_path):
+    manifest = DB50 / "scorer_manifest.json"
+    tasks = json.loads(manifest.read_text())["tasks"]
+    cases = tmp_path / "db50"
+    calls = []
+
+    def load_case(path):
+        calls.append(path)
+        return SimpleNamespace(case_id=path.parent.name.lower())
+
+    controller_probe.verify_cases(cases, manifest, load_case)
+    assert not calls
+    for task in tasks:
+        folder = cases / task
+        folder.mkdir(parents=True)
+        (folder / "case.yaml").write_text("case")
+    controller_probe.verify_cases(cases, manifest, load_case)
+    assert len(calls) == 50
+    (cases / "D304/case.yaml").unlink()
+    with pytest.raises(ValueError, match="50 scorer tasks"):
+        controller_probe.verify_cases(cases, manifest, load_case)
+
+
+def test_controller_delta_version_and_probe_dispatch(monkeypatch):
+    calls = []
+    monkeypatch.setattr(controller_probe.subprocess, "run", lambda args, **kw: calls.append(args) or SimpleNamespace(stdout="1.1.69", stderr=""))
+    controller_probe.verify_delta()
+    assert calls == [["delta-cli", "--version"]]
+    monkeypatch.setattr(controller_probe.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout="", stderr=""))
+    with pytest.raises(ValueError, match="no version"):
+        controller_probe.verify_delta()
+    monkeypatch.setattr(build, "assert_no_proxy", lambda _: None)
+    probes = []
+    monkeypatch.setattr(build, "docker_run", lambda args, **kw: probes.append(args))
+    build.verify_basic("controller", "controller-image", Path("delta-cli"))
+    assert "--expect-delta-cli" in probes[0][-1]
+    build.verify_basic("controller", "controller-image")
+    assert "--expect-delta-cli" not in probes[1][-1]
