@@ -1,9 +1,9 @@
 # LDM Data Pipeline
 
 This directory contains the complete offline pipeline for turning LDM-TTS
-search trajectories into auditable training data: the schema, compact examples,
-historical import, reasoning augmentation, post-processing, validation, and
-fine-tuning configuration.
+search trajectories into auditable training data: the schema, historical
+import, reasoning augmentation, post-processing, validation, and fine-tuning
+configuration.
 
 Task code uses the public `ldm_tts.data` module to emit accepted actions. The
 files in this directory operate on those outputs; task implementations must not
@@ -25,14 +25,13 @@ LDM-TTS task run
 
 | Path | Purpose |
 | --- | --- |
-| `SCHEMA.md` | Contract for the `ldm-2.0` intermediate representation. |
-| `examples/` | Small committed IR and rendered fixtures. |
-| `augment.py` | Add expert reasoning and render augmented training rows. |
-| `build_ldm2.py` | Import historical traces, render IR, and audit records. |
-| `fabricate.py` | Optional, provenance-marked rule-based post-processing. |
-| `verify.py` | Independent IR, action, run, and Alpaca validation. |
-| `ldm_lora_sft.yaml` | LlamaFactory LoRA fine-tuning baseline. |
-| [`../finetune/`](../finetune/) | Full-parameter rationale-distillation recipe and grouped dataset preparation. |
+| [`SCHEMA.md`](SCHEMA.md) | Contract for the `ldm-2.0` intermediate representation. |
+| [`augment.py`](augment.py) | Add expert reasoning and render augmented training rows. |
+| [`build_ldm2.py`](build_ldm2.py) | Import historical traces, render IR, and audit records. |
+| [`fabricate.py`](fabricate.py) | Optional, provenance-marked rule-based post-processing. |
+| [`verify.py`](verify.py) | Independent IR, action, run, and Alpaca validation. |
+| [`ldm_lora_sft.yaml`](ldm_lora_sft.yaml) | LlamaFactory LoRA fine-tuning baseline. |
+| [`../finetune/README.md`](../finetune/README.md) | Full-parameter rationale-distillation recipe and grouped dataset preparation. |
 
 This directory owns the canonical collection, augmentation, validation, and
 generated-data contracts. The full-SFT recipe consumes augmented IR from this
@@ -118,8 +117,10 @@ python data/verify.py alpaca \
   --sft data/generated/my_campaign/ldm_sft_augmented.jsonl
 ```
 
-See the [data-collection guide](../docs/data-collection.md) for task hooks and detailed
-quality rules. See [`SCHEMA.md`](SCHEMA.md) for the IR fields.
+See the [data-collection guide](../docs/data-collection.md) for task hooks and
+detailed quality rules, [`SCHEMA.md`](SCHEMA.md) for the IR fields, and
+[`../finetune/README.md`](../finetune/README.md) for preparing grouped full-SFT
+shards and launching standalone LLaMA-Factory training.
 
 ## Invariants
 

@@ -1,3 +1,0 @@
-[submodule "finetune/LLaMA-Factory"]
-	path = finetune/LLaMA-Factory
-	url = https://github.com/hiyouga/LLaMA-Factory.git

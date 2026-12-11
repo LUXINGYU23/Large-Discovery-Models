@@ -1,10 +1,11 @@
 # Full SFT: Distilling the LDM-TTS Rationale Policy
 
 This directory contains the full-parameter supervised fine-tuning recipe for an
-LDM-TTS proposal model. The canonical data pipeline remains under [`../data`](../data):
-it collects accepted teacher actions as `ldm-2.0` IR, adds evidence-grounded
-reasoning, and validates the resulting corpus. This directory turns that augmented
-IR into group-disjoint train/evaluation shards and runs LlamaFactory.
+LDM-TTS proposal model. The canonical data pipeline remains under
+[`../data/README.md`](../data/README.md): it collects accepted teacher actions as
+`ldm-2.0` IR, adds evidence-grounded reasoning, and validates the resulting
+corpus. This directory turns that augmented IR into group-disjoint
+train/evaluation shards for standalone [LLaMA-Factory](https://github.com/hiyouga/LLaMA-Factory).
 
 ## Target Contract
 
@@ -31,7 +32,6 @@ finetune/
   prepare_dataset.py
   config/
     full_sft_rationale.yaml
-  LLaMA-Factory/                  # pinned git submodule
 
 data/generated/full_sft/         # generated and ignored by git
   ldm_rationale_train.jsonl
@@ -41,31 +41,26 @@ data/generated/full_sft/         # generated and ignored by git
   checkpoints/
 ```
 
-## 1. Install LlamaFactory
+## 1. Install Standalone LLaMA-Factory
 
-Initialize the pinned framework from the repository root:
+`LLaMA-Factory` is not vendored in this repository; install it in a separate
+training environment with a CUDA-compatible PyTorch build and DeepSpeed:
 
 ```bash
-git submodule update --init --recursive finetune/LLaMA-Factory
-
-cd finetune/LLaMA-Factory
 conda create -n llama python=3.11 -y
 conda activate llama
+
+# Install a CUDA-compatible PyTorch build for your host first, then either:
+pip install llamafactory deepspeed
+
+# Or clone LLaMA-Factory outside this repository (also provides DeepSpeed JSON presets):
+git clone https://github.com/hiyouga/LLaMA-Factory.git /path/to/LLaMA-Factory
+pip install -e /path/to/LLaMA-Factory
+pip install -r /path/to/LLaMA-Factory/requirements/deepspeed.txt
 ```
 
-Install a CUDA-compatible PyTorch build for the training host, then install the
-pinned framework and its DeepSpeed requirements:
-
-```bash
-pip install -e .
-pip install -r requirements/deepspeed.txt
-cd ../..
-```
-
-The editable package already declares PyTorch as a core dependency. DeepSpeed is
-not a package extra at the pinned revision, so it must be installed from the
-requirements file. Full-parameter SFT of a 9B model with ZeRO-3 CPU offload also
-requires substantial aggregate GPU memory and host RAM.
+Full-parameter SFT of a 9B model with ZeRO-3 CPU offload requires substantial
+aggregate GPU memory and host RAM.
 
 FlashAttention can improve throughput when a compatible build is available:
 
@@ -73,8 +68,8 @@ FlashAttention can improve throughput when a compatible build is available:
 pip install flash-attn --no-build-isolation
 ```
 
-After installing it, change `flash_attn: sdpa` to `flash_attn: fa2` in the
-training config.
+After installing it, change `flash_attn: sdpa` to `flash_attn: fa2` in
+[`config/full_sft_rationale.yaml`](config/full_sft_rationale.yaml).
 
 ## 2. Collect And Augment IR
 
@@ -93,7 +88,7 @@ Preserve the original IR. The preparation step reads it without modification.
 From the repository root, prepare the default full-SFT workspace:
 
 ```bash
-python finetune/prepare_dataset.py \
+python -m finetune.prepare_dataset \
   --input data/generated/my_campaign/ldm_ir_augmented.jsonl \
   --output-dir data/generated/full_sft \
   --eval-fraction 0.10 \
@@ -158,15 +153,22 @@ held out at the run, antigen, or seed level.
 
 ## 5. Train
 
-The provided config fine-tunes `Qwen/Qwen3.5-9B`. For another
-LlamaFactory-supported model, update both `model_name_or_path` and `template`.
+The provided [`config/full_sft_rationale.yaml`](config/full_sft_rationale.yaml)
+fine-tunes `Qwen/Qwen3.5-9B`. For another LLaMA-Factory-supported model, update
+both `model_name_or_path` and `template`.
 
-Run from `finetune/` so the config's relative paths resolve correctly:
+Before launching, update `deepspeed:` in `config/full_sft_rationale.yaml` to
+point to your DeepSpeed ZeRO-3 offload JSON config (for example,
+`/path/to/LLaMA-Factory/examples/deepspeed/ds_z3_offload_config.json`), or pass
+it as a CLI override. Run from `finetune/` so the config's relative
+`dataset_dir` and `output_dir` paths (`../data/generated/full_sft/...`) resolve
+correctly:
 
 ```bash
 cd finetune
 FORCE_TORCHRUN=1 CUDA_VISIBLE_DEVICES=0,1,2,3 \
-  llamafactory-cli train config/full_sft_rationale.yaml
+  llamafactory-cli train config/full_sft_rationale.yaml \
+  deepspeed=/path/to/LLaMA-Factory/examples/deepspeed/ds_z3_offload_config.json
 ```
 
 The default checkpoint path is under the ignored prepared-data workspace:
