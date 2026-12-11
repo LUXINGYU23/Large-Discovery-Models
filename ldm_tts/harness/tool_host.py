@@ -704,6 +704,8 @@ class RemoteToolHost:
         cancel: threading.Event | None = None,
         stdin_stage_path: str | None = None,
     ) -> dict[str, Any]:
+        if cancel is not None and cancel.is_set():
+            raise HarnessToolError("ECANCELED", op, path, f"{op} cancelled")
         py_cmd = shlex.join(["python3", "-c", script, *argv])
         agent_cmd = TaskLayout.agent_command(session.layout, py_cmd, cwd="/workspace", env=None)
         if stdin_stage_path is not None:
@@ -712,7 +714,7 @@ class RemoteToolHost:
         else:
             full_cmd = agent_cmd
         try:
-            result = self.provider.exec(session.sandbox_id, full_cmd, timeout_sec=300, cancel=cancel)
+            result = self.provider.exec(session.sandbox_id, full_cmd, timeout_sec=60)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", op, path, str(exc)) from exc
         if result.timed_out or result.exit_code != 0:
@@ -771,6 +773,8 @@ class RemoteToolHost:
 
         session = self._require_session(request.profile_id, "write", path)
         meta["sandbox_id"] = session.sandbox_id
+        if request.cancelled.is_set():
+            raise HarnessToolError("ECANCELED", "write_file", path, "write_file cancelled")
         stage_path = f"/ldm/tmp/{uuid.uuid4().hex}"
         try:
             with tempfile.TemporaryDirectory() as tmp:
