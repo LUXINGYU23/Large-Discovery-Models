@@ -88,6 +88,7 @@ def test_ldm_pi_command_and_models_golden(monkeypatch):
     assert custom_models_json("http://172.17.0.1:8900/r/ep1", "openai-responses", entry) == expected_models
 
     expected_pi = (
+        "(rc=$({ { "
         "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent pi --print --mode json "
         "--session-dir /logs/agent/pi/sessions "
         "--provider harbor-endpoint --model deepseek/v4-flash "
@@ -99,8 +100,10 @@ def test_ldm_pi_command_and_models_golden(monkeypatch):
         "--skill /workspace/.ldm-resources/skills/2/research-history "
         "--no-prompt-templates "
         '--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking high '
-        '2>&1 | grep -v \'"type":"message_update"\' '
-        "| stdbuf -oL tee /logs/agent/pi.txt"
+        "3>&- 4>&- 2>&1; printf '%s' \"$?\" >&3; } "
+        '| { grep -v \'"type":"message_update"\' 3>&- || [ "$?" -eq 1 ]; } '
+        "| stdbuf -oL tee /logs/agent/pi.txt 3>&- >&4; } 3>&1); "
+        'exit "${rc:-1}") 4>&1'
     )
     expected_full = (
         'instruction="$LDM_PI_INSTRUCTION"; unset LDM_PI_INSTRUCTION; '
@@ -147,6 +150,78 @@ def test_ldm_pi_uses_ldm_pi_skills_env(monkeypatch):
     command = obj.exec_as_agent.await_args_list[-1].args[1]
     assert command.count("--skill ") == 4
     assert "--skill /workspace/.ldm-resources/skills/3/domain-priors " in command
+
+
+def _smoke_env(base_env):
+    import json
+
+    model_entry = {
+        "id": "fake",
+        "name": "fake",
+        "reasoning": True,
+        "input": ["text"],
+        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+        "contextWindow": 262144,
+        "maxTokens": 32768,
+    }
+    return {
+        **base_env,
+        "LDM_MODEL_KEY": "smoke-key",
+        "LDM_PI_MODEL_ENTRY": json.dumps(model_entry),
+    }
+
+
+def test_harbor_smoke_env_builds_custom_models_without_outer_env(monkeypatch):
+    monkeypatch.delenv("LDM_PI_MODEL_ENTRY", raising=False)
+    smoke_env = _smoke_env({})
+    monkeypatch.setenv("LDM_PI_MODEL_ENTRY", smoke_env["LDM_PI_MODEL_ENTRY"])
+    models = agent()._build_custom_models_json(SimpleNamespace(execution_base_url="http://proxy/v1"), "fake")
+    assert models["providers"]["harbor-endpoint"]["models"][0]["id"] == "fake"
+
+
+def test_pi_print_command_preserves_exit_code_in_sh_and_bash(tmp_path):
+    import os
+    import subprocess
+
+    from ldm_rl.episode.pi_command import pi_print_command
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    runtime_md = tmp_path / "runtime.md"
+    runtime_md.write_text("runtime\n")
+    out_log = tmp_path / "pi.txt"
+    stdin_seen = tmp_path / "stdin.txt"
+
+    cmd = pi_print_command("m", "high", (), tmp_path / "sessions", out_log).replace(
+        "/opt/ldm-agent/runtime.md", str(runtime_md)
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
+
+    for shell in ("/bin/sh", "bash"):
+        # 1. Zero exit with only filtered message_update output still exits 0.
+        (bin_dir / "pi").write_text(
+            f'#!/bin/sh\ncat > "{stdin_seen}"\nprintf \'{{"type":"message_update"}}\\n\'\nexit 0\n'
+        )
+        (bin_dir / "pi").chmod(0o755)
+        proc = subprocess.run(
+            [shell, "-c", f'printf "%s" "hello" | {cmd}'],
+            capture_output=True, text=True, env=env, check=False,
+        )
+        assert proc.returncode == 0
+        assert stdin_seen.read_text() == "hello"
+        assert out_log.read_text() == ""
+
+        # 2. SIGKILL returns 137 rather than tee's 0.
+        (bin_dir / "pi").write_text(
+            '#!/bin/sh\nprintf \'{"type":"start"}\\n\'\nkill -9 $$\n'
+        )
+        (bin_dir / "pi").chmod(0o755)
+        proc = subprocess.run(
+            [shell, "-c", f'printf "%s" "hello" | {cmd}'],
+            capture_output=True, text=True, env=env, check=False,
+        )
+        assert proc.returncode == 137
+        assert '{"type":"start"}' in out_log.read_text()
 
 
 def test_harbor_fake_model_smoke(tmp_path):
@@ -229,7 +304,7 @@ def test_harbor_fake_model_smoke(tmp_path):
             "submit_max": 1, "suffixes": [".json"], "max_bytes": 1024,
         }}
         task = make_task(snapshot, case, profile, tmp_path / "tasks", allowed_hosts=[gateway])
-        env = {**os.environ, "LDM_MODEL_KEY": "smoke-key"}
+        env = _smoke_env(os.environ)
         result = subprocess.run(
             ["harbor", "run", "-p", str(task), "-a", "ldm_rl.episode.harbor_pi:LdmPi",
              "-m", "harbor-endpoint/fake", "--base-url", f"http://{gateway}:{port}/v1",

@@ -90,3 +90,82 @@ def test_shared_profile_version_and_instructions_in_task(tmp_path):
     assert (task / "environment/AGENTS.md").read_text() == (PROFILE_DIR / "AGENTS.md").read_text()
     assert "private evaluator inputs, hidden labels, benchmark answers or credentials" in (
         task / "environment/AGENTS.md").read_text()
+
+
+def test_make_task_failed_build_does_not_publish_partial_dir(tmp_path, monkeypatch):
+    import shutil
+
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "visible").mkdir(parents=True)
+    (snapshot / "meta.json").write_text(json.dumps({"case_id": "case", "source_run": "run", "round": 0}))
+    (snapshot / "visible/task.md").write_text("Task")
+    (snapshot / "visible/state.json").write_text(json.dumps({
+        "round": 0, "rounds_total": 2, "remaining_evaluations": 4,
+        "metric": "score", "direction": "minimize",
+    }))
+    case = {"version": "1", "images": {"agent": "example:1"}, "candidate": {
+        "submit_max": 4, "suffixes": [".json"], "max_bytes": 42,
+    }}
+
+    real_copytree = shutil.copytree
+    failed_once = {"done": False}
+
+    def flaky_copytree(src, dst, *args, **kwargs):
+        if not failed_once["done"]:
+            failed_once["done"] = True
+            raise OSError("simulated I/O error copying visible inputs")
+        return real_copytree(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copytree", flaky_copytree)
+    tasks_root = tmp_path / "tasks"
+    try:
+        make_task(snapshot, case, PROFILE_DIR, tasks_root)
+    except OSError:
+        pass
+    else:
+        raise AssertionError("expected initial make_task build to raise OSError")
+
+    # No partial task directory or leftover staging directory should exist.
+    assert not list(tasks_root.rglob("task.toml"))
+    assert not list(tasks_root.rglob("*.tmp-*"))
+
+    # Retrying with identical arguments builds and publishes the complete task directory.
+    task = make_task(snapshot, case, PROFILE_DIR, tasks_root)
+    assert (task / "task.toml").is_file()
+    assert (task / "environment/inputs/task.md").read_text() == "Task"
+    assert (task / "tests/test.sh").is_file()
+
+
+def test_make_task_empty_skills_creates_empty_ldm_resources_dir(tmp_path):
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    config = {
+        "version": "v1", "agents_md": "AGENTS.md", "runtime_md": "runtime.md",
+        "first_message": "first_message.md", "skills": [],
+        "limits": {"wall_time_sec": 1800}, "nudge": {"max": 2},
+        "compaction": {"enabled": True, "reserveTokens": 1234, "keepRecentTokens": 456},
+    }
+    (profile / "profile.yaml").write_text(yaml.safe_dump(config))
+    (profile / "AGENTS.md").write_text("agent")
+    (profile / "runtime.md").write_text("runtime")
+    (profile / "settings.json").write_text('{"retry": {"enabled": false}}')
+    (profile / "first_message.md").write_text("{instruction} {t}/{R} {B} {direction} {metric} {n}")
+    (profile / "ext").mkdir()
+    (profile / "ext/submit_candidates.ts").write_text("extension")
+
+    snapshot = tmp_path / "snapshot"
+    (snapshot / "visible").mkdir(parents=True)
+    (snapshot / "meta.json").write_text(json.dumps({"case_id": "case", "source_run": "run", "round": 0}))
+    (snapshot / "visible/task.md").write_text("Task")
+    (snapshot / "visible/state.json").write_text(json.dumps({
+        "round": 0, "rounds_total": 2, "remaining_evaluations": 4,
+        "metric": "score", "direction": "minimize",
+    }))
+    case = {"version": "1", "images": {"agent": "example:1"}, "candidate": {
+        "submit_max": 4, "suffixes": [".json"], "max_bytes": 42,
+    }}
+
+    task = make_task(snapshot, case, profile, tmp_path / "tasks")
+    resources = task / "environment/ldm-resources"
+    assert resources.is_dir()
+    assert list(resources.iterdir()) == []

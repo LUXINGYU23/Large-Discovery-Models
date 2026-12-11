@@ -313,3 +313,97 @@ def test_unknown_episode_runner_rejected(tmp_path):
     spec = EpisodeSpec("run", "case/source/r0", ModelEndpoint("test", "fake", "http://gateway"), 1, "g", 0)
     with pytest.raises(ValueError, match="unknown episode runner"):
         run_module.run_episode(spec, SimpleNamespace(version="1"), tmp_path, ctx)
+
+
+def test_admit_os_error_preserves_calls_usage_and_resumes(tmp_path, monkeypatch):
+    import errno
+
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.episode import make_task
+
+    model = ModelSpec("fake", 1000, 128, "high", "plaintext", {}, {"reasoning": True})
+    provider = ProviderConfig(
+        "test", "openai-responses", "http://upstream/v1", "none", None, {}, {}, "max_output_tokens", {"fake": model}
+    )
+    stored, indexed, runs = [], [], []
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        providers={"test": provider},
+        deploy={},
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: stored.append((a, kw))),
+        index=SimpleNamespace(upsert=lambda *a: indexed.append(a)),
+    )
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    (profile / "profile.yaml").write_text('version: "v1.2"\n')
+    visible = tmp_path / "snapshots/case/source/r0/visible"
+    visible.mkdir(parents=True)
+    (visible / "history.json").write_text('{"observations": []}')
+    spec = EpisodeSpec("run", "case/source/r0", ModelEndpoint("test", "fake", "http://gateway"), 42, "g", 0)
+    out = episode_dir(tmp_path, spec)
+
+    monkeypatch.setattr(run_module, "_register", lambda *args: ("route", "http://gateway/r/route", "gateway"))
+    monkeypatch.setattr(run_module, "_close", lambda *args: None)
+    monkeypatch.setattr(make_task, "make_task", lambda *a, **kw: tmp_path / "task")
+    monkeypatch.setattr(run_module, "_code_commit", lambda: "commit")
+    monkeypatch.setattr(CaseAdapter, "__init__", lambda self, case: None)
+
+    def fail_admit(self, files, history):
+        raise OSError(errno.EIO, "input/output error", str(files[0]))
+
+    monkeypatch.setattr(CaseAdapter, "admit", fail_admit)
+
+    def execute(command, **kwargs):
+        runs.append(command)
+        jobs = Path(command[command.index("--jobs-dir") + 1])
+        submission = jobs / "job/trial/agent/submission"
+        (submission / "files").mkdir(parents=True)
+        (submission / "files/0.json").write_text("{}")
+        (submission / "submission.json").write_text('[{"relative_path":"candidate.json","file":"files/0.json"}]')
+        (submission.parent.parent / "result.json").write_text(
+            '{"agent_execution":{"finished_at":"2026-01-01T00:00:00Z"},"agent_info":{"version":"0.85.1"}}'
+        )
+        proxy = out / "raw/proxy"
+        (proxy / "1.request.json").write_text('{"max_output_tokens":128,"reasoning":{"effort":"high"}}')
+        (proxy / "1.response.bin").write_bytes(b"response")
+        (proxy / "index.jsonl").write_text(
+            json.dumps({
+                "seq": 1, "status": 200, "outcome": "ok", "attempts": 1,
+                "queue_wait_sec": 0.0, "t_start": "2026-01-01T00:00:00+00:00",
+                "t_end": "2026-01-01T00:00:01+00:00",
+            }) + "\n"
+        )
+        return SimpleNamespace(returncode=0, stderr="")
+
+    monkeypatch.setattr(run_module.subprocess, "run", execute)
+    monkeypatch.setattr(
+        run_module,
+        "normalize_responses",
+        lambda items: {
+            1: {
+                "message": {
+                    "stopReason": "stop", "model": "served", "content": [],
+                    "usage": {"input": 2, "output": 1, "totalTokens": 3},
+                },
+                "overflow": False,
+            }
+        },
+    )
+
+    case = SimpleNamespace(version="1", case_id="dev_d085")
+    record = run_module.run_episode(spec, case, profile, ctx)
+    assert (record.status, record.failure) == ("infra_failure", "env_error")
+    assert record.submission is None and record.admission == []
+    assert (tmp_path / record.calls).is_file()
+    assert len((tmp_path / record.calls).read_text().splitlines()) == 1
+    assert record.usage["calls"] == 1 and record.usage["total_tokens"] == 3
+    saved = json.loads((out / "record.json").read_text())
+    assert "OSError" in saved["failure_detail"]["error"]
+    assert stored and indexed[0][1][0]["status"] == "infra_failure"
+    assert indexed[0][1][0]["failure"] == "env_error"
+
+    # Re-entering with the same spec resumes from record.json instead of archiving and resampling.
+    resumed = run_module.run_episode(spec, case, profile, ctx)
+    assert resumed == record
+    assert len(runs) == 1
+    assert not list(out.parent.glob(out.name + ".interrupted-*"))

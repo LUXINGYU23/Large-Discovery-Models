@@ -157,13 +157,14 @@ def test_gateway_status_uses_replay_results(tmp_path, monkeypatch):
     assert all(item["context_window"] == 1000 for item in seen)
 
 
-def exec_json(root, *, runner="sandbox", exception_type=None, finished=True):
+def exec_json(root, *, runner="sandbox", exception_type=None, finished=True, exit_code=None):
     write_json(root / "raw/exec.json", {
         "runner": runner,
         "exception_type": exception_type,
         "finished": finished,
         "pi_version": "0.85.1",
         "wall_sec": 10.0,
+        "exit_code": exit_code,
         "failure_detail": None,
         "environment": None,
     })
@@ -226,3 +227,59 @@ def test_exec_json_takes_precedence_over_harbor_result(tmp_path):
     exec_json(tmp_path, runner="harbor", exception_type="MissingTrialError", finished=False)
     calls(tmp_path, 200)
     assert classify(tmp_path) == ("infra_failure", "env_error")
+
+
+def test_accepted_submission_missing_files_is_infra_not_rejected(tmp_path):
+    # Accepted attempt + submission.json present, referenced candidate file missing -> infra_failure/env_error.
+    case_a = tmp_path / "missing_candidate"
+    exec_json(case_a, exit_code=0)
+    calls(case_a, 200)
+    write_json(case_a / "raw/agent/submission/attempts/0001/validation.json", {"decision": "accept", "errors": []})
+    write_json(case_a / "raw/agent/submission/submission.json", [{"file": "files/0.json"}])
+    assert classify(case_a) == ("infra_failure", "env_error")
+
+    # Accepted attempt present, submission.json itself missing -> infra_failure/env_error.
+    case_b = tmp_path / "missing_manifest"
+    exec_json(case_b, exit_code=0)
+    calls(case_b, 200)
+    write_json(case_b / "raw/agent/submission/attempts/0001/validation.json", {"decision": "accept", "errors": []})
+    assert classify(case_b) == ("infra_failure", "env_error")
+
+    # Genuine rejection (decision=retry, no submission.json) remains policy_failure/rejected.
+    case_c = tmp_path / "genuine_retry"
+    exec_json(case_c, exit_code=0)
+    calls(case_c, 200)
+    write_json(case_c / "raw/agent/submission/attempts/0001/validation.json", {"decision": "retry", "errors": ["bad"]})
+    assert classify(case_c) == ("policy_failure", "rejected")
+
+
+@pytest.mark.parametrize(("exit_code", "with_attempt", "expected"), [
+    (137, False, ("infra_failure", "env_error")),
+    (1, False, ("infra_failure", "env_error")),
+    (137, True, ("infra_failure", "env_error")),
+    (0, False, ("policy_failure", "no_submission")),
+    (0, True, ("policy_failure", "rejected")),
+])
+def test_exec_json_exit_code_classification(tmp_path, exit_code, with_attempt, expected):
+    exec_json(tmp_path, exit_code=exit_code, finished=True)
+    calls(tmp_path, 200)
+    if with_attempt:
+        write_json(
+            tmp_path / "raw/agent/submission/attempts/0001/validation.json",
+            {"decision": "retry", "errors": ["invalid"]},
+        )
+    assert classify(tmp_path) == expected
+
+
+def test_nonzero_exit_code_does_not_mask_context_overflow_or_valid_submission(tmp_path):
+    overflow_dir = tmp_path / "overflow"
+    exec_json(overflow_dir, exit_code=1, finished=True)
+    calls(overflow_dir, 200, 400)
+    assert classify(overflow_dir) == ("policy_failure", "context_overflow")
+
+    ok_dir = tmp_path / "ok"
+    exec_json(ok_dir, exit_code=137, finished=True)
+    calls(ok_dir, 200)
+    write_json(ok_dir / "raw/agent/submission/submission.json", [{"file": "files/0.json"}])
+    write_json(ok_dir / "raw/agent/submission/files/0.json", {"value": 1})
+    assert classify(ok_dir) == ("ok", None)

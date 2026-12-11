@@ -406,7 +406,14 @@ def test_sandbox_runner_nonzero_pi_exit_counts_as_finished(tmp_path, monkeypatch
     )
     assert execution.exception_type is None
     assert execution.finished is True
+    assert execution.exit_code == 1
     assert fake.killed == [execution.environment["sandbox_id"]]
+
+    proxy = out / "raw/proxy"
+    proxy.mkdir(parents=True)
+    (proxy / "1.response.bin").write_text('{"status": "completed", "output": []}')
+    (proxy / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "error": None}) + "\n")
+    assert classify(out) == ("infra_failure", "env_error")
 
 
 @pytest.mark.parametrize("exc_cls", [SandboxCreateError, SandboxGone, SandboxTransferError])
@@ -861,3 +868,159 @@ def test_sandbox_runner_profile_layout_override_and_validation(tmp_path, monkeyp
             provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx_bad,
         )
     assert fake_bad.created_specs == []
+
+
+def test_sandbox_runner_sigkill_and_empty_zero_exit_classification(tmp_path, monkeypatch):
+    # 1. Pi killed by SIGKILL with a completed gateway call -> exit_code=137 -> infra_failure/env_error.
+    sigkill_pi = (
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then printf "0.85.1\\n"; exit 0; fi\n'
+        'printf \'{"type":"start"}\\n\'\n'
+        "kill -9 $$\n"
+    )
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=sigkill_pi)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exit_code == 137
+    assert json.loads((out / "raw/exec.json").read_text())["exit_code"] == 137
+    proxy = out / "raw/proxy"
+    proxy.mkdir(parents=True)
+    (proxy / "1.response.bin").write_text('{"status": "completed", "output": []}')
+    (proxy / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "error": None}) + "\n")
+    assert classify(out) == ("infra_failure", "env_error")
+
+    # 2. Pi exits 0 with only filtered message_update lines -> exit_code=0 -> policy_failure/no_submission.
+    quiet_pi = (
+        "#!/bin/sh\n"
+        'if [ "$1" = "--version" ]; then printf "0.85.1\\n"; exit 0; fi\n'
+        'printf \'{"type":"message_update"}\\n\'\n'
+        "exit 0\n"
+    )
+    fake_ok = EpisodeFakeSandbox(tmp_path, pi_script=quiet_pi)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake_ok)
+    out_ok = tmp_path / "quiet_ep"
+    out_ok.mkdir()
+    exec_ok = SandboxEpisodeRunner().run(
+        out=out_ok, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert exec_ok.exit_code == 0
+    proxy_ok = out_ok / "raw/proxy"
+    proxy_ok.mkdir(parents=True)
+    (proxy_ok / "1.response.bin").write_text('{"status": "completed", "output": []}')
+    (proxy_ok / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "error": None}) + "\n")
+    assert classify(out_ok) == ("policy_failure", "no_submission")
+
+
+def test_sandbox_runner_final_log_pull_skips_remote_cleanup(tmp_path, monkeypatch):
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+
+    def fail_cleanup_rm(sid, command, timeout_sec):
+        if command.strip().startswith("rm -f /ldm/transfer/"):
+            raise SandboxUnknownState("disconnected while cleaning remote archive")
+        return None
+
+    fake.on_exec = fail_cleanup_rm
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type is None
+    assert execution.finished is True
+    assert execution.exit_code == 0
+    assert (out / "raw/agent/submission/submission.json").is_file()
+    assert not any(cmd.strip().startswith("rm -f /ldm/transfer/") for cmd, _ in fake.exec_commands)
+
+
+def test_sandbox_runner_empty_skills_profile_succeeds(tmp_path, monkeypatch):
+    import shutil
+
+    import yaml
+
+    empty_profile = tmp_path / "empty_skills_profile"
+    shutil.copytree(PROFILE_DIR, empty_profile)
+    cfg = yaml.safe_load((empty_profile / "profile.yaml").read_text())
+    cfg["skills"] = []
+    (empty_profile / "profile.yaml").write_text(yaml.safe_dump(cfg))
+
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    snapshot = _make_snapshot(tmp_path)
+    provider, model = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    out = episode_dir(tmp_path, spec)
+    out.mkdir(parents=True)
+
+    execution = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=_make_case(), profile=empty_profile, spec=spec,
+        provider=provider, model=model, base_url="http://gw:8900/r/ep1", gateway_host="gw", ctx=ctx,
+    )
+    assert execution.exception_type is None
+    assert execution.finished is True
+    pi_cmd = next(cmd for cmd, _ in fake.exec_commands if "pi --print --mode json" in cmd)
+    assert "--no-skills --no-prompt-templates" in pi_cmd
+    assert "--skill " not in pi_cmd
+
+
+def test_sandbox_runner_kill_failure_records_uncleaned_sandbox_and_keeps_submission(
+    tmp_path, monkeypatch, caplog
+):
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.sandbox.base import SandboxError
+
+    fake = EpisodeFakeSandbox(tmp_path, pi_script=_default_pi_script())
+    orig_kill = fake.kill
+
+    def fail_kill(sid):
+        raise SandboxError("kill endpoint unreachable")
+
+    monkeypatch.setattr(fake, "kill", fail_kill)
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: fake)
+    monkeypatch.setattr(run_module, "_register", lambda *args: ("route1", "http://gw:8900/r/route1", "gw"))
+    monkeypatch.setattr(run_module, "_close", lambda *args: None)
+    monkeypatch.setattr(run_module, "_code_commit", lambda: "abc123")
+    monkeypatch.setattr(CaseAdapter, "__init__", lambda self, case: None)
+    monkeypatch.setattr(CaseAdapter, "admit", lambda *args: [{"canonical_id": "c0"}])
+    monkeypatch.setattr(run_module, "normalize_responses", lambda items: {})
+
+    _make_snapshot(tmp_path)
+    provider, _ = _make_model_and_provider()
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open"})
+    spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900"), 1, "g", 0)
+    try:
+        with caplog.at_level("WARNING", logger="ldm_rl.episode.runners"):
+            record = run_module.run_episode(spec, _make_case(), PROFILE_DIR, ctx)
+        assert record.status == "ok"
+        assert record.submission == ["c.json"]
+        env_meta = record.execution["environment"]
+        sid = env_meta["sandbox_id"]
+        assert sid is not None
+        assert env_meta["uncleaned_sandbox_id"] == sid
+        assert "SandboxError: kill endpoint unreachable" in env_meta["cleanup_error"]
+        exec_data = json.loads((episode_dir(tmp_path, spec) / "raw/exec.json").read_text())
+        assert exec_data["environment"]["uncleaned_sandbox_id"] == sid
+        assert "kill endpoint unreachable" in exec_data["environment"]["cleanup_error"]
+        assert any("failed to kill sandbox" in msg for msg in caplog.messages)
+    finally:
+        for sid in list(fake.sandboxes):
+            orig_kill(sid)
