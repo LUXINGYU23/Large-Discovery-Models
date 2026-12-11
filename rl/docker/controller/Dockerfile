@@ -35,6 +35,9 @@ RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
         curl \
         git \
         gzip \
+        libexpat1 \
+        libxext6 \
+        libxrender1 \
         procps \
         python3 \
         python3-pip \
@@ -76,6 +79,7 @@ RUN set -eu; \
     uv pip install --python /opt/ldm-rl/.venv/bin/python --no-cache \
         -e /opt/ldm-rl \
         -e "/opt/ldm-rl/rl[s3,postgres]" \
+        "rdkit>=2024.9" \
         "pytest>=8,<9"; \
     rm -rf /root/.cache/uv /root/.cache/pip
 
@@ -97,6 +101,7 @@ RUN python3 --version | grep -q '^Python 3\.12\.' \
     && node --version | grep -q '^v24\.' \
     && git --version >/dev/null \
     && python3 -c "import ldm_rl, ldm_tts, yaml, aiohttp, numpy, boto3, zstandard, psycopg, pytest" \
+    && python3 -c "from rdkit import Chem; assert Chem.MolToSmiles(Chem.MolFromSmiles('CCO')) == 'CCO'" \
     && test -f /opt/ldm-rl/harnesses/pi/dist/main.js \
     && node -e "const v = require('/opt/ldm-rl/harnesses/pi/node_modules/@earendil-works/pi-coding-agent/package.json').version; if (v !== '0.85.1') process.exit(1);" \
     && test -d /opt/ldm-rl/rl/tools/pi_normalize/node_modules \
