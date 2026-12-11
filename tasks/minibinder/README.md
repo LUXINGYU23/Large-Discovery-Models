@@ -852,3 +852,50 @@ python -m ldm_tts.cli.runner config/minibinder/compute_history_replay.yaml --set
 不连接 Hub，不创建真实评分请求。`--replay-compute-counts` 支持重复参数和多个值，
 `--replay-replicates` 默认 2。结果区分首次两次点估计均建议停止、后续观测范围持续建议停止、
 以及误差区间上端也持续不大于零。没有更长的真实 C 历史时，不外推“最终收敛点”。
+
+### C／B／Q 名单 portfolio
+
+`config/minibinder/rollout_portfolio.yaml` 在现有 C32 入口上启用
+`--bo-compute-list-policy rollout_portfolio` 和 `--bo-wet-policy rollout_portfolio`。
+旧配置默认分别为 `mfkg`、`heuristic`，可独立开关做消融。
+
+每次先从公开后验做离散搜索，交替合并不同策略的候选，形成共同的512条序列。
+计算比较 MF-KG、C-UCB、首组UCB后续方差；上清比较阳性概率、二元熵、两者各半、
+首组UCB后续方差；定量第4–5轮比较UCB、达标概率、方差、首组UCB后续方差。
+首组及后续mini-batch均为4条，方差属于当前检测通道，C／Q使用均值fantasy，
+B使用二元曲率近似。达标概率top-32无fantasy，第6轮只使用该策略。
+
+使用100组共同后验oracle筛选，另100组独立oracle复核唯一赢家。C相对“不计算”
+新增纯化命中严格大于0.1条才执行；湿实验相对原策略新增命中大于0才替换。
+潜在Q只用于评价第4–6轮累计命中，不进入策略历史。路径内部仍采用原来的
+B阳性概率／Q4–5 UCB／Q6达标概率，没有嵌套portfolio、序列搜索或未来C调用。
+这是固定后续策略的近似，并非对完整在线算法的精确预测。
+
+`--bo-diagnostic portfolio --rollout-snapshot <绝对路径>` 可在同一入口做离线验收，
+支持重复指定公开快照，禁止Hub连接。报告保存在指定的绝对 `--out-dir`，包括
+各名单、独立复核、误差和256／512／1024代表集敏感性。不读取隐藏评分。
+诊断同时在相同后验、候选和随机样本下关闭当前动作的portfolio：C恢复单份MF-KG
+及原门槛，湿实验恢复原策略，记录名单与执行判断的变化。
+
+每次在线名单决策有60秒硬超时，包含搜索、编码和后验构建；超时C跳过额外计算，
+湿实验用原策略名单继续，日志明确标记性能回退。`portfolio/` 保存完整决策产物，
+`bo-events.jsonl` 保存 C 与湿实验的策略选择。名单在Hub提交前冻结，恢复时复用原ID。
+新旧算法须使用不同运行目录和session，不在已完成的旧会话上覆盖配置。
+
+H20启动示例（在已安装GP依赖的环境中，从部署代码目录运行）：
+
+```bash
+python -m ldm_tts.cli.runner config/minibinder/rollout_portfolio.yaml \
+  --set args.hub-url=http://127.0.0.1:46151 \
+  --set args.target-construct=il7ra-7opb-public-benchmark-v1 \
+  --set args.campaign-id=gp-icm-portfolio-seed42 \
+  --set args.candidates=/Aidata/shared/ldm/antibody-poc/services/ldm-hub/initial.json \
+  --set args.features=/Aidata/shared/ldm/antibody-poc/services/ldm-hub/features.json \
+  --set args.out-dir=/Aidata/shared/ldm/antibody-poc/runs/minibinder-portfolio-seed42-20261211/gp-icm-portfolio-seed42
+```
+
+运行前检查空闲物理核，绑定两个逻辑CPU，设置Torch／BLAS单线程。
+复现完整冷启动应使用新的session ID与目录；同名同配置入口用于恢复已有名单。
+
+已完成的seed42试跑、逐轮策略与三方法结果见
+[C／B／Q名单前瞻报告](../../docs/minibinder-portfolio-rollout-report.md)。

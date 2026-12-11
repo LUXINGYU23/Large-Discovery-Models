@@ -41,21 +41,20 @@ def render(events, methods, out):
     out.mkdir(parents=True,exist_ok=True)
     decisions=[r for r in events if r['event']=='batch_compute_decision']
     fig,axes=plt.subplots(2,1,figsize=(11,7),constrained_layout=True)
-    for row in decisions:
+    for j,row in enumerate(decisions):
         mean=row.get('mean_gain_hits')
         if mean is None:continue
         err=1.96*row['paired_se_hits']
-        axes[0].errorbar(row['compute_attempts'],mean,yerr=err,fmt='o',color='#147B69',capsize=4)
-        axes[0].annotate(f"R{row['round']} · {mean:+.2f}",(row['compute_attempts'],mean),
-                         xytext=(6,8),textcoords='offset points')
+        axes[0].errorbar(j+1,mean,yerr=err,fmt='o',color='#147B69',capsize=4)
+        axes[0].annotate(f"{mean:+.2f}",(j+1,mean),
+                         xytext=(0,10 if j%2==0 else -19),ha='center',textcoords='offset points',fontsize=9)
     axes[0].axhline(.1,color='#BE4826',ls='--',label='执行门槛：新增命中 > 0.1 条')
-    axes[0].set(xlabel='决策前累计计算尝试数',ylabel='追加 C32 的预计新增纯化命中数',
+    axes[0].set(xlabel='逐次整批决策（实验轮次 / 累计已收 C 数）',ylabel='追加 C32 的预计新增纯化命中数',
                 title='A  整批收益与配对采样 95% 区间')
     axes[0].legend()
-    counts=sorted({r['compute_attempts'] for r in decisions})
-    if counts:
-        axes[0].set_xticks(counts)
-        axes[0].set_xlim(-2,max(32,counts[-1])+2)
+    if decisions:
+        axes[0].set_xticks(range(1,len(decisions)+1),[f"R{r['round']}\n{r['compute_attempts']}" for r in decisions])
+        axes[0].set_xlim(.5,len(decisions)+.5)
     submit=[e for e in events if e['event']=='request_submitted' and e['evaluation']=='compute.score']
     seen=set();times=[]
     for e in submit:
@@ -106,7 +105,10 @@ def render(events, methods, out):
     from matplotlib.lines import Line2D
     axes[0].legend(handles=[Line2D([0],[0],color=colors[i%len(colors)],lw=5,label=t['method'])
                            for i,t in enumerate(totals)],loc='upper left',fontsize=9)
-    fig.suptitle('C32 前瞻 BO 与已有 Pure DeepSeek · 结构评分模拟\n'
+    axes[1].legend(handles=[Line2D([0],[0],marker=m,color='#526A7A',linestyle='none',label=label)
+                           for m,label in [('o','精确值'),('v','低于量程'),('^','高于量程')]],
+                   loc='upper center',ncol=3,fontsize=8)
+    fig.suptitle('Minibinder 方法对照 · 结构评分模拟\n'
                  +'；'.join(f"{t['method']}：{t['compute_requests']} 次计算请求，"
                             f"{sum(r['valid'] for r in t['rounds'])}/192 条有效模拟回执" for t in totals),fontsize=12)
     fig.savefig(out/'c32-deepseek-comparison.png',dpi=180);plt.close(fig)

@@ -1,0 +1,66 @@
+{
+  "passed": true,
+  "source": "public Hub receipts only",
+  "requests": 576,
+  "failures": 0,
+  "ingested": 576,
+  "portfolio_artifacts": 23,
+  "decisions": 18,
+  "executed_batches": 12,
+  "max_decision_seconds": 28.677746812812984,
+  "compute_by_round": {
+    "2": 32,
+    "3": 192,
+    "4": 128,
+    "5": 32
+  },
+  "compute_policies": {
+    "ucb_then_variance": 3,
+    "ucb": 5,
+    "mfkg": 4
+  },
+  "methods": [
+    {
+      "method": "名单前瞻 BO",
+      "unique_B": 96,
+      "unique_Q": 96,
+      "B_to_Q_reuse": 32,
+      "compute_requests": 384,
+      "public_cache_hits": 9,
+      "elapsed_s": 5787.80805015564,
+      "B_hits": 57,
+      "Q_hits": 65,
+      "Q_below_range": 18
+    },
+    {
+      "method": "Pure DeepSeek",
+      "unique_B": 96,
+      "unique_Q": 96,
+      "B_to_Q_reuse": 2,
+      "compute_requests": 32,
+      "public_cache_hits": 0,
+      "elapsed_s": 3480.200807094574,
+      "B_hits": 25,
+      "Q_hits": 57,
+      "Q_below_range": 26
+    },
+    {
+      "method": "原 C32 BO",
+      "unique_B": 96,
+      "unique_Q": 96,
+      "B_to_Q_reuse": 45,
+      "compute_requests": 160,
+      "public_cache_hits": 2,
+      "elapsed_s": 2325.194739818573,
+      "B_hits": 66,
+      "Q_hits": 82,
+      "Q_below_range": 65
+    }
+  ],
+  "sha256": {
+    "sequence-bo-progress.json": "f3f4c4ef97f0d1a0c6f1412950b8e23f188006319c2e6b450fba950bce6e88d7",
+    "bo-events.jsonl": "c6a16e7f22d27015c5d2964b379fcc5a77647851c1205a94d9801bda665abddc",
+    "public-methods.json": "cfb1636085cfd0d3c4424736d0c8616007ba8fc1d8839ba26dcdd5b260c833cf",
+    "summary.json": "ffd39efd971c799d76429764e251ab50d53cecbd0d9f5126450941ae5218727f"
+  }
+}

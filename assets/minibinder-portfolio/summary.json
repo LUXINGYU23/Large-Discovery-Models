@@ -1,0 +1,209 @@
+[
+  {
+    "method": "名单前瞻 BO",
+    "session": "gp-icm-portfolio-seed42",
+    "source": "http://127.0.0.1:46151 (public receipts)",
+    "elapsed_s": 5787.80805015564,
+    "compute_requests": 384,
+    "rounds": [
+      {
+        "round": 1,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 12
+      },
+      {
+        "round": 2,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 24
+      },
+      {
+        "round": 3,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 21
+      },
+      {
+        "round": 4,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 26,
+        "below_range": 6,
+        "above_range": 0,
+        "intervals": 0,
+        "confirmed_le100": 22,
+        "min_exact_nm": 4.2223471301629845,
+        "best_exact_nm": 4.2223471301629845
+      },
+      {
+        "round": 5,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 27,
+        "below_range": 4,
+        "above_range": 1,
+        "intervals": 0,
+        "confirmed_le100": 18,
+        "min_exact_nm": 4.442534179895795,
+        "best_exact_nm": 4.2223471301629845
+      },
+      {
+        "round": 6,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 24,
+        "below_range": 8,
+        "above_range": 0,
+        "intervals": 0,
+        "confirmed_le100": 25,
+        "min_exact_nm": 3.9621146102882734,
+        "best_exact_nm": 3.9621146102882734
+      }
+    ]
+  },
+  {
+    "method": "Pure DeepSeek",
+    "session": "deepseek::private_prodigy-42-pure",
+    "source": "http://127.0.0.1:46151 (public receipts)",
+    "elapsed_s": 3480.200807094574,
+    "compute_requests": 32,
+    "rounds": [
+      {
+        "round": 1,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 5
+      },
+      {
+        "round": 2,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 10
+      },
+      {
+        "round": 3,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 10
+      },
+      {
+        "round": 4,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 21,
+        "below_range": 7,
+        "above_range": 4,
+        "intervals": 0,
+        "confirmed_le100": 15,
+        "min_exact_nm": 4.475853359531894,
+        "best_exact_nm": 4.475853359531894
+      },
+      {
+        "round": 5,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 18,
+        "below_range": 11,
+        "above_range": 3,
+        "intervals": 0,
+        "confirmed_le100": 23,
+        "min_exact_nm": 3.3450529941781793,
+        "best_exact_nm": 3.3450529941781793
+      },
+      {
+        "round": 6,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 17,
+        "below_range": 8,
+        "above_range": 7,
+        "intervals": 0,
+        "confirmed_le100": 19,
+        "min_exact_nm": 3.4795595783336832,
+        "best_exact_nm": 3.3450529941781793
+      }
+    ]
+  },
+  {
+    "method": "原 C32 BO",
+    "session": "gp-icm-c32-hit01-seed42",
+    "source": "http://127.0.0.1:46151 (public receipts)",
+    "elapsed_s": 2325.194739818573,
+    "compute_requests": 160,
+    "rounds": [
+      {
+        "round": 1,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 15
+      },
+      {
+        "round": 2,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 25
+      },
+      {
+        "round": 3,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "positive": 26
+      },
+      {
+        "round": 4,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 8,
+        "below_range": 24,
+        "above_range": 0,
+        "intervals": 0,
+        "confirmed_le100": 26,
+        "min_exact_nm": 4.577730204152061,
+        "best_exact_nm": 4.577730204152061
+      },
+      {
+        "round": 5,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 13,
+        "below_range": 17,
+        "above_range": 2,
+        "intervals": 0,
+        "confirmed_le100": 27,
+        "min_exact_nm": 5.621256563141564,
+        "best_exact_nm": 4.577730204152061
+      },
+      {
+        "round": 6,
+        "submitted": 32,
+        "valid": 32,
+        "unique_sequences": 32,
+        "exact": 7,
+        "below_range": 24,
+        "above_range": 1,
+        "intervals": 0,
+        "confirmed_le100": 29,
+        "min_exact_nm": 5.401358745352722,
+        "best_exact_nm": 4.577730204152061
+      }
+    ]
+  }
+]

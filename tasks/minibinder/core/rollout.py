@@ -122,15 +122,21 @@ def select_batch(state, size, channel, quota, excluded=(), *, final=False, group
 
 def trajectory(state, truth, noise, size, start_round, *, quota=32, group=4,
                seen=None, remaining=True, bounds=(5.5, 8.5), final_policy='mean',
-               hit_pkd=7., pessimistic_quantile=.1, target_sd=.2):
+               hit_pkd=7., pessimistic_quantile=.1, target_sd=.2, first_batch=None):
     """truth is inaccessible to selection: only sampled reports update state."""
     seen = {c:set((seen or {}).get(c, ())) for c in (1, 2)}
     rounds, chosen_all, purified_lists = [], set(), {}
     for number in range(start_round, 7 if remaining else start_round+1):
         channel = 1 if number <= 3 else 2
-        chosen = select_batch(state, size, channel, quota, seen[channel], final=number == 6, group=group,
+        chosen = (list(first_batch) if number == start_round and first_batch is not None else
+                  select_batch(state, size, channel, quota, seen[channel], final=number == 6, group=group,
                              final_policy=final_policy, hit_pkd=hit_pkd,
-                             pessimistic_quantile=pessimistic_quantile, target_sd=target_sd)
+                             pessimistic_quantile=pessimistic_quantile, target_sd=target_sd))
+        if first_batch is not None and number == start_round and (
+                len(chosen) != quota or len(set(chosen)) != quota or set(chosen) & seen[channel]):
+            raise ValueError('invalid frozen rollout batch')
+        if any(i < 0 or i >= size for i in chosen):
+            raise ValueError('rollout candidate outside common support')
         seen[channel].update(chosen); chosen_all.update(chosen)
         rounds.append(chosen)
         if channel == 2:

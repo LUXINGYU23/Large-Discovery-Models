@@ -1,0 +1,34 @@
+name: minibinder_CBQ_portfolio
+task: minibinder
+algorithm: sequence_bo
+mode: simulated_assays
+description: CBQ whole-batch rollout policy search with independent confirmation.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: gp-icm-portfolio-seed42
+  out-dir: runs/minibinder-portfolio
+  seed: 42
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-search: sequence
+  bo-acquisition-optimizer: discrete_local
+  bo-compute-list-policy: rollout_portfolio
+  bo-wet-policy: rollout_portfolio
+  bo-wet-group: 4
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds_batch
+  rollout-utility: purified_hit_fraction
+  batch-oracle-count: 100
+  batch-gain-threshold-hits: 0.1
+  bo-final-policy: hit_probability
+  bo-hit-kd-nm: 100
+  bo-prior-binding-probability: 0.1
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-cost: 1
+  quantitative-cost: 4000
+  compute-ceiling: 100000
+  bo-compute-workers: 6
+  bo-refit-every: 32
+  schedule: config/minibinder/six_round_schedule.json

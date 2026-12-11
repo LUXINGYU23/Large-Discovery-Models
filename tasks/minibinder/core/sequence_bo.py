@@ -157,6 +157,10 @@ def run_campaign(args):
                         estimator_timeout_s=60, batch_size=32,
                         acquisition_optimizer=args.bo_acquisition_optimizer,
                         refit_every=32, refit_initialization='deterministic cumulative cold refit')
+        if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
+            settings.update(decision_version='cbq-portfolio-hits-v1',
+                            compute_list_policy=args.bo_compute_list_policy, wet_policy=args.bo_wet_policy,
+                            independent_confirmation_paths=100, continuation='legacy fixed wet policy; no future C')
     if synthetic:
         settings.update(mock_world=args.mock_scenario, candidates_per_round=64)
     print(json.dumps(settings), flush=True)

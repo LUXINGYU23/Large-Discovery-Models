@@ -9,6 +9,7 @@ import torch
 
 from ldm_tts.engine.run_store import atomic_json_write
 from . import batch_rollout as light
+from . import portfolio
 from .adaptive_sequence_bo import assay_history_row
 from .policy_simulation import FrozenPosterior
 from .priors import sequence_prior_means
@@ -90,16 +91,22 @@ def run(args, schedule, initial, oracle, features=None):
     if tuple(schedule.rounds) != ((FAST, 32),)*3+((AFFINITY, 32),)*3:
         raise ValueError('C32 utility requires six rounds of 32')
     path = args.out_dir / 'sequence-bo-progress.json'
+    policies = dict(compute=getattr(args, 'bo_compute_list_policy', 'mfkg'),
+                    wet=getattr(args, 'bo_wet_policy', 'heuristic'))
+    version = portfolio.VERSION if 'rollout_portfolio' in policies.values() else VERSION
     rep = SequenceRepresentation(args.bo_kernel, features, args.model_cache, args.encoder_device)
     if path.exists():
         state = json.loads(path.read_text(encoding='utf-8'))
-        if state.get('version') != VERSION:
+        if state.get('version') != version or state.get('list_policies', policies) != policies:
             raise ValueError('cannot resume a different decision implementation')
+        from .features import SequenceFeatures
+        rep.features.update({s: SequenceFeatures(**f) for s, f in state.get('features', {}).items()})
+        rep.families.update(state.get('families', {}))
     else:
-        state = dict(version=VERSION, completed_rounds=[], current=None, history=[],
+        state = dict(version=version, list_policies=policies, completed_rounds=[], current=None, history=[],
                      sequences=list(dict.fromkeys(r.sequence for r in initial if r.round == 1)),
                      compute_attempts=0, model_version=0, target_value_scale='absolute_pKd',
-                     compute_stop_rule='remaining_rounds_batch', decision_version=VERSION,
+                     compute_stop_rule='remaining_rounds_batch', decision_version=version,
                      search='discrete_local', started_at=time.time(),
                      features={s:dict(scaffold_id=f.scaffold_id, alignment=f.alignment)
                                for s, f in rep.features.items()})
@@ -109,6 +116,8 @@ def run(args, schedule, initial, oracle, features=None):
 
     def save():
         state['updated_at'] = time.time()
+        state['features'] = {s: dict(scaffold_id=f.scaffold_id, alignment=f.alignment) for s, f in rep.features.items()}
+        state['families'] = rep.families
         for attempt in range(6):
             try:
                 atomic_json_write(path, state)
@@ -179,6 +188,24 @@ def run(args, schedule, initial, oracle, features=None):
                 decision = dict(execute=False, decision='compute_protection_ceiling',
                                 mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits)
                 support = light.representatives(posterior, rep, state['sequences'], [], [], args, seed, size=512)
+            elif policies['compute'] == 'rollout_portfolio':
+                t = time.monotonic()
+                artifact = args.out_dir / 'portfolio' / f'round-{number}-C-{len(current["decisions"])+1:04d}.json'
+                try:
+                    record = portfolio.bounded_decide(posterior, rep, state['sequences'], seen, number, 0, args, seed)
+                    support = record['support']
+                    decision = dict(record, execute=record['accepted'], c32=record['selected_sequences'])
+                    if decision['execute'] and (len(set(decision['c32'])) != 32 or set(decision['c32']) & seen[0]):
+                        raise ValueError('portfolio C32 must be 32 new sequences')
+                except TimeoutError as exc:
+                    support = current.get('support') or light.representatives(
+                        posterior, rep, state['sequences'], [], [], args, seed, size=512)
+                    decision = dict(execute=False, decision='time_protection_not_convergence',
+                                    mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits, error=str(exc))
+                atomic_json_write(artifact, decision)
+                # Large posterior-world diagnostics stay in the artifact, not the live status.
+                decision = {k: v for k, v in decision.items() if k not in ('support', 'proposals', 'searches')}
+                decision.update(artifact=str(artifact), model_version=state['model_version'], estimate_s=time.monotonic()-t)
             else:
                 t = time.monotonic()
                 batch, records, search, proposals = light.kg_batch(
@@ -207,7 +234,7 @@ def run(args, schedule, initial, oracle, features=None):
                                 support_s=support_s, artifact=str(artifact), model_version=state['model_version'])
             current['decisions'].append(decision)
             current['support'] = support
-            emit('batch_compute_decision', round=number, compute_attempts=state['compute_attempts'], **decision)
+            emit('batch_compute_decision', **dict(decision, round=number, compute_attempts=state['compute_attempts']))
             print(f"round {number} | C32 gain={decision['mean_gain_hits']} | threshold={args.batch_gain_threshold_hits} | {decision['decision']}", flush=True)
             if decision['execute']:
                 current['phase'] = 'compute_wait'
@@ -215,7 +242,24 @@ def run(args, schedule, initial, oracle, features=None):
                 save()  # Entire accepted batch exists before any Hub submission.
                 continue
             current['stop'] = decision['decision']
-            chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
+            if policies['wet'] == 'rollout_portfolio' and number < 6:
+                artifact = args.out_dir / 'portfolio' / f'round-{number}-wet.json'
+                try:
+                    wet_record = portfolio.bounded_decide(posterior, rep, state['sequences'], seen, number,
+                                                         1 if number <= 3 else 2, args, seed+700000)
+                    chosen = wet_record['selected_sequences']
+                    current['support'] = wet_record['support']
+                except TimeoutError as exc:
+                    chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
+                    wet_record = dict(decision='time_protection_legacy_policy', selected_sequences=chosen, error=str(exc))
+                atomic_json_write(artifact, wet_record)
+                current['wet_selection'] = {k: v for k, v in wet_record.items() if k not in ('support', 'proposals', 'searches')}
+                current['wet_selection']['artifact'] = str(artifact)
+                emit('wet_portfolio_decision', **dict(current['wet_selection'], round=number))
+            else:
+                chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
+            if len(chosen) != 32 or len(set(chosen)) != 32 or set(chosen) & seen[1 if number <= 3 else 2]:
+                raise ValueError('invalid frozen wet portfolio batch')
             current['pending_wet'] = dict(sequences=chosen, ids={}, results={})
             current['phase'] = 'wet_wait'
             current['final_policy'] = args.bo_final_policy if number == 6 else None
@@ -236,4 +280,4 @@ def run(args, schedule, initial, oracle, features=None):
             print(f"round {number} completed: {len(current['calls'])} calculations; {len(current['wet'])} assays", flush=True)
     return dict(seed=args.seed, policy=args.compute_policy, compute_attempts=state['compute_attempts'],
                 rounds=state['completed_rounds'], sequence_count=len(state['sequences']),
-                search='discrete_local', decision_version=VERSION, elapsed_s=time.time()-state['started_at'])
+                search='discrete_local', decision_version=version, elapsed_s=time.time()-state['started_at'])

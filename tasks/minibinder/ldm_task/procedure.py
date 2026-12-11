@@ -20,7 +20,7 @@ def parse_args(argv=None):
     parser.add_argument("--hub-url", help="independent LDM Hub URL")
     parser.add_argument("--method", default="external", help="display label in LDM Hub")
     bo = parser.add_argument_group("sequence BO (--method sequence_bo)")
-    bo.add_argument('--bo-diagnostic', choices=('rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
+    bo.add_argument('--bo-diagnostic', choices=('portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
     bo.add_argument('--bo-acquisition-optimizer', choices=('discrete_local','relaxed_lbfgs'))
     bo.add_argument('--replay-compute-counts', type=int, nargs='+', action='extend')
     bo.add_argument('--replay-replicates', type=int)
@@ -28,6 +28,8 @@ def parse_args(argv=None):
     bo.add_argument('--batch-oracle-count', type=int)
     bo.add_argument('--batch-gain-threshold-hits', type=float)
     bo.add_argument('--batch-oracle-workers', type=int)
+    bo.add_argument('--bo-compute-list-policy', choices=('mfkg', 'rollout_portfolio'), default='mfkg')
+    bo.add_argument('--bo-wet-policy', choices=('heuristic', 'rollout_portfolio'), default='heuristic')
     bo.add_argument('--final-policy-manifest', type=Path)
     bo.add_argument('--final-reference-root', type=Path)
     bo.add_argument('--rollout-snapshot', type=Path, action='append')
@@ -169,7 +171,7 @@ def parse_args(argv=None):
             parser.error('final recommendation policies require sequence search')
         if args.rollout_utility == 'purified_hit_fraction':
             if args.bo_diagnostic:
-                if args.bo_diagnostic not in ('rollout','batch_compute','compute_replay') or args.rollout_horizons != ['remaining_rounds']:
+                if args.bo_diagnostic not in ('portfolio','rollout','batch_compute','compute_replay') or args.rollout_horizons != ['remaining_rounds']:
                     parser.error('purified_hit_fraction diagnostic requires remaining_rounds only')
             elif args.compute_stop_rule != 'remaining_rounds_batch' and (args.compute_stop_rule != 'remaining_rounds' or explicit_rollout_threshold is None):
                 parser.error('purified_hit_fraction requires remaining_rounds and an explicit fraction-per-cost --rollout-cost-threshold')
@@ -180,6 +182,10 @@ def parse_args(argv=None):
                     or explicit_batch_threshold < 0 or args.batch_oracle_count != 100):
                 parser.error('C32 rollout requires discrete MF-KG, purified_hit_fraction at 100 nM, '
                              '100 oracle paths and an explicit nonnegative --batch-gain-threshold-hits')
+        if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
+            if (args.compute_stop_rule != 'remaining_rounds_batch' or args.bo_wet_group != 4
+                    or args.bo_final_policy != 'hit_probability'):
+                parser.error('portfolio requires C32 stopping, mini-batches of 4 and final hit_probability')
         if args.compute_stop_rule != 'mf_ratio':
             if args.compute_acquisition not in {'mfkg', 'mfmes'} or args.bo_search != 'sequence':
                 parser.error('policy rollout stopping requires mfkg/mfmes with sequence search')
@@ -275,6 +281,9 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         if args.bo_diagnostic:
+            if args.bo_diagnostic == 'portfolio':
+                from tasks.minibinder.repro.portfolio_diagnostic import run
+                return run(args)
             if args.bo_diagnostic == 'compute_replay':
                 from tasks.minibinder.repro.compute_history_replay import run
                 return run(args)
