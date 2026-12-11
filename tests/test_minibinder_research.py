@@ -238,8 +238,9 @@ def test_candidate_repairs_only_rejected_branch_with_replayable_ids():
     client=Client()
     result=run_candidate_turns(client,turns,validator=None,authorizer=None,recovery_timeout=1)
     assert all(r.submission_status=='accepted' for r in result)
-    assert [t.profile_id for t in client.calls[1]]==['bad']
-    retry=client.calls[1][0]
+    assert [t.profile_id for t in client.calls[1]]==['good','bad']
+    assert client.calls[1][0]==turns[0]
+    retry=client.calls[1][1]
     assert retry.turn_id=='bad_expansion_1_repair_1'
     assert (retry.history_from_seq,retry.history_to_seq,retry.history_digest)==(2,2,canonical_sha256([]))
 

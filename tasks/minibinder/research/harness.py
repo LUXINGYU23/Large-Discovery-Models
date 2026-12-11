@@ -120,6 +120,7 @@ def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeou
     results = {r.profile_id:r for r in client.run_turn(tuple(turns),
         submission_validator=validator, provider_authorizer=authorizer,
         recovery_timeout_seconds=recovery_timeout)}
+    active_turns = {t.profile_id:t for t in turns}
     for attempt in range(1, repairs+1):
         retry = []
         for turn in turns:
@@ -132,12 +133,16 @@ def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeou
                 instructions='Repair your saved candidates.json; do not restart the research or change other branches. '
                     'Keep exactly required_count distinct legal sequences. All metadata strings must be nonempty. '
                     'artifact_refs must be an array of strings, or []. Validate the saved JSON before resubmission.')
-            retry.append(replace(turn, turn_id=turn.turn_id+f'_repair_{attempt}',
+            repaired = replace(turn, turn_id=turn.turn_id+f'_repair_{attempt}',
                 round_index=turn.round_index+attempt, history_from_seq=turn.history_to_seq,
-                history_digest=canonical_sha256([]), message=json.dumps(payload)))
+                history_digest=canonical_sha256([]), message=json.dumps(payload))
+            retry.append(repaired)
+            active_turns[turn.profile_id] = repaired
         if not retry:
             break
-        results.update({r.profile_id:r for r in client.run_turn(tuple(retry),
+        # Pi requires every configured profile in each frame. Accepted profiles
+        # replay their committed turn IDs; only rejected profiles receive a new ID.
+        results.update({r.profile_id:r for r in client.run_turn(tuple(active_turns[t.profile_id] for t in turns),
             submission_validator=validator, provider_authorizer=authorizer,
             recovery_timeout_seconds=recovery_timeout)})
     return tuple(results[t.profile_id] for t in turns)
