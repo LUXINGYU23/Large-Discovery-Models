@@ -16,9 +16,9 @@ from ldm_tts.async_runtime.wire import digest
 from ldm_tts.async_runtime.es_client import UrllibTransport
 from ldm_tts.engine.run_store import atomic_json_write
 
-from .lab_service import TOKEN_VAR, endpoints, serve
-from .protocol import AMINO_ACIDS, MOLAR, AssayCodec, make_candidate
-from .schedule import AFFINITY, Schedule
+from tasks.minibinder.core.lab_service import TOKEN_VAR, endpoints, serve
+from tasks.minibinder.core.protocol import AMINO_ACIDS, MOLAR, AssayCodec, make_candidate
+from tasks.minibinder.core.schedule import AFFINITY, Schedule
 
 
 def candidate_panel(args, schedule=None):
@@ -178,7 +178,7 @@ def run(args, task_spec):
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
     search_plan = getattr(args, "compute_search_plan", None)
     if search_plan:
-        from .compute_search import read_search_plan
+        from tasks.minibinder.core.compute_search import read_search_plan
 
         if real_agent != 'pure' or not screen_budget or handoff_dir:
             raise ValueError("compute search requires a standalone Pure Harness with simulated assays and a compute budget")
@@ -197,7 +197,7 @@ def run(args, task_spec):
             raise ValueError("per-round --candidates directories are for externally reconciled fixed panels")
         if not args.panel_method:
             raise ValueError("per-round --candidates directories require --panel-method")
-        from ..feedback.contracts import validate_method_name
+        from tasks.minibinder.feedback.contracts import validate_method_name
 
         panel_method = validate_method_name(args.panel_method, "panel_method")
         first_panel = round_dir / "round-1" / f"{panel_method}.json"
@@ -223,23 +223,8 @@ def run(args, task_spec):
     selector = None
     if args.features and not args.model_config:
         raise ValueError("--features requires --model-config")
-    if args.model_config:
-        from .features import load_features
-        from .model_selection import ModelSelector, ModelSettings
-
-        settings = ModelSettings.load(args.model_config)
-        features, source = load_features(args.features, {c.payload["sequence"] for c in panel},
-                                         fixture=args.backend != "wet" and not args.mock_agent and not args.fast_provider and args.candidates is None)
-        if screen_budget and any(row.compute_score is not None for row in features.values()):
-            raise ValueError("screened Hub campaigns require compute observations from the frozen Hub scoring protocol")
-        selector = ModelSelector(settings, features, panel, schedule=schedule, fast_policy=fast_policy)
-        model_config = asdict(settings)
-        if settings.use_compute_score:
-            model_config.pop("use_compute_score")
-        if settings.fantasy_group == 1:
-            model_config.pop("fantasy_group")
-        extra.update(model=model_config, features_source=source,
-                     features_digest=digest({key: asdict(value) for key, value in features.items()}))
+    if args.model_config or args.fast_acquisition or args.mock_agent == 'ldm' or real_agent == 'ldm':
+        raise ValueError("Laplace/Agent+GP online selection is retired; use sequence_bo or Pure Agent")
     if fast_policy:
         extra["fast_acquisition"] = fast_policy
     if args.fast_config and not args.fast_provider:
@@ -248,7 +233,7 @@ def run(args, task_spec):
         raise ValueError("--fast-provider requires --model-config or --mock-agent")
     fast_provider = None
     if args.fast_provider:
-        from ..feedback.contracts import load_factory
+        from tasks.minibinder.feedback.contracts import load_factory
 
         factory = load_factory(args.fast_provider)
         fast_cfg = json.loads(args.fast_config.read_text(encoding="utf-8")) if args.fast_config else {}
@@ -258,7 +243,7 @@ def run(args, task_spec):
         fast_provider = (fast_evaluate, fast_config_id)
         extra["simulation_config"] = fast_config_id
     elif args.mock_agent and not hub_url:
-        from ..repro.synthetic_mf.world import MockOracle
+        from tasks.minibinder.simulation.world import MockOracle
 
         oracle = MockOracle(args.seed, args.mock_scenario)
         fast_provider = (oracle.fast_score, oracle.version)
@@ -280,7 +265,7 @@ def run(args, task_spec):
     hub_client = None
     if hub_url:
         from ldm_tts.hub.client import HubClient
-        from ..hub_adapter import requirements
+        from tasks.minibinder.hub_adapter import requirements
         hub_client = HubClient(hub_url, reconnect_seconds=30)
         if search_plan:
             routes = hub_client.request("GET", "/api/v1/routes")
@@ -301,7 +286,7 @@ def run(args, task_spec):
             args.require_scored_search = structural
         hub_client.request("POST", "/api/v1/sessions/register", {"id": args.campaign_id,
             "method": getattr(args, "method", "external"), "run_dir": str(directory), "config": extra,
-            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or selector or real_agent or screen_budget))})
+            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or real_agent or screen_budget))})
         context = nullcontext({"es_url": hub_url, "backend": args.backend})
     else:
         context = serve(directory, args.backend) if args.embedded else nullcontext(endpoints(directory))
@@ -315,14 +300,14 @@ def run(args, task_spec):
         handoff = None
         round_panel = RoundDirPanel(round_dir, panel_method, args.target_construct, schedule) if round_dir is not None else None
         proposer = round_panel if round_panel is not None else AssayPanel(panel, schedule)
-        if fast_provider is not None or (hub_url and (args.mock_agent or selector is not None or real_agent or screen_budget)):
+        if fast_provider is not None or (hub_url and (args.mock_agent or real_agent or screen_budget)):
             if hub_url:
                 from ldm_tts.hub.client import SimulationTools
                 simulation = stack.enter_context(SimulationTools(directory / "hub-tools.json", client=hub_client,
                     session_id=args.campaign_id, target=args.target_construct, schedule=schedule,
                     allow_shortlist=args.mock_agent == "pure" or real_agent=='pure', allow_backups=bool(handoff_dir)))
             else:
-                from ..feedback.fast_cache import SimulationTools
+                from tasks.minibinder.feedback.fast_cache import SimulationTools
                 fast_evaluate, fast_config_id = fast_provider
                 simulation = stack.enter_context(SimulationTools(
                     directory / "simulation.sqlite3", target=args.target_construct,
@@ -330,31 +315,26 @@ def run(args, task_spec):
                     evaluate=fast_evaluate, allow_shortlist=args.mock_agent == "pure",
                 ))
             if real_agent:
-                from .real_agent import RealAgentPanel
+                from tasks.minibinder.core.real_agent import RealAgentPanel
                 if search_plan:
                     simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
                                           "round": c.payload["round"]} for c in panel])
                 agent=RealAgentPanel(args,simulation,directory,selector)
                 stack.callback(agent.close)
                 proposer=agent
-                if selector is not None:
-                    selector.score_snapshot = simulation.training_scores
             elif args.mock_agent:
-                from ..repro.synthetic_mf.agent import MockAgentPanel
+                from tasks.minibinder.simulation.agent import MockAgentPanel
                 if hub_url:
                     client = simulation.dispatch
                 else:
-                    from .simulation_bridge import simulation_socket
-                    from ..repro.synthetic_mf.agent import scripted_tool_client
+                    from tasks.minibinder.core.simulation_bridge import simulation_socket
+                    from tasks.minibinder.simulation.agent import scripted_tool_client
                     socket = stack.enter_context(simulation_socket(simulation))
                     client = stack.enter_context(scripted_tool_client(socket, args.mock_agent))
                 agent = MockAgentPanel(panel, simulation, directory, args.seed, args.mock_agent, selector, client,
                                        simulation_wait_seconds=getattr(args, "simulation_wait_seconds", 300))
                 proposer = agent
-                if selector is not None:
-                    selector.score_snapshot = (simulation.training_scores if hub_url else
-                                               lambda number: simulation.frozen(number)["scores"])
-            elif selector is not None or screen_budget:
+            elif screen_budget:
                 simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
                                       "round": c.payload["round"]} for c in panel])
 
@@ -375,10 +355,8 @@ def run(args, task_spec):
                         frozen = simulation.freeze(number)
                     return simulation.training_scores(number) if hub_url else frozen["scores"]
 
-                if selector is not None:
-                    selector.score_snapshot = score_round
         if handoff_dir:
-            from .screening import ScreenedHandoff
+            from tasks.minibinder.core.screening import ScreenedHandoff
 
             def rank_handoff(candidates, number):
                 assay = schedule.assay(number)
@@ -387,14 +365,6 @@ def run(args, task_spec):
                                "scoring_snapshot": simulation.frozen(number),
                                "assay_options": {c.candidate_id: {k: c.payload[k] for k in ("conditions", "repeat_id")
                                                                     if k in c.payload} for c in candidates}}
-                if selector is not None:
-                    selector.rank(candidates, assay, number, include_backups=True)
-                    if selector.plan_order:
-                        candidates = sorted(candidates, key=lambda c: selector.plan_order[c.candidate_id])
-                    else:
-                        candidates = sorted(candidates, key=lambda c: -selector.predictions[c.candidate_id][0])
-                    diagnostics.update(acquisition=selector.active_policy, training_counts=selector.counts,
-                                       predictions=selector.predictions)
                 return [{k: c.payload[k] for k in ("candidate_id", "sequence", "round")} for c in candidates], diagnostics
 
             approved = RoundDirPanel(handoff_dir / "approved", args.method, args.target_construct, schedule)
@@ -412,18 +382,14 @@ def run(args, task_spec):
             selector=None if handoff else selector,
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
-            if selector is not None:
-                selector.history = controller.observations
             if agent is not None:
                 agent.history = controller.observations
             if screen_budget is not None:
-                from .screening import frozen_round_history
+                from tasks.minibinder.core.screening import frozen_round_history
 
                 def round_history(number):
                     return frozen_round_history(directory, controller.observations, number)
 
-                if selector is not None:
-                    selector.round_history = round_history
                 if agent is not None:
                     agent.round_history = round_history
             atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
@@ -459,10 +425,6 @@ def run(args, task_spec):
                 ),
                 "stop_reason": view.stop_reason,
             }
-            if selector is not None:
-                summary["model"] = selector.settings.model
-                summary["kernel"] = selector.settings.kernel
-                summary["rounds"] = round_summary(schedule, observations)
             if simulation is not None:
                 summary["simulation_accounting"] = simulation.accounting()
             atomic_json_write(directory / "summary.json", summary)

@@ -12,10 +12,10 @@ from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from ...core.lab_service import TOKEN_VAR, serve
-from ...core.schedule import DEFAULT_ASSAYS
-from ...feedback import OracleConfig, OracleWorker
-from .world import MockOracle, random_families
+from tasks.minibinder.core.lab_service import TOKEN_VAR, serve
+from tasks.minibinder.core.schedule import DEFAULT_ASSAYS
+from tasks.minibinder.feedback import OracleConfig, OracleWorker
+from tasks.minibinder.simulation.world import MockOracle, random_families
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -49,15 +49,10 @@ def verify(directory, method, quota):
     assert len(set(sequences)) == 6 * quota
     assert [row["candidate"]["payload"]["assay"] for row in results] == [a for a in DEFAULT_ASSAYS for _ in range(quota)]
     assert all(row["evaluation"]["metadata"]["source"] == "mock" for row in results)
-    if method == "ldm":
-        assert [row["acquisition"] for row in records] == [p for p in ("kg", "kg", "kg", "ucb", "ucb", "mean") for _ in range(quota)]
-        assert all(row["training_counts"]["compute_score"] > 0 for row in records)
-        assert [summary["rounds"][i]["prior_valid_affinity"] for i in (3, 4, 5)] == [0, quota, quota * 2]
-    else:
-        submissions = [row for row in trace if row.get("tool") == "submit_designs"]
-        assert len(submissions) == 6 and all(row["result"]["status"] == "accepted" for row in submissions)
-        submitted = [key for row in submissions for key in row["result"]["candidate_ids"]]
-        assert set(submitted) == {row["candidate"]["candidate_id"] for row in results}
+    submissions = [row for row in trace if row.get("tool") == "submit_designs"]
+    assert len(submissions) == 6 and all(row["result"]["status"] == "accepted" for row in submissions)
+    submitted = [key for row in submissions for key in row["result"]["candidate_ids"]]
+    assert set(submitted) == {row["candidate"]["candidate_id"] for row in results}
     with closing(sqlite3.connect(directory / "simulation.sqlite3")) as db:
         compute = dict(db.execute("SELECT state, COUNT(*) FROM jobs GROUP BY state"))
         assert sum(compute.values()) == db.execute("SELECT COUNT(DISTINCT candidate_id) FROM jobs").fetchone()[0]
@@ -65,6 +60,8 @@ def verify(directory, method, quota):
 
 
 def run(directory, method, seed, quota, size, *, private_world_seed=None):
+    if method != "pure":
+        raise ValueError("legacy Agent+GP smoke is retired; reproduce at f6cc5b35")
     directory.mkdir(parents=True, exist_ok=False)
     private_dir = directory.parent / f".private-oracle-{directory.name}"
     private_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -90,10 +87,8 @@ def run(directory, method, seed, quota, size, *, private_world_seed=None):
     values = {"backend": "mock", "embedded": "false", "campaign-id": name, "out-dir": directory, "seed": seed,
               "mock-agent": method, "wait-seconds": 150, "schedule": directory / "schedule.json",
               "candidates": directory / "panel.json",
-              "fast-provider": "tasks.minibinder.repro.synthetic_mf.world:fast_provider",
+              "fast-provider": "tasks.minibinder.simulation.world:fast_provider",
               "fast-config": fast_cfg_path}
-    if method == "ldm":
-        values.update({"model-config": "config/minibinder/model_shared.json", "features": directory / "features.json"})
     for key, value in values.items():
         command.extend(["--set", f"args.{key}={value}"])
 
@@ -129,7 +124,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--quota", type=int, default=32)
     parser.add_argument("--pool-size", type=int, default=96)
-    parser.add_argument("--methods", nargs="+", choices=("ldm", "pure"), default=["ldm", "pure"])
+    parser.add_argument("--methods", nargs="+", choices=("pure",), default=["pure"])
     args = parser.parse_args()
     if not 1 <= args.quota <= min(args.pool_size, 32):
         parser.error("require 1 <= quota <= min(pool-size,32)")

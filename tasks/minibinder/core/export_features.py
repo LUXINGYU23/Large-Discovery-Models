@@ -5,8 +5,8 @@ import csv
 import json
 from pathlib import Path
 
-from .features import finite_value
-from .protocol import canonical_sequence, nonblank
+from tasks.minibinder.bo.modeling.features import finite_value
+from tasks.minibinder.core.protocol import canonical_sequence, nonblank
 
 
 def build_features(panel, scores, *, metric, source):

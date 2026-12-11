@@ -8,7 +8,7 @@ from tasks.minibinder.core.schedule import AFFINITY, FAST
 from tasks.minibinder.hub_adapter import mock_result, validate_route
 from tasks.minibinder.repro.synthetic_mf.calibrate_search import fit
 from tasks.minibinder.repro.synthetic_mf.search import load_calibration, mock_routes
-from tasks.minibinder.repro.synthetic_mf.world import MockOracleV2, random_families
+from tasks.minibinder.simulation.world import MockOracleV2, random_families
 
 
 def test_calibration_targets_and_profile_does_not_accept_seen_seeds(tmp_path):

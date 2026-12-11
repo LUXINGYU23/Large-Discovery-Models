@@ -5,10 +5,11 @@ import numpy as np
 import pytest
 import torch
 
-from tasks.minibinder.core.policy_simulation import ConditionalPosterior, SampledOracle, apply_report
-from tasks.minibinder.core.rollout import GaussianState
-from tasks.minibinder.repro.batch_compute_diagnostic import summarize, save_oracle, restore_oracle
-from tasks.minibinder.repro.final_policy_experiment import manifest_hash, validate_manifest
+from tasks.minibinder.bo.modeling.posterior import ConditionalPosterior
+from tasks.minibinder.repro.legacy.policy_simulation import SampledOracle, apply_report
+from tasks.minibinder.bo.modeling.conditioning import GaussianState
+from tasks.minibinder.repro.diagnostics.batch_compute_diagnostic import summarize, save_oracle, restore_oracle
+from tasks.minibinder.repro.benchmarks.final_policy_experiment import manifest_hash, validate_manifest
 
 
 class ToyPosterior:
@@ -71,7 +72,7 @@ def test_batch_decision_cost_and_uncertainty():
 
 
 def test_exhausted_seeds_are_replenished_reproducibly():
-    from tasks.minibinder.core.policy_simulation import ensure_eligible
+    from tasks.minibinder.repro.legacy.policy_simulation import ensure_eligible
     seeds=['A'*40,'C'*40]
     a=ensure_eligible(seeds,set(seeds),4,42,[40,60])
     assert a==ensure_eligible(seeds,set(seeds),4,42,[40,60])
@@ -103,8 +104,8 @@ def test_entrypoints_enforce_separation():
 
 
 def test_frozen_moments_equal_gpytorch_and_have_search_gradients():
-    from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import fit, inputs
-    from tasks.minibinder.core.policy_simulation import FrozenPosterior
+    from tasks.minibinder.bo.modeling.gp import fit, inputs
+    from tasks.minibinder.bo.modeling.posterior import FrozenPosterior
     rows=[[0,0,.2,-math.inf,math.inf],[1,1,1,-math.inf,math.inf],[2,2,6.5,-math.inf,math.inf]]
     gp=fit(rows,1,4,input_values=torch.tensor([[.1],[.5],[.8]],dtype=torch.float64),channel_means=[.5,-1.8,6.])
     x=torch.tensor([[.3,0.],[.7,1.],[.8,2.]],dtype=torch.float64,requires_grad=True)
@@ -115,8 +116,8 @@ def test_frozen_moments_equal_gpytorch_and_have_search_gradients():
 
 
 def test_paired_world_same_lists_zero_and_counts_all_three_purified_rounds(monkeypatch):
-    from tasks.minibinder.core import policy_simulation as policy
-    from tasks.minibinder.repro.batch_compute_diagnostic import paired_world
+    from tasks.minibinder.repro.legacy import policy_simulation as policy
+    from tasks.minibinder.repro.diagnostics.batch_compute_diagnostic import paired_world
     def fixed(posterior,rep,starts,blocked,number,args,**kwargs):
         seqs=[str(i) for i in range(96) if str(i) not in blocked][:32]
         return seqs,[]
@@ -131,7 +132,7 @@ def test_paired_world_same_lists_zero_and_counts_all_three_purified_rounds(monke
 
 
 def test_outer_runner_executes_full_batches_and_books_only_observed_rows(monkeypatch,tmp_path):
-    from tasks.minibinder.repro import batch_compute_diagnostic as runner
+    from tasks.minibinder.repro.diagnostics import batch_compute_diagnostic as runner
     from tasks.minibinder.ldm_task.procedure import parse_args
     args=parse_args(['--method','sequence_bo','--backend','mock','--bo-diagnostic','batch_compute',
                      '--compute-acquisition','mfkg','--batch-oracle-count','2','--out-dir',str(tmp_path)])

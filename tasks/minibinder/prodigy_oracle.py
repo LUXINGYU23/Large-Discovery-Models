@@ -6,8 +6,8 @@ from pathlib import Path
 
 from experiment_service.service import digest
 
-from .feedback.contracts import AFFINITY, FAST, canonical_sequence, finite_value
-from .structure_provider import frozen_profile, hash_file, load_fold, load_profile, run_affinity, stage
+from tasks.minibinder.feedback.contracts import AFFINITY, FAST, canonical_sequence, finite_value
+from tasks.minibinder.structure_provider import frozen_profile, hash_file, load_fold, load_profile, run_affinity, stage
 
 PROVIDER = "mock.prodigy"
 PKD_NOISE = 0.2
@@ -102,7 +102,7 @@ def affinity_input(shared, spec, route, structure_id=None, *, resident=None):
 def read_reference(shared, private, spec, route, structure_id):
     """Read a completed private reference using the structure from public scoring."""
     if structure_id is None:
-        from .structure_provider import fold_identity
+        from tasks.minibinder.structure_provider import fold_identity
 
         profile, assets = frozen_profile(spec, route)
         structure_id = fold_identity(spec, profile, assets)
@@ -126,7 +126,7 @@ def quantitative(kd_molar, noise):
 
 
 def evaluate_receipt(shared, private, spec, route, *, resident=None):
-    from .hub_adapter import draw
+    from tasks.minibinder.hub_adapter import draw
 
     cfg = route["config"]
     spec = {**spec, "sequence": canonical_sequence(spec["sequence"])}

@@ -4,8 +4,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tasks.minibinder.core import portfolio as p
-from tasks.minibinder.core.rollout import GaussianState, select_batch, trajectory
+from tasks.minibinder.bo.policies import portfolio as p
+from tasks.minibinder.bo.modeling.conditioning import GaussianState
+from tasks.minibinder.bo.policies.rollout import select_batch, trajectory
 
 
 def problem(n=100, channel=0, number=4):
@@ -130,7 +131,7 @@ def test_terminal_expected_hits_matches_all_batch_enumeration():
 
 
 def test_portfolio_online_recovery_and_metadata(tmp_path,monkeypatch):
-    from tasks.minibinder.core import batch_sequence_bo as online
+    from tasks.minibinder.bo.runtime import batch as online
     from tasks.minibinder.core.schedule import Schedule, FAST, AFFINITY
     from tasks.minibinder.ldm_task.procedure import parse_args
     from test_minibinder_online_batch import Hub,sequence

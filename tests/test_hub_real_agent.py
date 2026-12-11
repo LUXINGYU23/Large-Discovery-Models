@@ -28,7 +28,7 @@ def test_provider_budget_durable_and_conflicts(tmp_path):
 def test_no_real_start_without_profile_or_routes(hub):
     _,c,_=hub
     with pytest.raises(ValueError,match='profile'):
-        c.request('POST','/api/v1/sessions/create',{'id':'real','preset':'llm-ldm'})
+        c.request('POST','/api/v1/sessions/create',{'id':'real','preset':'llm-pure'})
     assert not c.request('GET','/api/v1/sessions')['items']
 
 

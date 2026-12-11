@@ -47,7 +47,7 @@ def main(argv=None):
     register.add_argument("--method", default="external")
     create = sessions.add_parser("create")
     create.add_argument("id")
-    create.add_argument("--preset", choices=("mock-ldm", "mock-pure", "candidate-panel",'llm-ldm','llm-pure'), required=True)
+    create.add_argument("--preset", choices=("mock-pure", "candidate-panel", 'llm-pure'), required=True)
     create.add_argument('--profile',help='administrator-installed runtime profile name')
     create.add_argument("--rounds", type=int, default=2)
     create.add_argument("--quota", type=int, default=4)

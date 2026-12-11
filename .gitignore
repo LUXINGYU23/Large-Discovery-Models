@@ -66,3 +66,6 @@ TTS/
 /tasks/alphabench/environments/assay/source
 
 .deepseek-api-key.dpapi
+
+# Local exports, scratch validation and tunnel runtime state.
+/output/

@@ -86,7 +86,7 @@ task 仍使用 C/B/Q 三类检测，增加新检测需要相应 task 回执映�
 可复现入口：
 
 ```powershell
-python -m tasks.minibinder.repro.covariance_replay PUBLIC_PROGRESS.json --events BO_EVENTS.jsonl --legacy-module TRUSTED_ARCHIVED_GP.py --output REPLAY.json
+python -m tasks.minibinder.repro.diagnostics.covariance_replay PUBLIC_PROGRESS.json --events BO_EVENTS.jsonl --legacy-module TRUSTED_ARCHIVED_GP.py --output REPLAY.json
 ```
 
 `--legacy-module` 是可选的可信历史项目代码，仅用于复核；省略时只运行新版。
@@ -229,7 +229,7 @@ GPU 6 配置 6 个常驻结构 worker，启动前检查了 GPU 和 8 个物理 C
 绘图入口：
 
 ```text
-python -m tasks.minibinder.repro.mf_report RUN_DIRECTORY --output REPORT_DIRECTORY
+python -m tasks.minibinder.repro.reports.mf_report RUN_DIRECTORY --output REPORT_DIRECTORY
 ```
 
 ## 六轮完成结果
@@ -450,7 +450,7 @@ non-myopic BO 的速度：后续策略是在有限代表集上近似执行。
   session `private_prodigy-42-pure`，复用已有完成结果。
 - 本地逐条公开导出：`output/rollout-online/comparison-data.json`；
   可重算摘要：`assets/minibinder-rollout-online/summary.json`。
-- 重画命令：`python -m tasks.minibinder.repro.assay_comparison output/rollout-online/comparison-data.json --output assets/minibinder-rollout-online`。
+- 重画命令：`python -m tasks.minibinder.repro.reports.assay_comparison output/rollout-online/comparison-data.json --output assets/minibinder-rollout-online`。
 
 ### 新主方法与运行配置
 
@@ -506,7 +506,7 @@ Hub 已完成该 ipSAE 请求，非缓存命中，执行耗时 **15.80 秒**。
 该次搜索及前瞻耗时 **116.12 秒**，说明前瞻本身的 CPU 开销需要与结构计算同时报告。
 当时模型只有先验、没有任何正式 C/B/Q 观测。
 启动验收和相关回归共 **89 项测试通过**；首个决策的公开日志快照位于
-`output/rollout-online/live-snapshot/`，可用 `tasks.minibinder.repro.mf_report` 重画成本门槛和请求曲线。
+`output/rollout-online/live-snapshot/`，可用 `tasks.minibinder.repro.reports.mf_report` 重画成本门槛和请求曲线。
 ## 2026-12-10：第六轮悲观 fantasy 基线
 
 新增第六轮选项 `mean`、`hit_probability` 和 `pessimistic_hit`，旧配置仍默认均值。

@@ -8,8 +8,8 @@ from uuid import uuid4
 
 from experiment_service.service import digest
 
-from .feedback.contracts import AFFINITY, ASSAYS, FAST, canonical_sequence, finite_value
-from .structure_provider import frozen_profile, hash_file, load_fold, load_profile, stage, stage_lock
+from tasks.minibinder.feedback.contracts import AFFINITY, ASSAYS, FAST, canonical_sequence, finite_value
+from tasks.minibinder.structure_provider import frozen_profile, hash_file, load_fold, load_profile, stage, stage_lock
 
 PROVIDER = "mock.rosetta"
 IMAGE = "docker.io/rosettacommons/rosetta@sha256:588a22e88da87790b44f3ef640072b1562b9605faa5f1b8435a7b4584f206064"
@@ -127,7 +127,7 @@ def score_complex(attempt, cif, expected, cfg):
 
 
 def simulated_observation(energy, spec, cfg):
-    from .hub_adapter import draw
+    from tasks.minibinder.hub_adapter import draw
 
     quality = (cfg["energy_center_reu"] - energy) / cfg["energy_scale_reu"]
     if spec["assay"] == FAST:

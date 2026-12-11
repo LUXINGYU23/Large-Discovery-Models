@@ -62,17 +62,17 @@ ldm-hub serve --credential "<访问凭证>" --host 0.0.0.0 --port "$HUB_PORT" --
 连接关系：外部 runner 带 `--hub-url` 主动注册；Hub 创建的 runner 自动带连接信息；登记旧目录只能查看数据，不能自动接管不支持 Hub 的旧 runner。
 
 ```bash
-ldm-hub sessions create experiment-a --preset mock-ldm --rounds 2 --quota 4
+ldm-hub sessions create experiment-a --preset mock-pure --rounds 2 --quota 4
 ldm-hub sessions list
 ldm-hub sessions show experiment-a
 ldm-hub sessions stop experiment-a
 ```
 
-`mock-ldm`、`mock-pure` 是不调用真实 LLM 的脚本化流程预设，分别使用现有 GP／采集选择与公开评分直接选择。它们不会自行开启平台 mock。脚本 Agent 等待共享计算队列的默认上限为 300 秒；外部 runner 可通过 `--simulation-wait-seconds` 调整，超时后用原运行目录恢复会复用已有请求。`candidate-panel` 使用给定的 `--candidates` 和 `--schedule`，启动时冻结输入副本。
+`mock-pure` 是不调用真实 LLM 的脚本化直接选择预设。旧 `mock-ldm` 已退役；GP 正式方法通过统一 sequence BO runner 注册。它们不会自行开启平台 mock。脚本 Agent 等待共享计算队列的默认上限为 300 秒；外部 runner 可通过 `--simulation-wait-seconds` 调整，超时后用原运行目录恢复会复用已有请求。`candidate-panel` 使用给定的 `--candidates` 和 `--schedule`，启动时冻结输入副本。
 
 ### 真实研究 Agent
 
-`llm-ldm` 和 `llm-pure` 使用真实 Pi 研究 harness。前者为主研究 Agent 与四个分支，经 shared GP / k-mer / UCB 选择；后者由一个持续研究 Agent 直接提交名单。两者均可登记新序列，调用 Hub 计算评分，并在收到实验反馈后继续下一轮。模型来源与评估来源独立：真实 LLM 可以使用模拟评分，但界面和结果仍标记评分为模拟。
+`llm-pure` 使用真实 Pi 研究 harness，由持续研究 Agent 直接提交名单，可登记序列、调用 Hub 计算评分并根据回执继续下一轮。旧 Laplace `llm-ldm` 新建入口已退役，历史记录仍可查询。模型来源与评估来源独立：真实 LLM 可以使用模拟评分，但界面和结果仍标记评分为模拟。
 
 管理员在 Hub 数据目录的 `profiles/<名称>.json` 安装配置，网页只选择配置名。必需项为 `base_url`、`model`、`api_key_env`（或设备上的 `api_key_file`）、`sidecar_image`、`cache_root`、`guest_runtime`、`target` 和 `task_description`。不支持配置内直接写 `api_key`。`guest_runtime` 使用 `PiGuestRuntime` 的四个字段：`image_ref`、`recipe_sha256`、`rootfs_size`、`install_policy`。按现有 Pi 构建流程构建 `tasks/minibinder/resources/harness/image`；配置必须指向已经构建并校验的 minibinder guest。
 
@@ -83,7 +83,7 @@ ldm-hub sessions stop experiment-a
 调用前持久化授权；新的 provider 请求（包括使用新请求编号的重试）计入预算，同一授权编号和内容的重复校验不重复扣减。恢复不重置开始时间或调用数量。额度到期保留记录，不自动转为脚本或随机候选。计算工具对快速返回合并等待最多两秒，较慢任务仍返回任务编号并异步查询。
 
 ```bash
-ldm-hub sessions create research-a --preset llm-ldm --profile minibinder-study --rounds 2 --quota 2
+ldm-hub sessions create research-a --preset llm-pure --profile minibinder-study --rounds 2 --quota 2
 ldm-hub sessions create research-b --preset llm-pure --profile minibinder-study --rounds 2 --quota 2
 ldm-hub sessions stop research-a
 ldm-hub sessions resume research-a
@@ -250,16 +250,16 @@ H20 工程验收使用 7OPB 已有参考结构。标准 runner 的 LDM 与固定
 
 ### 隐藏 PRODIGY 六轮结构评分对照
 
-人工选阈值前，用 `python -m tasks.minibinder.repro.prodigy_distribution run` 在独立目录跑一批固定的 100 条。传入结构 profile、候选面板和已有计算缓存目录，默认 `--fold-workers-per-gpu 6`，以重复的 `--cpu-set` 为各 worker 指定 CPU。Hub 一次登记整批 ipSAE 请求，常驻 worker 复用已加载的模型。PRODIGY 只读已完成的结构并保存到私有记录。用该模块的 `render` 子命令生成分布图、逐条评分表和阈值预览。该批次在产出数据后结束，由实验负责人选定阈值。
+人工选阈值前，用 `python -m tasks.minibinder.repro.reports.prodigy_distribution run` 在独立目录跑一批固定的 100 条。传入结构 profile、候选面板和已有计算缓存目录，默认 `--fold-workers-per-gpu 6`，以重复的 `--cpu-set` 为各 worker 指定 CPU。Hub 一次登记整批 ipSAE 请求，常驻 worker 复用已加载的模型。PRODIGY 只读已完成的结构并保存到私有记录。用该模块的 `render` 子命令生成分布图、逐条评分表和阈值预览。该批次在产出数据后结束，由实验负责人选定阈值。
 
 ```bash
-python -m tasks.minibinder.repro.prodigy_distribution run \
+python -m tasks.minibinder.repro.reports.prodigy_distribution run \
   --structure-profile "$STRUCTURE_PROFILE" --panel "$DEV_POOL" \
   --cache-from "$PREVIOUS_COMPUTE_ARTIFACTS" --out "$CALIBRATION_PANEL_DIR" \
   --fold-workers-per-gpu 6 \
   --cpu-set "$CPU_SET_0" --cpu-set "$CPU_SET_1" --cpu-set "$CPU_SET_2" \
   --cpu-set "$CPU_SET_3" --cpu-set "$CPU_SET_4" --cpu-set "$CPU_SET_5"
-python -m tasks.minibinder.repro.prodigy_distribution render \
+python -m tasks.minibinder.repro.reports.prodigy_distribution render \
   --report "$CALIBRATION_PANEL_DIR/distribution.json" --out "$FIGURE_DIR"
 ```
 
@@ -274,12 +274,12 @@ python -m tasks.minibinder.repro.prodigy_distribution render \
 候选文件为含 `candidate_id` 和 `sequence` 的 JSON 数组，可以加 `family`。开发、验证和实验初始池分开。下方旧自动校准入口对开发及验证候选各计算 256 条 ipSAE，取前 32 条做隐藏评分。开发名单校准到 15% 模拟期望阳性率，验证通过 10–20% 才允许六轮。校准与正式运行都需使用同一结构 profile。
 
 ```bash
-python -m tasks.minibinder.repro.prodigy_benchmark pilot \
+python -m tasks.minibinder.repro.benchmarks.prodigy_benchmark pilot \
   --structure-profile "$STRUCTURE_PROFILE" --initial-pool "$INITIAL_POOL" --out "$PILOT_DIR"
-python -m tasks.minibinder.repro.prodigy_benchmark calibrate \
+python -m tasks.minibinder.repro.benchmarks.prodigy_benchmark calibrate \
   --structure-profile "$STRUCTURE_PROFILE" --development "$DEV_POOL" \
   --validation "$VALIDATION_POOL" --out "$CALIBRATION_DIR"
-python -m tasks.minibinder.repro.prodigy_benchmark run \
+python -m tasks.minibinder.repro.benchmarks.prodigy_benchmark run \
   --structure-profile "$STRUCTURE_PROFILE" --calibration "$CALIBRATION_DIR/calibration.json" \
   --initial-pool "$INITIAL_POOL" --profile-dir "$HUB_PROFILE_DIR" --profile "$DEEPSEEK_PROFILE" \
   --seeds 42 43 44 --out "$RUN_DIR"
@@ -297,7 +297,7 @@ H20 冷缓存小试两条序列分别耗时约 137 秒和 132 秒，隐藏 PRODI
 
 用 [六轮检测计划](../config/minibinder/six_round_schedule.json)、公开 `compute.score` 的 ipSAE 路由和 CRO 实验路由。三组给标准 runner 设置同一 `--compute-screen-budget 64`、同一 `--handoff-dir` 和同一组 `--handoff-methods llm-ldm llm-pure third`，各进程的 `--method` 对应自己的组名。该上限按每轮不同序列的正式计算请求计，缓存复用和失败作业分别记账。正式使用前以项目靶点的吞吐小试冻结预算。
 
-- LDM 配置 `--model-config config/minibinder/model_shared.json`。上清轮默认按阳性概率组批，定量前两轮按 UCB，最后一轮按预测均值。模型使用同一评分协议的历轮及当前 ipSAE，计算失败保存在快照的 `unavailable` 字段。
+- 该段记录的是历史固定池粗筛流程；旧 `--model-config` 在线入口已退役。当前 GP 使用 [统一方法配置](../tasks/minibinder/README.md#正式方法与配置)，不要将其与历史固定预算流程混作同一方法。
 - Pure Agent 用 `--llm-agent pure` 提交有序主名单和备选。第三组可用 `--candidates` 提供其按偏好排序的候选面板。已有 Hub 管理的真实 Agent 也可在运行 profile 中配置 `compute_screen_budget` 和 `screened_handoff`，后者包含绝对 `directory` 与三组 `methods`。
 - runner 为每轮写入 `round-N-feedback.json`，记录进入本次决策的实验观测 ID。各组的短名单与决策记录位于共享目录的 `shortlists/`。三组齐备后在 `approved/` 发布跨组和跨轮去重后的名单，优先从各组自己的备选补齐。任一组备选不足时，该轮暂停在合单前。名单发布后，CRO 管理员仍通过 Hub 的实验交接功能操作。
 - 六轮受限 session 的 Agent 时间预算累计研究时段，单独记录队列等待和湿实验等待。64 条规模的默认评分等待上限为 3 小时 33 分；可按实测吞吐用 `--simulation-wait-seconds` 调整。

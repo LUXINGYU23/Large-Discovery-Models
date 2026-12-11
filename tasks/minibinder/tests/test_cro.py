@@ -26,17 +26,7 @@ from tasks.minibinder.core.assays import ReceiptStore
 from tasks.minibinder.core.lab_service import serve
 from tasks.minibinder.core.protocol import AMINO_ACIDS
 from tasks.minibinder.core.schedule import AFFINITY, FAST
-from tasks.minibinder.feedback import (
-    CRO_DETAILS_SCHEMA,
-    CampaignTarget,
-    LabClient,
-    LabClientError,
-    WELLS_96,
-    export_cro_plate,
-    import_cro_results,
-    publish_reconciled_panels,
-    reconcile_round_panels,
-)
+from tasks.minibinder.feedback import CRO_DETAILS_SCHEMA, CampaignTarget, LabClient, LabClientError, WELLS_96, export_cro_plate, import_cro_results, publish_reconciled_panels, reconcile_round_panels
 
 REPO = Path(__file__).resolve().parents[3]
 RUNNER = (sys.executable, "scripts/run_ldm_tts.py", "config/minibinder/mock.yaml")

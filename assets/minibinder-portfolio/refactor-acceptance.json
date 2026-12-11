@@ -1,0 +1,284 @@
+{
+  "baseline_commit": "f6cc5b35",
+  "offline": true,
+  "evaluator_requests": 0,
+  "network_attempts": 0,
+  "hidden_oracle_read": false,
+  "passed": true,
+  "diagnostic_seconds": 162.375,
+  "wall_seconds_including_runner_and_report": 163.313,
+  "maximum_absolute_difference": {
+    "mean": 0.0,
+    "cov": 0.0,
+    "gram": 0.0
+  },
+  "final_list_identical": true,
+  "decisions": [
+    {
+      "round": 1,
+      "channel": 0,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 1,
+      "channel": 1,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 2,
+      "channel": 0,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 2,
+      "channel": 1,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 4,
+      "channel": 0,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 4,
+      "channel": 2,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 5,
+      "channel": 0,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 5,
+      "channel": 2,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 6,
+      "channel": 0,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    },
+    {
+      "round": 6,
+      "channel": 2,
+      "equal": {
+        "support": true,
+        "proposals": true,
+        "selected_sequences": true,
+        "selected_policy": true,
+        "mean_gain_hits": true,
+        "paired_se_hits": true,
+        "screen": true,
+        "confirmation": true
+      }
+    }
+  ],
+  "public_snapshots": [
+    {
+      "round": 1,
+      "sha256": "b9ea2cee1f2513dff1399dd1e46ee70b6b230ffa56f5e58db119c086bdcd5523",
+      "training_counts": {
+        "0": 0,
+        "1": 0,
+        "2": 0
+      }
+    },
+    {
+      "round": 2,
+      "sha256": "cb339d29c43e93bf5dd3a74f99dcb5dd74155a7a3488dd58cbc75b668756747e",
+      "training_counts": {
+        "0": 32,
+        "1": 32,
+        "2": 0
+      }
+    },
+    {
+      "round": 4,
+      "sha256": "b6313a60471b4578665f469aa3287da27c03eb26e558577c8987e417669777d6",
+      "training_counts": {
+        "0": 160,
+        "1": 96,
+        "2": 0
+      }
+    },
+    {
+      "round": 5,
+      "sha256": "ca03f79ada00860a5c24431c1d83a1fe0104b65c0f09c121c3c4985e8da06ecb",
+      "training_counts": {
+        "0": 160,
+        "1": 96,
+        "2": 32
+      }
+    },
+    {
+      "round": 6,
+      "sha256": "edbca0bd131578cfd8da88f955ba8d075e787c83f65a3d441e19d999b5eb629d",
+      "training_counts": {
+        "0": 160,
+        "1": 96,
+        "2": 64
+      }
+    }
+  ],
+  "cleanup": {
+    "deleted_test_directories": [
+      "batch32-smoke-20261210",
+      "hub-compare-tests-20261209",
+      "hub-compare-tests-full-20261209",
+      "mfkg-check-3",
+      "mfkg-lmc-check",
+      "mfkg-pkd-check",
+      "mfkg-regression-4",
+      "mfkg-regression-final",
+      "mfkg-tests-3",
+      "mfkg-tests-runner",
+      "pytest-batch-complete-01",
+      "pytest-batch-complete-02",
+      "pytest-batch-policy-04",
+      "pytest-correlation-prior-025-015-070",
+      "pytest-correlation-prior-recheck",
+      "pytest-cov-mes-v2-1",
+      "pytest-cov-mes-v2-2",
+      "pytest-cov-mes-v2-3",
+      "pytest-cov-mes-v2-4",
+      "pytest-final-policy",
+      "pytest-final-policy-full",
+      "pytest-hub-history-final",
+      "pytest-hub-history-full",
+      "pytest-hub-history-rerun",
+      "pytest-hub-history-rest",
+      "pytest-hub-sources",
+      "pytest-lightweight-r2",
+      "pytest-lightweight-regression",
+      "pytest-online-c32",
+      "pytest-online-c32-regression",
+      "pytest-online-c32-timeout",
+      "pytest-online-c32-v2",
+      "pytest-portfolio-01",
+      "pytest-portfolio-02",
+      "pytest-portfolio-03",
+      "pytest-portfolio-04",
+      "pytest-portfolio-05",
+      "pytest-prior-b10-2",
+      "pytest-prior-b10-regression",
+      "pytest-real-C-replay-final",
+      "pytest-real-C-replay-final2",
+      "pytest-rollout-01",
+      "pytest-rollout-02",
+      "pytest-rollout-03",
+      "pytest-rollout-delivery",
+      "pytest-rollout-dispatch",
+      "pytest-rollout-final",
+      "pytest-rollout-hits",
+      "pytest-rollout-hits-2",
+      "pytest-rollout-hits-delivery",
+      "pytest-rollout-hits-extra",
+      "pytest-rollout-hits-final",
+      "pytest-rollout-online",
+      "pytest-rollout-regression-01",
+      "test-mf-ratio-4000",
+      "test-sequence-search-01",
+      "test-sequence-search-02",
+      "test-sequence-search-03",
+      "test-sequence-search-04",
+      "test-sequence-search-05"
+    ],
+    "preserved": [
+      "portfolio-20261211 (including live Hub tunnel)",
+      "c32-hit01-20261211",
+      "formal data, databases, figures and reports"
+    ],
+    "cloud_mutations": 0
+  },
+  "regression_tests": {
+    "passed": 297,
+    "skipped": 13,
+    "warnings": 2,
+    "seconds": 117.17,
+    "scope": "tests/test_minibinder* + tests/test_hub* + tasks/minibinder/tests",
+    "platform": "Windows",
+    "skipped_are_not_verified": true
+  }
+}

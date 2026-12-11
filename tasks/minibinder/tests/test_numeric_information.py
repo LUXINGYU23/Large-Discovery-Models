@@ -10,7 +10,7 @@ pytest.importorskip("botorch")
 
 from tasks.minibinder.repro.synthetic_mf.numeric_gate_benchmark import DEFAULT_CEILING, decision
 from tasks.minibinder.repro.synthetic_mf.numeric_information import Information, best_query, local_information
-from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import DTYPE, fit
+from tasks.minibinder.bo.modeling.gp import DTYPE, fit
 
 
 @pytest.fixture(scope="module", autouse=True)

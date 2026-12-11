@@ -11,13 +11,15 @@ import numpy as np
 from scipy.special import expit
 
 from ldm_tts.engine.run_store import atomic_json_write
-from tasks.minibinder.core.features import SequenceFeatures
-from tasks.minibinder.core.kernels import SequenceKernel
-from tasks.minibinder.core.models import MixedSequenceGP, measurement_datum
+from tasks.minibinder.bo.modeling.features import SequenceFeatures
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP
+from tasks.minibinder.bo.modeling.observations import measurement_datum
 from tasks.minibinder.core.schedule import FAST
 
-from .search import ARMS, rank_batch
-from .world import Row, oracle_from_config
+from tasks.minibinder.repro.synthetic_mf.search import ARMS, rank_batch
+from tasks.minibinder.bo.contracts import Row
+from tasks.minibinder.simulation.world import oracle_from_config
 
 
 METHODS = ('hill', 'hill-tk', 'hill-subsequence', 'hill-topk', 'hill-grouped')

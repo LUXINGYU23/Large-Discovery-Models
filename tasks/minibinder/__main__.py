@@ -11,12 +11,12 @@ from threading import Event
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
-from .core.dashboard import render
-from .core.lab_service import TOKEN_VAR, endpoints, serve
-from .core.protocol import BACKENDS
-from .core.receipt_import import parse_rows
-from .feedback.__main__ import add_subcommands as add_feedback_subcommands
-from .feedback.__main__ import dispatch as dispatch_feedback
+from tasks.minibinder.core.dashboard import render
+from tasks.minibinder.core.lab_service import TOKEN_VAR, endpoints, serve
+from tasks.minibinder.core.protocol import BACKENDS
+from tasks.minibinder.core.receipt_import import parse_rows
+from tasks.minibinder.feedback.__main__ import add_subcommands as add_feedback_subcommands
+from tasks.minibinder.feedback.__main__ import dispatch as dispatch_feedback
 
 
 def import_receipts(run_dir, path, check_only=False):

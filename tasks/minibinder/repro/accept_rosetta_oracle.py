@@ -13,7 +13,7 @@ from tasks.minibinder.core.schedule import Schedule
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST
 from tasks.minibinder.structure_provider import load_fold, load_profile
 
-from .accept_hub_structure_tools import wait
+from tasks.minibinder.repro.accept_hub_structure_tools import wait
 
 
 def read(path):

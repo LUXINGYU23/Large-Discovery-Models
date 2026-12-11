@@ -4,10 +4,11 @@ import unittest
 
 import numpy as np
 
-from tasks.minibinder.core.coregionalization import Coregionalization, correlations_and_jacobian
-from tasks.minibinder.core.coregionalization_fit import EvidenceWorld, fit_coregionalization
-from tasks.minibinder.core.kernels import SequenceKernel
-from tasks.minibinder.core.models import Datum, MixedSequenceGP
+from tasks.minibinder.repro.legacy.coregionalization import Coregionalization, correlations_and_jacobian
+from tasks.minibinder.repro.legacy.coregionalization_fit import EvidenceWorld, fit_coregionalization
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.bo.modeling.observations import Datum
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP
 from tasks.minibinder.core.schedule import AFFINITY, FAST
 
 

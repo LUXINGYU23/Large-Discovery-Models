@@ -7,10 +7,10 @@ from pathlib import Path
 
 import numpy as np
 
-from tasks.minibinder.core.acquisition import plan_batch
+from tasks.minibinder.repro.legacy.acquisition import plan_batch
 from tasks.minibinder.core.schedule import AFFINITY, FAST, Schedule
 from tasks.minibinder.feedback import FastResult, SimulationTools
-from tasks.minibinder.repro.synthetic_mf.world import MockOracle, random_families
+from tasks.minibinder.simulation.world import MockOracle, random_families
 
 
 class Posterior:

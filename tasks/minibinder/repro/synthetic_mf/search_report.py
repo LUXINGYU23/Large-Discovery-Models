@@ -9,8 +9,8 @@ import numpy as np
 from matplotlib import font_manager
 from matplotlib.lines import Line2D
 
-from .screening_figure import kd_interval, plot_samples, plt
-from .search import ARMS
+from tasks.minibinder.repro.synthetic_mf.screening_figure import kd_interval, plot_samples, plt
+from tasks.minibinder.repro.synthetic_mf.search import ARMS
 
 COLORS = {method: plt.get_cmap("tab10")(index) for index, method in enumerate(ARMS)}
 COLORS.update(pure="#007B68", **{"mock-gp": "#7449B0"})

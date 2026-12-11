@@ -4,10 +4,10 @@ import gpytorch
 import pytest
 import torch
 
-from tasks.minibinder.core.multi_fidelity import MultiFidelityValue, cost_decision, outcome_nodes
-from tasks.minibinder.core.multi_fidelity import resolve_uncertain, refine_comparison, paired_estimate
+from tasks.minibinder.bo.policies.multi_fidelity import MultiFidelityValue, cost_decision, outcome_nodes
+from tasks.minibinder.bo.policies.multi_fidelity import resolve_uncertain, refine_comparison, paired_estimate
 from tasks.minibinder.repro.synthetic_mf.numeric_information import Information
-from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import COMPUTE,TARGET,DTYPE
+from tasks.minibinder.bo.modeling.gp import COMPUTE, TARGET, DTYPE
 
 torch.set_num_threads(1)
 
@@ -68,7 +68,7 @@ def test_report_nodes_have_correct_expected_mean():
 @pytest.mark.parametrize('relation',['eq','lt','gt','interval'])
 def test_quantitative_training_and_acquisition_share_absolute_pkd(relation):
     import math
-    from tasks.minibinder.core.adaptive_sequence_bo import assay_history_row
+    from tasks.minibinder.bo.modeling.observations import assay_history_row
     kd={'unit':'nM','relation':relation}
     kd.update({'lower':10.,'upper':100.} if relation=='interval' else {'value':100.})
     row=assay_history_row(0,'A'*40,'purified_affinity',{'kd':kd})
@@ -102,7 +102,7 @@ def test_configurable_ratio_threshold_and_scaled_error():
 def test_ratio_threshold_unified_entrypoint(strategy,capsys):
     import json
     from tasks.minibinder.ldm_task.procedure import parse_args
-    from tasks.minibinder.core.sequence_bo import run_campaign
+    from tasks.minibinder.bo.runtime.runner import run_campaign
     argv=['--method','sequence_bo','--backend','mock','--compute-acquisition',strategy,
           '--quantitative-cost','4000','--mf-ratio-threshold','2','--dry-run']
     assert run_campaign(parse_args(argv))==0
@@ -133,7 +133,7 @@ def test_finite_uncertainty_fallback(policy,expected):
 
 
 def test_paired_mes_error_and_fixed_precision_problem(monkeypatch):
-    from tasks.minibinder.core import multi_fidelity as mf
+    from tasks.minibinder.bo.policies import multi_fidelity as mf
     posterior=Information(ToyGP(.6),'local',42,vector_inputs=True)
     sites=torch.tensor([[0.],[1.]],dtype=DTYPE)
     x=sites[:1,None]
@@ -159,9 +159,9 @@ def test_paired_mes_error_and_fixed_precision_problem(monkeypatch):
 
 def test_ambiguous_six_rounds_continue_and_keep_queued_request(tmp_path, monkeypatch):
     import json
-    from tasks.minibinder.core import adaptive_sequence_bo as runner
+    from tasks.minibinder.bo.runtime import adaptive as runner
     from tasks.minibinder.ldm_task.procedure import parse_args
-    from tasks.minibinder.core.sequence_bo import run_campaign
+    from tasks.minibinder.bo.runtime.runner import run_campaign
     count=0
     def ambiguous(*a,**kw):
         nonlocal count
@@ -185,11 +185,11 @@ def test_prior_matrix_validated_before_hub(tmp_path):
     from tasks.minibinder.ldm_task.procedure import parse_args
     matrix=tmp_path/'prior.json'
     matrix.write_text(json.dumps([[1,.2,-.1],[.2,1,.1],[-.1,.1,1]]))
-    args=parse_args(['--method','sequence_bo','--backend','mock','--bo-prior-matrix',str(matrix)])
+    args=parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg','--bo-prior-matrix',str(matrix)])
     assert args.bo_prior_matrix[0][2]==-.1
     matrix.write_text(json.dumps([[1,1,1],[1,1,1],[1,1,1]]))
     with pytest.raises(SystemExit):
-        parse_args(['--method','sequence_bo','--backend','mock','--bo-prior-matrix',str(matrix)])
+        parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg','--bo-prior-matrix',str(matrix)])
 
 
 @pytest.mark.parametrize('strategy',['mfkg','mfmes'])
@@ -197,7 +197,7 @@ def test_prior_matrix_validated_before_hub(tmp_path):
 def test_two_round_runner_logs_requests_and_refits(tmp_path,strategy,components):
     import json
     from tasks.minibinder.ldm_task.procedure import parse_args
-    from tasks.minibinder.core.sequence_bo import run_campaign
+    from tasks.minibinder.bo.runtime.runner import run_campaign
     schedule=tmp_path/'schedule.json'
     schedule.write_text(json.dumps([{'assay':a,'quota':2} for a in ('supernatant_binding','purified_affinity')]))
     args=parse_args(['--method','sequence_bo','--backend','mock','--out-dir',str(tmp_path/'run'),

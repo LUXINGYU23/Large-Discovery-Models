@@ -19,7 +19,7 @@ from ldm_tts.hub.service import preset
 from tasks.minibinder.core.schedule import Schedule
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST, MOLAR
 
-from .world import MockOracle, SCENARIOS, random_families
+from tasks.minibinder.simulation.world import MockOracle, SCENARIOS, random_families
 
 CALIBRATION_SEEDS = tuple(range(10001, 10013))
 GP_ARMS = {

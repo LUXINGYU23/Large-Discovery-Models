@@ -8,11 +8,12 @@ from pathlib import Path
 import numpy as np
 from scipy.stats import spearmanr
 
-from ...core.acquisition import plan_batch
-from ...core.kernels import SequenceKernel
-from ...core.models import MixedSequenceGP, measurement_datum
-from ...core.schedule import AFFINITY, FAST, DEFAULT_ASSAYS
-from .world import MockOracle, SCENARIOS, random_families
+from tasks.minibinder.repro.legacy.acquisition import plan_batch
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP
+from tasks.minibinder.bo.modeling.observations import measurement_datum
+from tasks.minibinder.core.schedule import AFFINITY, FAST, DEFAULT_ASSAYS
+from tasks.minibinder.simulation.world import MockOracle, SCENARIOS, random_families
 
 # The first seven methods share the initial experiments. The last two change only that selection policy.
 ARMS = {

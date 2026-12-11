@@ -9,17 +9,18 @@ import time
 from experiment_service.service import ID_PATTERN, Problem, canonical
 from ldm_tts.engine.run_store import atomic_json_write
 
-PRESETS = {"mock-ldm": "Scripted LDM + GP, Hub-routed evaluations",
-           "mock-pure": "Scripted direct selection, Hub-routed evaluations",
-           'llm-ldm':'真实研究 Agent + GP 选择',
-           'llm-pure':'真实研究 Agent 直接选择',
+PRESETS = {"mock-pure": "Scripted direct selection, Hub-routed evaluations",
+           "llm-pure": "真实研究 Agent 直接选择",
            "candidate-panel": "Externally supplied candidates and schedule"}
+RETIRED_PRESETS = {"mock-ldm", "llm-ldm"}
 
 
 def create(hub, body, url, token):
     sid, preset = body.get("id"), body.get("preset")
     if not isinstance(sid, str) or not ID_PATTERN.fullmatch(sid) or sid.endswith(".compute"):
         raise ValueError("invalid session ID")
+    if preset in RETIRED_PRESETS:
+        raise ValueError("Laplace Agent+GP preset is retired; use the sequence_bo runner or llm-pure")
     if preset not in PRESETS:
         raise ValueError("choose an installed session preset")
     if hub.store.row("SELECT id FROM hub_sessions WHERE id=?", (sid,)):
@@ -27,7 +28,7 @@ def create(hub, body, url, token):
     root = hub.data_dir / "sessions" / sid
     if root.exists():
         raise Problem(409, "Session directory already exists; choose a new ID")
-    if preset in {'llm-ldm','llm-pure'}:
+    if preset == 'llm-pure':
         return create_real(hub,body,url,token,root)
     rounds, quota, size = body.get("rounds", 2), body.get("quota", 4), body.get("pool_size", 12)
     if any(type(x) is not int or x < 1 for x in (rounds, quota, size)) or (preset != "candidate-panel" and size < quota):
@@ -47,7 +48,7 @@ def create(hub, body, url, token):
         if not isinstance(rows, list) or not rows:
             raise ValueError("candidate-panel needs a nonempty candidate array")
     else:
-        from tasks.minibinder.repro.synthetic_mf.world import random_families
+        from tasks.minibinder.simulation.world import random_families
         rows = [r.panel_row() for r in random_families(seed, size, rounds=rounds)]
         schedule = Schedule(tuple(("supernatant_binding" if i == 0 else "purified_affinity", quota)
                                   for i in range(rounds)))
@@ -64,14 +65,7 @@ def create(hub, body, url, token):
     if preset == "candidate-panel":
         args += ["--backend", "wet"]
     else:
-        args += ["--backend", "mock", "--mock-agent", "ldm" if preset == "mock-ldm" else "pure"]
-        if preset == "mock-ldm":
-            model_config = repo/"config/minibinder/model_shared.json"
-            if not model_config.is_file():
-                model_config = Path(__file__).with_name("presets")/"model_shared.json"
-            args += ["--model-config", str(model_config)]
-            if rounds == 1:
-                args += ["--fast-acquisition", "positivity"]
+        args += ["--backend", "mock", "--mock-agent", "pure"]
     args += ["--candidates", str(root/"candidates.json"), "--schedule", str(root/"schedule.json")]
     hub.register_session({"id": sid, "method": preset, "run_dir": str(root),
                           "requirements": required,
@@ -133,12 +127,6 @@ def create_real(hub,body,url,token,root):
           '--hub-url',url,'--campaign-id',sid,'--out-dir',str(root),'--target-construct',profile['target'],
           '--method',preset,'--llm-agent',preset.removeprefix('llm-'),'--agent-profile',str(root/'agent-profile.json'),
           '--schedule',str(root/'schedule.json'),'--seed',str(seed)]
-    if preset=='llm-ldm':
-        model=profile.get('model_settings',{'model':'shared','kernel':'kmer'})
-        if model.get('kernel','kmer').startswith('embedding'):
-            raise ValueError('new sequence proposals currently require a sequence kernel')
-        atomic_json_write(root/'model.json',model)
-        args+=['--model-config',str(root/'model.json')]
     config={'managed':True,'preset':preset,'profile':body['profile'],'command':args,
             'launch_state':'prepared','requirements':required}
     if (budget := profile.get("compute_screen_budget")) is not None:
@@ -181,6 +169,8 @@ def resume(hub,sid,token):
     heart=json.loads((root/'hub-status.json').read_text()) if (root/'hub-status.json').exists() else {}
     if heart.get('state')=='completed':
         return session
+    if config.get('preset') in RETIRED_PRESETS:
+        raise ValueError('This completed history remains readable, but its retired method cannot be restarted')
     pid=heart.get('pid',config.get('pid'))
     if pid:
         try:

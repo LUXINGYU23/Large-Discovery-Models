@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tasks.minibinder.core import batch_sequence_bo as online
+from tasks.minibinder.bo.runtime import batch as online
 from tasks.minibinder.core.schedule import Schedule, FAST, AFFINITY
 from tasks.minibinder.ldm_task.procedure import parse_args
 
@@ -30,7 +30,7 @@ def test_last_round_probability_no_fantasy(monkeypatch):
 
 
 def sequence(i):
-    from tasks.minibinder.core.sequence_search import ALPHABET
+    from tasks.minibinder.bo.modeling.representations import ALPHABET
     chars=[]
     for _ in range(4):chars.append(ALPHABET[i%20]);i//=20
     return ''.join(chars)+'A'*36

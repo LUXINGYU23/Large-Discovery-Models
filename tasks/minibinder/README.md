@@ -11,124 +11,86 @@ ldm-hub --url http://127.0.0.1:46151 sources link historical \
 
 随后在看板「对比分析」勾选 `historical::session-id` 与当前实验。同一协议的上清标签和纯化回执可同图比较。省略 `--session` 链接全库；`sources list/show/unlink` 管理来源。`--state` 是操作者对历史终态的明确声明，源库已保存终态时可省略。详见 [Hub 历史数据库操作与 H20 验收](../../docs/ldm-hub.md#用-cli-链接历史数据库)。
 
-## Sequence BO with a selectable scoring backend
+## 方法与接口组织（2026-12-11）
 
-Use the standard task runner for all sequence BO arms:
+所有正式方法仍由 `scripts/run_ldm_tts.py` → `ldm_task/procedure.py` 进入。
+`bo/config.py` 集中注册参数、默认值与组合校验，`bo/registry.py` 声明保留方法和退役选项。
+**portfolio 不自动替代 C32 默认策略**，计算名单、湿实验名单和停止规则可以分别配置。
 
-```bash
-python scripts/run_ldm_tts.py config/minibinder/sequence_bo.yaml --set args.out-dir=runs/tk-local-42
+| 分组 | 内容与依赖 |
+|---|---|
+| `bo/modeling/` | GPyTorch 变分 ICM/LMC、混合似然、Schur 协方差、核、冻结 ProtBERT、后验与回执解析；不导入策略或运行器 |
+| `bo/search/` | 离散多起点局部搜索、湿实验启发式及 fantasy；不调用评分服务 |
+| `bo/policies/` | MF-KG/MF-MES、C32、C/B/Q portfolio、前瞻条件化与停止判断；不持有 Hub 客户端 |
+| `bo/runtime/` | 模型更新、六轮执行、持久化名单、Hub 发单与回执核对 |
+| `simulation/` | 共用合成反馈、候选与 mock Agent；不是正式方法实现目录 |
+| `repro/diagnostics/` | 公开快照离线验收；从统一入口显式分派 |
+| `repro/benchmarks/`、`repro/reports/` | 实验编排、评分核对、图表与报告 |
+| `repro/legacy/`、`repro/synthetic_mf/` | 历史 Laplace、固定池、单条 rollout、合成消融；正式模块不得反向依赖它们 |
+
+```mermaid
+flowchart LR
+    Runner[标准 runner / 参数校验] --> Runtime[运行器：冻结名单、发单、恢复]
+    Runtime --> Policy[策略：MF-KG / MF-MES / C32 / portfolio]
+    Policy --> Search[离散搜索与组批]
+    Policy --> Model[GP、核、后验条件化]
+    Search --> Model
+    Runtime --> Hub[共享 Hub：计算与实验回执]
+    Diagnostic[离线诊断] --> Policy
 ```
 
-Change settings with `--set args.NAME=VALUE`. Give each session its own output directory.
+`bo/contracts.py` 定义 `DecisionContext`、`BatchProposal`、`DecisionResult`：上下文只含公开历史、冻结后验、轮次、候选范围、去重状态和种子；名单记录策略与 fantasy；结果记录是否执行、收益、误差和诊断。portfolio 的运行边界使用这些对象，落盘时保持原 JSON 字段与版本号，不改变历史请求 ID。
 
-For the 4000:1 comparisons, use `config/minibinder/mfkg.yaml` or
-`config/minibinder/mfmes.yaml` with `--set args.quantitative-cost=4000
---set args.compute-cost=1 --set args.mf-ratio-threshold=1`, plus the installed
-Hub, target, initial sequences, and a unique campaign/output directory.
-The cost ratio and stopping threshold are independent parameters. Decisions test
-`C_quantitative * G_compute - threshold * C_compute * G_quantitative` and propagate
-numerical uncertainty with the same threshold. Both values appear in the frozen
-run configuration and decision log; plots read the actual threshold from that log.
+`bo/channels.py` 固定 C/B/Q 的编号为 0/1/2。正式 BO 的 Q 始终是绝对 `pKd=-log10(Kd/M)`，100 nM 对应 7。旧 Laplace `Datum` 的中心化表示为 `pKd-7`，只在 `bo/modeling/observations.py` 的明确转换边界使用，不能直接写入正式训练历史。
 
-| Setting | Values |
-| --- | --- |
-| `backend` | `mock` (local synthetic readouts, default) or `prodigy` (installed Hub, public ipSAE and simulated assays from hidden PRODIGY) |
-| `bo-kernel` | `kmer_tk` (default), `kmer`, `subsequence`, `protbert_rbf`, `protbert_matern52` |
-| `bo-components` | 1 for learned ICM; 2 or 3 for LMC |
-| `compute-policy` | `zero`, `fixed`, `adaptive` (default) |
-| `compute-acquisition` | `mfkg`, `mfmes` (cost-referenced information strategies); legacy `local`, `mes`, `pes` |
-| `fixed-per-round`, `information-threshold`, `compute-ceiling` | Default 4 fixed attempts, 0.025 nats per unit cost, 100,000 attempts per session |
-| `model-cache`, `encoder-device` | ProtBERT cache directory and encoding device |
-| `bo-search` | `sequence` (default, discrete local sequence search), `panel` (archived finite-panel comparisons) |
-| `bo-acquisition-optimizer` | `discrete_local` (default): 64 global proposals plus at most 192 local 1–2-position mutations; `relaxed_lbfgs` for historical reproduction |
-| `bo-restarts`, `bo-maxiter` | Used only by `relaxed_lbfgs`: 4 restarts and 30 iterations |
-| `bo-search-lengths` | New global restarts rotate over `[40,60,80,100]`. Initial sequence lengths are also searched. Any configured integer length in 40–100 is accepted |
-| `bo-fit-steps`, `bo-entropy-samples` | 80 variational ELBO training steps and 512 posterior draws for MES/PES |
-| `bo-compute-workers`, `bo-wet-group` | 1 outstanding compute request by default; wet batches use groups of 4 with temporary conditioning |
-| `compute-cost` | Positive expected cost per public calculation, default 1 normalized cost unit |
-| `quantitative-cost` | Cost of the hypothetical quantitative reference, default 1000; set 4000 for the 4000:1 comparison |
-| `mf-ratio-threshold` | Positive, finite threshold for MF-KG and MF-MES, default 1. Continue when `(G_compute / compute-cost) / (G_quantitative / quantitative-cost)` exceeds it with numerical verification |
-| `bo-prior-pkd`, `bo-prior-correlation` | Cold-start quantitative mean 6 and channel correlation 0.1. These are declared priors pending quantitative data |
+## 正式方法与配置
 
-The runner prints the resolved settings, saves them to `sequence-bo-config.json` and
-writes each round's proxy attempts, stop reason and assay receipts in
-`sequence-bo-result.json`. Sequence search starts from 64 synthetic sequences or
-the supplied initial sequences. Each search adds decoded proposals. `panel` mode
-retains the historical finite-panel comparison.
-Each round selects its assay and quota from the schedule and can select candidates
-without a proxy result. For `kmer_tk`, normalized 2/3-mer count vectors supply the
-global cosine kernel. Aligned candidates in the same family additionally receive
-`0.5 * exp(-fraction_of_mismatched_positions / lengthscale)`, with learned positive
-lengthscale. Same-length substitutions inherit their parent's explicit positional
-mapping. Cross-family pairs use the global term. Supply verified alignment metadata
-when claiming a shared backbone family.
+| 方法 | 配置 / 参数 | 说明 |
+|---|---|---|
+| MF-KG | `config/minibinder/mfkg.yaml` | `compute-stop-rule=mf_ratio`，单次计算与定量参照收益按成本比较 |
+| MF-MES | `config/minibinder/mfmes.yaml` | 最优定量值的信息收益；数值加密及 midpoint/optimistic/pessimistic 回退 |
+| 原 C32 | `config/minibinder/rollout_batch.yaml` | `remaining_rounds_batch`，单份 MF-KG C32，湿实验 heuristic |
+| 名单 portfolio | `config/minibinder/rollout_portfolio.yaml` | C 与湿实验名单分别设为 `rollout_portfolio`；独立复核，末轮概率 top-32 |
+| 零／固定计算 | MF-KG 配置加 `compute-policy=zero` 或 `fixed` | 固定计算量由 `fixed-per-round` 指定；湿实验仍按外部计划 |
+| Pure Agent | `--llm-agent=pure` 或 Hub `llm-pure` | Agent 自行调用工具和提交名单；共享工具、准入、预算与回执 |
+| 外部实验 | `config/minibinder/mock.yaml` / 外部候选名单 | 保留 HTTP 回填、导入、看板与实验协议 |
 
-GPyTorch fits the variational posterior and ICM/LMC parameters by ELBO with Adam.
-Acquisition optimization defaults to bounded discrete hill climbing on legal sequences. The explicit `relaxed_lbfgs` option retains the historical amino-acid-logit relaxation.
-Hard decoding is followed by a fresh acquisition evaluation. The hard value controls
-dispatch. `last_search` records relaxed and decoded values. Search is heuristic and
-its stop reason states that this search found no sequence above threshold.
-
-`local` uses Gaussian mutual information about the same sequence's quantitative
-latent value. `mes` and `pes` use posterior samples and a dynamically refreshed set
-of sequence-space maximizers and global proposals to approximate the optimum.
-MES quantizes sampled maxima. These approximations have finite search and Monte
-Carlo error. A session's worker count does not change the per-request threshold.
-Pending public evaluations use posterior-mean conditioning before the next proposal.
-
-Wet batches select supernatant positivity or quantitative UCB, with quantitative
-posterior mean in the final round. Groups receive mean fantasies before reranking.
-The binary group update uses expected probit Fisher information at the latent mean.
-The mean and covariance conditioning are temporary. Only returned valid readouts
-enter ELBO training. Different assay types may measure the same sequence; each
-assay type deduplicates its own submissions across rounds. Failures consume attempts.
-
-`sequence-bo-progress.json` saves sequences, visible training data, pending lists,
-each round's learned correlations, hard search diagnostics and completed rounds.
-`hub-status.json` maintains a heartbeat and consumed request IDs. Fresh output
-directories protect previous runs. Automatic checkpoint resume is not implemented
-for the new sequence optimizer; retain the directory and Hub database on interruption.
-
-To run with Hub-owned structure prediction and hidden PRODIGY, use the same YAML
-on the Hub host. Supply the installed Hub URL, target name, panel file, and a fresh
-session ID and output directory. For example, with the deployment values in environment variables:
+保留可学习 ICM（1 分量）和 LMC（2/3 分量），以及 `kmer`、`kmer_tk`、`subsequence`、`protbert_rbf`、`protbert_matern52`。
+`kmer_tk` 的全局项为归一化 2/3-mer；只有明确同骨架对齐的候选才增加 TK 局部项。没有映射时使用全局项，不从同长度推断同骨架。
+GP 拟合仍用原 GPyTorch 变分 ELBO/Adam；离散采集搜索使用 `discrete_local`，最多 64 条全局及 192 条局部提案。重构没有改变拟合优化器。
 
 ```bash
-python scripts/run_ldm_tts.py config/minibinder/sequence_bo.yaml \
-  --set args.backend=prodigy --set "args.hub-url=$HUB_URL" \
-  --set "args.target-construct=$TARGET" --set "args.candidates=$PANEL_FILE" \
-  --set "args.campaign-id=$SESSION_ID" --set "args.out-dir=$RUN_DIR"
+# 只检查配置；不评分。
+python scripts/run_ldm_tts.py config/minibinder/mfkg.yaml \
+  --set args.backend=mock --set args.dry-run=true
+
+# 已安装 Hub 的真实结构评分；使用新的 session ID 和绝对输出目录。
+python scripts/run_ldm_tts.py config/minibinder/rollout_portfolio.yaml \
+  --set "args.hub-url=$HUB_URL" --set "args.target-construct=$TARGET" \
+  --set "args.candidates=$PANEL_FILE" --set "args.campaign-id=$SESSION_ID" \
+  --set "args.out-dir=$RUN_DIR"
 ```
 
-The initial input is a JSON array of `candidate_id` and `sequence` objects. Optional
-`round` defaults to 1. Newly generated sequences are submitted directly to Hub.
-Hub predicts or reuses the structure and performs the requested scoring. Optional
-historical `experiment_id` and `structure_id` fields are validated against their
-target, sequence and profile fingerprint. For the aligned TK term, pass the existing
-`--features` sidecar with `scaffold_id` and `alignment`. Without an explicit mapping
-the global k-mer term applies. The simulated assay routes must allow on-demand
-folding (`require_cached_structure=false`) so a zero-public-compute session can
-submit its wet batch. Such internal folding is accounted as assay execution and
-does not reveal ipSAE to the optimizer.
+初始名单为 JSON 数组，含 `candidate_id`、`sequence`，可选 `round`（默认 1）。TK 的 `features` 文件提供 `scaffold_id`、`alignment`。Hub 负责结构预测、缓存和评分队列；算法只收到公开 ipSAE 和实验回执。隐藏 PRODIGY 原始值不进入策略。未做公开计算的候选仍可送实验，需在服务端开启按需结构预测。
 
-The Hub must have a target-specific public ipSAE route and hidden PRODIGY routes
-for the scheduled assays, with the same structure profile and the requested assay
-seed. The BO policy receives the public compute score and typed assay receipts.
-`hub-readouts.json` records each request's provider, execution ID and cache hit.
-Raw private scores stay in the Hub's oracle store; private grading is a post-run step.
+成本比由 `compute-cost` 与 `quantitative-cost` 指定，MF 收益比门槛为 `mf-ratio-threshold`。C32 的 `batch-gain-threshold-hits=0.1` 是**整批计算预计增加的纯化命中条数**，不是比例或 MF 收益比。两个单位不能互换。具体策略和日志见下文。
 
-H20 acceptance on 2026-12-09 used the standard runner and installed structure
-providers. A zero-public-compute session completed one supernatant and one
-quantitative assay. A fixed-compute session completed two ipSAE calls and both
-assay types. All six Hub requests succeeded. The run is archived at
-`/Aidata/shared/ldm/antibody-poc/runs/minibinder-gp-seed42-20261209-135138/`.
-Its `gp-icm-local-seed42` session uses learned ICM, `kmer_tk`, local mutual
-information, a 100,000-attempt ceiling, and the default 0.025 threshold. The
-initial 0.1 correlation and pKD mean 6 are cold-start assumptions. The threshold
-has not been calibrated on a separate PRODIGY development set. Initial sequences
-have independent positional-lineage mappings; same-length descendants inherit
-their parent's residue correspondence. This metadata describes positional
-ancestry, and structural conservation requires separate validation.
+C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有请求和回执，完成会话不会重新发单。MF-KG/MF-MES 单次门控运行器仍保留原来的进度记录方式，尚不支持任意中断的自动重放；不要把其旧目录当新会话启动。Hub 可只读链接已完成数据库，不要求原进程存活。
+
+## 退役迁移表
+
+| 旧选择 | 当前处理 |
+|---|---|
+| `compute-acquisition=local/mes/pes` | 在线明确拒绝。旧局部互信息与分箱熵仅用于 `repro/synthetic_mf` 离线复现；正式请显式选择 `mfkg/mfmes` |
+| `compute-stop-rule=next_batch/remaining_rounds` | 单条在线 rollout 退役；历史离线诊断仍可用，在线整批用 `remaining_rounds_batch` |
+| `bo-search=panel` | 在线退役；旧有限池实现位于 `repro/legacy/panel_bo.py` |
+| `bo-acquisition-optimizer=relaxed_lbfgs` | 删除在线连续松弛实现；精确旧版本在 `f6cc5b35`，正式用离散搜索 |
+| `--model-config`、`--fast-acquisition`、`mock-agent/llm-agent=ldm` | 旧 Laplace/Agent+GP 在线入口退役；模型及离线 selector 留在 `repro/legacy` |
+| Hub `mock-ldm`、`llm-ldm` | 不再提供新建或恢复运行；已完成历史仍可读取和对比。Pure Agent 保留 |
+| `sequence_bo.yaml`、`rollout.yaml`、`model_mock.yaml` | 删除失效在线配置；旧命令请检出 `f6cc5b35`，不会自动换算法 |
+
+历史结果不重新标记成新方法。portfolio 的已完成实验代码保存在本次第一笔提交 `f6cc5b35`，报告见 [portfolio 结果](../../docs/minibinder-portfolio-rollout-report.md)。此前方法的精确旧入口与配置也可从该提交复现；本分支的历史目录用于保留模型/数值诊断，不保留旧在线服务兼容层。
+
 
 ## LDM Hub
 
@@ -145,34 +107,6 @@ through the same Hub. The first two return auxiliary evidence. The formal score
 enters the model snapshot. See [tool routing and deployment](../../docs/ldm-hub.md#工具请求-api).
 
 The task connects a candidate panel to the shared asynchronous LDM controller and Experiment Service. The default schedule uses three rounds of qualitative supernatant assays followed by three rounds of quantitative purified-sample affinity assays, with 32 distinct sequences per round. A sequence can have any integer length from 40 to 100 and use any of the 20 standard amino acids. The construct identifies the assay under a fixed task. The model takes the sequence as its design variable. Structural and novelty checks are upstream panel responsibilities.
-
-## Model selection over a candidate panel
-
-The model-enabled mock uses the same runner, Experiment Service and typed receipts as the fixed-panel run. From the repository root of a Linux environment with the task dependencies installed, run the following command.
-
-```bash
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
-  python3 scripts/run_ldm_tts.py config/minibinder/model_mock.yaml \
-  --set "args.out-dir=$PWD/runs/minibinder-model-mock"
-```
-
-`args.schedule` points to a JSON array of `{"assay":"supernatant_binding","quota":32}` entries in round order. [The six-round schedule](../../config/minibinder/six_round_schedule.json) provides the current experiment configuration. The selector ranks eligible sequences for the assigned assay, using earlier rounds' valid observations. The campaign waits for the current round to settle before starting the next. Any submitted sequence occupies one slot, including a sequence later marked as a QC failure. Panel sequences and IDs are unique across rounds. With `args.model-config`, each round may supply more candidates than its quota. With fixed-order dispatch, each round supplies exactly its quota.
-
-`args.model-config` points to a JSON settings file. `model` accepts `independent`, `calibrated`, or `shared`.
-
-| Model | How it uses feedback |
-| --- | --- |
-| `independent` | A Bernoulli GP classifier for supernatant labels and a separate GP regressor for affinity |
-| `calibrated` | The same classifier and an affinity GP with a regularized compute-score mean. Calibration starts after two distinct scores have paired exact affinity feedback. Missing scores use the calibrated intercept. |
-| `shared` | A shared latent sequence GP plus observation-source residual GPs. The three `transfer` loadings are in supernatant, affinity and compute order. Their values and signs specify the prior correlation. |
-
-All variants use Bernoulli likelihood for valid supernatant labels, and Gaussian or interval likelihood for purified affinity on the \(pK_D\) scale. Pending, expression failure, QC failure and unquantifiable results remain in the experiment history and do not become training labels. At each round boundary the selector ranks by posterior mean plus `beta` times posterior standard deviation on the scheduled output's latent scale. The default `beta` is 1. A zero-affinity-history round can use transfer in the shared model. The other variants use their affinity prior until quantitative measurements become available.
-
-`kernel` accepts `kmer` (cosine similarity of normalized k-mer counts), `embedding_rbf` (RBF on frozen embeddings), `kmer_tk` or `embedding_tk` (add a Hamming exponential term only within the same explicitly aligned scaffold). The last two use the global kernel alone when a scaffold alignment is unavailable.
-
-`args.features` accepts JSON with a `source` string and a `sequences` object keyed by canonical sequence. Each entry can carry a finite `compute_score`, an `embedding` vector, or the pair `scaffold_id` and `alignment`. Use one embedding dimension and one frozen model/version throughout a panel. Use `-` for alignment gaps and a common column map within each scaffold. Omit unavailable scores. The embedding kernels require vectors for all candidates. The bundled mock generates synthetic sequences, embeddings and optional scores. Its hash-based measurements serve to check the workflow.
-
-`summary.json` reports each round separately, including first-round affinity cold start, exact and censored counts, and the best exact affinity where available. The `decisions` table in `controller.sqlite3` records the assigned assay, posterior scores and training counts. For a later comparison, use the same panel, seeds, assay schedule and budget across configurations and report the first quantitative round separately. Real compute scoring and the reference oracle enter once the simulation integration is available.
 
 ## 1. Start the service and issue requests
 
@@ -323,7 +257,7 @@ create or stop sessions from installed presets. External runners use `--hub-url`
 
 ```bash
 ldm-hub serve --data-dir /path/outside/repo/hub --port 52400
-ldm-hub sessions create run-a --preset mock-ldm --rounds 2 --quota 4
+ldm-hub sessions create run-a --preset mock-pure --rounds 2 --quota 4
 ```
 
 Install the `[hub]` extra in a virtual environment on the **LDM execution device**.
@@ -518,7 +452,7 @@ target-specific assay validation is pending.
   收益比大于 1 才继续计算；旧 `information-threshold` 对这两种策略不生效。
   定量参照是假想观测，不会实际送出定量请求；实际检测仍服从六轮外部计划。
 - 学习 ICM（`bo-components=1`）或 LMC；每新增 8 条有效计算结果及下一轮开始时重拟合。
-  GP 使用混合似然的变分 ELBO/Adam；序列采集默认使用离散多起点邻域搜索，旧 L-BFGS-B 松弛通过 `--bo-acquisition-optimizer relaxed_lbfgs` 显式启用。
+  GP 使用混合似然的变分 ELBO/Adam；序列采集默认使用离散多起点邻域搜索，旧 L-BFGS-B 序列松弛已退出正式入口，模型拟合不变。
   已回计算值先临时条件化，重拟合吸收后清除临时条件，避免重复计入。
 - MF-KG 对精确、上界和下界回执分别积分，比较新观测后的最优推荐均值。
   MF-MES 使用高斯最大值约束近似和连续积分；量程外结果合并为删失事件，
@@ -554,14 +488,14 @@ python -m ldm_tts.cli.runner config/minibinder/mfmes.yaml --set args.mf-uncertai
 复算审计图：
 
 ```text
-python -m tasks.minibinder.repro.mf_report RUN_DIRECTORY --output REPORT_DIRECTORY
+python -m tasks.minibinder.repro.reports.mf_report RUN_DIRECTORY --output REPORT_DIRECTORY
 ```
 
 两张图分别显示收益比与重拟合位置、实际计算请求数与湿实验交接位置。
 `repro.mf_trial` 提供 H20 的独立 Hub、旧公开快照诊断、真实小试和标准 runner 启动助手；
 其 `manifest.json` 显式记录原初始化、CPU/GPU、Hub 数据目录及配置，不把旧观测导入新试跑。
 
-完成六轮后可在相同部署环境执行 `python -m tasks.minibinder.repro.mf_audit manifest.json`。
+完成六轮后可在相同部署环境执行 `python -m tasks.minibinder.repro.reports.mf_audit manifest.json`。
 该只读审计要求 session 已完成，核对 192 条回执与模型台账，随后读取隐藏 PRODIGY
 作事后评分，产物保存在运行根目录的 `evaluation-audit/`，不回流到模型或公开工具。
 当前试跑及数值方法的完整记录见 [MF-KG / MF-MES 报告](../../docs/minibinder-mfkg-mes-report.md)。
@@ -606,40 +540,10 @@ Gaussian 条件化为精确更新；probit 与删失回执采用逐条矩匹配�
 成本 1/4000 只记账，不在此模式触发在线继续或停止。
 输出 `rollout-results.json`、`report.md`、`rollout-diagnostic.png`。
 图中置信区间仅反映蒙特卡洛误差，模型误差、矩匹配误差和代表集截断误差需单独看。
-# 在线计算停止准则：KG／MES 与策略前瞻
+## 历史单条 rollout（仅离线）
 
-统一入口配置 `config/minibinder/rollout.yaml` 使用 KG 搜索计算位置，以
-`remaining_rounds` 决定是否实际调用 ipSAE。同一入口可切换：
+旧 `next_batch` / `remaining_rounds` 在线门控已退役。相关单条前瞻、成本门槛与旧最佳亲和力目标仅保留离线诊断，在线运行使用 C32 或 portfolio；精确历史命令参见提交 `f6cc5b35`。
 
-```powershell
-python -m ldm_tts.cli.runner config/minibinder/rollout.yaml --set args.backend=mock --set args.dry-run=true
-# 实际结构评分还需指定现有 Hub、初始序列、特征及 task 构建体；不要另起评估器。
-# --set args.compute-acquisition=mfmes
-# --set args.compute-stop-rule=next_batch
-# --set args.compute-stop-rule=mf_ratio
-```
-
-`mf_ratio` 沿用原计算／定量收益比；`next_batch` 比较下一批 32 条名单；
-`remaining_rounds` 比较从当前轮到第六轮的全部后续名单。
-后两种在旧 `--rollout-utility=best_pkd` 配置中的收益是名单中最佳**潜在 pKD 的期望**，并非最大后验均值。
-两条路径分别为直接按固定策略继续，以及多获得一次计算观测后再继续；
-前瞻内部不继续调用计算、不重拟合超参数，二元和检测界限采用矩匹配近似。
-
-默认每单位计算成本要求 `--rollout-cost-threshold=0.01` pKD 的期望改善。
-计算成本为 1 时，只有估计改善大于 0.01 才提交请求；计算与定量的 1:4000
-成本比不重复乘入该门槛。0.01 是本次研究阈值，不是由经济成本唯一推导。
-`--compute-ceiling=256` 是整个 Campaign 的保护上限，仍固定六轮各 32 条检测。
-
-数值配置：`--rollout-stop-sizes 512 1024`，`--rollout-stop-paths 32 128 512`。
-先筛选 8 个根动作，再用独立随机数复核前两名；误差区间跨过成本门槛时加密，
-最高精度后按均值决定。拟停止前扩大代表集并独立搜索一次。
-这些有限代表集是合法序列域的数值近似，不构成固定候选库，区间不含全局搜索误差。
-合法序列无需先做计算即可送测，同序列可跨检测项目复用，同一项目内去重。
-
-`bo-events.jsonl` 中 `rollout_search` 保存根动作与代表集，`rollout_precision`
-保存配对路径差、标准误及精度阶梯，`rollout_decision` 保存成本惩罚、净收益与决定。
-`compute_dispatch` 和原有 `request_submitted`／`request_completed` 才表示实际计算，
-前瞻中的假想回执不会入 Hub、GP 正式历史或实验预算。
 # 第六轮推荐：达标概率与悲观 fantasy
 
 同一 sequence BO 入口支持 `--bo-final-policy`：
@@ -658,7 +562,7 @@ python -m ldm_tts.cli.runner config/minibinder/rollout.yaml --set args.backend=m
 
 ```powershell
 # 先核对配置；正式运行另指定已有 Hub、task、初始名单和独立输出目录。
-python -m ldm_tts.cli.runner config/minibinder/rollout.yaml --set args.backend=mock --set args.bo-final-policy=pessimistic_hit --set args.dry-run=true
+python -m ldm_tts.cli.runner config/minibinder/mfkg.yaml --set args.backend=mock --set args.bo-final-policy=pessimistic_hit --set args.dry-run=true
 ```
 
 前五轮不变。第六轮悲观组批强制每次一条，直到满足外部名额；
@@ -682,7 +586,7 @@ python -m ldm_tts.cli.runner config/minibinder/mfkg.yaml --set args.bo-diagnosti
 
 # 三轮纯化累计达标占比：离线验收与入口
 
-`--rollout-utility=purified_hit_fraction` 只与 `remaining_rounds` 配合，目标为第 4–6 轮
+历史离线 `--rollout-utility=purified_hit_fraction` 与 `remaining_rounds` 配合；正式 C32 使用 `remaining_rounds_batch`，目标为第 4–6 轮
 共 96 条纯化序列中潜在 pKD≥7（Kd≤100 nM）的占比。前三轮上清不直接贡献收益；
 已冻结的纯化名单在两条路径中相同，贡献抵消。进入第六轮，分母仍为 96。
 上清与纯化允许复用序列，同一纯化项目跨轮去重。
@@ -706,7 +610,7 @@ python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --se
 输出 `rollout-results.json`、`summary.json`、`report.md`、`hit-gain.png` 和 `sensitivity.png`。
 结果包含每轮预期命中、逐轮名单替换数、配对路径差、误差、拟合与前瞻耗时。
 
-新收益的在线门槛必须显式提供 `--rollout-cost-threshold`，单位是**达标比例／计算成本**。
+历史单条收益门槛使用 `--rollout-cost-threshold`（已退役在线入口），单位是**达标比例／计算成本**。
 例如每单位成本至少增加 0.1 条预期命中，对应 `0.1/96`；不沿用旧 0.01 pKD 阈值。
 当前诊断只比较额外命中要求 0、0.05、0.1、0.25、0.5 条，不自动选择线上阈值，
 不启动或重启线上实验。实际停止日志通过 `utility_version`、`unit` 和 `denominator` 区分口径。
@@ -757,7 +661,7 @@ python -m ldm_tts.cli.runner config/minibinder/final_policy_compare.yaml --set a
 python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.bo-prior-matrix=config/minibinder/prior_cq025_cb015_bq070.json --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.out-dir=output/rollout-hits-correlation-replay/S1
 ```
 
-S1–S5 分别运行后，用 `tasks.minibinder.repro.rollout_hit_report` 的
+S1–S5 分别运行后，用 `tasks.minibinder.repro.reports.rollout_hit_report` 的
 `--compare-correlation-report <上一组 rollout-results.json>` 生成同图比较。
 比较入口核对快照哈希、B 先验、均值、方差初值及其他实验参数一致；
 对照组为 B=10%、三对相关性初值均为 0.1 的已完成离线结果。
@@ -821,7 +725,7 @@ oracle 估计第4–6轮的新增达标条数。`batch-gain-threshold-hits=0.1` 
 通过SSH取得当前 `bo-events.jsonl` 后，可直接从Hub公开回执更新对照图：
 
 ```bash
-python -m tasks.minibinder.repro.batch_report \
+python -m tasks.minibinder.repro.reports.batch_report \
   --events /local/path/bo-events.jsonl \
   --hub-url http://127.0.0.1:46151 \
   --session gp-icm-c32-hit01-seed42 \

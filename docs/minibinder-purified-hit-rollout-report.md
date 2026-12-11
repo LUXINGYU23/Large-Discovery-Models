@@ -53,7 +53,7 @@ BO 的 96 条纯化回执中有 65 条低于量程下限，DeepSeek 为 26 条�
 `output/c32-hit01-20261211/report/`，运行数据不纳入 Git。重画命令：
 
 ```powershell
-python -m tasks.minibinder.repro.batch_report --events output/c32-hit01-20261211/report/bo-events.jsonl --methods output/c32-hit01-20261211/report/public-methods.json --out assets/minibinder-c32
+python -m tasks.minibinder.repro.reports.batch_report --events output/c32-hit01-20261211/report/bo-events.jsonl --methods output/c32-hit01-20261211/report/public-methods.json --out assets/minibinder-c32
 ```
 
 下面保留历史诊断的数值与复现记录，旧诊断图不再随代码维护。
@@ -411,4 +411,4 @@ C、B、Q 分别表示公开计算观测、上清二元回执和纯化定量回�
 python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.bo-prior-binding-probability=0.5 --set args.out-dir=output/rollout-hits-replay/S1
 ```
 
-分别替换 S1–S5 后，可用 `python -m tasks.minibinder.repro.rollout_hit_report <各组 rollout-results.json> --out <汇总目录>` 重建报告和图。操作说明见 [任务 README](../tasks/minibinder/README.md)。
+分别替换 S1–S5 后，可用 `python -m tasks.minibinder.repro.reports.rollout_hit_report <各组 rollout-results.json> --out <汇总目录>` 重建报告和图。操作说明见 [任务 README](../tasks/minibinder/README.md)。

@@ -206,7 +206,7 @@ def test_task_registration_preflight_and_specific_routes(hub):
         c.request("POST", "/api/v1/sessions/register", {"id": "unavailable", "run_dir": str(path),
                                                         "requirements": required})
     with pytest.raises(ValueError, match="Required evaluations unavailable"):
-        c.request("POST", "/api/v1/sessions/create", {"id": "not-created", "preset": "mock-ldm"})
+        c.request("POST", "/api/v1/sessions/create", {"id": "not-created", "preset": "mock-pure"})
     assert not (service.data_dir/"sessions"/"not-created").exists()
     config = preset("hybrid")
     config["routes"].append({"evaluation": "compute.score", "target": "blocked-target", "provider": "unconfigured"})

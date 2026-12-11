@@ -1,4 +1,4 @@
-from tasks.minibinder.repro.compute_history_replay import select_history,stop_summary,fingerprint
+from tasks.minibinder.repro.diagnostics.compute_history_replay import select_history, stop_summary, fingerprint
 from tasks.minibinder.ldm_task.procedure import parse_args
 import pytest
 

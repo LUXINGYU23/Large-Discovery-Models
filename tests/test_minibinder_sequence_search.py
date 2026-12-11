@@ -5,11 +5,12 @@ import pytest
 import torch
 from botorch.acquisition import AcquisitionFunction
 
-from tasks.minibinder.core.features import SequenceFeatures
-from tasks.minibinder.core.kernels import SequenceKernel
-from tasks.minibinder.core.sequence_search import SequenceRepresentation, SequenceCovariance, search
+from tasks.minibinder.bo.modeling.features import SequenceFeatures
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.bo.modeling.representations import SequenceRepresentation, SequenceCovariance
+from tasks.minibinder.bo.search.sequences import search
 from tasks.minibinder.repro.synthetic_mf.numeric_information import Information
-from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import fit, inputs, DTYPE
+from tasks.minibinder.bo.modeling.gp import fit, inputs, DTYPE
 
 SEQUENCES = ["ACDEFGHIKLMNPQRSTVWY" * 3, "CCDEFGHIKLMNPQRSTVWY" * 3, "YWVTSRQPNMLKIHGFEDCA" * 3]
 
@@ -91,21 +92,21 @@ def test_standard_runner_dynamic_two_assays(tmp_path, components):
     schedule = tmp_path / "schedule.json"
     schedule.write_text(json.dumps([{"assay": a, "quota": 2} for a in ("supernatant_binding", "purified_affinity")]))
     out = tmp_path / "run"
-    argv = ["config/minibinder/sequence_bo.yaml"]
-    for key, value in {"out-dir": out, "schedule": schedule, "compute-policy": "fixed", "fixed-per-round": 1,
+    argv = ["config/minibinder/mfkg.yaml"]
+    for key, value in {"backend": "mock", "out-dir": out, "schedule": schedule, "compute-policy": "fixed", "fixed-per-round": 1,
                        "bo-restarts": 2, "bo-maxiter": 1, "bo-fit-steps": 2, "bo-components": components}.items():
         argv.extend(["--set", f"args.{key}={value}"])
     assert main(argv) == 0
     result = json.loads((out / "sequence-bo-result.json").read_text())
     assert result["compute_attempts"] == 2
     assert [len(r["wet"]) for r in result["rounds"]] == [2, 2]
-    assert "L-BFGS-B" in result["search"]
+    assert result["search"] == "discrete_local"
     assert result["best_hidden_pkd"] is None
 
 
 def test_protbert_inputs_embeds_matches_hard_tokens(monkeypatch):
     from transformers import BertConfig, BertModel
-    from tasks.minibinder.core import sequence_search
+    from tasks.minibinder.bo.modeling import representations as sequence_search
 
     class Tokenizer:
         cls_token_id, sep_token_id = 1, 2

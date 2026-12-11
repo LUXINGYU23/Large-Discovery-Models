@@ -95,7 +95,7 @@ export MINIBINDER_TOKEN="your-shared-token"
 python3 -m tasks.minibinder.feedback run-oracle \
   --run-dir "$RUN_DIR" \
   --campaign-id "$CAMPAIGN_ID" \
-  --provider tasks.minibinder.repro.synthetic_mf.world:reference_provider \
+  --provider tasks.minibinder.simulation.world:reference_provider \
   --oracle-config /private/path/oracle-config.json \
   --state-dir /private/path/oracle-state
 ```

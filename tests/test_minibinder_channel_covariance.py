@@ -4,8 +4,8 @@ import gpytorch
 import pytest
 import torch
 
-from tasks.minibinder.core.channel_covariance import ChannelCovariance, UnitDiagonalKernel
-from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import fit, inputs, DTYPE
+from tasks.minibinder.bo.modeling.covariance import ChannelCovariance, UnitDiagonalKernel
+from tasks.minibinder.bo.modeling.gp import fit, inputs, DTYPE
 
 torch.set_num_threads(1)
 

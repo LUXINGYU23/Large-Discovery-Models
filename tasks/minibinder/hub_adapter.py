@@ -8,11 +8,11 @@ import math
 import random
 from experiment_service.service import digest
 
-from .core.protocol import KIND, validate_spec
-from .feedback.contracts import ASSAYS, FAST, canonical_sequence, validate_receipt
-from .prodigy_oracle import PROVIDER as HIDDEN_PRODIGY
-from .rosetta_oracle import PROVIDER as ROSETTA
-from .structure_provider import PROVIDERS as STRUCTURE_PROVIDERS
+from tasks.minibinder.core.protocol import KIND, validate_spec
+from tasks.minibinder.feedback.contracts import ASSAYS, FAST, canonical_sequence, validate_receipt
+from tasks.minibinder.prodigy_oracle import PROVIDER as HIDDEN_PRODIGY
+from tasks.minibinder.rosetta_oracle import PROVIDER as ROSETTA
+from tasks.minibinder.structure_provider import PROVIDERS as STRUCTURE_PROVIDERS
 
 COMPUTE = "minibinder.compute"
 STRUCTURE = "compute.structure"
@@ -142,15 +142,15 @@ def validate_route(row):
     if provider not in PROVIDERS:
         raise ValueError("provider is not installed")
     if provider in STRUCTURE_PROVIDERS:
-        from .structure_provider import validate_route as validate_structure_route
+        from tasks.minibinder.structure_provider import validate_route as validate_structure_route
         validate_structure_route(row)
         return
     if provider == ROSETTA:
-        from .rosetta_oracle import validate_route as validate_rosetta_route
+        from tasks.minibinder.rosetta_oracle import validate_route as validate_rosetta_route
         validate_rosetta_route(row)
         return
     if provider == HIDDEN_PRODIGY:
-        from .prodigy_oracle import validate_route as validate_prodigy_route
+        from tasks.minibinder.prodigy_oracle import validate_route as validate_prodigy_route
         validate_prodigy_route(row)
         return
     tool_provider = {"mock.structure": STRUCTURE, "mock.affinity": AFFINITY}
@@ -213,7 +213,7 @@ def draw(spec, cfg, label):
 
 @lru_cache(maxsize=16)
 def world(seed, scenario, pkd_center=None, pkd_scale=None):
-    from .repro.synthetic_mf.world import oracle_from_config
+    from tasks.minibinder.simulation.world import oracle_from_config
     config = None if pkd_center is None else {"pkd_center": pkd_center, "pkd_scale": pkd_scale}
     return oracle_from_config(seed, scenario, config)
 

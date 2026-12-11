@@ -9,8 +9,8 @@ import numpy as np
 import torch
 from scipy.special import ndtr
 
-from .numeric_information import Information, best_query
-from .numeric_information_gp import BINARY, COMPUTE, DTYPE, TARGET, fit, inputs
+from tasks.minibinder.repro.synthetic_mf.numeric_information import Information, best_query
+from tasks.minibinder.bo.modeling.gp import BINARY, COMPUTE, DTYPE, TARGET, fit, inputs
 
 
 DEFAULT_CEILING = 100_000

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tasks.minibinder.core.priors import probit_prior_mean, sequence_prior_means
+from tasks.minibinder.bo.modeling.priors import probit_prior_mean, sequence_prior_means
 from tasks.minibinder.ldm_task.procedure import parse_args
-from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import NumericGP
+from tasks.minibinder.bo.modeling.gp import NumericGP
 
 
 @pytest.mark.parametrize('components',[1,2,3])
@@ -33,11 +33,11 @@ def test_legacy_fifty_percent_prior_is_exactly_zero():
 def test_invalid_prior_probability_rejected_before_running(probability):
     with pytest.raises(ValueError):probit_prior_mean(probability)
     with pytest.raises(SystemExit):
-        parse_args(['--method','sequence_bo','--backend','mock','--bo-prior-binding-probability',str(probability)])
+        parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg','--bo-prior-binding-probability',str(probability)])
 
 
 def test_same_prior_for_online_and_offline_defaults():
-    online=parse_args(['--method','sequence_bo','--backend','mock'])
+    online=parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg'])
     offline=parse_args(['--method','sequence_bo','--backend','prodigy','--bo-diagnostic','rollout','--rollout-snapshot','s.json'])
     assert online.bo_prior_binding_probability==offline.bo_prior_binding_probability==.1
     assert sequence_prior_means(online)==sequence_prior_means(offline)
@@ -46,9 +46,9 @@ def test_same_prior_for_online_and_offline_defaults():
 @pytest.mark.parametrize('active',[[],[0],[0,1]])
 def test_requested_correlation_prior_preserves_unobserved_channels(active):
     from pathlib import Path
-    from tasks.minibinder.core.channel_covariance import ChannelCovariance
+    from tasks.minibinder.bo.modeling.covariance import ChannelCovariance
     path=Path(__file__).parents[1]/'config/minibinder/prior_cq025_cb015_bq070.json'
-    args=parse_args(['--method','sequence_bo','--backend','mock','--bo-prior-matrix',str(path)])
+    args=parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg','--bo-prior-matrix',str(path)])
     p=torch.tensor(args.bo_prior_matrix,dtype=torch.float64)
     assert p[0,2]==.25 and p[0,1]==.15 and p[1,2]==.7
     assert torch.linalg.eigvalsh(p).min().item()==pytest.approx(.29231775297561424)

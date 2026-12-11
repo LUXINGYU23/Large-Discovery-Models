@@ -11,12 +11,12 @@ from ldm_tts.hub.server import running
 from tasks.minibinder import prodigy_oracle
 from tasks.minibinder.core.schedule import Schedule
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST
-from tasks.minibinder.repro import prodigy_benchmark
+from tasks.minibinder.repro.benchmarks import prodigy_benchmark
 from tasks.minibinder.structure_provider import prediction_device
 from test_hub_rosetta import SEQUENCE, TARGET, configure
 
 
-@pytest.mark.parametrize("search_mode,policy", [("panel", "adaptive"), ("sequence", "fixed"), ("sequence", "zero")])
+@pytest.mark.parametrize("search_mode,policy", [("sequence", "fixed"), ("sequence", "zero")])
 def test_adaptive_sequence_bo_uses_installed_hub_routes(tmp_path, monkeypatch, search_mode, policy):
     pytest.importorskip("gpytorch")
     pytest.importorskip("botorch")
@@ -57,7 +57,7 @@ def test_adaptive_sequence_bo_uses_installed_hub_routes(tmp_path, monkeypatch, s
         schedule = tmp_path / "schedule.json"
         schedule.write_text(json.dumps([{"assay": a, "quota": 1} for a in (FAST, AFFINITY)]))
         out = tmp_path / "bo"
-        args = ["config/minibinder/sequence_bo.yaml"]
+        args = ["config/minibinder/mfkg.yaml"]
         for k, v in {"backend": "prodigy", "hub-url": server.url, "target-construct": TARGET,
                      "bo-search": search_mode, "compute-policy": policy, "fixed-per-round": 1,
                      "bo-restarts": 2, "bo-maxiter": 1, "bo-fit-steps": 2,

@@ -11,14 +11,15 @@ from time import perf_counter
 import numpy as np
 from scipy.stats import rankdata
 
-from ...core.acquisition import plan_batch
-from ...core.coregionalization import Coregionalization
-from ...core.coregionalization_fit import EvidenceWorld, fit_coregionalization
-from ...core.kernels import SequenceKernel
-from ...core.models import MixedSequenceGP, interval_likelihood, measurement_datum
-from ...core.schedule import AFFINITY, DEFAULT_ASSAYS
-from .benchmark import correlation, jsonl
-from .world import MockOracle, SCENARIOS, random_families
+from tasks.minibinder.repro.legacy.acquisition import plan_batch
+from tasks.minibinder.repro.legacy.coregionalization import Coregionalization
+from tasks.minibinder.repro.legacy.coregionalization_fit import EvidenceWorld, fit_coregionalization
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP, interval_likelihood
+from tasks.minibinder.bo.modeling.observations import measurement_datum
+from tasks.minibinder.core.schedule import AFFINITY, DEFAULT_ASSAYS
+from tasks.minibinder.repro.synthetic_mf.benchmark import correlation, jsonl
+from tasks.minibinder.simulation.world import MockOracle, SCENARIOS, random_families
 
 
 LEARNED = {"learned_icm": (1,), "lmc_q2": (1, 2), "lmc_q3": (1, 2, 4)}

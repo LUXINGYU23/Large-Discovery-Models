@@ -1,0 +1,131 @@
+"""One scheduled sequence BO policy loop with a selectable feedback provider."""
+
+import json
+import time
+from threading import Event, Thread
+
+import torch
+
+from tasks.minibinder.core.schedule import Schedule
+from tasks.minibinder.bo.modeling.priors import sequence_prior_metadata
+from tasks.minibinder.simulation.world import MockOracle, random_families
+
+
+
+
+def run_campaign(args):
+    from tasks.minibinder.bo.registry import validate_online
+    validate_online(args)
+    schedule = Schedule.load(args.schedule, args.per_round)
+    synthetic = args.backend == "mock"
+    settings = {"kernel": args.bo_kernel, "model": "ICM" if args.bo_components == 1 else "LMC",
+                "components": args.bo_components, "compute_policy": args.compute_policy,
+                "compute_acquisition": args.compute_acquisition, "fixed_per_round": args.fixed_per_round,
+                "ceiling": args.compute_ceiling, "threshold": args.information_threshold,
+                "backend": args.backend, "proxy_source": "synthetic" if synthetic else "Hub ipSAE",
+                "assay_source": "synthetic" if synthetic else "Hub hidden PRODIGY, simulated assay",
+                "target": args.target_construct, "seed": args.seed, "schedule": schedule.to_json(),
+                "campaign": args.campaign_id, "search": args.bo_search,
+                "search_restarts": args.bo_restarts, "search_iterations": args.bo_maxiter,
+                "search_lengths": args.bo_search_lengths, "fit_steps": args.bo_fit_steps,
+                "compute_workers": args.bo_compute_workers, "wet_group": args.bo_wet_group,
+                "compute_cost": args.compute_cost, "entropy_samples": args.bo_entropy_samples}
+    settings.update(prior_pkd=args.bo_prior_pkd, prior_correlation=args.bo_prior_correlation,
+                    **sequence_prior_metadata(args),
+                    prior_matrix=args.bo_prior_matrix, mf_uncertain_policy=args.mf_uncertain_policy,
+                    covariance_version="separated-schur-v2", decision_version="paired-refinement-fallback-v2",
+                    compute_cost_unit="normalized cost per public calculation")
+    settings.update(quantitative_cost=args.quantitative_cost, cost_ratio=args.quantitative_cost/args.compute_cost,
+                    refit_every=args.bo_refit_every, mf_samples=args.bo_mf_samples,
+                    mf_quadrature=args.bo_mf_quadrature, mf_representers=args.bo_mf_representers)
+    settings.update(compute_stop_rule=args.compute_stop_rule,
+                    final_policy=args.bo_final_policy, hit_kd_nm=args.bo_hit_kd_nm,
+                    pessimistic_quantile=args.bo_pessimistic_quantile,
+                    rollout_cost_threshold=args.rollout_cost_threshold,
+                    rollout_stop_sizes=args.rollout_stop_sizes, rollout_stop_paths=args.rollout_stop_paths)
+    settings.update(rollout_utility=args.rollout_utility,rollout_denominator=96,
+                    rollout_utility_version=('purified-three-round-hits-v1' if args.rollout_utility=='purified_hit_fraction'
+                                             else 'best-latent-all-future-assays-v1'))
+    if args.compute_acquisition in {"mfkg", "mfmes"}:
+        settings.update(threshold=args.mf_ratio_threshold, threshold_kind="cost_adjusted_gain_ratio",
+                        information_threshold_unused=True, quantitative_noise_sd=.2,
+                        quantitative_pkd_bounds=[5.5,8.5])
+    if args.compute_stop_rule != 'mf_ratio':
+        settings.update(threshold=args.rollout_cost_threshold, threshold_kind=(
+                        'purified_hit_fraction_per_compute_cost' if args.rollout_utility == 'purified_hit_fraction' else 'pKd_per_compute_cost'),
+                        decision_version='paired-policy-cost-v1', decision_policy='midpoint',
+                        future_compute_in_rollout=0, refit_within_rollout=False)
+    if args.compute_stop_rule == 'remaining_rounds_batch':
+        settings.update(threshold=args.batch_gain_threshold_hits,
+                        threshold_kind='additional_purified_hits_per_C32',
+                        decision_version='online-c32-purified-hits-v1',
+                        oracle_paths=args.batch_oracle_count, support_size=512,
+                        estimator_timeout_s=60, batch_size=32,
+                        acquisition_optimizer=args.bo_acquisition_optimizer,
+                        refit_every=32, refit_initialization='deterministic cumulative cold refit')
+        if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
+            settings.update(decision_version='cbq-portfolio-hits-v1',
+                            compute_list_policy=args.bo_compute_list_policy, wet_policy=args.bo_wet_policy,
+                            independent_confirmation_paths=100, continuation='legacy fixed wet policy; no future C')
+    if synthetic:
+        settings.update(mock_world=args.mock_scenario, candidates_per_round=64)
+    print(json.dumps(settings), flush=True)
+    if args.dry_run:
+        return 0
+    from ldm_tts.engine.run_store import atomic_json_write
+    features = None
+    if synthetic:
+        rows = random_families(args.seed, 64, rounds=len(schedule.rounds))
+        oracle = MockOracle(args.seed, args.mock_scenario)
+        from tasks.minibinder.bo.modeling.features import SequenceFeatures
+        features = {r.sequence: SequenceFeatures(scaffold_id=r.family, alignment=r.sequence) for r in rows}
+    else:
+        from tasks.minibinder.bo.runtime.feedback import StructureFeedback
+        oracle = StructureFeedback(args, schedule)
+        rows, features = sorted(oracle.rows, key=lambda row: row.round), oracle.features
+        settings.update(candidates_per_round=[sum(r.round == n for r in rows) for n in range(1, len(schedule.rounds)+1)],
+                        aligned_sequences=sum(bool(f.alignment) for f in features.values()),
+                        structure_protocol=oracle.routes["compute.score"]["config"]["fingerprint"])
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    from tasks.minibinder.bo.runtime.events import EventLog
+    args.bo_event_log = EventLog(args.out_dir / "bo-events.jsonl")
+    config_path = args.out_dir / 'sequence-bo-config.json'
+    if config_path.exists():
+        if (args.compute_stop_rule != 'remaining_rounds_batch'
+                or json.loads(config_path.read_text(encoding='utf-8')) != settings):
+            raise ValueError('existing run configuration differs; use a new session directory')
+    else:
+        atomic_json_write(config_path, settings)
+    torch.set_num_threads(1)
+    if not synthetic:
+        oracle.register(settings, schedule)
+    args.bo_status = {"state": "running", "method": "sequence_bo", "ingested_ids": []}
+    done = Event()
+
+    def heartbeat():
+        while not done.is_set():
+            atomic_json_write(args.out_dir / "hub-status.json", {**args.bo_status, "updated_at": time.time()})
+            done.wait(2)
+
+    monitor = Thread(target=heartbeat, daemon=True)
+    monitor.start()
+    try:
+        if args.compute_stop_rule == 'remaining_rounds_batch':
+            from tasks.minibinder.bo.runtime.batch import run as search_run
+        else:
+            from tasks.minibinder.bo.runtime.adaptive import run as search_run
+        record = search_run(args, schedule, rows, oracle, features)
+        args.bo_status["state"] = "completed"
+    except BaseException as exc:
+        from ldm_tts.hub.client import SessionStopped
+        args.bo_status.update(state="stopped" if isinstance(exc, SessionStopped) else "failed", error=str(exc))
+        args.bo_event_log("session_ended",state=args.bo_status['state'],error=str(exc))
+        raise
+    finally:
+        done.set()
+        monitor.join()
+        atomic_json_write(args.out_dir / "hub-status.json", {**args.bo_status, "updated_at": time.time()})
+        if not synthetic:
+            atomic_json_write(args.out_dir / "hub-readouts.json", oracle.receipts)
+    atomic_json_write(args.out_dir / "sequence-bo-result.json", {**settings, **record})
+    return 0

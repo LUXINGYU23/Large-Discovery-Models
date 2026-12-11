@@ -1,5 +1,5 @@
 import pytest
-from tasks.minibinder.repro.assay_comparison import summary
+from tasks.minibinder.repro.reports.assay_comparison import summary
 
 
 def test_public_censored_measurements_are_not_exact_minima():

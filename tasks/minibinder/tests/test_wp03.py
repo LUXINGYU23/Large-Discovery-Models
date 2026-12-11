@@ -21,19 +21,9 @@ from urllib.request import ProxyHandler, Request, build_opener
 from tasks.minibinder.core.assays import AssayExecutor, ReceiptStore
 from tasks.minibinder.core.lab_service import serve
 from tasks.minibinder.core.schedule import AFFINITY, DEFAULT_ASSAYS, FAST, Schedule
-from tasks.minibinder.core.simulation_bridge import simulation_socket
-from tasks.minibinder.feedback import (
-    FastResult,
-    FileLock,
-    LabClientError,
-    OracleConfig,
-    OraclePermanentError,
-    OracleWorker,
-    PUBLIC_ERROR_CODE,
-    SimulationTools,
-)
-from tasks.minibinder.repro.synthetic_mf.agent import scripted_tool_client
-from tasks.minibinder.repro.synthetic_mf.world import MockOracle, random_families
+from tasks.minibinder.feedback import FastResult, FileLock, LabClientError, OracleConfig, OraclePermanentError, OracleWorker, PUBLIC_ERROR_CODE, SimulationTools
+from tasks.minibinder.simulation.agent import scripted_tool_client
+from tasks.minibinder.simulation.world import MockOracle, random_families
 
 REPO = Path(__file__).resolve().parents[3]
 RUNNER = (sys.executable, "scripts/run_ldm_tts.py", "config/minibinder/mock.yaml")
@@ -231,6 +221,7 @@ class WP03FastComputeTests(unittest.TestCase):
         proc = subprocess.run((sys.executable, "-c", code), cwd=REPO, capture_output=True, text=True, timeout=15)
         self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX private-file mode and locking acceptance")
     def test_oracle_worker_private_cache_lock_auth_failfast_and_retry_cap(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
@@ -346,7 +337,9 @@ class WP03IsolationAndFaultTests(unittest.TestCase):
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name).resolve()
 
+    @unittest.skipUnless(os.name == "posix", "Unix socket harness transport")
     def test_hidden_score_isolation_negative(self):
+        from tasks.minibinder.core.simulation_bridge import simulation_socket
         run_dir = self.root / "run-iso"
         private_dir = self.root / "private-oracle"
         run_dir.mkdir()
@@ -369,7 +362,7 @@ class WP03IsolationAndFaultTests(unittest.TestCase):
                 captured_envs.append(dict(kwargs.get("env") or {}))
                 return real_popen(*args, **kwargs)
 
-            with patch("tasks.minibinder.repro.synthetic_mf.agent.subprocess.Popen", side_effect=spy_popen):
+            with patch("tasks.minibinder.simulation.agent.subprocess.Popen", side_effect=spy_popen):
                 with scripted_tool_client(sock, "ldm") as client:
                     with self.assertRaises(ValueError):
                         client("reference_score", {"candidate_id": "c1"})
@@ -434,7 +427,7 @@ class WP03IsolationAndFaultTests(unittest.TestCase):
             self.assertNotEqual(draws_a, draws_b)
 
         # Verify successful fast_provider responses and simulation.sqlite3 never leak the private world seed.
-        from tasks.minibinder.repro.synthetic_mf.world import fast_provider
+        from tasks.minibinder.simulation.world import fast_provider
         private_world_seed = 88442211
         fast_eval, pub_cfg_id = fast_provider({"seed": private_world_seed, "scenario": "positive",
                                                "public_config_id": "synthetic-fast-v1"})
@@ -593,30 +586,17 @@ class WP03IsolationAndFaultTests(unittest.TestCase):
             proc = subprocess.run(
                 (sys.executable, "-m", "tasks.minibinder", "run-oracle",
                  "--run-dir", str(wet_dir), "--campaign-id", "wet-camp",
-                 "--provider", "tasks.minibinder.repro.synthetic_mf.world:reference_provider",
+                 "--provider", "tasks.minibinder.simulation.world:reference_provider",
                  "--oracle-config", str(oracle_cfg), "--once"),
                 cwd=REPO, capture_output=True, text=True, timeout=15,
             )
             self.assertNotEqual(proc.returncode, 0)
             self.assertIsNone(store.get("wet.d1.s0")["receipt"])
 
-        # 2) --fast-provider returning None must not leak fixture compute_score into model decisions.
-        null_dir = self.root / "null-fast-run"
-        schedule_path = self.root / "mini-schedule.json"
-        schedule_path.write_text(json.dumps([{"assay": a, "quota": 1} for a in DEFAULT_ASSAYS]), encoding="utf-8")
-        proc2 = subprocess.run(
-            (sys.executable, "scripts/run_ldm_tts.py", "config/minibinder/model_mock.yaml",
-             f"--set=args.out-dir={null_dir}",
-             f"--set=args.schedule={schedule_path}",
-             "--set=args.fast-provider=tasks.minibinder.tests.test_wp03:_null_fast_provider"),
-            cwd=REPO, capture_output=True, text=True, timeout=60,
-        )
-        self.assertEqual(proc2.returncode, 0, proc2.stderr + proc2.stdout)
-        with closing(sqlite3.connect(null_dir / "controller.sqlite3")) as db:
-            records = [json.loads(r[0])["record"] for r in db.execute("SELECT snapshot_json FROM decisions")]
-        self.assertEqual(len(records), 6)
-        self.assertTrue(all(r["has_compute_score"] is False for r in records))
-        self.assertTrue(all(r["training_counts"]["compute_score"] == 0 for r in records))
+        # Retired Laplace online settings are rejected before a backend is created.
+        from tasks.minibinder.ldm_task.procedure import parse_args
+        with self.assertRaises(SystemExit):
+            parse_args(['--backend', 'mock', '--model-config', 'old-laplace.json'])
 
         # 3) --fast-provider on a fixed-panel run without --model-config or --mock-agent must fail loud at startup.
         proc3 = subprocess.run(

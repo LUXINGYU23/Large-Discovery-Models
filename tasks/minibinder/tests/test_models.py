@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from tasks.minibinder.core.features import SequenceFeatures
-from tasks.minibinder.core.kernels import SequenceKernel
-from tasks.minibinder.core.models import Datum, MixedSequenceGP, assay_datum, interval_likelihood
+from tasks.minibinder.bo.modeling.features import SequenceFeatures
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.bo.modeling.observations import Datum, assay_datum
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP, interval_likelihood
 from tasks.minibinder.core.schedule import AFFINITY, FAST
 
 

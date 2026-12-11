@@ -7,7 +7,8 @@ from scipy.integrate import quad
 from scipy.special import ndtr
 from scipy.stats import norm
 
-from tasks.minibinder.core.rollout import GaussianState, RolloutProblem, report_moments, select_batch, trajectory
+from tasks.minibinder.bo.modeling.conditioning import GaussianState, report_moments
+from tasks.minibinder.bo.policies.rollout import RolloutProblem, select_batch, trajectory
 
 
 @pytest.mark.parametrize('kind,value,lo,hi', [('binary',0,-np.inf,np.inf),('binary',1,-np.inf,np.inf),
@@ -77,7 +78,7 @@ def test_policy_cannot_see_truth_and_deduplicates_per_assay():
 
 def test_selection_matches_existing_wet_acquisition():
     import torch
-    from tasks.minibinder.core.sequence_search import WetAcquisition
+    from tasks.minibinder.bo.search.acquisition import WetAcquisition
     p=problem();n=p.size
     class Info:
         model=None
@@ -110,8 +111,8 @@ def test_offline_parser_forbids_hub_and_uses_unified_entry(tmp_path):
 
 def test_offline_entry_never_constructs_feedback(tmp_path,monkeypatch):
     from tasks.minibinder.ldm_task.procedure import main
-    from tasks.minibinder.repro import rollout_diagnostic
-    from tasks.minibinder.core import bo_feedback
+    from tasks.minibinder.repro.diagnostics import rollout_diagnostic
+    from tasks.minibinder.bo.runtime import feedback as bo_feedback
     def forbidden(*a,**kw):raise AssertionError('offline entry tried to create a Hub provider')
     monkeypatch.setattr(bo_feedback,'StructureFeedback',forbidden)
     called=[]
@@ -122,7 +123,7 @@ def test_offline_entry_never_constructs_feedback(tmp_path,monkeypatch):
 
 
 def test_snapshot_allowlist_ignores_private_additions(tmp_path):
-    from tasks.minibinder.repro.rollout_diagnostic import public_snapshot
+    from tasks.minibinder.repro.diagnostics.rollout_diagnostic import public_snapshot
     f=tmp_path/'public.json'
     data=dict(target_value_scale='absolute_pKd',sequences=['A'*40],history=[],round=1,hidden_prodigy='DO NOT USE')
     f.write_text(json.dumps(data));a=public_snapshot(f)

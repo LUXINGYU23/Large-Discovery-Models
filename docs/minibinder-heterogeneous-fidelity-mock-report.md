@@ -18,11 +18,11 @@
 | 上清定性 | 以 $s_F(x)=\rho_F h(x)+\sqrt{1-\rho_F^2}\,u_F(x)$ 计算检出概率 $\operatorname{sigmoid}(-0.5+2s_F(x))$，再抽样得到二元标签。$u_F$ 与计算偏差使用各自的生成参数。 | 检出结合为 1，未检出为 0。 |
 | 纯化定量 | 隐藏 $pK_D^\star$ 加标准差为 0.2 的高斯测量噪声，再转为 $K_D$。模拟量程为 $pK_D\in[5.5,8.5]$，超量程时返回单侧界限。 | 精确 $K_D$ 或检测界限。推断时统一转成以 7 为中心的 $pK_D$ 尺度。 |
 
-四种情景的 $(\rho_C,\rho_F)$ 分别为 $(0.8,0.8)$、$(0,0)$、$(-0.6,0.8)$ 和 $(0.8,-0.6)$。这些参数控制生成时的信号方向。实际样本相关性会随有限候选池、偏差项和二元抽样而变化。同一种子下，候选序列、隐藏目标和定量噪声跨情景共用，各方法也共用同一份可见计算评分和缺失掩码。 [Mock 目标与反馈实现](../tasks/minibinder/repro/synthetic_mf/world.py)
+四种情景的 $(\rho_C,\rho_F)$ 分别为 $(0.8,0.8)$、$(0,0)$、$(-0.6,0.8)$ 和 $(0.8,-0.6)$。这些参数控制生成时的信号方向。实际样本相关性会随有限候选池、偏差项和二元抽样而变化。同一种子下，候选序列、隐藏目标和定量噪声跨情景共用，各方法也共用同一份可见计算评分和缺失掩码。 [Mock 目标与反馈实现](../tasks/minibinder/simulation/world.py)
 
 ## 2. 模型和超参数推断
 
-令 $c\in\{F,A,C\}$ 表示上清、定量和计算三个通道。联合 GP 的每条训练记录带序列 $x$ 和通道 $c$，因此上清和定量可以在不同序列上观测。上清用 Bernoulli–logistic 似然，定量用高斯或区间删失似然，计算分用高斯似然。定量和计算分的模型观测噪声标准差都固定为 0.5。序列核 $k$ 是归一化的 2-mer 和 3-mer 计数向量的内积。 [序列核](../tasks/minibinder/core/kernels.py) · [混合似然和 GP](../tasks/minibinder/core/models.py)
+令 $c\in\{F,A,C\}$ 表示上清、定量和计算三个通道。联合 GP 的每条训练记录带序列 $x$ 和通道 $c$，因此上清和定量可以在不同序列上观测。上清用 Bernoulli–logistic 似然，定量用高斯或区间删失似然，计算分用高斯似然。定量和计算分的模型观测噪声标准差都固定为 0.5。序列核 $k$ 是归一化的 2-mer 和 3-mer 计数向量的内积。 [序列核](../tasks/minibinder/bo/modeling/kernels.py) · [混合似然和 GP](../tasks/minibinder/repro/legacy/models.py)
 
 | 方法 | 信息怎样进入定量模型 |
 | --- | --- |
@@ -32,7 +32,7 @@
 | 可学习 ICM | 沿用同一序列核，学习一个单位对角的 $B$。通道相关可为正、负或接近零。 |
 | LMC $Q=2,3$ | 使用 $K=\sum_{q=1}^Q a_q k_q B_q$。两分量使用 $k,k^2$，三分量使用 $k,k^2,k^4$。每个分量有自己的 $B_q$，权重 $a_q$ 从等权开始学习，满足 $a_q>0$ 且 $\sum_q a_q=1$。 |
 
-ICM 和 LMC 的跨通道协方差由半正定的 $B_q$ 和序列相似性共同决定。上清序列 $x$ 和定量备选 $x'$ 的序列核非零时，上清反馈可以通过 $B_{FA}$ 改变 $x'$ 的定量后验。$B_q$ 用归一化 Cholesky 因子参数化，核的整数幂逐元素计算。 [核实现](../tasks/minibinder/core/coregionalization.py) · [Álvarez、Rosasco 与 Lawrence，2012，§4.2](https://arxiv.org/abs/1106.6251)
+ICM 和 LMC 的跨通道协方差由半正定的 $B_q$ 和序列相似性共同决定。上清序列 $x$ 和定量备选 $x'$ 的序列核非零时，上清反馈可以通过 $B_{FA}$ 改变 $x'$ 的定量后验。$B_q$ 用归一化 Cholesky 因子参数化，核的整数幂逐元素计算。 [核实现](../tasks/minibinder/repro/legacy/coregionalization.py) · [Álvarez、Rosasco 与 Lawrence，2012，§4.2](https://arxiv.org/abs/1106.6251)
 
 ### 内层 MAP 与外层边际似然
 
@@ -55,7 +55,7 @@ $$
 \left(B_{q,ij}-B^{(0)}_{q,ij}\right)^2.
 $$
 
-$d$ 表示独立模拟世界。开发阶段对各世界的证据取均值，向零相关收缩。在线阶段只使用当前世界截至该轮的观测，收缩中心为开发阶段拟合出的相关矩阵。外层每次更新核参数时重算内层 MAP，梯度包含 MAP 随核变化对似然曲率的影响。预测时使用外层估计得到的 $\hat\theta$。内层 MAP 是潜变量推断，外层用近似证据估计超参数并代回后验，是本实现采用的经验贝叶斯式流程。 [外层实现](../tasks/minibinder/core/coregionalization_fit.py)
+$d$ 表示独立模拟世界。开发阶段对各世界的证据取均值，向零相关收缩。在线阶段只使用当前世界截至该轮的观测，收缩中心为开发阶段拟合出的相关矩阵。外层每次更新核参数时重算内层 MAP，梯度包含 MAP 随核变化对似然曲率的影响。预测时使用外层估计得到的 $\hat\theta$。内层 MAP 是潜变量推断，外层用近似证据估计超参数并代回后验，是本实现采用的经验贝叶斯式流程。 [外层实现](../tasks/minibinder/repro/legacy/coregionalization_fit.py)
 
 Laplace 证据公式和超参数梯度对应 Rasmussen 与 Williams 的 §3.4.4 和 §5.5.1。异质似然的联合建模对应 Moreno-Muñoz 等人的多输出 GP。后者用诱导变量和变分推断，本实验的推断和收缩设置沿用上面的 Laplace 实现。 [GPML 第 3 章](https://gaussianprocess.org/gpml/chapters/RW3.pdf) · [GPML 第 5 章](https://gaussianprocess.org/gpml/chapters/RW5.pdf) · [异质多输出 GP，NeurIPS 2018](https://proceedings.neurips.cc/paper/2018/file/165a59f7cf3b5c4396ba65953d679f17-Paper.pdf)
 

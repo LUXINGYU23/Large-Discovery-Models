@@ -18,8 +18,8 @@ from experiment_service.file_lock import lock_file
 from experiment_service.service import digest
 from ldm_tts.engine.run_store import atomic_json_write
 
-from .core.structure_scoring import predict_affinity, score_prediction_run
-from .feedback.contracts import canonical_sequence
+from tasks.minibinder.core.structure_scoring import predict_affinity, score_prediction_run
+from tasks.minibinder.feedback.contracts import canonical_sequence
 
 UNITS = {"compute.score": "ipSAE", "compute.structure": "structure", "compute.affinity_prediction": "M"}
 PROVIDERS = {"local.structure": set(UNITS), "local.ipsae": {"compute.score"},
@@ -257,7 +257,7 @@ def execute_job(directory, *, resident=None):
             request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
             start = time.monotonic()
             if "private_artifacts" in request:
-                from . import prodigy_oracle, rosetta_oracle
+                from tasks.minibinder import prodigy_oracle, rosetta_oracle
                 providers = {prodigy_oracle.PROVIDER: prodigy_oracle, rosetta_oracle.PROVIDER: rosetta_oracle}
                 provider = providers[request["route"]["provider"]]
                 kwargs = {"resident": resident} if provider is prodigy_oracle and resident else {}

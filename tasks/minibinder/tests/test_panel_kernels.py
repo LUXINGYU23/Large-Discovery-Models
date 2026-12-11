@@ -4,8 +4,8 @@ import json
 torch = pytest.importorskip("torch")
 pytest.importorskip("gpytorch")
 
-from tasks.minibinder.repro.synthetic_mf.kernel_comparison import KERNELS, build_kernel
-from tasks.minibinder.repro.synthetic_mf.world import random_families
+from tasks.minibinder.bo.modeling.encoders import KERNELS, build_kernel
+from tasks.minibinder.simulation.world import random_families
 
 
 @pytest.mark.parametrize("name", KERNELS)
@@ -25,21 +25,7 @@ def test_registered_kernel_diagonal_reordering_and_psd(name):
         assert grad is not None and grad.isfinite().all() and grad.abs().sum() > 0
 
 
-def test_standard_runner_dispatches_sequence_settings(tmp_path):
-    pytest.importorskip("botorch")
-    from ldm_tts.cli.runner import main
+def test_retired_panel_entry_is_explicitly_rejected():
     from tasks.minibinder.ldm_task.procedure import parse_args
-
     with pytest.raises(SystemExit):
-        parse_args(["--bo-kernel", "kmer_tk"])
-    schedule = tmp_path / "one-round.json"
-    schedule.write_text('[{"assay":"purified_affinity","quota":3}]', encoding="utf-8")
-    out = tmp_path / "run"
-    assert main(["config/minibinder/sequence_bo.yaml", "--set", f"args.out-dir={out}",
-                 "--set", "args.bo-search=panel",
-                 "--set", f"args.schedule={schedule}", "--set", "args.bo-kernel=subsequence",
-                 "--set", "args.bo-components=2", "--set", "args.compute-policy=fixed",
-                 "--set", "args.fixed-per-round=1", "--set", "args.compute-acquisition=pes"]) == 0
-    result = json.loads((out / "sequence-bo-result.json").read_text())
-    assert (result["kernel"], result["components"], result["compute_acquisition"]) == ("subsequence", 2, "pes")
-    assert result["compute_attempts"] == 1 and len(result["rounds"][0]["wet"]) == 3
+        parse_args(['--method', 'sequence_bo', '--backend', 'mock', '--bo-search', 'panel'])

@@ -1,3 +1,4 @@
+from tasks.minibinder.bo.modeling.posterior import GaussianPosterior
 """Information per single proxy measurement on a non-biological 1D test problem."""
 
 import math
@@ -7,7 +8,7 @@ import torch
 from botorch.acquisition import AcquisitionFunction
 from botorch.optim import optimize_acqf
 
-from .numeric_information_gp import COMPUTE, DTYPE, TARGET, inputs
+from tasks.minibinder.bo.modeling.gp import COMPUTE, DTYPE, TARGET, inputs
 
 
 def local_information(covariance, proxy_noise):
@@ -57,28 +58,7 @@ class Information(AcquisitionFunction):
         self.nodes = torch.tensor(nodes * math.sqrt(2), dtype=DTYPE)
         self.weights = torch.tensor(weights / math.sqrt(math.pi), dtype=DTYPE)
 
-    def joint(self, query):
-        n = query.shape[-2]
-        if not len(self.extra):
-            pred = self.model(query)
-            return pred.mean, pred.covariance_matrix
-        extra = inputs(self.extra, COMPUTE, vector=self.vector_inputs).expand(*query.shape[:-2], -1, -1)
-        pred = self.model(torch.cat((query, extra), dim=-2))
-        mean, cov = pred.mean, pred.covariance_matrix
-        if not len(self.extra):
-            return mean, cov
-        cross = cov[..., :n, n:]
-        observed = cov[..., n:, n:] + self.noise * torch.eye(len(self.extra), dtype=DTYPE)
-        # Conditioning on pending and completed values together: use the conditional
-        # mean for pending after incorporating actual observations.
-        residual = self.values - mean[..., n:]
-        known = self.values.isfinite()
-        shift = 0
-        if known.any():
-            alpha = torch.linalg.solve(observed[..., known, :][..., known], residual[..., known, None])
-            shift = (cross[..., known] @ alpha).squeeze(-1)
-        solved = torch.linalg.solve(observed, cross.transpose(-1, -2))
-        return mean[..., :n] + shift, cov[..., :n, :n] - cross @ solved
+    joint = GaussianPosterior.joint
 
     def forward(self, X):
         x = X if self.vector_inputs else X[..., 0, 0].unsqueeze(-1)

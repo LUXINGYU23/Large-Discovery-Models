@@ -4,8 +4,9 @@ import numpy as np
 import pytest
 import torch
 
-from tasks.minibinder.core.sequence_search import WetAcquisition
-from tasks.minibinder.core.rollout import GaussianState, select_batch
+from tasks.minibinder.bo.search.acquisition import WetAcquisition
+from tasks.minibinder.bo.modeling.conditioning import GaussianState
+from tasks.minibinder.bo.policies.rollout import select_batch
 from tasks.minibinder.ldm_task.procedure import parse_args
 
 
@@ -64,7 +65,7 @@ def test_rollout_and_online_select_identically(policy):
 
 
 def test_parameters_and_default_compatibility():
-    base=['--method','sequence_bo','--backend','mock']
+    base=['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg']
     a=parse_args(base);assert a.bo_final_policy=='mean'
     a=parse_args(base+['--bo-final-policy','pessimistic_hit'])
     assert a.bo_hit_kd_nm==100 and a.bo_pessimistic_quantile==.1

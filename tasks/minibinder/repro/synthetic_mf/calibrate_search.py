@@ -15,9 +15,9 @@ from scipy.stats import spearmanr
 from ldm_tts.engine.run_store import atomic_json_write
 from tasks.minibinder.core.schedule import AFFINITY
 
-from .screening import threshold_hit
-from .search import run
-from .world import PKD_MEASUREMENT_NOISE, MockOracleV2, V2_SCENARIOS, random_families
+from tasks.minibinder.repro.synthetic_mf.screening import threshold_hit
+from tasks.minibinder.repro.synthetic_mf.search import run
+from tasks.minibinder.simulation.world import PKD_MEASUREMENT_NOISE, MockOracleV2, V2_SCENARIOS, random_families
 
 DEVELOPMENT_SEEDS = list(range(12001, 12007))
 VALIDATION_SEEDS = list(range(12011, 12017))

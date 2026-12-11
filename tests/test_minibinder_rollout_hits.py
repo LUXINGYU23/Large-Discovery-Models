@@ -5,13 +5,14 @@ import json
 import numpy as np
 import pytest
 
-from tasks.minibinder.core.rollout import GaussianState, RolloutProblem, trajectory
+from tasks.minibinder.bo.modeling.conditioning import GaussianState
+from tasks.minibinder.bo.policies.rollout import RolloutProblem, trajectory
 from tasks.minibinder.ldm_task.procedure import parse_args
 from tests.test_minibinder_rollout import problem
 
 
 def fixed_trajectory(monkeypatch, lists, truth, start=1, quota=1, bounds=(5.5,8.5)):
-    import tasks.minibinder.core.rollout as mod
+    import tasks.minibinder.bo.policies.rollout as mod
     choices=iter(lists)
     monkeypatch.setattr(mod,'select_batch',lambda *a,**kw:next(choices))
     n=len(truth)
@@ -70,7 +71,7 @@ def test_independent_zero_and_same_paths_reproduce_legacy():
 
 
 def test_same_lists_zero_even_with_correlated_compute(monkeypatch):
-    import tasks.minibinder.core.rollout as mod
+    import tasks.minibinder.bo.policies.rollout as mod
     monkeypatch.setattr(mod,'select_batch',lambda state,size,channel,quota,excluded=(),**kw:
                         [i for i in range(size) if i not in excluded][:quota])
     p=problem(rho=.5);p.utility='purified_hit_fraction'
@@ -81,9 +82,7 @@ def test_parser_requires_explicit_units_and_remaining_horizon():
     base=['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg',
           '--rollout-utility','purified_hit_fraction','--compute-stop-rule','remaining_rounds']
     with pytest.raises(SystemExit):parse_args(base)
-    args=parse_args(base+['--rollout-cost-threshold','.001'])
-    assert args.rollout_utility=='purified_hit_fraction'
-    assert args.bo_final_policy=='pessimistic_hit'
+    with pytest.raises(SystemExit):parse_args(base+['--rollout-cost-threshold','.001'])
     diag=['--method','sequence_bo','--backend','prodigy','--bo-diagnostic','rollout',
           '--rollout-snapshot','public.json','--rollout-utility','purified_hit_fraction']
     assert parse_args(diag).rollout_horizons==['remaining_rounds']
@@ -94,14 +93,14 @@ def test_parser_requires_explicit_units_and_remaining_horizon():
 
 
 def test_screen_selects_union_without_confirmation_reselection():
-    from tasks.minibinder.repro.rollout_hit_diagnostic import screen_union
+    from tasks.minibinder.repro.diagnostics.rollout_hit_diagnostic import screen_union
     rows=[dict(root=i,utility=u,gain=float(i if u=='best_pkd' else -i))
           for i in range(8) for u in ('best_pkd','purified_hit_fraction')]
     assert screen_union(rows)==[0,1,6,7]
 
 
 def test_snapshot_private_fields_ignored(tmp_path):
-    from tasks.minibinder.repro.rollout_diagnostic import public_snapshot
+    from tasks.minibinder.repro.diagnostics.rollout_diagnostic import public_snapshot
     path=tmp_path/'s.json'
     data=dict(round=1,target_value_scale='absolute_pKd',sequences=['A'*40],history=[],features={},hidden={'q':10})
     path.write_text(json.dumps(data));a=public_snapshot(path)
@@ -113,8 +112,8 @@ def test_snapshot_private_fields_ignored(tmp_path):
 def test_new_offline_entry_never_creates_provider_or_network(tmp_path,monkeypatch):
     import socket
     from tasks.minibinder.ldm_task.procedure import main
-    from tasks.minibinder.repro import rollout_hit_diagnostic
-    from tasks.minibinder.core import bo_feedback
+    from tasks.minibinder.repro.diagnostics import rollout_hit_diagnostic
+    from tasks.minibinder.bo.runtime import feedback as bo_feedback
     def forbidden(*a,**kw):raise AssertionError('offline must not evaluate')
     monkeypatch.setattr(bo_feedback,'StructureFeedback',forbidden)
     monkeypatch.setattr(socket.socket,'connect',forbidden)
@@ -126,7 +125,7 @@ def test_new_offline_entry_never_creates_provider_or_network(tmp_path,monkeypatc
 
 
 def test_fraction_cost_threshold_uses_expected_hits_divided_by_96():
-    from tasks.minibinder.core.rollout_stop import cost_gate
+    from tasks.minibinder.repro.legacy.rollout_stop import cost_gate
     row={'gain':.1/96,'paired_se':0}
     assert cost_gate(row,1,.05/96)['decision']=='compute'
     assert cost_gate(row,1,.25/96)['decision']=='rollout_below_cost'
@@ -134,7 +133,7 @@ def test_fraction_cost_threshold_uses_expected_hits_divided_by_96():
 
 
 def test_changed_private_data_cannot_change_computed_diagnostic(tmp_path):
-    from tasks.minibinder.repro.rollout_diagnostic import public_snapshot
+    from tasks.minibinder.repro.diagnostics.rollout_diagnostic import public_snapshot
     def evaluate(path):
         data=public_snapshot(path);n=len(data['sequences'])
         # A deterministic prior independent of any withheld fields.

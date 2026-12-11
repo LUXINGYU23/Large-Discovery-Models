@@ -1,8 +1,8 @@
 """A shared calculation queue can outlive the old fifteen-second demo deadline."""
 from types import SimpleNamespace
 import pytest
-from tasks.minibinder.repro.synthetic_mf.agent import MockAgentPanel
-import tasks.minibinder.repro.synthetic_mf.agent as module
+from tasks.minibinder.simulation.agent import MockAgentPanel
+import tasks.minibinder.simulation.agent as module
 
 
 @pytest.mark.parametrize('timeout,should_timeout', [(300, False), (10, True)])

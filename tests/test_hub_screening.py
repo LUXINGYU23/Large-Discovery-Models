@@ -92,8 +92,8 @@ def test_training_scores_respect_protocol_and_cutoff(tmp_path):
 
 def test_handoff_waits_for_three_methods_and_fills_from_backups(tmp_path):
     schedule = Schedule.load(None, 2)
-    methods = ("ldm", "pure", "third")
-    seqs = {"ldm": "ACD", "pure": "AEF", "third": "GHI"}
+    methods = ("external", "pure", "third")
+    seqs = {"external": "ACD", "pure": "AEF", "third": "GHI"}
 
     def runner(method):
         approved = RoundDirPanel(tmp_path / "approved", method, "case", schedule)
@@ -119,7 +119,7 @@ def test_handoff_waits_for_three_methods_and_fills_from_backups(tmp_path):
 
 def test_three_standard_runners_reconcile_six_screened_rounds(hub):
     from tasks.minibinder.ldm_task.procedure import main
-    from tasks.minibinder.repro.synthetic_mf.world import random_families
+    from tasks.minibinder.simulation.world import random_families
 
     _, client, root = hub
     client.request("POST", "/api/v1/routes/apply", {**preset("mock"), "mock_enabled": True})
@@ -127,9 +127,7 @@ def test_three_standard_runners_reconcile_six_screened_rounds(hub):
     pool_size = quota * 2
     schedule = root / "schedule.json"
     schedule.write_text(json.dumps(Schedule.load(None, quota).to_json()), encoding="utf-8")
-    model = root / "model.json"
-    model.write_text('{"model":"shared","kernel":"kmer"}', encoding="utf-8")
-    methods = ("ldm", "pure", "third")
+    methods = ("external", "pure", "third")
     shared = root / "handoff"
     common = random_families(140, 1)
 
@@ -143,8 +141,6 @@ def test_three_standard_runners_reconcile_six_screened_rounds(hub):
                 "--out-dir", str(root / method), "--target-construct", "screened-fixture", "--schedule", str(schedule),
                 "--candidates", str(panel), "--compute-screen-budget", str(pool_size), "--handoff-dir", str(shared),
                 "--handoff-methods", *methods, "--wait-seconds", str(max(45, 8 * quota))]
-        if method == "ldm":
-            args += ["--model-config", str(model)]
         if method == "pure":
             args += ["--mock-agent", "pure"]
         return main(args)
@@ -159,12 +155,9 @@ def test_three_standard_runners_reconcile_six_screened_rounds(hub):
             chosen = {row["sequence"] for row in report["selected"][method]}
             assert len(chosen) == quota and not (chosen & seen)
             seen.update(chosen)
-    def decision(number):
-        return json.loads((shared / "shortlists" / f"round-{number}" / "ldm-decision.json").read_text())
-    assert [decision(n)["acquisition"] for n in range(1, 7)] == ["positivity"] * 3 + ["ucb", "ucb", "mean"]
-    assert decision(4)["training_counts"]["supernatant_binding"] == quota * 3
-    assert decision(4)["training_counts"]["compute_score"] > pool_size
-    assert json.loads((root / "ldm" / "round-4-feedback.json").read_text())["round"] == 4
+    summary = json.loads((root / "external" / "summary.json").read_text())
+    assert summary['observations'] == summary['valid_measurements'] == 6*quota
+    assert summary['simulation_accounting']['logical_requests'] == 6*pool_size
 
 
 def test_throughput_preparation_reuses_result_and_sends_no_assays(hub):

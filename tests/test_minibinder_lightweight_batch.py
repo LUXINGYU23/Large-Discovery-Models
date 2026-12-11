@@ -5,8 +5,8 @@ import numpy as np
 import pytest
 import torch
 
-from tasks.minibinder.repro import lightweight_batch_diagnostic as light
-from tasks.minibinder.core.rollout import GaussianState
+from tasks.minibinder.repro.diagnostics import lightweight_batch_diagnostic as light
+from tasks.minibinder.bo.modeling.conditioning import GaussianState
 
 
 def problem(size=8, independent=False, round_number=6):
@@ -20,12 +20,12 @@ def problem(size=8, independent=False, round_number=6):
 
 
 def test_finite_rollout_cannot_optimize_fit_encode_or_evaluate(monkeypatch):
-    from tasks.minibinder.core import sequence_search
-    from tasks.minibinder.repro import batch_compute_diagnostic
+    from tasks.minibinder.bo.search import sequences as sequence_search
+    from tasks.minibinder.repro.diagnostics import batch_compute_diagnostic
     import socket
     def forbidden(*a,**k):raise AssertionError('forbidden work inside finite rollout')
-    monkeypatch.setattr(sequence_search,'optimize_acqf',forbidden)
-    monkeypatch.setattr(sequence_search.SequenceRepresentation,'hard',forbidden)
+    monkeypatch.setattr('botorch.optim.optimize_acqf',forbidden)
+    monkeypatch.setattr('tasks.minibinder.bo.modeling.representations.SequenceRepresentation.hard',forbidden)
     monkeypatch.setattr(batch_compute_diagnostic,'fit_model',forbidden)
     monkeypatch.setattr(socket.socket,'connect',forbidden)
     rows,_=light.evaluate(problem(100,True,1),100,42)
@@ -74,14 +74,15 @@ def test_hard_timeout_does_not_return_a_zero_gain():
 
 
 def test_discrete_search_limits_and_no_lbfgs(monkeypatch):
-    from tasks.minibinder.core import sequence_search as ss
+    from tasks.minibinder.bo.search import sequences as ss
     from botorch.acquisition import AcquisitionFunction
     class Value(AcquisitionFunction):
         def __init__(self):super().__init__(None)
         def forward(self,x):return x[...,0,0]
     def forbidden(*a,**k):raise AssertionError('L-BFGS forbidden')
-    monkeypatch.setattr(ss,'optimize_acqf',forbidden)
-    rep=ss.SequenceRepresentation('kmer_tk')
+    monkeypatch.setattr('botorch.optim.optimize_acqf',forbidden)
+    from tasks.minibinder.bo.modeling.representations import SequenceRepresentation
+    rep=SequenceRepresentation('kmer_tk')
     ranking,diag=ss.search(Value(),rep,['A'*40],seed=42)
     assert len(ranking)>32 and diag[0]['local_proposals']<=192 and diag[0]['global_proposals']==64
     assert all(40<=len(s)<=100 for s,v in ranking)
@@ -89,9 +90,9 @@ def test_discrete_search_limits_and_no_lbfgs(monkeypatch):
 
 
 def test_fast_kg_uses_same_formula_as_botorch_acquisition():
-    from tasks.minibinder.core.multi_fidelity import MultiFidelityValue
+    from tasks.minibinder.bo.policies.multi_fidelity import MultiFidelityValue
     from test_minibinder_batch_policy import ToyPosterior
-    from tasks.minibinder.repro.synthetic_mf.numeric_information_gp import inputs
+    from tasks.minibinder.bo.modeling.gp import inputs
     from scipy.special import ndtri
     post=ToyPosterior();refs=torch.tensor([[.3],[.8]],dtype=torch.float64)
     x=torch.tensor([[[.5]]],dtype=torch.float64)

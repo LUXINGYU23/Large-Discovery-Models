@@ -14,14 +14,15 @@ from scipy.special import expit
 
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.hub.service import HubService, preset
-from tasks.minibinder.core.acquisition import plan_batch
-from tasks.minibinder.core.features import SequenceFeatures
-from tasks.minibinder.core.kernels import SequenceKernel
-from tasks.minibinder.core.models import COMPUTE, MixedSequenceGP, measurement_datum
+from tasks.minibinder.repro.legacy.acquisition import plan_batch
+from tasks.minibinder.bo.modeling.features import SequenceFeatures
+from tasks.minibinder.bo.modeling.kernels import SequenceKernel
+from tasks.minibinder.bo.modeling.observations import COMPUTE, measurement_datum
+from tasks.minibinder.repro.legacy.models import MixedSequenceGP
 from tasks.minibinder.core.schedule import AFFINITY, FAST, Schedule
 
-from .screening import calibrate_supernatant, threshold_hit
-from .world import ALPHABET, SCENARIOS, V2_SCENARIOS, oracle_from_config, random_families
+from tasks.minibinder.repro.synthetic_mf.screening import calibrate_supernatant, threshold_hit
+from tasks.minibinder.simulation.world import ALPHABET, SCENARIOS, V2_SCENARIOS, oracle_from_config, random_families
 
 
 @dataclass(frozen=True)
