@@ -151,6 +151,71 @@ def test_molecules_and_permutation_invariance(tmp_path):
     assert enc.canonicalize(a) == enc.canonicalize(b)
 
 
+def perturb(enc, candidate):
+    doc = json.loads(json.dumps(candidate))
+    p = enc.params
+    mode = p.get('mode')
+    if mode in ('flat_list', 'concat_lists'):
+        key = p['key'] if mode == 'flat_list' else p['fields'][0]['key']
+        values = doc[key]
+        while isinstance(values[0], list):
+            values = values[0]
+        values[0] += 0.001
+    elif mode == 'nested_dict_keys':
+        doc[p['root_key']][p['outer_keys'][0]][p['inner_keys'][0]] += 0.001
+    elif mode == 'd218_iss':
+        doc[p['outer_keys'][0]][p['scalar_keys'][0]] += 0.001
+    elif mode == 'fourier_2d':
+        doc[p['r_key']][0][0] += 0.001
+    elif mode == 'd049_layers':
+        doc[p['key']][0]['thickness_nm'] += 0.001
+    elif mode == 'd830_acopf':
+        doc[p['continuous_fields'][0]['key']][0] += 0.001
+    elif mode == 'd903_starts':
+        key = sorted(doc[p['key']])[0]
+        doc[p['key']][key] = 1 if doc[p['key']][key] != 1 else 2
+    elif mode == 'd916_hospital':
+        doc[p['admissions_key']][0][0] = (doc[p['admissions_key']][0][0] + 1) % 14
+    elif mode in ('single', 'smiles_process'):
+        if mode == 'single':
+            doc[p['smiles_key']] = 'CCN' if doc[p['smiles_key']] == 'CCO' else 'CCO'
+        else:
+            doc[p['process_keys'][0]] += 0.001
+    elif mode == 'binary_mixture':
+        doc[p['process_keys'][0]] += 0.001
+    elif mode == 'nucleotide':
+        key = p['seq_key']
+        doc[key] = ('A' if doc[key][0] != 'A' else 'C') + doc[key][1:]
+    elif mode == 'synonymous_codon':
+        key = p['seq_key']
+        seq = doc[key]
+        for i in range(0, len(seq), 3):
+            codon = seq[i:i + 3]
+            alternatives = [c for c in enc.usage if c != codon and enc.usage[c][0] == enc.usage[codon][0]]
+            if alternatives:
+                doc[key] = seq[:i] + alternatives[0] + seq[i + 3:]
+                break
+    elif type(enc).__name__ == 'ProteinSequenceEncoder':
+        key = p['seq_key']
+        doc[key] = ('A' if doc[key][0] != 'A' else 'C') + doc[key][1:]
+    elif mode in ('unsigned_ids', 'unsigned_names'):
+        key = p['key']
+        doc[key][0] = next(x for x in enc.vocab if x not in doc[key])
+    elif mode == 'signed_regulation':
+        key = next(k for k in (p['ko_key'], p['up_key'], p['down_key']) if doc[k])
+        doc[key].pop()
+    elif mode == 'pump_bitstrings':
+        key = p['keys'][0]
+        doc[key] = ('0' if doc[key][0] == '1' else '1') + doc[key][1:]
+    elif mode == 'photonics_grid':
+        doc = json.loads(enc.canonicalize(doc)[0])
+        doc[p['grid_key']][0][0] ^= 1
+    else:
+        order = doc[p['key']]
+        order[0], order[1] = order[1], order[0]
+    return doc
+
+
 def test_real_baselines_when_fixture_supplied():
     fixture = os.environ.get('DB50_FIXTURE_ROOT')
     if not fixture:
@@ -160,13 +225,21 @@ def test_real_baselines_when_fixture_supplied():
     root = Path(fixture)
     cases = sorted((root / 'db50').glob('D*/case.yaml'))
     assert len(cases) == 50
+    errors = []
     for config_path in cases:
-        doc = yaml.safe_load(config_path.read_text())
-        case = SimpleNamespace(root=config_path.parent, case_id=doc['case_id'], bo=doc['bo'])
-        enc = make_encoder(case)
-        candidate = json.loads((root / 'baselines' / f'{config_path.parent.name}.json').read_text())
-        result = encode(enc, candidate)
-        assert result.metadata['representable'], config_path.parent.name
-        assert len(result.values) == enc.dimension, config_path.parent.name
-        assert np.isfinite(result.values).all(), config_path.parent.name
-        assert enc.canonicalize(candidate) is not None, config_path.parent.name
+        try:
+            doc = yaml.safe_load(config_path.read_text())
+            case = SimpleNamespace(root=config_path.parent, case_id=doc['case_id'], bo=doc['bo'])
+            enc = make_encoder(case)
+            candidate = json.loads((root / 'baselines' / f'{config_path.parent.name}.json').read_text())
+            result = encode(enc, candidate)
+            assert result.metadata['representable']
+            assert len(result.values) == enc.dimension
+            assert np.isfinite(result.values).all()
+            assert enc.canonicalize(candidate) is not None
+            changed = perturb(enc, candidate)
+            assert enc.canonicalize(changed) != enc.canonicalize(candidate)
+            assert encode(enc, changed).metadata['representable']
+        except Exception as exc:  # noqa: BLE001 - report all case failures in one remote run
+            errors.append(f'{config_path.parent.name}: {type(exc).__name__}: {exc}')
+    assert not errors, '\n'.join(errors)
