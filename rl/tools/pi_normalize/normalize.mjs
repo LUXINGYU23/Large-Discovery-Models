@@ -20,11 +20,11 @@ globalThis.fetch = async (input, init) => {
 };
 
 async function replay(item) {
-  let body = await readFile(item.response_path);
-  if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
   const key = String(++seq);
-  responses.set(key, { status: item.status, contentType: item.content_type || "text/event-stream", body });
   try {
+    let body = await readFile(item.response_path);
+    if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
+    responses.set(key, { status: item.status, contentType: item.content_type || "text/event-stream", body });
     const model = {
       id: item.model, name: item.model, api: item.api, provider: "replay",
       baseUrl: `http://replay.local/${key}`,
@@ -36,6 +36,12 @@ async function replay(item) {
       messages: [{ role: "user", content: "Replay", timestamp: 0 }],
     }, { apiKey: "unused", maxTokens: 32, maxRetries: 0 });
     return { id: item.id, message, overflow: isContextOverflow(message, item.context_window) };
+  } catch (err) {
+    return {
+      id: item?.id ?? null,
+      message: { stopReason: "error", errorMessage: err?.message || String(err), content: [], usage: {} },
+      overflow: false,
+    };
   } finally {
     responses.delete(key);
   }
@@ -43,7 +49,11 @@ async function replay(item) {
 
 for await (const line of readline.createInterface({ input: process.stdin, crlfDelay: Infinity })) {
   if (!line.trim()) continue;
-  const payload = JSON.parse(line);
-  const out = Array.isArray(payload) ? await Promise.all(payload.map(replay)) : await replay(payload);
-  process.stdout.write(`${JSON.stringify(out)}\n`);
+  try {
+    const payload = JSON.parse(line);
+    const out = Array.isArray(payload) ? await Promise.all(payload.map(replay)) : await replay(payload);
+    process.stdout.write(`${JSON.stringify(out)}\n`);
+  } catch (err) {
+    process.stdout.write(`${JSON.stringify({ error: err?.message || String(err) })}\n`);
+  }
 }

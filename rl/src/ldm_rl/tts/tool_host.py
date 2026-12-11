@@ -28,7 +28,6 @@ from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 logger = logging.getLogger(__name__)
 _ProfileSandbox = namedtuple("_ProfileSandbox", "sandbox_id image layout working_dir host_workspace read_only opened_at")
 _now = lambda: datetime.now(UTC).isoformat()
-
 _FS_SCRIPT = """import base64, errno, json, os, stat, sys
 op, p, out = sys.argv[1], sys.argv[2], {'ok': True}
 try:
@@ -56,7 +55,6 @@ except OSError as e:
     sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': sc, 'path': p, 'message': e.strerror or str(e)}))
 """
 
-
 def _rm_path(path: Path) -> None:
     if os.path.lexists(path):
         (shutil.rmtree if path.is_dir() and not path.is_symlink() else Path.unlink)(path)
@@ -81,7 +79,6 @@ class RemoteToolHost:
         self.max_rpc_bytes, self.default_exec_timeout_sec = int(max_rpc_bytes), float(default_exec_timeout_sec)
         self._lock, self._log_lock, self._closed = threading.Lock(), threading.Lock(), False
         self._profile_locks, self._sessions, self._created_sids = {}, {}, set()
-
     def __call__(self, request: HarnessToolRequest) -> dict[str, Any]:
         started = time.monotonic()
         with self._lock:
@@ -104,7 +101,6 @@ class RemoteToolHost:
         finally:
             if request.turn_id:
                 self._append_rpc_log(request, started, meta, error_record)
-
     def _try_kill(self, sid: str) -> bool:
         try:
             self.provider.kill(sid)
@@ -112,7 +108,6 @@ class RemoteToolHost:
         except Exception as exc:
             logger.warning("failed to kill sandbox %s: %s", sid, exc)
             return False
-
     def close(self) -> None:
         with self._lock:
             self._closed = True
@@ -122,14 +117,12 @@ class RemoteToolHost:
                 self._created_sids.difference_update(killed)
                 for pid in [p for p, s in self._sessions.items() if s.sandbox_id in killed]:
                     self._sessions.pop(pid, None)
-
     def _require_session(self, profile_id: str, op: str, path: str = "") -> _ProfileSandbox:
         with self._lock:
             _req(not self._closed, "EIO", op, path, "tool host is closed")
             session = self._sessions.get(profile_id)
         _req(session is not None, "EIO", op, path, f"sandbox not opened for profile {profile_id}")
         return session
-
     def _has_prior_turn_record(self, profile_id: str, turn_id: str | None) -> bool:
         if not turn_id or not ((tr := self.artifact_root / "sessions" / profile_id / "turns" / turn_id) / "input.json").exists():
             return False
@@ -144,7 +137,6 @@ class RemoteToolHost:
                 if row.get("op") == "open" and row.get("sandbox_id"):
                     return True
         return any((tr / p).exists() for p in ("provider_index.jsonl", "provider", "attempts"))
-
     def _op_open(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         raw_ws = _nonempty_str(request.args.get("workspace"), "open", "workspace")
         host_ws = (self.artifact_root / raw_ws).resolve()
@@ -187,7 +179,6 @@ class RemoteToolHost:
                     raise
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
             return {"sandbox_id": sid, "image": spec.image, "layout": applied, "opened_at": session.opened_at, "reseeded": reseeded}
-
     def _op_exec(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         args = request.args
         command, cwd, shell = args.get("command"), args.get("cwd") or "/workspace", args.get("shell") or ["/bin/bash", "-c"]
@@ -208,7 +199,6 @@ class RemoteToolHost:
             out = out[-self.max_rpc_bytes:]
         meta["exit_code"], meta["bytes_out"] = res.exit_code, len(out)
         return {"exitCode": res.exit_code, "timedOut": res.timed_out, "outputBase64": base64.b64encode(out).decode("ascii"), "truncatedHead": truncated}
-
     def _run_agent_python(self, session: _ProfileSandbox, argv: list[str], *, op: str, path: str,
                           cancel: threading.Event | None = None, stdin_stage_path: str | None = None) -> dict[str, Any]:
         cmd = TaskLayout.agent_command(session.layout, shlex.join(["python3", "-c", _FS_SCRIPT, *argv]), cwd="/workspace", env=None)
@@ -226,7 +216,6 @@ class RemoteToolHost:
         _req(isinstance(payload, dict), "EIO", op, path, "helper did not return a JSON object")
         _req(payload.get("ok"), str(payload.get("errno_code") or "EIO"), str(payload.get("syscall") or op), path, str(payload.get("message") or op))
         return payload
-
     def _fs_op(self, request: HarnessToolRequest, meta: dict[str, Any], op: str, syscall: str, extra: tuple[str, ...] = ()) -> dict[str, Any]:
         path = _nonempty_str(request.args.get("path"), syscall, "path")
         session = self._require_session(request.profile_id, syscall, path)
@@ -236,7 +225,6 @@ class RemoteToolHost:
             meta["bytes_out"] = len(base64.b64decode(payload["dataBase64"]))
             return {"dataBase64": payload["dataBase64"]}
         return {k: payload[k] for k in ("type", "size", "realpath")} if op == "stat" else {}
-
     def _op_write_file(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         path, data_b64 = _nonempty_str(request.args.get("path"), "open", "path"), request.args.get("dataBase64")
         _req(isinstance(data_b64, str), "EINVAL", "write", path, "dataBase64 must be a string")
@@ -255,7 +243,6 @@ class RemoteToolHost:
             raise HarnessToolError("EIO", "write", path, str(exc)) from exc
         self._run_agent_python(session, ["write", path], op="write_file", path=path, cancel=request.cancelled, stdin_stage_path=stage_path)
         return {}
-
     def _op_sync(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         session = self._require_session(request.profile_id, "sync", "/workspace")
         meta["sandbox_id"], host_ws = session.sandbox_id, session.host_workspace
@@ -284,7 +271,6 @@ class RemoteToolHost:
             raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
         meta["bytes_out"] = int(stats.get("bytes", 0))
         return {"files": int(stats.get("files", 0)), "bytes": int(stats.get("bytes", 0)), "skipped": list(stats.get("skipped", []))}
-
     def _append_rpc_log(self, request: HarnessToolRequest, started: float, meta: dict[str, Any], error: dict[str, Any] | str | None) -> None:
         assert request.turn_id is not None
         tr = self.artifact_root / "sessions" / request.profile_id / "turns" / request.turn_id
@@ -297,5 +283,4 @@ class RemoteToolHost:
                     stream.write(line)
             except OSError:
                 pass
-
 __all__ = ["RemoteToolHost"]

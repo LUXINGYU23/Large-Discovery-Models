@@ -54,11 +54,9 @@ def _vec(v, length, shape=None):
     res = [_number(x) for x in arr.flat]
     _check(len(res) == length, "wrong length")
     return res
-
 _read = lambda root, name: json.loads((Path(root) / "public" / name).read_text(encoding="utf-8-sig"))
 _req_keys = lambda doc, keys: _check(isinstance(doc, dict) and set(doc) == set(keys), "unexpected candidate fields")
 _nums = lambda it: [n for v in (it.values() if isinstance(it, dict) else it) for n in _nums(v)] if isinstance(it, (dict, list)) else ([_number(it)] if isinstance(it, (int, float, Decimal)) and not isinstance(it, bool) else [])
-
 
 class BaseDBEncoder:
     candidate_format, categorical_dims, tanimoto_dims, continuous_dims, continuous_groups = "json", (), (), (), ()
@@ -85,7 +83,6 @@ class BaseDBEncoder:
         except _ERRS:
             return SurrogateVector((), self.version, candidate.candidate_id, {"representable": False})
 
-
 class ContinuousVectorEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -108,7 +105,6 @@ class ContinuousVectorEncoder(BaseDBEncoder):
             raise ValueError(f"unknown continuous mode {mode!r}")
         self.bounds = _read(self.root, p["bounds_file"]) if p.get("bounds_file") else None
         self._dims(cont=dim, groups=groups)
-
     def _transform(self, doc):
         p, mode = self.params, self.params["mode"]
         if mode == "flat_list":
@@ -161,7 +157,6 @@ class ContinuousVectorEncoder(BaseDBEncoder):
             return norm, vals
         return _float_fields(doc), vals
 
-
 class MixedVectorEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -180,7 +175,6 @@ class MixedVectorEncoder(BaseDBEncoder):
             self._dims(cat=p["n_patients"] * 3, cont=35)
         else:
             raise ValueError(f"unknown mixed mode {mode!r}")
-
     def _transform(self, doc):
         p, mode = self.params, self.params["mode"]
         if mode == "d049_layers":
@@ -239,14 +233,12 @@ class MixedVectorEncoder(BaseDBEncoder):
         rload = np.array([sum(v is not None for v in r) for r in n_staff], dtype=float)
         return {p["admissions_key"]: n_adms, p["staff_key"]: n_staff}, cats + days.tolist() + asg.tolist() + [float(f(a)) for a in (rload, asg) for f in (np.mean, np.std, np.min, np.max)]
 
-
 class MolecularSMILESEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
         _check((mode := params["mode"]) in ("single", "smiles_process", "binary_mixture"), f"unknown molecular mode {mode!r}")
         bits, p_dims, d_dims = params.get("fp_bits", 512), len(params.get("process_keys", [])), 24 if mode == "binary_mixture" else 12
         self._dims(tan=bits, cont=d_dims + p_dims, groups=(tuple(range(bits, bits + d_dims)), tuple(range(bits + d_dims, bits + d_dims + p_dims))) if p_dims else ())
-
     def _mol(self, smiles):
         _check(isinstance(smiles, str) and not any(ch.isspace() for ch in smiles), "invalid SMILES")
         try:
@@ -262,7 +254,6 @@ class MolecularSMILESEncoder(BaseDBEncoder):
                          Lipinski.NumRotatableBonds(mol), rdMolDescriptors.CalcNumAromaticRings(mol), QED.qed(mol), rdMolDescriptors.CalcFractionCSP3(mol),
                          Lipinski.HeavyAtomCount(mol), rdMolDescriptors.CalcNumRings(mol), Descriptors.BertzCT(mol)])
         return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True), fp, desc
-
     def _transform(self, doc):
         p, keys = self.params, self.params.get("process_keys", [])
         if p["mode"] != "binary_mixture":
@@ -281,13 +272,11 @@ class MolecularSMILESEncoder(BaseDBEncoder):
         norm = {pk: [s1, s2], **{k: _number(doc[k]) for k in keys}, fk: x}
         return norm, np.concatenate((x * fp1 + (1 - x) * fp2, x * d1 + (1 - x) * d2, np.abs(d1 - d2), [norm[k] for k in keys]))
 
-
 def _freqs(seq, n):
     counts, denom = dict.fromkeys(_KMERS[n], 0), max(len(seq) - n + 1, 1)
     for i in range(len(seq) - n + 1):
         counts[seq[i:i + n]] += 1
     return [counts[k] / denom for k in _KMERS[n]]
-
 
 class RNASequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
@@ -303,7 +292,6 @@ class RNASequenceEncoder(BaseDBEncoder):
             self.maximum = {aa: max(f for a, f in self.usage.values() if a == aa) for aa, _ in self.usage.values()}
         else:
             raise ValueError(f"unknown RNA mode {mode!r}")
-
     def _transform(self, doc):
         p = self.params
         _req_keys(doc, [p["seq_key"]])
@@ -331,7 +319,6 @@ class RNASequenceEncoder(BaseDBEncoder):
         cai = math.exp(sum(math.log(self.usage[c][1] / self.maximum[self.usage[c][0]]) for c in codons) / len(codons))
         return doc, [_KMER_IDX[3][c] for c in codons] + _freqs(seq, 1) + _freqs(seq, 2) + [gc, sum(c[2] in "GC" for c in codons) / len(codons), homo, cai]
 
-
 class ProteinSequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -340,7 +327,6 @@ class ProteinSequenceEncoder(BaseDBEncoder):
         _req_keys(doc, [self.params["seq_key"]])
         _check(isinstance(seq := doc[self.params["seq_key"]], str) and len(seq) == self.params["length"] and all(c in D609_AMINO_ACIDS for c in seq), "invalid protein")
         return doc, list(protein_features(seq))
-
 
 class DiscreteSubsetEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
@@ -355,7 +341,6 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
         _check(len(set(self.vocab)) == len(self.vocab), "duplicate vocabulary")
         self.index = {v: i for i, v in enumerate(self.vocab)}
         self._dims(tan=len(self.vocab) * (3 if mode == "signed_regulation" else 1), cont=4 if mode == "signed_regulation" else 0)
-
     def _transform(self, doc):
         p, mode = self.params, self.params["mode"]
         keys = [p["ko_key"], p["up_key"], p["down_key"]] if mode == "signed_regulation" else [p["key"]]
@@ -379,7 +364,6 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
             _check(p.get("min_count", 0) <= counts[0] <= p.get("max_count", len(self.vocab)), "invalid subset size")
         return norm, vals
 
-
 class BinaryStructureEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -389,7 +373,6 @@ class BinaryStructureEncoder(BaseDBEncoder):
             self._dims(tan=params["block_grid"] ** 2, cont=16)
         else:
             raise ValueError("unknown binary structure mode")
-
     def _transform(self, doc):
         p = self.params
         if p["mode"] == "pump_bitstrings":
@@ -437,7 +420,6 @@ class BinaryStructureEncoder(BaseDBEncoder):
                 bands.append([1, row[0], runs])
         return {p["bands_key"]: bands}, density.tolist() + stats
 
-
 class PermutationEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -456,8 +438,6 @@ class PermutationEncoder(BaseDBEncoder):
             ranks[job - 1] = i / denom
         cum, pos = np.cumsum(self.workloads[np.asarray(order) - 1]), np.linspace(1, p["length"], p["n_buckets"], dtype=int) - 1
         return {p["key"]: order}, ranks + (cum[pos] / cum[-1] if cum[-1] else np.zeros(p["n_buckets"])).tolist()
-
-
 _ENCODERS = {c.__name__: c for c in (ContinuousVectorEncoder, MixedVectorEncoder, MolecularSMILESEncoder, RNASequenceEncoder,
                                      ProteinSequenceEncoder, DiscreteSubsetEncoder, BinaryStructureEncoder, PermutationEncoder)}
 def make_encoder(case):

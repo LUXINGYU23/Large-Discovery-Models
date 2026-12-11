@@ -2,7 +2,7 @@
 
 Base commit: `c1ae737b` (`rl` branch)  
 Branch: `rl-100x-lean-proven`  
-Verification host: H20 (`Python 3.12`, `ruff check src scripts docker tests` -> 0 errors, `pytest -q` -> **723 passed, 0 failed, 57 skipped in 66.34s**; all 695 pre-existing tests pass unmodified).
+Verification host: H20 (`Python 3.12`, `ruff check src scripts docker tests` -> 0 errors, `pytest -q` -> **729 passed, 0 failed, 57 skipped in 68.11s**; all 695 pre-existing tests pass unmodified).
 
 ---
 
@@ -55,6 +55,7 @@ Key structural consolidations:
 - Unified `AdditiveGPSurrogate`/`HybridGPSelector` onto `ModularGPSurrogate`/`ModularGPSelector`, eliminating duplicated GP surrogate and selector implementations in `cases/gp.py`.
 - Consolidated `cases/db/{domain,evaluator,plugin}.py` into `cases/db/__init__.py`.
 - Extracted shared internal utilities into `ldm_rl/_util.py`, `SandboxSpec.from_profile`, `rl/scripts/db50_catalog.yaml`, and `rl/src/ldm_rl/tools/pi_prompts.json`.
+- **Concurrency hardening (`tests/test_concurrency_resilience.py`)**: Per-item fault isolation in `normalize.mjs`, non-blocking `select` read timeout + bounded stderr draining + `os.register_at_fork` pipe cleanup in `normalize/replay.py`, fail-closed `gateway_status()` and isolated lease-loss detachment in `scheduler/loop.py`, and guaranteed connection closing + per-connection `PRAGMA synchronous = NORMAL` in `index/database.py`.
 
 ---
 

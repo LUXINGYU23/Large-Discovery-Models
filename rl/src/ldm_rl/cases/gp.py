@@ -17,7 +17,6 @@ _m52 = lambda r: (1.0 + (sr := _SQRT5 * r) + (5.0 / 3.0) * (r * r)) * np.exp(-sr
 _sq_dists = lambda a, b: np.maximum(np.sum(a * a, axis=1)[:, None] + np.sum(b * b, axis=1)[None, :] - 2.0 * (a @ b.T), 0.0)
 _tanimoto = lambda dot, lsq, rsq: np.divide(dot, d := lsq + rsq - dot, out=np.where((lsq == 0.0) & (rsq == 0.0), 1.0, 0.0), where=d > 0.0)
 
-
 def _cat_mismatch(left: np.ndarray, right: np.ndarray) -> np.ndarray:
     if (d := left.shape[1]) == 0:
         return np.zeros((len(left), len(right)), dtype=float)
@@ -58,7 +57,6 @@ def _cholesky_mll(kernel: np.ndarray, noise: float, eye: np.ndarray, yz: np.ndar
         except np.linalg.LinAlgError:
             continue
     return (-np.inf, None, None) if fit else -np.inf
-
 
 class ModularGPSurrogate:
     """Exact GP whose fitted kernel is also the serialized posterior kernel."""
@@ -178,11 +176,9 @@ class ModularGPSurrogate:
                 sc = sub * inv
                 self._pred_blocks.append(("m52", w, d, sc, np.sum(sc * sc, axis=1), inv))
         self.ready, self.fit_status = True, "fitted"
-
     def _fast_gp_dict(self):
         return {"available": True, "x_mean": self.x_mean, "x_scale": self.x_std, "training_features": self.Xz, "alpha": self.alpha,
                 "cholesky": self.L, "_l_inv": self.L_inv, "target_mean": self.y_mean, "target_scale": self.y_std, "kernel": self.kernel}
-
     def predict_record(self, candidate_id, vector, *, beta=1.0):
         if self.ready:
             xz, cross = (np.asarray(vector, dtype=float) - self.x_mean) / self.x_std, np.zeros(len(self.Xz), dtype=float)
@@ -198,17 +194,14 @@ class ModularGPSurrogate:
             scores = [o.scalar_score for o in self.observations]
             mean, std = (float(np.mean(scores)), max(float(np.std(scores)), 0.25)) if scores else (0.0, 0.25)
         return BOPrediction.scalar(candidate_id, mean=mean, std=std, acquisition_score=mean + beta * std)
-
     def snapshot_fields(self):
         return {"x_mean": self.x_mean.tolist(), "x_scale": self.x_std.tolist(), "training_features": self.Xz.tolist(), "alpha": self.alpha.tolist(),
                 "cholesky": self.L.tolist(), "target_mean": self.y_mean, "target_scale": self.y_std, "kernel": self.kernel}
-
 
 class AdditiveGPSurrogate(ModularGPSurrogate):
     def __init__(self, observations, *, categorical_dims, continuous_dims, **kwargs):
         self.categorical_dims, self.continuous_dims = list(categorical_dims), list(continuous_dims)
         super().__init__(observations, kernel_kind="additive_cat_matern52", categorical_dims=self.categorical_dims, continuous_dims=self.continuous_dims, **kwargs)
-
 
 class ModularGPSelector:
     _allowed_names = ("ucb_topk", "ucb_kb", "ei_kb", "ts_batch")
@@ -221,10 +214,8 @@ class ModularGPSelector:
                             continuous_groups=continuous_groups, feature_version=feature_version, feature_scale_floor=feature_scale_floor,
                             min_training_observations=min_training_observations)
         self.fit([])
-
     def describe(self):
         return AcquisitionSpec(self.name, (self.objective_name,), "maximize", self.name, {"beta": self.beta, "pool_size": self.pool_size, "seed": self.seed})
-
     def fit(self, history):
         self.history, self.history_excluded, sign = [], 0, -1.0 if self.direction == "minimize" else 1.0
         dims = sum(len(self.gp_args[k]) for k in ("categorical_dims", "tanimoto_dims", "continuous_dims"))
@@ -238,7 +229,6 @@ class ModularGPSelector:
             except (TypeError, ValueError):
                 self.history_excluded += 1
         self.gp = ModularGPSurrogate(self.history, **self.gp_args)
-
     def select(self, candidates, representations, *, count=1, round_idx=0):
         if count < 1:
             raise ValueError("selection count must be positive")
@@ -275,7 +265,6 @@ class ModularGPSelector:
                 cov -= np.outer(cov[:, best], cov[best, :]) / (max(float(cov[best, best]), 0.0) + noise_var)
         preds = tuple(BOPrediction.scalar(c.candidate_id, mean=float(means[i]), std=float(init_std[i]), acquisition_score=float(scores[i])) for i, c in enumerate(candidates))
         return BOSelectionResult(tuple(candidates[i].candidate_id for i in chosen), predictions=preds)
-
 
 class HybridGPSelector(ModularGPSelector):
     _allowed_names = ("ucb_topk", "ucb_kb")

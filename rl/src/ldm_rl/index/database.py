@@ -1,3 +1,4 @@
+import contextlib
 import json
 import sqlite3
 from collections import defaultdict
@@ -83,11 +84,19 @@ class SqliteIndex(SqlIndex):
         super().__init__()
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
+    @contextlib.contextmanager
     def connect(self):
         conn = sqlite3.connect(self.path, timeout=30)
-        conn.execute("PRAGMA busy_timeout = 30000")
-        return conn
+        try:
+            conn.execute("PRAGMA busy_timeout = 30000")
+            conn.execute("PRAGMA synchronous = NORMAL")
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 class PostgresIndex(SqlIndex):
     postgres, placeholder = True, "%s"
