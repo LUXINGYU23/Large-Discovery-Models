@@ -24,14 +24,15 @@ normalizes the effective layout by applying provider-aware RL defaults
 defaults to `user: root` and `readonly: bind_mount`; both default to
 `egress: open` and `hide_platform_dirs: false`) and merging `sandbox.layout`
 and optional per-profile `layout`. Initial probes, cached `sandbox_env.json`
-resumes, episodes, scorers, and TTS all call `resolve_layout` so the effective
-layout identity stays identical across restarts. Currently only `egress: open`
-and `hide_platform_dirs: false` are supported; `gateway_only` and hiding
-platform directories raise `ValueError`. These fields are retained for future
-implementations. Permissions mode requires a non-root user. Delta does not
-provide the capabilities required for bind mounts or network filtering.
-`sandbox.runtime.pi` selects `mode: image`, `bundle` with a bundle path, or
-`bootstrap` with a command; bundles must use gzip, not xz.
+resumes, episodes, and TTS all call `resolve_layout` so the effective layout
+identity stays identical across restarts (`SandboxScorerRunner` invokes the
+shared `SandboxProvider` directly without applying `TaskLayout`). Currently
+only `egress: open` and `hide_platform_dirs: false` are supported;
+`gateway_only` and hiding platform directories raise `ValueError`. These fields
+are retained for future implementations. Permissions mode requires a non-root
+user. Delta does not provide the capabilities required for bind mounts or
+network filtering. `sandbox.runtime.pi` selects `mode: image`, `bundle` with a
+bundle path, or `bootstrap` with a command; bundles must use gzip, not xz.
 
 Local execution uses the existing defaults:
 
@@ -77,4 +78,6 @@ A new provider implements `SandboxProvider` in `ldm_tts/sandbox/base.py`
 (aliased at `ldm_rl.sandbox.base`), including idempotent cleanup and
 binary-safe file operations, and is wired into `build_provider` in
 `rl/src/ldm_rl/sandbox/config.py`. Directory transfer uses tar over `write`,
-`read`, and `exec` via `ldm_tts/sandbox/transfer.py`.
+`read`, and `exec` via `ldm_tts/sandbox/transfer.py`. For shared `ldm_tts/sandbox/`
+fast-paths, retries, and layout internals, see
+[Cloud Sandbox And Unified Harness Runtime](../../../docs/cloud-sandbox.md).

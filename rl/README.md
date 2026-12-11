@@ -4,12 +4,9 @@ This framework collects teacher search trajectories, samples episodes, and compu
 
 ## Start with a fake model
 
-The clean smoke run starts a scripted model and gateway, executes a two-round TTS campaign, exports snapshots, samples groups and calculates all three rewards. It also checks stage resumption and training input completeness. It makes no real provider calls. Run it from the repository root on H20:
+The clean smoke run starts a scripted model and gateway, executes a two-round TTS campaign, exports snapshots, samples groups and calculates all three rewards. It also checks stage resumption and training input completeness. It makes no real provider calls. Run it from the repository root on a configured remote Docker/KVM host (default target `h20-rl`):
 
-Build the pinned sidecar for the current commit before running the smoke (`rl/scripts/build_sidecar_image.sh` builds from the shared root `harnesses/pi/Dockerfile.pinned`). Its
-image tag contains the first eight characters of the commit; rebuild after every
-new commit. The case agent and scorer images and Gondolin guest cache must also
-be available (they need no rebuild if already prepared on H20):
+Build the pinned sidecar for the current commit before running the smoke (`rl/scripts/build_sidecar_image.sh` builds from the shared root `harnesses/pi/Dockerfile.pinned`). Its image tag contains the first eight characters of the commit; rebuild after every new commit. The case agent and scorer images and Gondolin guest cache must also be available on the target host:
 
 ```sh
 rl/scripts/build_sidecar_image.sh
@@ -21,6 +18,6 @@ rl/scripts/remote_run.sh --slot dc-docs --threads 4 --timeout 5400 -- bash -c 'c
 ## Where to go next
 
 - [Documentation by task](docs/index.md), including configuration, operations and data contracts.
-- [Cloud runbook (Delta Infra)](docs/runbook/cloud.md), [storage & database backends](docs/config/backends.md), and [sandbox configuration](docs/config/sandbox.md) for cloud sandboxes, remote TTS tools, S3-compatible object storage, `scripts/smoke_cloud.sh`, and `scripts/cloud_flow.sh`.
-- [Architecture](docs/architecture.md), [reward design](docs/rewards.md) and [training data contract](docs/data/contracts.md).
+- [Cloud runbook (Delta Infra)](docs/runbook/cloud.md), [sandbox configuration](docs/config/sandbox.md), [storage & database backends](docs/config/backends.md), and the [unified cloud sandbox guide](../docs/cloud-sandbox.md) for cloud sandboxes, remote TTS tools, S3-compatible object storage, `scripts/smoke_cloud.sh`, and `scripts/cloud_flow.sh`.
+- [Architecture](docs/architecture.md), [reward design](docs/rewards.md), [training data contract](docs/data/contracts.md), [RL testing](docs/dev/testing.md), and the [repository testing guide](../docs/testing.md).
 - `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index, reward code, and thin `sandbox/` module aliases + `deploy.yaml` adapters over `../ldm_tts/sandbox/`. `config/` has example configuration; `docker/controller/` has the generic controller image definition; `tests/` and `scripts/` contain verification and operational tools.

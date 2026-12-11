@@ -26,8 +26,10 @@ The protocol-native gateway keeps provider-specific paths and response bytes int
 Cloud deployments can route campaign tools, episodes and scoring through a
 sandbox backend, or combine local and sandbox backends. TTS route B runs the
 sidecar on the controller and its tools in task sandboxes while retaining the
-research tree on the controller. See the [cloud runbook](runbook/cloud.md) and
-[sandbox configuration](config/sandbox.md) for topology and isolation limits.
+research tree on the controller. See the [cloud runbook](runbook/cloud.md),
+[sandbox configuration](config/sandbox.md), and the
+[unified cloud sandbox guide](../../docs/cloud-sandbox.md) for topology and
+isolation limits.
 
 ## Shared repository layers
 
