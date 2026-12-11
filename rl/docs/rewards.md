@@ -165,6 +165,5 @@ training command.
 On the d085 development case (19 snapshots, one group of 4 paths each), the
 share of non-zero rewards was 92% for single-path qEI, 72% for marginal qEI and
 14% for measured attribution; 53% of groups had all-zero attribution with
-`k = 2`. Conservation held with zero difference in every group. Details are in
-the [FLOW2 report](reports/flow2-report.md). These numbers describe one case
-and will differ on production cases.
+`k = 2`. Conservation held with zero difference in every group. These numbers
+describe one development case and will differ on production cases.

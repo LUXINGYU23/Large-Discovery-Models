@@ -1,15 +1,17 @@
 # Cloud sandbox runbook (Delta Infra)
 
-This runbook covers end-to-end deployment and operation on Delta Infra
+This runbook covers end-to-end RL deployment and operation on Delta Infra
 unprivileged cloud sandboxes (no Docker daemon, no KVM, no `CAP_SYS_ADMIN`).
-For S3-compatible object storage setup, see [storage backends](../config/backends.md).
+For the shared `ldm_tts/sandbox/` architecture, execution fast-paths, retries,
+and root LDM-TTS cloud usage, see [Cloud Sandbox And Unified Harness Runtime](../../../docs/cloud-sandbox.md).
+For S3-compatible object storage and PostgreSQL setup, see [storage & database backends](../config/backends.md).
 For schema details, see [sandbox configuration](../config/sandbox.md) and
 [deployment configuration](../config/deploy.md).
 
 ## Architecture
 
 A full cloud deployment splits execution across three unprivileged container
-images plus an optional S3-compatible object store:
+images plus optional S3-compatible object storage and PostgreSQL backends:
 
 1. **Controller sandbox (`ldmrl-controller:v1`)**:
    - Built from `rl/docker/controller/Dockerfile` (official Debian/PyPI defaults
@@ -17,17 +19,16 @@ images plus an optional S3-compatible object store:
      explicit source whitelist).
    - Runs the recording gateway (`0.0.0.0:8900`, advertised via
      `sandbox_expose` and protected by a random path token `/k/<token>`).
-   - Runs the scheduler, SQLite index, sandbox ledger, root Pi sidecar
-     (`harnesses/pi`, protocol `0.5.0`) as a bare Node process
-     (`ProcessTransport`), `RemoteToolHost`, and the repository-wide shared
-     `DeltaCliSandbox` (`ldm_tts/sandbox/delta.py`, aliased at
-     `ldm_rl.sandbox.delta`).
+   - Runs the scheduler, SQLite (or PostgreSQL) index, sandbox ledger, root Pi
+     sidecar (`harnesses/pi`, protocol `0.5.0`) as a bare Node process
+     (`ProcessTransport`), `RemoteToolHost`, and the shared `DeltaCliSandbox`
+     (`ldm_tts/sandbox/delta.py`, aliased at `ldm_rl.sandbox.delta`).
    - Holds short-lived credentials in memory-backed `/dev/shm` (`0600`) only.
 2. **Agent sandbox (`images.agent` in case YAML, e.g. `ldmrl-dev-agent:d085`)**:
    - Runs as non-root `ldmagent` with `readonly: permissions`, `egress: open`,
      and `hide_platform_dirs: false` (normalized via
-     `ldm_rl.sandbox.config.resolve_layout` across initial probes, resumes,
-     TTS, episodes, and scorers).
+     `ldm_rl.sandbox.config.resolve_layout` across initial probes, cached
+     `sandbox_env.json` resumes, TTS, and episodes).
    - Single-layer flattened with all evaluator code and hidden references
      removed. Receives **zero** API keys, Delta tokens, or object-storage
      credentials.
@@ -35,9 +36,10 @@ images plus an optional S3-compatible object store:
      `put_resource` / `sync` / `release`) and Student episodes
      (`EpisodeRunner`).
 3. **Scorer sandbox (`images.scorer` in case YAML, e.g. `ldm-discovery-bench100:d085`)**:
-   - Black-box ground-truth evaluator. Only receives `/input/candidate.json`
-     and returns `/output/report.json`. Never used as an agent image and holds
-     zero credentials.
+   - Black-box ground-truth evaluator invoked directly by `SandboxScorerRunner`
+     (without `TaskLayout` or `resolve_layout`). Only receives
+     `/input/candidate.json` and returns `/output/report.json`. Never used as an
+     agent image and holds zero credentials.
 
 All child sandboxes are ephemeral and destroyed upon completion
 (`RemoteToolHost` `release` / `close` for committed TTS turns,
@@ -354,26 +356,11 @@ rl/scripts/remote_run.sh --remote-config /path/to/remote.yaml --remote delta-cpu
 
 ## 5. Performance and troubleshooting
 
-- **Split sync/async exec & inline small outputs**: the shared
-  `DeltaCliSandbox` (`ldm_tts/sandbox/delta.py`, aliased at
-  `ldm_rl.sandbox.delta`) uses synchronous `delta-cli sandbox run --format json`
-  for short internal operations without `cancel` and `timeout_sec <= 60`
-  (layout setup, tar transfer, directory creation, remote file tools).
-  Cancellable or long-running commands (`cancel` provided or
-  `timeout_sec > 60`, such as model `bash` calls, episodes, and scorers) submit
-  with `delta-cli sandbox run-bg` to obtain an `execution_id`, then stream logs
-  (`logs --stream`) or poll status (`logs --execution-id`), issuing
-  `delta-cli sandbox cancel` on cancellation. Both paths inline small
-  `stdout`/`stderr` (`<= 4096 B`) as base64 (`out_b64`/`err_b64`) in the JSON
-  summary and fall back to reading `{path}/summary` and `log_file` when CLI
-  output is truncated.
-- **Transient network retries**: idempotent `delta-cli` calls (`create` with
-  `--idempotency-key`, `working-directory`, `write`, `read`, `stat`, `expose`,
-  `kill`) and pre-connect `exec` DNS/TCP dial failures automatically retry on
-  transient network errors (up to 3 total attempts; up to 4 for `kill`). Once
-  an `execution_id` is obtained, `exec` never re-submits the
-  command and raises `SandboxUnknownState` on unrecoverable post-connect
-  interruptions.
+- **Shared sandbox transport and retries**: `DeltaCliSandbox` split sync/async
+  `exec` (`run` vs `run-bg` + `cancel`), inline base64 output (`<= 4096 B`) with
+  `{path}/summary` and `log_file` fallback, batched `TaskLayout.apply()`, and
+  transient-network retry boundaries are documented in
+  [Cloud Sandbox And Unified Harness Runtime](../../../docs/cloud-sandbox.md).
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
   `options ndots:5` into `/etc/resolv.conf`, causing external lookups
   (`delta-cli`, S3 endpoints, provider APIs) to try multiple search domains first.

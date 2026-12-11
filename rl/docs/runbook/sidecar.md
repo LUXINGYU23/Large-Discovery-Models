@@ -1,13 +1,16 @@
 # Pi sidecar runbook
 
-The sidecar runs Pi inside a container and starts a Gondolin guest for task
-execution. The host authorizes each provider call and records the exchange.
-The guest image must already be present in the configured cache.
+The sidecar runs Pi either inside a Docker container with a local Gondolin guest
+(default local mode) or as a bare Node.js process (`transport: process`) paired
+with remote task sandboxes (protocol `0.5.0`; see [cloud runbook](cloud.md)).
+The host authorizes each provider call and records the exchange. In local
+Gondolin mode, the guest image must already be present in the configured cache.
 
 ## Build
 
 From the repository root, invoke the remote build wrapper to build the pinned
-sidecar image on H20 from the shared root `harnesses/pi/Dockerfile.pinned`:
+sidecar image on a remote Docker host (default target `h20-rl`) from the shared
+root `harnesses/pi/Dockerfile.pinned`:
 
 ```sh
 rl/scripts/build_sidecar_image.sh
@@ -17,16 +20,17 @@ The wrapper delegates via `rl/scripts/remote_run.sh` (using a `dc-`-prefixed
 slot) and builds `harnesses/pi/Dockerfile.pinned` directly—there is no
 duplicate sidecar Dockerfile under `rl/`. The image is named
 `ldm-pi-harness:ldmrl-<eight-character commit>`. The build checks that the
-installed Pi coding agent is version 0.85.1. Build the `dev_d085` guest on H20
-using the repository's remote runner:
+installed Pi coding agent is version 0.85.1. Build the `dev_d085` guest on a
+remote Docker/KVM host using the repository's remote runner:
 
 ```sh
 rl/scripts/remote_run.sh --slot dc-sidecar --threads 4 --timeout 3600 -- bash -c 'cd ../harnesses/pi && npm ci --no-audit --no-fund && cd ../../rl && bash scripts/build_guest.sh'
 ```
 
-`GONDOLIN_CACHE_DIR` selects the guest cache; the default is the shared H20
-Gondolin cache. For another task, use the Pi task guest builder with that task's
-recipe and configure the resulting image and cache in the deployment.
+`GONDOLIN_CACHE_DIR` selects the guest cache (defaulting to
+`${XDG_CACHE_HOME:-$HOME/.cache}/ldm-rl/gondolin` in `rl/scripts/build_guest.sh`).
+For another task, use the Pi task guest builder with that task's recipe and
+configure the resulting image and cache in the deployment.
 
 ## Initialize and provider routing
 

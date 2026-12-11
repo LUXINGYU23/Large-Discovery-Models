@@ -1,28 +1,16 @@
 # Testing with scripted models and replay
 
-Run tests on a configured remote target from the repository root. The runner archives
-**committed HEAD**; commit changes before running it. It prints `HEAD=<sha>` and
-`REMOTE_RC=<rc>` and exits with the remote exit code. Limit shared-host runs to four
-threads and avoid GPU use:
+For repository-wide test lanes and contribution rules, see [docs/testing.md](../../../docs/testing.md) and [CONTRIBUTING.md](../../../CONTRIBUTING.md). Run RL tests on a configured remote target from the repository root. The runner archives **committed HEAD**; commit changes before running it. It prints `HEAD=<sha>` and `REMOTE_RC=<rc>` and exits with the remote exit code. Limit shared-host runs to four threads and avoid GPU use:
 
 ```sh
 rl/scripts/remote_run.sh --slot dc-fake --threads 4 --timeout 1800 -- bash -c 'cd ../harnesses/pi && npm ci && cd ../../rl && python -m pytest -q tests/test_fake_model.py tests/test_fake_upstream.py'
 ```
 
-The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency
-from `harnesses/pi/node_modules` to parse the streamed responses. Install it before
-running these tests. Other unit tests can be selected with the same runner.
+The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency from `harnesses/pi/node_modules` to parse streamed responses. Running the full `rl/tests/` suite in a fresh snapshot also requires building `harnesses/pi` (`npm --prefix ../harnesses/pi run build`), installing `rl/tools/pi_normalize` (`npm --prefix tools/pi_normalize ci --no-audit --no-fund`), and supplying `discovery_suite` via `extra_pythonpath` (see [docs/testing.md](../../../docs/testing.md)).
 
 ## Remote execution targets
 
-`rl/scripts/remote_run.sh` is a thin wrapper delegating to the repository's
-unified root runner `scripts/remote_run.sh` (`scripts/remote_run.py`); there is
-no separate `rl/scripts/remote_run.py`. By default the wrapper injects
-`--remote h20-rl` (when neither `--remote` nor `LDM_REMOTE` is set),
-`--project rl`, and `--workdir rl`. Multiple remote targets are configured via
-a local JSON or YAML file outside the repository (see
-[remote.example.yaml](../../config/remote.example.yaml) for placeholders; keep
-real target files untracked and free of secrets):
+`rl/scripts/remote_run.sh` is a thin wrapper delegating to the repository's unified root runner `scripts/remote_run.sh` (`scripts/remote_run.py`); there is no separate `rl/scripts/remote_run.py`. By default the wrapper injects `--remote h20-rl` (when neither `--remote` nor `LDM_REMOTE` is set), `--project rl`, and `--workdir rl`. Configure remote targets in a local JSON or YAML file outside Git (see [remote.example.yaml](../../config/remote.example.yaml) and [docs/cloud-sandbox.md](../../../docs/cloud-sandbox.md); keep real target files untracked and secret-free):
 
 - `--remote NAME` selects a target name (precedence: `--remote` > `LDM_REMOTE` >
   config `default`; `rl/scripts/remote_run.sh` defaults to `h20-rl` if neither
@@ -170,12 +158,7 @@ DeepSeek endpoint may be called for real verification; its key is read from a
 file by the gateway, never placed in commands, logs, fixtures, or containers.
 Record real call and token counts in the test report.
 
-To capture new DeepSeek examples on H20, run the capture script through the
-remote runner, passing the key file path (the proxy child reads the file). Its
-`CAPTURE=` lines contain base64-encoded response bytes, HTTP status, and reported
-usage; treat the output as model data. The script sends six real requests and
-includes a deliberately oversized prompt. `--only overflow` limits it to two
-requests:
+To capture new DeepSeek examples on a remote compute host, run the capture script through the remote runner, passing the key file path (the proxy child reads the file). Its `CAPTURE=` lines contain base64-encoded response bytes, HTTP status, and reported usage; treat the output as model data. The script sends six real requests and includes a deliberately oversized prompt. `--only overflow` limits it to two requests:
 
 ```sh
 rl/scripts/remote_run.sh --slot dc-fake --threads 4 --timeout 1800 -- python src/ldm_rl/testing/scripts/capture_deepseek.py --key-file /path/to/deepseek_api_key
