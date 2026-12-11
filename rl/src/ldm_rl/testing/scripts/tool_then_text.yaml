@@ -1,0 +1,13 @@
+# Pi --print smoke: bash executes a command; Pi then sends its result back.
+turns:
+  - reasoning:
+      summary: Run the command first.
+    function_calls:
+      - name: bash
+        arguments:
+          command: "echo hi > /tmp/x"
+    usage: {input: 100, output: 20, reasoning: 5, cached: 0}
+  - text: "Command completed."
+    usage: {input: 120, output: 5, reasoning: 0, cached: 100}
+compaction:
+  text: "Summary of the conversation."

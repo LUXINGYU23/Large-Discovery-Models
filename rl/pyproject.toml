@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ldm-rl"
+version = "0.0.1"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "aiohttp>=3.9",
+    "harbor==0.27.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8,<9", "ruff>=0.6"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ldm_rl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[project.optional-dependencies]
+s3 = ["boto3>=1.36", "zstandard>=0.22"]
+postgres = ["psycopg[binary]>=3.1"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+ignore = ["E731", "E741"]
