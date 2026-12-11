@@ -9,7 +9,7 @@ if ! docker image inspect "$sidecar" >/dev/null 2>&1; then
   exit 1
 fi
 guest_dir=${LDM_TTS_GUEST_DIR:-$(pwd)/src/ldm_rl/cases/dev_d085/guest}
-guest_cache=${LDM_TTS_GUEST_CACHE:-${TMPDIR:-/tmp}/ldm-gondolin-cache}
+guest_cache=${LDM_TTS_GUEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ldm-rl/gondolin}
 mkdir -p "$root/case"
 cp -r src/ldm_rl/cases/dev_d085/public "$root/case/public"
 python - "$root" <<'PY'

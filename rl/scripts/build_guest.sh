@@ -2,7 +2,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 ldm_root=$(cd "$root/.." && pwd)
-cache=${GONDOLIN_CACHE_DIR:-${TMPDIR:-/tmp}/ldm-gondolin-cache}
+cache=${GONDOLIN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ldm-rl/gondolin}
 # Gondolin's builder stores its APK and helper caches under os.homedir().
 # Keep these build assets inside the project cache without changing HOME.
 mkdir -p "$cache/home"

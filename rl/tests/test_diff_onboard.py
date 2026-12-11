@@ -54,7 +54,9 @@ def test_onboard_provider(tmp_path):
     sidecar_image = os.environ.get("LDM_TTS_SIDECAR_IMAGE")
     if not sidecar_image:
         pytest.skip("LDM_TTS_SIDECAR_IMAGE is required for H20 onboarding")
-    guest_cache = os.environ.get("LDM_TTS_GUEST_CACHE") or str(tmp_path / "gondolin-cache")
+    guest_cache = os.environ.get("LDM_TTS_GUEST_CACHE") or str(
+        Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ldm-rl/gondolin"
+    )
     deploy = {"data_root": str(root), "providers": str(config_path), "storage": {"backend": "local"},
               "database": {"url": "sqlite:///{data_root}/index/ldmrl.sqlite"},
               "gateway": {"listen": "0.0.0.0:8900", "url": f"http://{host}:8900", "state_dir": "{data_root}/gateway"},

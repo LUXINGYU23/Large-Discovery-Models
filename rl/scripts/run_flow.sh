@@ -26,7 +26,12 @@ while True:
         if infra >= 2 or not pool:
             # Match the one campaign Python process by both its run directory and commit.
             targets = []
+            self_pid = os.getpid()
+            parent_pid = os.getppid()
             for proc in Path('/proc').glob('[0-9]*'):
+                pid = int(proc.name)
+                if pid in (self_pid, parent_pid):
+                    continue
                 try:
                     env = (proc / 'environ').read_bytes().split(b'\0')
                     argv = (proc / 'cmdline').read_bytes().split(b'\0')
@@ -36,7 +41,7 @@ while True:
                         and f'LDM_RL_COMMIT={expected_commit}'.encode() in env
                         and len(argv) > 1 and Path(os.fsdecode(argv[0])).name.startswith('python')
                         and (argv[1] == b'-' or (b'ldm_rl.cli' in argv and b'pipeline' in argv))):
-                    targets.append(int(proc.name))
+                    targets.append(pid)
             print(f'SYSTEMIC_PROBLEM {path.parent.name} infra={infra} pool={len(pool)} '
                   f'matched_campaign_processes={len(targets)}', flush=True)
             if len(targets) == 1:

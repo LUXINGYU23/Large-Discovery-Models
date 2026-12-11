@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Local development only. Override ports and data directory to avoid collisions.
-base=${LDMRL_SERVICES_DIR:-${TMPDIR:-/tmp}/ldmrl-dev-services}
+base=${LDMRL_SERVICES_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ldm-rl/dev-services}
 pg_port=${LDMRL_PG_PORT:-25432}
 s3_port=${LDMRL_S3_PORT:-29000}
 pg_image=${LDMRL_POSTGRES_IMAGE:-postgres:16}

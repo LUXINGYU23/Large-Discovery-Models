@@ -20,5 +20,5 @@ revision=${LDM_RL_COMMIT:-${LDMRL_CODE_COMMIT:-$(git rev-parse HEAD 2>/dev/null 
 export LDM_TTS_SIDECAR_IMAGE=${LDM_TTS_SIDECAR_IMAGE:-ldm-pi-harness:ldmrl-${revision:0:8}}
 export LDM_TTS_GUEST_TASK_ID=dev_d085
 export LDM_TTS_GUEST_DIR=src/ldm_rl/cases/dev_d085/guest
-export LDM_TTS_GUEST_CACHE=${LDM_TTS_GUEST_CACHE:-${TMPDIR:-/tmp}/ldm-gondolin-cache}
+export LDM_TTS_GUEST_CACHE=${LDM_TTS_GUEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ldm-rl/gondolin}
 python -m pytest -q -s tests/test_diff_ae.py
