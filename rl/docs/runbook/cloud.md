@@ -11,23 +11,26 @@ For schema details, see [sandbox configuration](../config/sandbox.md) and
 A full cloud deployment splits execution across three unprivileged container
 images plus an external object store (Aliyun OSS):
 
-1. **Controller sandbox (`ldmrl-controller:v1`)**:
+1. **Controller sandbox (`ldmrl-controller:v3`, or `v1` for D609-only legacy clusters)**:
    - Runs the recording gateway (`0.0.0.0:8900`, advertised via
      `sandbox_expose` and protected by a random path token `/k/<token>`).
    - Runs the scheduler, SQLite index, sandbox ledger, Pi sidecar as a bare
      Node process (`ProcessTransport`), `RemoteToolHost`, and `DeltaCliSandbox`.
    - Holds short-lived credentials in memory-backed `/dev/shm` (`0600`) only.
-2. **Agent sandbox (`<case>-agent:v1`, e.g. `ldmrl-d609-agent:v1`)**:
+2. **Agent sandbox (`ldmrl-db87-agent:v1` or `<case>-agent:v1`, e.g. `ldmrl-d609-agent:v1`)**:
    - Runs as non-root `ldmagent` with `readonly: permissions`, `egress: open`,
      and `hide_platform_dirs: false`.
    - Single-layer flattened with all evaluator code and hidden references
      removed. Receives **zero** API keys, Delta tokens, or OSS credentials.
    - Serves both TTS Route B remote tool turns (`open` / `exec` / file ops /
      `sync`) and Student episodes (`EpisodeRunner`).
-3. **Scorer sandbox (`<case>-scorer:v1`, e.g. `ldmrl-d609-scorer:v1`)**:
+3. **Scorer sandbox (`ldmrl-scorer-<pack>:v1` for DB87 packs `s1`–`s17`, or `ldmrl-d609-scorer:v1`)**:
    - Black-box ground-truth evaluator. Only receives `/input/candidate.json`
      and returns `/output/report.json`. Never used as an agent image and holds
      zero credentials.
+   - For DB87 cases, `SandboxScorerRunner` scales CPU and memory to
+     `max(profile, case)` and drops root scorer images (e.g. DAFoam `s16`) to
+     UID/GID `65534:65534`.
 
 All child sandboxes are ephemeral and destroyed immediately upon completion
 (`RemoteToolHost.close()` for TTS leaves, `SandboxScorerRunner.run()` `finally`
@@ -45,13 +48,17 @@ block for scorers, and `cloud_flow.sh` `sandbox reap` on exit).
      delta-cli sandbox images --cpu-only
      ```
 
-2. **Build and register the three custom images**:
-   - Build images on a Docker host with `rl/scripts/build_d609_images.sh`
-     (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and
-     `ldmrl-controller:v1`, verified by built-in probes and `SHA256SUMS`).
-   - Upload the tarballs to the platform registry (or hand off via an OSS
-     staging prefix) so all three appear in `delta-cli sandbox images` with
-     `cpu_only=True`.
+2. **Build and register the custom images**:
+   - For unified **DB87 + D609** deployments, build on a Docker host with
+     `rl/scripts/build_db87_images.sh` (produces `ldmrl-controller:v3`,
+     `ldmrl-db87-agent:v1`, and 17 DB87 scorer packs `s1`–`s17`, verified by
+     offline non-root oracle probes, `manifest.json`, and `SHA256SUMS.txt`).
+   - For **D609** agent/scorer images, build with `rl/scripts/build_d609_images.sh`
+     (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and legacy
+     `ldmrl-controller:v1`).
+   - Upload the tarballs to the platform registry (or stage via OSS, e.g.
+     `oss://<BUCKET>/images/db87-v1/`) so all required images appear in
+     `delta-cli sandbox images` with `cpu_only=True`.
 3. **Prepare secrets outside the repository** (all `0600` on the trusted host):
    - `~/.delta-infra/config.json` — Delta CLI credentials
    - `~/.config/ldm-rl/aliyun_oss.json` — Aliyun RAM user key (`sts:AssumeRole`
@@ -164,7 +171,7 @@ for `providers.yaml` (point `auth.key_file` to `/dev/shm/<provider>_api_key`).
 
 ```sh
 CREATE_OUT=$(delta-cli sandbox create \
-  --image-name ldmrl-controller:v1 \
+  --image-name ldmrl-controller:v3 \
   --cpu 4 --memory 8Gi --gpu 0 \
   --max-life 240 \
   --shared-workspace=false \
@@ -290,11 +297,16 @@ python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote 
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
   `options ndots:5` into `/etc/resolv.conf`, causing external lookups
   (`delta-cli`, OSS, provider APIs) to try multiple search domains first.
-  `ldmrl-controller:v1` sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
+  `ldmrl-controller:v3` (and `v1`) sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
   glibc/Python clients. Because `delta-cli` is a static Go binary that reads
   `/etc/resolv.conf` directly, ask cluster infra to configure
   `dnsConfig.options: [{name: ndots, value: "1"}]` (and ensure all CoreDNS
   replicas are healthy) if `delta-cli` calls show multi-second DNS stalls.
+- **Fresh checkout dependencies on Delta**: `remote_run.py` automatically
+  symlinks `/opt/ldm-rl/rl/tools/pi_normalize/node_modules`,
+  `/opt/ldm-rl/harnesses/pi/node_modules`, and `/opt/ldm-rl/harnesses/pi/dist`
+  into unpacked Delta checkouts so response normalization and process-mode
+  sidecars run without network npm installs.
 - **Gateway reachability**: if `gateway-url` is not published, verify
   `OPENSANDBOX_ID` is set in the controller environment, `delta-cli` auth works,
   and `sandbox expose` is enabled for the account.

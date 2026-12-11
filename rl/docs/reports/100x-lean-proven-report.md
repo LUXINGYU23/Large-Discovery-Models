@@ -1,8 +1,10 @@
 # RL Branch Engineering Report: Speedups, 50% Codebase Reduction, Bug-History Property Tests, and Formal Invariant Proofs
 
 Base commit: `c1ae737b` (`rl` branch)  
-Branch: `rl-100x-lean-proven`  
+Branch: `rl-100x-lean-proven` (merged into `rl` alongside DB87 and post-merge hardening)  
 Verification host: H20 (`Python 3.12`, `ruff check src scripts docker tests` -> 0 errors, `pytest -q` -> **729 passed, 0 failed, 57 skipped in 68.11s**; all 695 pre-existing tests pass unmodified).
+
+> **Post-merge note (`rl` branch):** This report records the original `c1ae737b` vs `rl-100x-lean-proven` measurements as run on that branch. Subsequent `rl` commits unified the 87 Discovery-Bench cases (`src/ldm_rl/cases/db87/`, `scripts/sync_db87_public.py`, retiring `db50_catalog.yaml`), restored `capture_deepseek.py`, added gateway/lease fencing and TTS parent-failure propagation, and enabled per-case DB87 resource scaling + non-root execution in `SandboxScorerRunner`.
 
 ---
 

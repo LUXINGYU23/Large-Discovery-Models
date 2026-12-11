@@ -26,7 +26,13 @@ opening a file. This differs from older exports, which used absolute paths.
   incumbent. Round t `receipts_path` points to `receipts/r{t+1}.jsonl`, the measurements of that round’s selection. `incumbent_before` is on the utility scale described in [group rewards](rewards-groups.md). A missing selection is distinct from an empty selection.
 
 A leaf's prefix consists of the calls on its actual parent chain, ordered within
-nodes. A physical call shared by k retained leaf paths has weight 1/k on each
+nodes. If an indexed HTTP 200 exchange is missing its request/response artifact
+or fails response normalization (`ReplayError`), `export-tree` marks that node
+`infra_failure` / `normalize_error`, emits zero partial calls for it, clears
+affected leaf admissions and pool eligibility, and propagates failure along
+actual `parent_id` links so no retained leaf inherits an incomplete prefix
+(later-round leaves forked directly from an intact earlier ancestor remain
+eligible). A physical call shared by k retained leaf paths has weight 1/k on each
 path, so its aggregate weight remains one. `ldm_rl.tts.tree_weights.share_counts(nodes, calls, retained_leaf_ids)` returns the counts k
 after filtering leaves; compute weights as 1/k; changing the retained set requires recomputing weights.
 

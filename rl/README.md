@@ -13,14 +13,18 @@ be available (they need no rebuild if already prepared on H20):
 
 ```sh
 rl/scripts/build_sidecar_image.sh
-rl/scripts/remote_run.sh --slot docs --threads 4 --timeout 5400 -- bash -c 'cd tools/pi_normalize && npm ci --no-audit --no-fund && cd ../.. && bash scripts/smoke_clean.sh'
+rl/scripts/remote_run.sh --rl-only --slot docs --threads 4 --timeout 5400 -- bash -c 'cd tools/pi_normalize && npm ci --no-audit --no-fund && cd ../.. && bash scripts/smoke_clean.sh'
 ```
 
-The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and `REMOTE_RC`. The smoke requires the case's d085 scorer and agent images, a pinned sidecar image tagged for the tested commit, Docker, and the Gondolin guest cache. See the [pipeline runbook](docs/runbook/pipeline.md) and [sidecar runbook](docs/runbook/sidecar.md) for preparation and operational details. A successful smoke prints `SMOKE_OK`; duration depends on image and cache availability.
+The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and `REMOTE_RC` (`--rl-only` sends a gzip-compressed archive of `rl/`, `ldm_tts/`, and `harnesses/`). The smoke requires the case's d085 scorer and agent images, a pinned sidecar image tagged for the tested commit, Docker, and the Gondolin guest cache. See the [pipeline runbook](docs/runbook/pipeline.md) and [sidecar runbook](docs/runbook/sidecar.md) for preparation and operational details. A successful smoke prints `SMOKE_OK`; duration depends on image and cache availability.
+
+## Bundled cases and images
+
+`src/ldm_rl/cases/` bundles **89 cases** resolvable by bare case ID (`--case d609`, `--cases d815`) or YAML path: `d609` (dual-target peptide binding), `dev_d085`, and 87 Discovery-Bench tasks under `src/ldm_rl/cases/db87/` (indexed in `registry.yaml`). Use `scripts/build_db87_images.sh` to build and verify the unified controller (`ldmrl-controller:v3`), DB87 agent (`ldmrl-db87-agent:v1`), and 17 scorer packs (`s1`–`s17`), or `scripts/build_d609_images.sh` for D609 images.
 
 ## Where to go next
 
 - [Documentation by task](docs/index.md), including configuration, operations and data contracts.
 - [Cloud runbook (Delta Infra)](docs/runbook/cloud.md), [Aliyun OSS & STS guide](docs/runbook/oss.md) and [sandbox configuration](docs/config/sandbox.md) for cloud sandboxes, remote TTS tools, `scripts/smoke_cloud.sh`, `scripts/cloud_flow.sh` and `scripts/oss_sts.py`.
 - [Architecture](docs/architecture.md), [reward design](docs/rewards.md) and [training data contract](docs/data/contracts.md).
-- `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` contain verification and operational tools.
+- `src/ldm_rl/` contains providers, gateway, scheduler, episodes, TTS, storage, index and reward code. `config/` has example configuration; `tests/` and `scripts/` (including `scripts/bench_100x.py`) contain verification, property/SMT invariant tests, and operational tools.

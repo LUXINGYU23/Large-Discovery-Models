@@ -11,7 +11,13 @@ rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- bash -c 'cd .
 
 The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency
 from `harnesses/pi/node_modules` to parse the streamed responses. Install it before
-running these tests. Other unit tests can be selected with the same runner.
+running these tests. Pass `--rl-only` to `remote_run.sh` on SSH targets to stream
+a gzip-compressed archive of `rl/`, `ldm_tts/`, and `harnesses/` instead of the
+full repository. Additional verification suites include Hypothesis bug-history
+property tests (`tests/test_bug_history_properties.py`), Z3 SMT invariant proofs
+(`tests/test_invariants_formal.py`), concurrency/fencing resilience tests
+(`tests/test_concurrency_resilience.py`), and the micro-benchmark harness
+(`scripts/bench_100x.py`).
 
 ## Remote execution targets
 
@@ -38,6 +44,9 @@ Two drivers are supported:
   sandbox through `delta-cli` (`sandbox create`, `working-directory`, `write`,
   `run-bg --wait --cancel-on-timeout --format json`, optional `read` for full logs,
   and `sandbox kill` on normal exit, failure, timeout, or interrupt in synchronous mode).
+  After unpacking, it symlinks preinstalled `/opt/ldm-rl` Node dependencies
+  (`rl/tools/pi_normalize/node_modules`, `harnesses/pi/node_modules`, and
+  `harnesses/pi/dist`) into the checkout when present in the controller image.
   Unknown or incomplete execution states are always reported as non-zero exit codes.
 
 Example invocation against a configured cloud CPU sandbox:
