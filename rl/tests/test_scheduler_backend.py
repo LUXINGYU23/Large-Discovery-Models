@@ -628,3 +628,218 @@ def test_campaign_pause_retry_limit_is_per_task(tmp_path, monkeypatch):
     result = backend.run(first, ctx)
     assert result.state == "failed" and result.result == {"error": "still paused"}
     assert backend.run(second, ctx).state == "done"
+
+
+def test_reap_preserves_pending_sync_sandboxes_and_reaps_others(tmp_path, monkeypatch):
+    from ldm_rl.sandbox import ledger
+    from ldm_rl.sandbox.config import Execution
+    from ldm_rl.scheduler import SandboxBackend
+
+    log = tmp_path / "sandbox/ledger.jsonl"
+    for sid in ("pending-sid", "synced-sid", "released-sid", "orphan-sid"):
+        ledger.append(log, "create", sid, "fake", pid=99999999)
+
+    branch = tmp_path / "campaigns/dev_d085/run1/harness/branches/round_0001/sessions"
+    pending_tb = branch / "research_04/turns/round_0001_research_04/tool_backend.json"
+    synced_tb = branch / "research_01/turns/round_0001_research_01/tool_backend.json"
+    released_tb = branch / "research_02/turns/round_0001_research_02/tool_backend.json"
+    for path, payload in (
+        (pending_tb, {"sandboxId": "pending-sid", "sandbox_id": "pending-sid", "synced": False}),
+        (synced_tb, {"sandboxId": "synced-sid", "sandbox_id": "synced-sid", "synced": True}),
+        (released_tb, {"sandboxId": "released-sid", "sandbox_id": "released-sid", "synced": False, "released": True}),
+    ):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+    killed: list[str] = []
+    monkeypatch.setattr(backend_mod, "build_provider", lambda name, deploy: SimpleNamespace(kill=killed.append))
+    deploy = {
+        "data_root": str(tmp_path),
+        "sandbox": {"providers": {"fake": {"type": "fake"}}},
+        "scheduler": {"slots": {"campaign": 1}},
+    }
+
+    SandboxBackend({"campaign": 1}, Execution(tts_sidecar="process", tts_tools="remote"), deploy=deploy)
+    assert set(killed) == {"synced-sid", "released-sid", "orphan-sid"}
+    assert "pending-sid" not in killed
+
+    # Repeated reap (e.g. cloud_flow.sh trap) still keeps pending-sid alive and unpaired in ledger.
+    assert backend_mod.reap_sandboxes(deploy) == []
+    events = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    live = set()
+    for ev in events:
+        if ev["event"] == "create":
+            live.add(ev["sandbox_id"])
+        elif ev["event"] == "kill":
+            live.discard(ev["sandbox_id"])
+    assert live == {"pending-sid"}
+
+    # Once sync succeeds (synced=True), a subsequent reap cleans it up if still unpaired.
+    pending_tb.write_text(json.dumps({"sandboxId": "pending-sid", "synced": True}), encoding="utf-8")
+    assert backend_mod.reap_sandboxes(deploy) == ["pending-sid"]
+    assert killed[-1] == "pending-sid"
+
+
+def test_campaign_harness_infra_error_retries_with_resume_and_preserves_pending_sandbox(tmp_path, monkeypatch):
+    from ldm_tts.harness import HarnessInfraError
+
+    from ldm_rl.sandbox import ledger
+    from ldm_rl.sandbox.config import Execution
+    from ldm_rl.scheduler import RunContext, SandboxBackend
+    from ldm_rl.scheduler.loop import Scheduler
+    from ldm_rl.storage import LocalStorage
+
+    case = SimpleNamespace(case_id="dev_d085", campaign={"rounds": 1})
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *a, **kw: case)
+    killed: list[str] = []
+    monkeypatch.setattr(backend_mod, "build_provider", lambda name, deploy: SimpleNamespace(kill=killed.append))
+
+    log = tmp_path / "sandbox/ledger.jsonl"
+    run_dir = tmp_path / "campaigns/dev_d085/run1"
+    pending_tb = run_dir / "harness/branches/round_0001/sessions/research_04/turns/round_0001_research_04/tool_backend.json"
+    attempts: list[bool] = []
+
+    def fake_campaign(case_obj, teacher, campaign_dir, ctx, *, seed, resume):
+        attempts.append(resume)
+        if len(attempts) == 1:
+            campaign_dir.mkdir(parents=True, exist_ok=True)
+            # Round 1 sync failure happens after run.json exists, before checkpoint.json is written.
+            (campaign_dir / "run.json").write_text('{"state": "failed"}', encoding="utf-8")
+            pending_tb.parent.mkdir(parents=True, exist_ok=True)
+            pending_tb.write_text(json.dumps({"sandboxId": "leaf4-sid", "synced": False}), encoding="utf-8")
+            ledger.append(log, "create", "leaf4-sid", "fake", pid=99999999)
+            raise HarnessInfraError("tool backend sync failed")
+        # Restarted backend must not have reaped leaf4-sid.
+        assert "leaf4-sid" not in killed
+        pending_tb.write_text(json.dumps({"sandboxId": "leaf4-sid", "synced": True, "released": True}), encoding="utf-8")
+        ledger.append(log, "kill", "leaf4-sid", "fake", pid=99999999)
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1)))
+
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", fake_campaign)
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+
+    deploy = {
+        "data_root": str(tmp_path),
+        "sandbox": {"providers": {"fake": {"type": "fake"}}},
+        "scheduler": {
+            "slots": {"campaign": 1},
+            "duty_cycle": 1,
+            "lease_sec": 30,
+            "heartbeat_sec": 5,
+            "retry_backoff_sec": 0,
+            "campaign_infra_retries": 2,
+        },
+    }
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    task = Task("campaign:dev_d085/run1", "campaign", "run1", "p", {
+        "case": "case.yaml", "run_dir": str(run_dir), "teacher": "p/model",
+    })
+    queue.put([task])
+    ctx = RunContext(tmp_path, LocalStorage(tmp_path), None, {"p": SimpleNamespace(limits={})}, "", deploy)
+
+    # First execution fails with HarnessInfraError -> returned as pending, then released.
+    first_backend = SandboxBackend({"campaign": 1}, Execution(tts_sidecar="process", tts_tools="remote"), deploy=deploy)
+    res1 = first_backend.run(task, ctx)
+    assert res1.state == "done" and res1.result["status"] == "pending"
+
+    # New SandboxBackend startup triggers reap_sandboxes, preserving leaf4-sid for resume.
+    second_backend = SandboxBackend({"campaign": 1}, Execution(tts_sidecar="process", tts_tools="remote"), deploy=deploy)
+    assert "leaf4-sid" not in killed
+
+    # Scheduler drives retry to completion with resume=True even without checkpoint.json.
+    Scheduler(queue, second_backend, ctx, lambda: {"providers": {}}).run("run1")
+    assert attempts == [False, True]
+    assert queue.list("run1")[0].state == "done"
+    assert queue.list("run1")[0].result["status"] == "completed"
+
+
+def test_scheduler_loop_retries_direct_infra_exceptions_and_bounds_retries(tmp_path, monkeypatch):
+    from ldm_tts.harness import HarnessInfraError
+
+    from ldm_rl.cases.scorer import ScorerInfraError
+    from ldm_rl.sandbox.base import SandboxError
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.scheduler.loop import Scheduler
+
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+
+    class FlakyBackend:
+        def __init__(self, exc_factory, fail_times):
+            self.exc_factory = exc_factory
+            self.fail_times = fail_times
+            self.calls = 0
+
+        def slots(self):
+            return {"episode": 1, "campaign": 1, "close": 1}
+
+        def run(self, task, ctx):
+            self.calls += 1
+            if self.calls <= self.fail_times:
+                raise self.exc_factory()
+            return TaskResult(task.task_id, "done", {"status": "ok", "failure": None})
+
+    deploy = {
+        "scheduler": {
+            "duty_cycle": 1,
+            "lease_sec": 30,
+            "heartbeat_sec": 5,
+            "retry_backoff_sec": 0,
+            "campaign_infra_retries": 2,
+            "close_infra_retries": 2,
+            "infra_retries": 2,
+        }
+    }
+    ctx = RunContext(tmp_path, None, None, {"p": SimpleNamespace(limits={})}, "", deploy)
+
+    for idx, (kind, exc_factory) in enumerate((
+        ("campaign", lambda: HarnessInfraError("sync failed")),
+        ("close", lambda: ScorerInfraError("scorer lost")),
+        ("episode", lambda: SandboxError("sandbox offline")),
+    )):
+        queue = SqliteQueue(tmp_path / f"q-{idx}.sqlite")
+        queue.put([Task(f"{kind}-1", kind, "run", None if kind == "close" else "p", {"spec": {"attempt": 0}})])
+        backend = FlakyBackend(exc_factory, fail_times=2)
+        Scheduler(queue, backend, ctx, lambda: {"providers": {}}).run("run")
+        assert backend.calls == 3
+        assert queue.list("run")[0].state == "done"
+
+    # Exceeding retry bound marks task failed instead of looping forever.
+    queue_fail = SqliteQueue(tmp_path / "q-fail.sqlite")
+    queue_fail.put([Task("campaign-fail", "campaign", "run", "p", {})])
+    always_fail = FlakyBackend(lambda: HarnessInfraError("permanent sync error"), fail_times=10)
+    Scheduler(queue_fail, always_fail, ctx, lambda: {"providers": {}}).run("run")
+    assert always_fail.calls == 3
+    assert queue_fail.list("run")[0].state == "failed"
+    assert "permanent sync error" in queue_fail.list("run")[0].result["error"]
+
+
+def test_close_insufficient_budget_is_terminal_not_requeued(tmp_path, monkeypatch):
+    from ldm_rl import cli
+    from ldm_rl.cases import adapter, scorer
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.scheduler.loop import Scheduler
+
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *a, **kw: object())
+    monkeypatch.setattr(adapter, "CaseAdapter", lambda case, scorer: scorer)
+    monkeypatch.setattr(scorer, "build_scorer_runner", lambda *args: object())
+    monkeypatch.setattr(cli, "close", lambda *args: {"status": "insufficient_budget", "C_t": [], "X_t": []})
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    queue.put([Task("close:run/s/g", "close", "run", None, {"case": "case.yaml", "reward_types": ["measured"]})])
+    releases = []
+    original_release = queue.release
+
+    def track_release(*args, **kwargs):
+        releases.append(args)
+        return original_release(*args, **kwargs)
+
+    monkeypatch.setattr(queue, "release", track_release)
+    deploy = {"scheduler": {"slots": {"close": 1}, "duty_cycle": 1, "lease_sec": 30,
+                            "heartbeat_sec": 5, "retry_backoff_sec": 0}}
+    ctx = RunContext(tmp_path, None, None, {}, "http://gateway", deploy)
+    Scheduler(queue, LocalDockerBackend({"close": 1}), ctx, lambda: {"providers": {}}).run("run")
+    assert releases == []
+    task = queue.list("run")[0]
+    assert task.state == "done"
+    assert task.result == {"status": "insufficient_budget", "failure": None}

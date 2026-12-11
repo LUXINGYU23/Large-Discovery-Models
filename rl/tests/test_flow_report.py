@@ -218,3 +218,69 @@ def test_report_reads_legacy_snapshot_export_without_creating_database(tmp_path)
     report = summarize(tmp_path)
     assert len(report['snapshots']) == 1
     assert not (tmp_path / 'index/ldmrl.sqlite').exists()
+
+
+def test_flow_report_filters_closures_and_rewards_by_target_group(tmp_path):
+    snapshot_id = 'dev_d085/flow/r1'
+    snap_index = tmp_path / 'snapshots/index.jsonl'
+    snap_index.parent.mkdir(parents=True)
+    snap_index.write_text(json.dumps({'snapshot_id': snapshot_id, 'gp_available': True}) + '\n')
+
+    # Only g1 has closure and all 3 reward types; g0 has none.
+    g1 = tmp_path / 'groups/flow' / snapshot_id / 'g1'
+    g1.mkdir(parents=True)
+    (g1 / 'close.json').write_text(json.dumps({
+        'snapshot_id': snapshot_id, 'group_id': 'g1', 'status': 'complete',
+        'C_t': ['x'], 'X_t': ['x'], 'Y_t': {'x': 2.0}, 'selector_config': {'k': 1},
+    }))
+    rewards = tmp_path / 'rewards/flow.jsonl'
+    rewards.parent.mkdir(parents=True)
+    rows = [
+        {'snapshot_id': snapshot_id, 'group_id': 'g1', 'type': kind,
+         'status': 'ok', 'value': 1.0, 'incumbent': 1.0}
+        for kind in ('qei_single', 'qei_marginal', 'measured_attribution')
+    ]
+    rewards.write_text(''.join(json.dumps(r) + '\n' for r in rows))
+
+    g0_report = summarize(tmp_path, group_id='g0')
+    g0_checks = batch2_checks(g0_report)
+    assert g0_report['group_closes'] == []
+    assert g0_report['reward_groups'] == []
+    assert g0_checks['all_groups_closed'] is False
+    assert g0_checks['three_reward_types_per_group'] is False
+
+    g1_report = summarize(tmp_path, group_id='g1')
+    g1_checks = batch2_checks(g1_report)
+    assert len(g1_report['group_closes']) == 1
+    assert g1_checks['all_groups_closed'] is True
+    assert g1_checks['three_reward_types_per_group'] is True
+
+
+def test_watch_stops_matching_campaign_with_same_commit(tmp_path):
+    branch = tmp_path / 'campaigns/dev_d085/flow/harness/branches/round_0001'
+    branch.mkdir(parents=True)
+    (branch / 'leaves.json').write_text(json.dumps({'leaves': [
+        {'status': 'ok', 'admission': []} for _ in range(4)
+    ]}))
+    shared_env = {
+        **os.environ,
+        'DATA_ROOT': str(tmp_path),
+        'LDM_RL_COMMIT': 'same-commit-sha',
+        'FLOW_WATCH_COMMIT': 'same-commit-sha',
+    }
+    process = subprocess.Popen([sys.executable, '-'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               text=True, env=shared_env)
+    try:
+        process.stdin.write('import time\nprint("ready", flush=True)\ntime.sleep(60)\n')
+        process.stdin.close()
+        assert process.stdout.readline().strip() == 'ready'
+        script = Path(__file__).resolve().parents[1] / 'scripts/run_flow.sh'
+        result = subprocess.run(['bash', str(script), 'watch'], env=shared_env,
+                                capture_output=True, text=True, timeout=10, check=False)
+        assert result.returncode == 1
+        assert 'SYSTEMIC_PROBLEM round_0001 infra=0 pool=0 matched_campaign_processes=1' in result.stdout
+        assert process.wait(timeout=5) == -signal.SIGTERM
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)

@@ -39,3 +39,42 @@ def test_smoke_reports_missing_sidecar(tmp_path):
     assert result.returncode != 0
     assert "absent:test" in result.stderr
     assert "rl/scripts/build_sidecar_image.sh" in result.stderr
+
+
+def test_persistent_cache_and_service_defaults_avoid_tmpdir(tmp_path):
+    scripts_dir = Path(__file__).resolve().parents[1] / "scripts"
+    for name, expected in (
+        ("build_guest.sh", "XDG_CACHE_HOME:-$HOME/.cache"),
+        ("smoke_clean.sh", "XDG_CACHE_HOME:-$HOME/.cache"),
+        ("run_diff_ae.sh", "XDG_CACHE_HOME:-$HOME/.cache"),
+        ("dev_services.sh", "XDG_STATE_HOME:-$HOME/.local/state"),
+    ):
+        text = (scripts_dir / name).read_text(encoding="utf-8")
+        assert expected in text, name
+        assert "TMPDIR:-/tmp}/ldm-gondolin-cache" not in text, name
+        assert "TMPDIR:-/tmp}/ldmrl-dev-services" not in text, name
+
+    # Verify dev_services.sh resolves its default data directory under XDG_STATE_HOME, not TMPDIR.
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    captured = tmp_path / "docker.log"
+    fake_docker = fake_bin / "docker"
+    fake_docker.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> {captured}\n", encoding="utf-8")
+    fake_docker.chmod(0o755)
+    state_home = tmp_path / "xdg-state"
+    ephemeral_tmp = tmp_path / "ephemeral-tmp"
+    ephemeral_tmp.mkdir()
+    env = {
+        **os.environ,
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "XDG_STATE_HOME": str(state_home),
+        "TMPDIR": str(ephemeral_tmp),
+    }
+    env.pop("LDMRL_SERVICES_DIR", None)
+    result = subprocess.run(["bash", str(scripts_dir / "dev_services.sh"), "start"],
+                            env=env, text=True, capture_output=True, check=False)
+    assert result.returncode == 0, result.stderr
+    log = captured.read_text(encoding="utf-8")
+    assert f"{state_home}/ldm-rl/dev-services/pg:/var/lib/postgresql/data" in log
+    assert f"{state_home}/ldm-rl/dev-services/s3:/data" in log
+    assert str(ephemeral_tmp) not in log

@@ -160,3 +160,87 @@ def test_scheduled_close_consumes_one_scorer_slot(tmp_path, monkeypatch):
     result = LocalDockerBackend({"scorer": 2}).run(task, RunContext(tmp_path, None, None, {}, "", {"scheduler": {}}))
     assert result.state == "done"
     assert seen == [1]
+
+
+def test_idle_queue_leases_oversized_campaign_without_deadlock(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    queue.put([
+        Task("campaign:dev_d085/run-1", "campaign", "run", "p", {"leaves": 4}),
+        Task("campaign:dev_d085/run-2", "campaign", "run", "p", {"leaves": 4}),
+    ])
+    lock = threading.Lock()
+    active = 0
+    peak = 0
+    seen = []
+
+    class Backend:
+        def slots(self):
+            return {"episode": 0, "campaign": 2, "close": 0}
+
+        def run(self, task, ctx):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                seen.append(task.task_id)
+            try:
+                time.sleep(0.05)
+                return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+            finally:
+                with lock:
+                    active -= 1
+
+    # max_inflight=2 < leaves=4 with duty_cycle=1: idle queue must still lease 1 at a time.
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {"retry_backoff_sec": 0, "duty_cycle": 1.0, "lease_sec": 30, "heartbeat_sec": 5}},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 2})},
+    )
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+    scheduler = Scheduler(queue, Backend(), ctx, lambda: {"providers": {"p": {}}})
+    scheduler.run("run")
+    assert sorted(seen) == ["campaign:dev_d085/run-1", "campaign:dev_d085/run-2"]
+    assert all(task.state == "done" for task in queue.list("run"))
+    assert peak == 1
+
+    # Gateway backpressure still suppresses leasing even when idle.
+    queue.put([Task("campaign:dev_d085/run-3", "campaign", "run", "p", {"leaves": 4})])
+    bp_scheduler = Scheduler(queue, Backend(), ctx, lambda: {"providers": {"p": {"queued": 1}}})
+    assert bp_scheduler._effective_provider_free("run", {"campaign": 1}) == {"p": 0}
+
+
+def test_scheduler_run_only_leases_target_run_id(tmp_path, monkeypatch):
+    from ldm_rl.scheduler.backend import TaskResult
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    # Enqueue run B before run A on the shared queue.
+    queue.put([
+        Task("episode:B/s/g/p0-a0", "episode", "B", "p", {"spec": {"attempt": 0}}),
+        Task("episode:A/s/g/p0-a0", "episode", "A", "p", {"spec": {"attempt": 0}}),
+    ])
+    seen = []
+
+    class Backend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def run(self, task, ctx):
+            seen.append((task.run_id, task.task_id))
+            return TaskResult(task.task_id, "done", {"status": "ok", "failure": None})
+
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {"retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 30, "heartbeat_sec": 5}},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 2})},
+    )
+    monkeypatch.setattr("ldm_rl.scheduler.loop.time.sleep", lambda _: None)
+    Scheduler(queue, Backend(), ctx, lambda: {"providers": {"p": {}}}).run("A")
+
+    assert seen == [("A", "episode:A/s/g/p0-a0")]
+    assert queue.list("A")[0].state == "done"
+    assert queue.list("B")[0].state == "pending"
