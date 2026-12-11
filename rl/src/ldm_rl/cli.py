@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ldm_rl.cases.adapter import CaseAdapter
-from ldm_rl.cases.config import load_case
+from ldm_rl.cases.config import load_case, resolve_case_config_path
 from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
 from ldm_rl.episode.run_episode import _call_rows
 from ldm_rl.profile import PROFILE_DIR
@@ -108,6 +108,15 @@ def _close_adapter(case, ctx):
     return CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy))
 
 
+def _resolve_case_arg(path: Path) -> Path:
+    if path.is_file():
+        return path
+    try:
+        return resolve_case_config_path(path)
+    except FileNotFoundError:
+        return path
+
+
 def pipeline(args):
     stages = ("campaign", "export", "sample", "reward", "train")
     start, end = stages.index(args.from_stage), stages.index(args.through_stage)
@@ -116,7 +125,8 @@ def pipeline(args):
     enabled = lambda stage: start <= stages.index(stage) <= end
     args.data_root = args.ctx.data_root
     os.environ["CUDA_VISIBLE_DEVICES"] = args.gpus
-    cases = [(path, load_case(path, m=args.m)) for path in args.cases]
+    cases = [(resolved, load_case(resolved, m=args.m)) for path in args.cases
+             for resolved in (_resolve_case_arg(path),)]
     if args.sampling == "tts" and enabled("campaign"):
         for path, case in cases:
             _plan_campaign(args, path, case)
@@ -633,8 +643,9 @@ def main(argv=None):
     elif args.command == "rewards":
         result = collect_rewards(args.data_root, args.run_id, args.ctx.storage)
     elif args.command == "campaign":
-        case = load_case(args.case)
-        _plan_campaign(args, args.case, case)
+        case_path = _resolve_case_arg(args.case)
+        case = load_case(case_path)
+        _plan_campaign(args, case_path, case)
         _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
         result = {"run_dir": str(args.data_root / "campaigns" / case.case_id / args.run_id)}
     elif args.command in ("export-tree", "export-snapshots"):
@@ -657,6 +668,7 @@ def main(argv=None):
             count += 1
         result = {"episodes": count}
     else:
+        args.case = _resolve_case_arg(args.case)
         case = load_case(args.case, m=args.m or 4)
         adapter = _close_adapter(case, args.ctx) if args.command == "close" else CaseAdapter(case)
         result = {"sample": sample, "close": close, "reward": reward, "next-snapshot": next_snapshot}[args.command](args, case, adapter)

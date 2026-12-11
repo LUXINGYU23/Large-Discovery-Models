@@ -44,6 +44,31 @@ class CaseAdapter:
                 seed=selection["seed"], beta=selection["beta"], name=selection["name"],
                 feature_scale_floor=gp["feature_scale_floor"], min_training_observations=gp["min_fit"])
             return
+        if case.backend == "discovery_bench":
+            from .db import DiscoveryBenchDomain
+            from .db.encoders import make_encoder
+            from .gp import ModularGPSelector
+
+            self.encoder = make_encoder(case)
+            self.domain = DiscoveryBenchDomain(case, self.encoder)
+            gp, selection = case.bo["gp"], case.bo["selector"]
+            self.selector = ModularGPSelector(
+                objective_name=case.metric,
+                direction=case.direction,
+                kernel_kind=gp["kernel"],
+                categorical_dims=self.encoder.categorical_dims,
+                tanimoto_dims=self.encoder.tanimoto_dims,
+                continuous_dims=self.encoder.continuous_dims,
+                continuous_groups=self.encoder.continuous_groups,
+                feature_version=self.encoder.version,
+                pool_size=selection["pool_size"],
+                seed=selection["seed"],
+                beta=selection["beta"],
+                name=selection["name"],
+                feature_scale_floor=gp["feature_scale_floor"],
+                min_training_observations=gp["min_fit"],
+            )
+            return
         if case.backend != "discovery_suite":
             raise ValueError(f"unsupported case backend {case.backend!r}")
         from discovery_suite.campaign import CandidateFileDomain
@@ -180,7 +205,7 @@ class CaseAdapter:
 
     def fit_selector(self, history):
         self.selector.fit(history)
-        if self.case.backend == "d609":
+        if self.case.backend in ("d609", "discovery_bench"):
             return
         gp = self.case.bo["gp"]
         self.selector.gp = RBFGPSurrogate(
@@ -208,7 +233,7 @@ class CaseAdapter:
         }
         if self.encoder.candidate_format is not None:
             result["candidate_format"] = self.encoder.candidate_format
-        if gp.ready and self.case.backend == "d609":
+        if gp.ready and self.case.backend in ("d609", "discovery_bench"):
             result.update(gp.snapshot_fields())
         elif gp.ready:
             result.update(
@@ -253,7 +278,7 @@ class CaseAdapter:
         )
 
     def native_files(self, payload):
-        if self.case.backend == "d609":
+        if self.case.backend in ("d609", "discovery_bench"):
             return self.domain.native_files(payload)
         from discovery_suite.campaign import native_files
 
@@ -264,6 +289,10 @@ class CaseAdapter:
             from .d609.plugin import d609_task_spec
 
             return d609_task_spec(self.case, bo_pool_size=bo_pool_size, seed=seed)
+        if self.case.backend == "discovery_bench":
+            from .db import db_task_spec
+
+            return db_task_spec(self.case, bo_pool_size=bo_pool_size, seed=seed, encoder=self.encoder)
         from discovery_suite.campaign import candidate_task_spec
 
         return candidate_task_spec(self.ds_id, bo_pool_size=bo_pool_size, seed=seed)
@@ -274,6 +303,10 @@ class CaseAdapter:
             from .d609.plugin import d609_evaluate
 
             return d609_evaluate(self.case, self.scorer, candidate)
+        if self.case.backend == "discovery_bench":
+            from .db import db_evaluate
+
+            return db_evaluate(self.case, self.scorer, candidate, domain=self.domain)
         from discovery_suite.campaign import case_metadata
 
         metadata = case_metadata(self.ds_id)
