@@ -42,7 +42,7 @@ def pi_print_command(
         f'--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking {shlex.quote(thinking)}'
     )
     return (
-        f"(rc=$({{ {{ {pi_exec} 3>&- 4>&- 2>&1; printf '%s' \"$?\" >&3; }} "
+        f'(rc=$({{ {{ {pi_exec} 3>&- 4>&- 2>&1; echo "$?" >&3; }} '
         '| { grep -v \'"type":"message_update"\' 3>&- || [ "$?" -eq 1 ]; } '
         f"| stdbuf -oL tee {shlex.quote(str(output_path))} 3>&- >&4; }} 3>&1); "
         'exit "${rc:-1}") 4>&1'

@@ -100,7 +100,7 @@ def test_ldm_pi_command_and_models_golden(monkeypatch):
         "--skill /workspace/.ldm-resources/skills/2/research-history "
         "--no-prompt-templates "
         '--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking high '
-        "3>&- 4>&- 2>&1; printf '%s' \"$?\" >&3; } "
+        '3>&- 4>&- 2>&1; echo "$?" >&3; } '
         '| { grep -v \'"type":"message_update"\' 3>&- || [ "$?" -eq 1 ]; } '
         "| stdbuf -oL tee /logs/agent/pi.txt 3>&- >&4; } 3>&1); "
         'exit "${rc:-1}") 4>&1'
