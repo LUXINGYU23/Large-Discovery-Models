@@ -296,3 +296,58 @@ def test_adapter_passes_environment_and_records_descriptor(monkeypatch):
                                         "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0})
     assert public == {"status": "succeeded", "reason": None, "metrics": {"objective": 1.0}}
     assert private["scorer"] == {"runner": "custom", "image": case.images["scorer"]}
+
+
+def test_local_docker_startup_failures_raise_infra_error(monkeypatch, tmp_path):
+    from ldm_rl.reward.measured import close_group
+
+    runner_local = LocalDockerScorer()
+    missing_docker = FileNotFoundError("docker not found")
+    monkeypatch.setattr(scorer_module.subprocess, "Popen", lambda *a, **kw: (_ for _ in ()).throw(missing_docker))
+    with pytest.raises(ScorerInfraError) as exc_info:
+        runner_local.run("image", [], ["cmd"], 5, {})
+    assert exc_info.value.__cause__ is missing_docker
+
+    class FixedProcess:
+        def __init__(self, code):
+            self.code = code
+
+        def wait(self, timeout=None):
+            return self.code
+
+    monkeypatch.setattr(scorer_module.subprocess, "Popen", lambda *a, **kw: FixedProcess(125))
+    with pytest.raises(ScorerInfraError, match="125"):
+        runner_local.run("image", [], ["cmd"], 5, {})
+
+    monkeypatch.setattr(scorer_module.subprocess, "Popen", lambda *a, **kw: FixedProcess(2))
+    assert runner_local.run("image", [], ["cmd"], 5, {}) == 2
+
+    # Ensure exit 125 propagates through CaseAdapter into close_group as infra_error (never complete/0).
+    monkeypatch.setattr(scorer_module.subprocess, "Popen", lambda *a, **kw: FixedProcess(125))
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    adapter = CaseAdapter(case, LocalDockerScorer())
+    payload = {"model_weights": [1, 1, 1], "model_share": 1.0, "memory": 1, "penetration": 1,
+               "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0}
+    c = adapter._candidate(payload)
+    snapshot = {"data_root": tmp_path, "run_id": "run", "snapshot_id": "snap",
+                "group_id": "grp", "selector_config": {}}
+    episodes = [{"episode_id": "e1", "rollout_id": "r1", "status": "ok",
+                 "admission": [{"canonical_id": c.canonical_key, "reason": None}]}]
+    with pytest.raises(ScorerInfraError):
+        close_group(snapshot, episodes, select=lambda pool: pool,
+                    evaluate=lambda _: adapter.evaluate(c)[0], k=1, remaining=1)
+    close_state = (tmp_path / "groups/run/snap/grp/close.json").read_text(encoding="utf-8")
+    assert '"status": "pending"' in close_state
+    assert '"status": "infra_error"' in close_state
+
+
+def test_sandbox_kill_failure_logs_warning_and_returns_result(caplog):
+    provider = FakeSandboxProvider(result=ExecResult(0, b"", b"", False, 0))
+
+    def broken_kill(sid):
+        raise RuntimeError("daemon unreachable")
+
+    provider.kill = broken_kill
+    with caplog.at_level("WARNING", logger=scorer_module.__name__):
+        assert runner(provider).run("logical", [], ["cmd"], 5, {}) == 0
+    assert any("failed to kill scorer sandbox 1" in rec.message for rec in caplog.records)

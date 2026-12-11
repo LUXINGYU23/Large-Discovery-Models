@@ -1,5 +1,6 @@
 """Scoring execution via local Docker or a sandbox provider."""
 
+import logging
 import math
 import os
 import shlex
@@ -27,6 +28,7 @@ from ldm_rl.sandbox.config import (
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
 Mount = tuple[Path, str, bool]
+_log = logging.getLogger(__name__)
 
 
 class ScorerInfraError(RuntimeError):
@@ -62,14 +64,20 @@ class LocalDockerScorer:
             args.extend(["--env", f"{key}={value}"])
         for source, target, readonly in mounts:
             args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
-        proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
         try:
-            return proc.wait(timeout=seconds)
+            proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise ScorerInfraError(f"failed to start docker scorer: {exc}") from exc
+        try:
+            rc = proc.wait(timeout=seconds)
         except subprocess.TimeoutExpired as exc:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
             proc.wait()
             raise TimeoutError("scorer timed out") from exc
+        if rc == 125:
+            raise ScorerInfraError(f"docker scorer failed to start (exit 125) for image {image}")
+        return rc
 
 
 class SandboxScorerRunner:
@@ -158,8 +166,8 @@ class SandboxScorerRunner:
                 if sid is not None:
                     try:
                         self.provider.kill(sid)
-                    except Exception:
-                        pass
+                    except Exception as exc:  # noqa: BLE001 - preserve scorer outcome; rely on max_life_min/reap
+                        _log.warning("failed to kill scorer sandbox %s: %s", sid, exc)
         raise AssertionError("unreachable")
 
     def _mkdir(self, sid: str, *paths: str) -> None:
