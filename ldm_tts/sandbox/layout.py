@@ -21,8 +21,8 @@ _DEFAULT_READ_ONLY_DIRS: tuple[str, ...] = (
 )
 
 
-def _run(p: SandboxProvider, sid: str, command: str) -> ExecResult:
-    result = p.exec(sid, command, timeout_sec=600)
+def _run(p: SandboxProvider, sid: str, command: str, *, timeout_sec: float = 60) -> ExecResult:
+    result = p.exec(sid, command, timeout_sec=timeout_sec)
     if result.timed_out or result.exit_code != 0:
         detail = result.stderr.decode(errors="replace").strip()
         if result.timed_out:
@@ -81,7 +81,9 @@ def apply(
     extra: Mapping[str, Path] | None = None,
     writable: Sequence[str] = (),
     read_only_dirs: Sequence[str] = _DEFAULT_READ_ONLY_DIRS,
+    gateway: Any = None,
 ) -> dict[str, Any]:
+    _ = gateway
     normalized = dict(layout)
     egress = normalized.get("egress", "open")
     if egress != "open":
@@ -100,50 +102,61 @@ def apply(
 
     if readonly == "permissions" and user == "root":
         raise ValueError("permissions mode requires a non-root user")
-    if readonly == "bind_mount" and ro_dirs and user == "root":
-        raise ValueError("bind_mount mode with read_only_dirs requires a non-root user")
+
+    ro_backing_pairs: list[tuple[str, str]] = []
+    if readonly == "bind_mount" and user != "root":
+        seen_slugs: set[str] = set()
+        for ro_dir in ro_dirs:
+            slug = _ro_slug(ro_dir)
+            if slug in seen_slugs:
+                raise ValueError(f"duplicate backing slug {slug!r} for read-only directory {ro_dir!r}")
+            seen_slugs.add(slug)
+            ro_backing_pairs.append((f"/ldm/ro/{slug}", ro_dir))
 
     normalized["user"] = user
     normalized["readonly"] = readonly
     normalized["egress"] = egress
     normalized["hide_platform_dirs"] = False
 
-    init_dirs = ["/ldm", "/ldm/tmp", "/workspace", *ro_dirs]
+    extra_items = {str(target): Path(source) for target, source in (extra or {}).items()}
+    init_dirs = ["/ldm", "/ldm/tmp", "/ldm/transfer", "/workspace", *ro_dirs]
     if inputs is not None:
         init_dirs.append("/workspace/inputs")
+    for target, source_path in extra_items.items():
+        if not source_path.is_dir():
+            init_dirs.append(str(PurePosixPath(target).parent))
     _run(p, sid, "mkdir -p " + " ".join(shlex.quote(d) for d in dict.fromkeys(init_dirs)))
 
     if workspace_seed is not None:
-        put_tree(p, sid, Path(workspace_seed), "/workspace")
+        put_tree(p, sid, Path(workspace_seed), "/workspace", ensure_transfer_dir=False)
     if inputs is not None:
-        put_tree(p, sid, Path(inputs), "/workspace/inputs")
-    extra_items = dict(extra or {})
-    for target, source in extra_items.items():
-        source_path = Path(source)
+        put_tree(p, sid, Path(inputs), "/workspace/inputs", ensure_transfer_dir=False)
+    for target, source_path in extra_items.items():
         if source_path.is_dir():
-            put_tree(p, sid, source_path, str(target))
+            put_tree(p, sid, source_path, target, ensure_transfer_dir=False)
         else:
-            parent = str(PurePosixPath(str(target)).parent)
-            _run(p, sid, f"mkdir -p {shlex.quote(parent)}")
-            p.write(sid, str(target), source_path)
+            p.write(sid, target, source_path)
 
+    steps: list[str] = []
     if user != "root":
         q_user = shlex.quote(user)
-        _run(p, sid, f"id -u {q_user} >/dev/null 2>&1 || useradd -m -s /bin/bash {q_user}")
+        steps.append(f"{{ id -u {q_user} >/dev/null 2>&1 || useradd -m -s /bin/bash {q_user}; }}")
 
     # Apply writable directories BEFORE read-only lock-down so read-only subtrees always take precedence.
     for path in writable:
         q_path = shlex.quote(str(path))
         if user != "root":
-            _run(p, sid, f"mkdir -p {q_path} && chown -R {shlex.quote(user)} {q_path} && chmod -R u+rwX {q_path}")
+            steps.append(
+                f"mkdir -p {q_path} && chown -R {shlex.quote(user)} {q_path} && chmod -R u+rwX {q_path}"
+            )
         else:
-            _run(p, sid, f"mkdir -p {q_path}")
+            steps.append(f"mkdir -p {q_path}")
 
     if readonly == "permissions":
         ro_paths: list[str] = list(ro_dirs)
         if inputs is not None:
             ro_paths.append("/workspace/inputs")
-        ro_paths.extend(str(k) for k in extra_items)
+        ro_paths.extend(extra_items.keys())
         ro_paths = list(dict.fromkeys(ro_paths))
         q_user = shlex.quote(user)
         cmd = (
@@ -154,67 +167,66 @@ def apply(
             quoted_ro = " ".join(shlex.quote(path) for path in ro_paths)
             cmd += f" && chown -R root:root {quoted_ro} && chmod -R a+rX,a-w {quoted_ro}"
         cmd += " && chown -R root:root /ldm && chmod 0700 /ldm"
-        _run(p, sid, cmd)
+        steps.append(cmd)
         for rel in platform_exclude_dirs(p.working_dir(sid)):
             full = "/workspace/" + rel[2:]
             q_full = shlex.quote(full)
-            _run(p, sid, f"if [ -e {q_full} ]; then chown -R root:root {q_full} && chmod 0700 {q_full}; fi")
+            steps.append(f"if [ -e {q_full} ]; then chown -R root:root {q_full} && chmod 0700 {q_full}; fi")
+    elif user == "root":
+        covered_ro = [PurePosixPath(d) for d in ro_dirs]
+        ro_paths_root: list[str] = list(ro_dirs)
+        if inputs is not None:
+            ro_paths_root.append("/workspace/inputs")
+            covered_ro.append(PurePosixPath("/workspace/inputs"))
+        for path in extra_items:
+            cand = PurePosixPath(path)
+            if any(cand == base or base in cand.parents for base in covered_ro):
+                continue
+            ro_paths_root.append(path)
+        for path in dict.fromkeys(ro_paths_root):
+            q_path = shlex.quote(path)
+            steps.append(f"mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}")
     else:
-        _run(p, sid, "mkdir -p /ldm/ro && chown -R root:root /ldm && chmod 0700 /ldm")
-        mounted_pairs: list[tuple[str, str]] = []
-        seen_slugs: set[str] = set()
-        for ro_dir in ro_dirs:
-            slug = _ro_slug(ro_dir)
-            if slug in seen_slugs:
-                raise ValueError(f"duplicate backing slug {slug!r} for read-only directory {ro_dir!r}")
-            seen_slugs.add(slug)
-            backing = f"/ldm/ro/{slug}"
+        steps.append("mkdir -p /ldm/ro && chown -R root:root /ldm && chmod 0700 /ldm")
+        for backing, ro_dir in ro_backing_pairs:
             q_dir = shlex.quote(ro_dir)
             q_back = shlex.quote(backing)
-            _run(
-                p,
-                sid,
+            steps.append(
                 f"rm -rf {q_back} && mv {q_dir} {q_back} && mkdir -p {q_dir} "
-                f"&& chown -R root:root {q_back} && chmod -R u+rwX,go+rX,go-w {q_back}",
+                f"&& chown -R root:root {q_back} && chmod -R u+rwX,go+rX,go-w {q_back}"
             )
-            mounted_pairs.append((backing, ro_dir))
-
-        if user != "root":
-            q_user = shlex.quote(user)
-            _run(
-                p,
-                sid,
-                f"chown -R {q_user} /workspace && chmod -R u+rwX /workspace "
-                f"&& chown root:root /workspace && chmod 1777 /workspace",
-            )
-        _run(p, sid, "chown root:root /ldm /ldm/ro && chmod 0700 /ldm /ldm/ro")
-
-        for backing, ro_dir in mounted_pairs:
+        q_user = shlex.quote(user)
+        steps.append(
+            f"chown -R {q_user} /workspace && chmod -R u+rwX /workspace "
+            f"&& chown root:root /workspace && chmod 1777 /workspace"
+        )
+        steps.append("chown root:root /ldm /ldm/ro && chmod 0700 /ldm /ldm/ro")
+        for backing, ro_dir in ro_backing_pairs:
             q_back = shlex.quote(backing)
             q_dir = shlex.quote(ro_dir)
-            _run(
-                p,
-                sid,
+            steps.append(
                 f"chown root:root {q_dir} && chmod 0755 {q_dir} "
-                f"&& mount --bind {q_back} {q_dir} && mount -o remount,bind,ro {q_dir}",
+                f"&& mount --bind {q_back} {q_dir} && mount -o remount,bind,ro {q_dir}"
             )
-
-        ro_dir_paths = [PurePosixPath(d) for d in ro_dirs]
+        covered_ro = [PurePosixPath(d) for d in ro_dirs]
         other_ro: list[str] = []
         if inputs is not None:
             other_ro.append("/workspace/inputs")
-        other_ro.extend(str(k) for k in extra_items)
-        for path in dict.fromkeys(other_ro):
+            covered_ro.append(PurePosixPath("/workspace/inputs"))
+        for path in extra_items:
             cand = PurePosixPath(path)
-            if any(cand == base or base in cand.parents for base in ro_dir_paths):
+            if any(cand == base or base in cand.parents for base in covered_ro):
                 continue
+            other_ro.append(path)
+        for path in dict.fromkeys(other_ro):
             q_path = shlex.quote(path)
-            _run(
-                p,
-                sid,
+            steps.append(
                 f"chown -R root:root {q_path} && chmod -R a+rX {q_path} "
-                f"&& mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}",
+                f"&& mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}"
             )
+
+    if steps:
+        _run(p, sid, " && ".join(steps))
 
     return normalized
 

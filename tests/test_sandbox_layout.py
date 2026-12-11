@@ -30,12 +30,23 @@ from ldm_tts.sandbox.layout import (
         {"readonly": "magic"},
         {"user": ""},
         {"user": "root", "readonly": "permissions"},
-        {"user": "root", "readonly": "bind_mount"},
     ],
 )
 def test_apply_rejects_invalid_layouts(tmp_path: Path, setting: dict[str, Any]) -> None:
     with pytest.raises(ValueError):
         apply(None, "sid", layout=setting, workspace_seed=None, inputs=tmp_path)  # type: ignore[arg-type]
+
+
+def test_apply_rejects_duplicate_ro_slug_for_non_root_bind_mount(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="duplicate backing slug"):
+        apply(
+            None,  # type: ignore[arg-type]
+            "sid",
+            layout={"user": "ldmagent", "readonly": "bind_mount"},
+            workspace_seed=None,
+            inputs=tmp_path,
+            read_only_dirs=("/workspace/.foo", "/workspace/foo"),
+        )
 
 
 @pytest.mark.parametrize(
@@ -44,6 +55,7 @@ def test_apply_rejects_invalid_layouts(tmp_path: Path, setting: dict[str, Any]) 
         ("ldmagent", "permissions", ("/workspace/.ldm-resources", "/workspace/.web-evidence"), True),
         ("ldmagent", "permissions", ("/workspace/.ldm-resources",), False),
         ("ldmagent", "bind_mount", ("/workspace/.ldm-resources", "/workspace/.web-evidence"), True),
+        ("root", "bind_mount", ("/workspace/.ldm-resources", "/workspace/.web-evidence"), True),
         ("root", "bind_mount", (), True),
     ],
 )
@@ -56,13 +68,19 @@ def test_layout_apply_generated_commands(
     inputs_present: bool,
 ) -> None:
     commands: list[str] = []
+    timeouts: list[float] = []
     writes: list[str] = []
+    put_tree_kwargs: list[dict[str, Any]] = []
     provider = SimpleNamespace(
-        exec=lambda sid, cmd, **kw: (commands.append(cmd) or ExecResult(0, b"", b"", False, 0.0)),
+        exec=lambda sid, cmd, **kw: (
+            commands.append(cmd),
+            timeouts.append(kw["timeout_sec"]),
+            ExecResult(0, b"", b"", False, 0.0),
+        )[-1],
         write=lambda sid, path, src: writes.append(path),
         working_dir=lambda sid: "/workspace/123/sid",
     )
-    monkeypatch.setattr(layout_mod, "put_tree", lambda *a, **kw: None)
+    monkeypatch.setattr(layout_mod, "put_tree", lambda *a, **kw: put_tree_kwargs.append(dict(kw)))
     extra_file = tmp_path / "extra.txt"
     extra_file.write_text("x", encoding="utf-8")
     extra_dir = tmp_path / "extra_dir"
@@ -77,9 +95,15 @@ def test_layout_apply_generated_commands(
         extra={"/opt/extra.txt": extra_file, "/opt/extra_dir": extra_dir},
         writable=("/workspace/out",),
         read_only_dirs=read_only_dirs,
+        gateway=None,
     )
     assert applied == {"user": user, "readonly": readonly, "egress": "open", "hide_platform_dirs": False}
     assert writes == ["/opt/extra.txt"]
+    # Batched: 1 initial mkdir -p (including /ldm/transfer and /opt) + 1 combined post-setup command.
+    assert len(commands) == 2
+    assert timeouts == [60, 60]
+    assert "/ldm/transfer" in commands[0] and "/opt" in commands[0]
+    assert put_tree_kwargs and all(kw.get("ensure_transfer_dir") is False for kw in put_tree_kwargs)
     script = "\n".join(commands)
     if readonly == "permissions":
         assert "chmod -R u+rwX /workspace" in script
@@ -91,7 +115,11 @@ def test_layout_apply_generated_commands(
     else:
         assert "mount -o remount,bind,ro" in script
         assert script.index("/workspace/out") < script.index("mount -o remount,bind,ro")
-        if read_only_dirs:
+        if user == "root":
+            assert "/ldm/ro/" not in script
+            for ro_dir in read_only_dirs:
+                assert f"mount --bind {ro_dir} {ro_dir} && mount -o remount,bind,ro {ro_dir}" in script
+        elif read_only_dirs:
             assert "/ldm/ro/ldm-resources" in script
             assert "chmod 0700 /ldm /ldm/ro" in script
     if user != "root":
@@ -237,6 +265,34 @@ def test_fake_provider_bind_mount_layout_and_put_resource(tmp_path: Path) -> Non
         )
         res_web = provider.exec(sid, agent_command(applied, f"cat {web_guest}", cwd="/workspace", env=None), timeout_sec=5)
         assert res_web.exit_code == 0 and res_web.stdout == b"web-ev"
+    finally:
+        provider.close()
+
+
+def test_fake_provider_bind_mount_root_layout_and_gateway_param(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    try:
+        sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
+        inputs = tmp_path / "inputs"
+        inputs.mkdir()
+        (inputs / "data.txt").write_text("root-input", encoding="utf-8")
+        seed = tmp_path / "seed"
+        (seed / ".ldm-resources").mkdir(parents=True)
+        (seed / ".ldm-resources" / "seed.txt").write_text("root-seed", encoding="utf-8")
+
+        applied = apply(
+            provider,
+            sid,
+            layout={"user": "root", "readonly": "bind_mount", "egress": "open"},
+            workspace_seed=seed,
+            inputs=inputs,
+            writable=("/workspace/out",),
+            gateway="http://127.0.0.1:8900",
+        )
+        assert applied == {"user": "root", "readonly": "bind_mount", "egress": "open", "hide_platform_dirs": False}
+        assert (provider.sandboxes[sid] / "workspace" / "inputs" / "data.txt").read_text(encoding="utf-8") == "root-input"
+        assert (provider.sandboxes[sid] / "workspace" / ".ldm-resources" / "seed.txt").read_text(encoding="utf-8") == "root-seed"
+        assert (provider.sandboxes[sid] / "workspace" / "out").is_dir()
     finally:
         provider.close()
 
