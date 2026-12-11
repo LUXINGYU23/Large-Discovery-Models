@@ -78,3 +78,21 @@ def test_duplicate_candidates_deterministic(name):
     assert result == selector.select(candidates, representations, count=32, round_idx=2)
     assert len(set(result.selected_candidate_ids)) == 32
     assert all(math.isfinite(p.acquisition_score) for p in result.predictions)
+
+
+def test_ei_predictions_report_ei_for_unselected_candidates():
+    selector = ModularGPSelector(objective_name='objective', direction='maximize', kernel_kind='matern52',
+                                 continuous_dims=(0,), feature_version='v1', name='ei_kb')
+    selector.fit([BOObservation.scalar('a', 0., [0.], feature_version='v1'),
+                  BOObservation.scalar('b', 1., [1.], feature_version='v1')])
+    candidates = [Candidate(str(i), '{}', str(i)) for i in range(3)]
+    representations = {c.candidate_id: SurrogateVector((float(c.candidate_id) / 2,), 'v1', c.candidate_id)
+                       for c in candidates}
+    result = selector.select(candidates, representations, count=1)
+    for prediction in result.predictions:
+        improvement = prediction.scalar_mean - 1.0
+        std = prediction.scalar_std
+        z = improvement / std
+        expected = improvement * 0.5 * (1 + math.erf(z / math.sqrt(2)))
+        expected += std * math.exp(-z * z / 2) / math.sqrt(2 * math.pi)
+        assert prediction.acquisition_score == pytest.approx(expected)

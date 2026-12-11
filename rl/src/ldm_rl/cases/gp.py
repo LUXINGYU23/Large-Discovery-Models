@@ -393,7 +393,7 @@ class ModularGPSelector:
         vectors = [representations[c.candidate_id].values for c in candidates]
         means, cov = gp_joint({"available": True, **self.gp.snapshot_fields()}, vectors)
         initial_std = np.sqrt(np.maximum(np.diag(cov), 0))
-        scores = means + self.beta * initial_std
+        scores = None
         remaining, chosen = list(range(len(candidates))), []
         samples = None
         if self.name == "ts_batch":
@@ -412,6 +412,8 @@ class ModularGPSelector:
                 current = samples[step]
             else:
                 current = means + self.beta * std
+            if scores is None:
+                scores = current.copy()
             best = min(remaining, key=lambda i: (-current[i], candidates[i].candidate_id))
             scores[best] = current[best]
             chosen.append(best)
