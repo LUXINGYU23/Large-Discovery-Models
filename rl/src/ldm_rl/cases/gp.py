@@ -14,15 +14,31 @@ def kernel_matrix(left: np.ndarray, right: np.ndarray, spec: dict) -> np.ndarray
     if kind == "additive":
         return sum(c["weight"] * kernel_matrix(left[:, c["dims"]], right[:, c["dims"]], c)
                    for c in spec["components"])
-    lengthscale = float(spec["lengthscale"])
+    if kind == "tanimoto":
+        dot = left @ right.T
+        denom = np.sum(left * left, axis=1)[:, None] + np.sum(right * right, axis=1)[None, :] - dot
+        return np.divide(dot, denom, out=np.ones_like(dot), where=denom > 1e-12)
+    if kind == "ard_matern52":
+        scales = np.asarray(spec["lengthscales"], dtype=float)
+        left, right = left / scales, right / scales
+        lengthscale = 1.0
+    else:
+        lengthscale = float(spec["lengthscale"])
     if kind == "categorical":
-        return np.exp(-np.mean(left[:, None, :] != right[None, :, :], axis=2) / lengthscale)
+        if left.shape[0] * right.shape[0] * left.shape[1] <= 5_000_000:
+            mismatch = np.mean(left[:, None, :] != right[None, :, :], axis=2)
+        else:
+            mismatch = np.zeros((len(left), len(right)))
+            for dim in range(left.shape[1]):
+                mismatch += left[:, None, dim] != right[None, :, dim]
+            mismatch /= left.shape[1]
+        return np.exp(-mismatch / lengthscale)
     left_sq = np.sum(left * left, axis=1)[:, None]
     right_sq = np.sum(right * right, axis=1)[None, :]
     d2 = np.maximum(left_sq + right_sq - 2.0 * left @ right.T, 0.0)
     if kind == "rbf":
         return np.exp(-0.5 * d2 / (lengthscale * lengthscale))
-    if kind == "matern52":
+    if kind in ("matern52", "ard_matern52"):
         r = np.sqrt(d2) / lengthscale
         return (1 + np.sqrt(5.0) * r + 5.0 / 3.0 * r * r) * np.exp(-np.sqrt(5.0) * r)
     raise ValueError(f"unknown kernel type {kind!r}")
@@ -192,3 +208,225 @@ class HybridGPSelector:
                 denom = cov[best, best] + self.gp.kernel["noise"] * self.gp.y_std ** 2
                 cov -= np.outer(cov[:, best], cov[best, :]) / denom
         return BOSelectionResult(tuple(chosen), predictions=predictions)
+
+
+class ModularGPSurrogate:
+    """Exact GP whose fitted kernel is also the serialized posterior kernel."""
+
+    def __init__(self, observations, *, kernel_kind, categorical_dims=(), tanimoto_dims=(),
+                 continuous_dims=(), continuous_groups=(), feature_version="",
+                 feature_scale_floor=0.2, target_scale_floor=None, min_training_observations=2):
+        self.observations = list(observations)
+        self.feature_version = feature_version
+        self.ready = False
+        self.fit_status = "prior" if not self.observations else "fallback"
+        if len(self.observations) < min_training_observations:
+            return
+        self.X = np.asarray([o.feature_vector for o in self.observations], dtype=float)
+        self.y = np.asarray([o.scalar_score for o in self.observations], dtype=float)
+        cat, tan, cont = list(categorical_dims), list(tanimoto_dims), list(continuous_dims)
+        dims = cat + tan + cont
+        if sorted(dims) != list(range(self.X.shape[1])):
+            raise ValueError("feature dimensions must partition the vector")
+        self.x_mean, self.x_std = np.zeros(self.X.shape[1]), np.ones(self.X.shape[1])
+        if cont:
+            self.x_mean[cont] = self.X[:, cont].mean(axis=0)
+            self.x_std[cont] = np.maximum(self.X[:, cont].std(axis=0), feature_scale_floor)
+        self.Xz = (self.X - self.x_mean) / self.x_std
+        self.y_mean = float(self.y.mean())
+        self.y_std = (float(self.y.std()) + 1e-9 if target_scale_floor is None
+                      else max(float(self.y.std()), target_scale_floor))
+        yz = (self.y - self.y_mean) / self.y_std
+        kinds = {
+            "matern52": ("cont",), "ard_matern52": ("ard",),
+            "grouped_ard_matern52": ("grouped",), "tanimoto": ("tan",),
+            "categorical": ("cat",), "additive_tanimoto_matern52": ("tan", "cont"),
+            "additive_cat_matern52": ("cat", "cont"),
+            "additive_tanimoto_cat_matern52": ("tan", "cat", "cont"),
+        }
+        if kernel_kind not in kinds:
+            raise ValueError(f"unknown kernel kind {kernel_kind!r}")
+        components = [(kind, tan if kind == "tan" else cat if kind == "cat" else cont)
+                      for kind in kinds[kernel_kind]]
+        components = [(kind, d) for kind, d in components if d]
+        if not components:
+            raise ValueError("kernel has no nonempty components")
+        groups = [list(g) for g in continuous_groups]
+        if kernel_kind == "grouped_ard_matern52" and sorted(i for g in groups for i in g) != sorted(cont):
+            raise ValueError("continuous groups must partition continuous dimensions")
+        if kernel_kind == "additive_tanimoto_matern52" and groups:
+            if any(not group for group in groups) or sorted(i for group in groups for i in group) != sorted(cont):
+                raise ValueError("continuous groups must partition continuous dimensions")
+            components = [(kind, dims_) for kind, dims_ in components if kind != "cont"]
+            components.extend(("cont", group) for group in groups)
+        nscale = sum(len(d) if kind == "ard" else len(groups) if kind == "grouped"
+                     else 0 if kind == "tan" else 1 for kind, d in components)
+        nweight = len(components) if len(components) > 1 else 0
+
+        def spec_for(p):
+            offset, parts = 0, []
+            weights = np.exp(p[nscale:nscale + nweight] - np.max(p[nscale:nscale + nweight])) if nweight else [1.0]
+            weights = weights / np.sum(weights)
+            for (kind, dims_), weight in zip(components, weights, strict=True):
+                part = {"dims": dims_, "weight": float(weight)}
+                if kind == "tan":
+                    part["type"] = "tanimoto"
+                elif kind == "ard":
+                    part.update(type="ard_matern52", lengthscales=np.exp(p[offset:offset + len(dims_)]).tolist())
+                    offset += len(dims_)
+                elif kind == "grouped":
+                    scale_by_dim = {d: float(np.exp(p[offset + i])) for i, group in enumerate(groups) for d in group}
+                    part.update(type="ard_matern52", lengthscales=[scale_by_dim[d] for d in dims_])
+                    offset += len(groups)
+                else:
+                    part.update(type="categorical" if kind == "cat" else "matern52", lengthscale=float(np.exp(p[offset])))
+                    offset += 1
+                parts.append(part)
+            return {"type": "additive", "components": parts, "noise": float(np.exp(p[-1]))}
+
+        eye = np.eye(len(self.X))
+
+        def objective(p, fit=False):
+            spec = spec_for(p)
+            kernel = kernel_matrix(self.Xz, self.Xz, spec)
+            for jitter in (1e-8, 1e-7, 1e-6, 1e-5):
+                try:
+                    chol = np.linalg.cholesky(kernel + (spec["noise"] + jitter) * eye)
+                    alpha = np.linalg.solve(chol.T, np.linalg.solve(chol, yz))
+                    value = float(-0.5 * yz @ alpha - np.log(np.diag(chol)).sum())
+                    return (value, chol, alpha, spec) if fit else value
+                except np.linalg.LinAlgError:
+                    continue
+            return (-np.inf, None, None, spec) if fit else -np.inf
+
+        best, value = None, -np.inf
+        for scale, noise in itertools.product((0.3, 1.0, 3.0), (1e-4, 0.1)):
+            p = np.array([math.log(scale)] * nscale + [0.0] * nweight + [math.log(noise)])
+            score = objective(p)
+            if score > value:
+                best, value = p, score
+        if best is None:
+            return
+        step = 1.0
+        for _ in range(4):
+            for i in range(len(best)):
+                for sign in (-1, 1):
+                    trial = best.copy()
+                    trial[i] = np.clip(trial[i] + sign * step, -9.0 if i == len(best) - 1 else -4.0,
+                                       0.0 if i == len(best) - 1 else 4.0)
+                    score = objective(trial)
+                    if score > value:
+                        best, value = trial, score
+            step *= 0.5
+        _, self.L, self.alpha, self.kernel = objective(best, True)
+        self.ready, self.fit_status = True, "fitted"
+
+    def predict_record(self, candidate_id, vector, *, beta=1.0):
+        if self.ready:
+            from ldm_rl.reward.gp_joint import gp_joint
+
+            mean, cov = gp_joint({"available": True, **self.snapshot_fields()}, [vector])
+            mean, std = float(mean[0]), math.sqrt(float(cov[0, 0]))
+        else:
+            scores = [o.scalar_score for o in self.observations]
+            mean = float(np.mean(scores)) if scores else 0.0
+            std = max(float(np.std(scores)), 0.25) if scores else 0.25
+        return BOPrediction.scalar(candidate_id, mean=mean, std=std, acquisition_score=mean + beta * std)
+
+    def snapshot_fields(self):
+        return {"x_mean": self.x_mean.tolist(), "x_scale": self.x_std.tolist(),
+                "training_features": self.Xz.tolist(), "alpha": self.alpha.tolist(),
+                "cholesky": self.L.tolist(), "target_mean": self.y_mean,
+                "target_scale": self.y_std, "kernel": self.kernel}
+
+
+class ModularGPSelector:
+    def __init__(self, *, objective_name, direction, kernel_kind, categorical_dims=(), tanimoto_dims=(),
+                 continuous_dims=(), continuous_groups=(), feature_version="", pool_size=128,
+                 seed=0, beta=2.0, name="ucb_kb", feature_scale_floor=0.2,
+                 min_training_observations=2):
+        if name not in ("ucb_topk", "ucb_kb", "ei_kb", "ts_batch"):
+            raise ValueError("unsupported selector")
+        self.objective_name, self.direction, self.name = objective_name, direction, name
+        self.pool_size, self.seed, self.beta = pool_size, seed, beta
+        self.gp_args = dict(kernel_kind=kernel_kind, categorical_dims=categorical_dims,
+                            tanimoto_dims=tanimoto_dims, continuous_dims=continuous_dims,
+                            continuous_groups=continuous_groups, feature_version=feature_version,
+                            feature_scale_floor=feature_scale_floor,
+                            min_training_observations=min_training_observations)
+        self.fit([])
+
+    def describe(self):
+        return AcquisitionSpec(name=self.name, objective_names=(self.objective_name,),
+                               score_direction="maximize", selection_rule=self.name,
+                               parameters={"beta": self.beta, "pool_size": self.pool_size, "seed": self.seed})
+
+    def fit(self, history):
+        self.history, self.history_excluded = [], 0
+        sign = -1.0 if self.direction == "minimize" else 1.0
+        dims = sum(len(self.gp_args[k]) for k in ("categorical_dims", "tanimoto_dims", "continuous_dims"))
+        for item in history:
+            try:
+                feature = item.feature
+                if (feature is None or not feature.metadata.get("representable", True)
+                        or len(feature.values) != dims or feature.version != self.gp_args["feature_version"]
+                        or not np.isfinite(feature.values).all() or not math.isfinite(item.scalar_score)):
+                    raise ValueError("invalid observation")
+                self.history.append(BOObservation(item.candidate_id, (sign * item.scalar_score,), feature))
+            except (TypeError, ValueError):
+                self.history_excluded += 1
+        self.gp = ModularGPSurrogate(self.history, **self.gp_args)
+
+    def select(self, candidates, representations, *, count=1, round_idx=0):
+        if count < 1:
+            raise ValueError("selection count must be positive")
+        by_id = {c.candidate_id: c for c in candidates}
+        candidates = [by_id[key] for key in sorted(by_id)]
+        if len(candidates) > self.pool_size:
+            import random
+
+            candidates = random.Random(f"{self.seed}:{round_idx}").sample(candidates, self.pool_size)
+        if not self.gp.ready:
+            order = np.random.default_rng(self.seed + round_idx).permutation(len(candidates))
+            return BOSelectionResult(tuple(candidates[i].candidate_id for i in order[:count]),
+                                     fallback_reason="gp_unavailable")
+        if not candidates:
+            return BOSelectionResult(())
+        from ldm_rl.reward.gp_joint import gp_joint
+        from ldm_rl.reward.qei import joint_samples
+
+        vectors = [representations[c.candidate_id].values for c in candidates]
+        means, cov = gp_joint({"available": True, **self.gp.snapshot_fields()}, vectors)
+        initial_std = np.sqrt(np.maximum(np.diag(cov), 0))
+        scores = None
+        remaining, chosen = list(range(len(candidates))), []
+        samples = None
+        if self.name == "ts_batch":
+            rng = np.random.default_rng(self.seed + round_idx)
+            samples = joint_samples(means, cov, rng.standard_normal((min(count, len(candidates)), len(candidates))))
+        incumbent = max(o.scalar_score for o in self.history)
+        for step in range(min(count, len(candidates))):
+            std = np.sqrt(np.maximum(np.diag(cov), 0))
+            if self.name == "ei_kb":
+                improvement = means - incumbent
+                z = np.divide(improvement, std, out=np.zeros_like(std), where=std > 0)
+                cdf = np.array([0.5 * (1 + math.erf(float(v) / math.sqrt(2))) for v in z])
+                current = np.where(std > 0, improvement * cdf + std * np.exp(-z * z / 2) / math.sqrt(2 * math.pi),
+                                   np.maximum(improvement, 0))
+            elif samples is not None:
+                current = samples[step]
+            else:
+                current = means + self.beta * std
+            if scores is None:
+                scores = current.copy()
+            best = min(remaining, key=lambda i: (-current[i], candidates[i].candidate_id))
+            scores[best] = current[best]
+            chosen.append(best)
+            remaining.remove(best)
+            if self.name in ("ucb_kb", "ei_kb"):
+                denom = cov[best, best] + self.gp.kernel["noise"] * self.gp.y_std ** 2
+                cov -= np.outer(cov[:, best], cov[best, :]) / denom
+        predictions = tuple(BOPrediction.scalar(c.candidate_id, mean=float(means[i]), std=float(initial_std[i]),
+                                                acquisition_score=float(scores[i]))
+                            for i, c in enumerate(candidates))
+        return BOSelectionResult(tuple(candidates[i].candidate_id for i in chosen), predictions=predictions)
