@@ -94,6 +94,16 @@ def stage_scorer(context, cache, tasks, selector):
                     digest = hashlib.sha256((dest / name).read_bytes()).hexdigest()
                     if digest != "b306dcb7e76caec54e376542916aae14a32abd6c2f6fa8b871ec10ffe80b41ac":
                         raise RuntimeError("SU2 archive differs from the pinned upstream checksum")
+    if selector == "s6":
+        dest = context / "support" / "D684"
+        dest.mkdir(parents=True, exist_ok=True)
+        ri2_name = "refractiveindex.info-database-ddaffcc15c488a1e17846c239b28f04b63202097.zip"
+        ri2_src = cache / "support" / "D684" / ri2_name
+        if ri2_src.is_file():
+            digest = hashlib.sha256(ri2_src.read_bytes()).hexdigest()
+            if digest != "f37d995a2f5c5ae6a3c33c73c561a6ea59c1fd1c2082c5aefc9db0e173efa1df":
+                raise RuntimeError("refractiveindex2 archive differs from the pinned checksum")
+            shutil.copy2(ri2_src, dest / ri2_name)
 
 
 def image_name(selector, tag):
