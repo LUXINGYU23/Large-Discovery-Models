@@ -152,6 +152,9 @@ hypothesis_id、modification、evidence、artifact_refs，碰撞退回原分支�
 
 旧 profile 的 task_description 可能暴露后端实现，因此不自动复制到 research_task。
 API 凭据继续由原 credential 配置读取，不写入任务描述。
+128 条带元数据的候选文件可能超过短响应限制。profile 可设置 `max_output_tokens`，并用
+`research_tool_budgets` 指定正整数 `read`／`write`／`bash` 上限（例如各 48）；网络工具仍关闭。
+分支应分块写入或用简短脚本构造其设计，提交前检查保存的 JSON 恰好包含 128 条合法、不同序列。
 
 ```bash
 # 在线准备完成后才执行；需要实际 profile、Hub 和任务输入。

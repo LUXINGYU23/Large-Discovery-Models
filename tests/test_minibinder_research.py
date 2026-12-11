@@ -155,7 +155,7 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     args=options(tmp_path)
     args.agent_profile=tmp_path/'provider.json'
     args.agent_profile.write_text(json.dumps(dict(research_task={'target':'IL7RA','description':'design binders'},
-        max_provider_calls=1000,wall_time_seconds=3600,turn_seconds=180,
+        max_provider_calls=1000,wall_time_seconds=3600,turn_seconds=180,research_tool_budgets={'bash':48},
         base_url='https://provider.invalid/v1',model='test',thinking='off',max_output_tokens=4096,
         sidecar_image='test-sidecar',cache_root=str(tmp_path/'cache'),
         guest_runtime=dict(image_ref='ldm/minibinder:0123456789ab',recipe_sha256='1'*64,
@@ -183,6 +183,7 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     config=captured['config']
     assert config.profiles[0].skill_dirs and config.profiles[0].skill_dir_sha256
     assert config.submission_contract.tool_name=='submit_research_action'
+    assert config.limits.tool_call_budgets['bash']==48
     instructions=(researcher.root/'tree/main/main-research.md').read_text(encoding='utf-8')
     assert 'finish with submit_research_action, not submit_research' in instructions
     assert '/workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md' in instructions

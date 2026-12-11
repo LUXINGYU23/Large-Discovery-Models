@@ -156,15 +156,20 @@ class PiResearcher:
         atomic_json_write(root/'public-context.json', public_context or {})
         extension = SKILLS.parent/'research.mjs'
         tools = ('get_public_observations', 'get_gp_recommendation', 'get_research_status')
+        budgets = {'read':24, 'write':24, 'bash':16, 'web_search':0, 'web_fetch':0,
+                   **{tool:8 for tool in tools}}
+        overrides = p.get('research_tool_budgets', {})
+        if (not isinstance(overrides, dict) or set(overrides)-{'read','write','bash'}
+                or any(type(value) is not int or value < 1 for value in overrides.values())):
+            raise ValueError('research_tool_budgets accepts positive read/write/bash limits only')
+        budgets.update(overrides)
         config = PiHarnessConfig(artifact_root=Path('/artifacts'), profiles=profiles,
             campaign_id=self.args.campaign_id, task_id='minibinder', case_id='minibinder-research',
             seed=self.args.seed, submission_contract=contract, base_url=p['base_url'], model=p['model'],
             guest_runtime=PiGuestRuntime(**p['guest_runtime']), thinking=p.get('thinking', 'off'),
             context7_enabled=False, force_first_tool_call=False,
             tool_extensions=(HarnessToolExtension(Path('/task_tools/research.mjs'), file_sha256(extension), tools),),
-            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'],
-                tool_call_budgets={'read':24, 'write':24, 'bash':16, 'web_search':0, 'web_fetch':0,
-                                  **{tool:8 for tool in tools}}),
+            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets),
             provider_request_body={'max_output_tokens':p['max_output_tokens']}, fork_sources=sources or {})
         # No host project/run/oracle mount, evaluation socket, Hub token or network
         # tool extension. Guests can only submit proposals/actions to the host.
@@ -261,6 +266,9 @@ class PiResearcher:
                 'candidate_fields':['sequence','parent_sequence','hypothesis_id','modification','evidence','artifact_refs'],
                 'instructions':'Read the research skill. Write {"candidates": [...]} to candidates.json; '
                     'each candidate has all candidate_fields, parent_sequence can be null. '
+                    'For a large file use compact generation scripts or multiple writes, not a truncated giant tool call. '
+                    'Before submission parse the saved file, verify exactly required_count distinct legal sequences '
+                    'and all required metadata. Repair missing entries before submitting. '
                     'Use existing artifact references or an empty list. Submit with submit_candidates. '
                     'No evaluation requests are permitted from a proposal branch.'}
             turns.append(HarnessTurn(role, f'{role}_expansion_{context["expansion_index"]}', context['expansion_index'],
