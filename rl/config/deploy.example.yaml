@@ -1,0 +1,55 @@
+# Copy outside the repository and replace paths, image and network address.
+data_root: /path/to/ldm-rl/runs/prod
+providers: /path/to/ldm-rl/config/providers.yaml
+storage: {backend: local}
+# Optional S3-compatible object storage (install the `[s3]` extra; replace all placeholders):
+# storage:
+#   backend: s3
+#   endpoint_url: https://s3.<region>.example.com
+#   bucket: <bucket>
+#   prefix: <prefix>
+#   region: <region>
+#   addressing_style: virtual
+#   credentials_file: /path/to/s3-credentials.json
+#   # bypass_proxy: true
+database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
+gateway:
+  listen: "0.0.0.0:8900"
+  url: "http://container-reachable-host:8900"
+  state_dir: "{data_root}/gateway"
+scheduler:
+  slots: {episode: 16, campaign: 2, scorer: 4}
+  # Execution backend (defaults to local_docker when omitted).
+  # Set type to any registered backend, or use composite to route by task kind:
+  # backend:
+  #   type: composite
+  #   backends:
+  #     local: {type: local_docker}
+  #     remote: {type: "<registered-backend>", slots: {episode: 16, scorer: 4}}
+  #   by_kind: {campaign: local, episode: remote, close: remote}
+  backend: {type: local_docker}
+  duty_cycle: 1.0
+  lease_sec: 120
+  heartbeat_sec: 30
+  retry_backoff_sec: 30
+  throttle_ratio: 0.2
+tts:
+  sidecar_image: "ldm-pi-harness:ldmrl-<sha>"
+  guest_dir: /path/to/guest
+  guest_cache: /path/to/guest-cache
+  guest_task_id: replace-with-task-id
+  guest_label: replace-with-label
+verify:
+  real_providers: [deepseek/replace-with-model-id]
+# Optional sandbox settings are documented in rl/docs/config/sandbox.md.
+# sandbox:
+#   providers:
+#     cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}
+#     docker: {type: docker, caps: [SYS_ADMIN]}
+#   profiles:
+#     task-cpu: {provider: cloud, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+#   images: {cloud: {logical-agent-image: platform-image}}
+#   layout: {user: ldmagent, readonly: permissions, egress: open, hide_platform_dirs: false}
+#   runtime: {pi: {mode: image}}
+#   scorer_profile: task-cpu
+#   ledger: "{data_root}/sandbox/ledger.jsonl"

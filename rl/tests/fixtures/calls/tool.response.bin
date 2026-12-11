@@ -1,0 +1,20 @@
+event: response.created
+data: {"type": "response.created", "response": {"id": "resp_7b2f6974f80e4aa4a7969003c038d349", "object": "response", "created_at": 0, "model": "fake", "status": "in_progress", "error": null, "incomplete_details": null, "output": [], "usage": {"input_tokens": 50, "output_tokens": 5, "total_tokens": 55, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}}}
+
+event: response.output_item.added
+data: {"type": "response.output_item.added", "output_index": 0, "item": {"id": "fc_9f2cd713a7e246afb3189ebd79c2df1e", "type": "function_call", "call_id": "call_1b36eaa07a2c4d17bad6fa6347f40d5e", "name": "bash", "arguments": "", "status": "completed"}}
+
+event: response.function_call_arguments.delta
+data: {"type": "response.function_call_arguments.delta", "output_index": 0, "item_id": "fc_9f2cd713a7e246afb3189ebd79c2df1e", "delta": "{\"command\": \"printf \\\"a%.0s\\\" {1..12000}\"}"}
+
+event: response.function_call_arguments.done
+data: {"type": "response.function_call_arguments.done", "output_index": 0, "item_id": "fc_9f2cd713a7e246afb3189ebd79c2df1e", "arguments": "{\"command\": \"printf \\\"a%.0s\\\" {1..12000}\"}"}
+
+event: response.output_item.done
+data: {"type": "response.output_item.done", "output_index": 0, "item": {"id": "fc_9f2cd713a7e246afb3189ebd79c2df1e", "type": "function_call", "call_id": "call_1b36eaa07a2c4d17bad6fa6347f40d5e", "name": "bash", "arguments": "{\"command\": \"printf \\\"a%.0s\\\" {1..12000}\"}", "status": "completed"}}
+
+event: response.completed
+data: {"type": "response.completed", "response": {"id": "resp_7b2f6974f80e4aa4a7969003c038d349", "object": "response", "created_at": 0, "model": "fake", "status": "completed", "error": null, "incomplete_details": null, "output": [{"id": "fc_9f2cd713a7e246afb3189ebd79c2df1e", "type": "function_call", "call_id": "call_1b36eaa07a2c4d17bad6fa6347f40d5e", "name": "bash", "arguments": "{\"command\": \"printf \\\"a%.0s\\\" {1..12000}\"}", "status": "completed"}], "usage": {"input_tokens": 50, "output_tokens": 5, "total_tokens": 55, "input_tokens_details": {"cached_tokens": 0}, "output_tokens_details": {"reasoning_tokens": 0}}}}
+
+data: [DONE]
+

@@ -1,0 +1,67 @@
+# Copy outside the repository (e.g. ~/.config/ldm/remote.yaml) and replace hosts, paths, and image names.
+# Do not commit real connection details, hostnames, or credentials.
+default: h20-rl
+
+targets:
+  h20-rl:
+    driver: ssh
+    conn_file: /path/to/h20_conn.json
+    work_root: /path/to/ldm-rl-work
+    uv_bin: /path/to/uv
+    python: /usr/bin/python3.12
+    # Use an isolated venv_name; `rl/scripts/remote_run.sh` passes `--project rl`,
+    # creating `${venv_name}--rl` under `${work_root}/cache`.
+    venv_name: venv-py312
+    # Optional read-only extra PYTHONPATH entries (e.g. Discovery Suite cache):
+    # extra_pythonpath:
+    #   - /path/to/ldm-rl-work/cache/ds/replace-with-ds-tag
+    cuda_visible_devices: ""
+    nice: 10
+
+  gpu-host:
+    driver: ssh
+    # Use `host` for direct SSH, or replace with `relays` + `inner` / `conn_file`.
+    host: user@gpu-host.example.com
+    work_root: /path/to/ldm-rl-work
+    uv_bin: uv
+    python: python3.12
+    # Set to null to keep host GPU visibility instead of hiding GPUs.
+    cuda_visible_devices: null
+    nice: 0
+
+  delta-cpu:
+    driver: delta_sandbox
+    cli_bin: delta-cli
+    image_name: replace-with-cpu-image-name
+    cpu: 4
+    memory: 8Gi
+    gpu: 0
+    # Lifetime in minutes; use a longer value for a detached control sandbox.
+    max_life: 1200
+    # Defaults to OPENSANDBOX_ID; set to null or "" to disable injection.
+    sandbox_id_env: OPENSANDBOX_ID
+    ready_timeout: 600
+    shared_workspace: false
+    workdir_subdir: rl
+    # Optional setup command (skipped when --no-venv is passed):
+    # setup_cmd: uv sync --project rl --group dev --no-install-project
+    # Optional non-sensitive environment variables:
+    # env:
+    #   PYTHONUNBUFFERED: "1"
+
+  delta-gpu:
+    driver: delta_sandbox
+    cli_bin: delta-cli
+    image_name: replace-with-gpu-image-name
+    cpu: 4
+    memory: 16Gi
+    gpu: 1
+    gpu_mem: 16000
+    gpu_type: replace-with-gpu-type
+    max_life: 120
+    ready_timeout: 600
+    # With shared_workspace: false, synchronous runs destroy the sandbox after the
+    # command exits. Upload checkpoints or artifacts to external storage before exit,
+    # or set shared_workspace: true and write outputs under /workspace/{user_id}.
+    shared_workspace: false
+    workdir_subdir: rl

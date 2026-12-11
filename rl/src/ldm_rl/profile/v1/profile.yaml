@@ -1,0 +1,11 @@
+version: "v1.2"
+pi_version: "0.85.1"
+tools: [read, bash, edit, write, submit_candidates]
+agents_md: AGENTS.md
+runtime_md: runtime.md
+skills: [experimental-design, scientific-critical-thinking, research-history]
+first_message: first_message.md
+limits: {wall_time_sec: 1800}
+nudge: {max: 2}
+compaction: {enabled: true, reserveTokens: 65536, keepRecentTokens: 20000}
+network: none
