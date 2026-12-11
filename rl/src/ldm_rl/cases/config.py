@@ -1,68 +1,34 @@
 """Load case configuration and check the selection pool budget."""
-
-from dataclasses import dataclass, field
+from dataclasses import field, make_dataclass
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 CASES_DIR = Path(__file__).resolve().parent
-
-
-@dataclass(frozen=True)
-class CaseConfig:
-    case_id: str
-    version: str
-    metric: str
-    direction: str
-    candidate: dict[str, Any]
-    images: dict[str, Any]
-    scorer: dict[str, Any]
-    bo: dict[str, Any]
-    reward: dict[str, Any]
-    public: dict[str, Any]
-    campaign: dict[str, Any]
-    root: Path = field(repr=False, compare=False)
-    backend: str = "discovery_suite"
-
-    @classmethod
-    def load(cls, path: str | Path, m: int = 4) -> "CaseConfig":
-        """Load a case configuration from a YAML file path or bundled case ID."""
-        return load_case(path, m=m)
+CaseConfig = make_dataclass("CaseConfig", [
+    ("case_id", str), ("version", str), ("metric", str), ("direction", str), ("candidate", dict[str, Any]),
+    ("images", dict[str, Any]), ("scorer", dict[str, Any]), ("bo", dict[str, Any]), ("reward", dict[str, Any]),
+    ("public", dict[str, Any]), ("campaign", dict[str, Any]), ("root", Path, field(repr=False, compare=False)),
+    ("backend", str, "discovery_suite"),
+], frozen=True, namespace={"__module__": __name__, "load": classmethod(lambda cls, path, m=4: load_case(path, m=m))})
 
 
 def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = None) -> Path:
-    """Resolve a bundled case ID (or existing case.yaml path) to its YAML file."""
-    raw = Path(case_id)
-    if raw.is_file():
+    if (raw := Path(case_id)).is_file():
         return raw
-    root = CASES_DIR if cases_dir is None else Path(cases_dir)
-    name = str(case_id).strip()
+    root, name = Path(cases_dir) if cases_dir is not None else CASES_DIR, str(case_id).strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise FileNotFoundError(f"case configuration not found: {case_id!r}")
-    candidates = (
-        root / name / "case.yaml",
-        root / "db50" / name / "case.yaml",
-        root / "db50" / name.upper() / "case.yaml",
-        root / "db50" / name.lower() / "case.yaml",
-    )
-    seen: set[Path] = set()
-    for candidate in candidates:
-        if candidate in seen:
-            continue
-        seen.add(candidate)
-        if candidate.is_file():
-            return candidate
+    for cand in dict.fromkeys((root / name / "case.yaml", root / "db50" / name / "case.yaml",
+                               root / "db50" / name.upper() / "case.yaml", root / "db50" / name.lower() / "case.yaml")):
+        if cand.is_file():
+            return cand
     raise FileNotFoundError(f"case configuration not found for {case_id!r} under {root}")
 
-
 def load_case(path: str | Path, m: int = 4) -> CaseConfig:
-    """Load a case YAML file or bundled case ID; relative public paths start at its directory."""
     resolved = resolve_case_config_path(path)
-    with resolved.open(encoding="utf-8") as stream:
-        data = yaml.safe_load(stream)
-    case = CaseConfig(**data, root=resolved.parent.resolve())
-    minimum = max(m, case.campaign["leaves"]) * case.candidate["submit_max"]
-    if case.bo["selector"]["pool_size"] < minimum:
+    case = CaseConfig(**yaml.safe_load(resolved.read_text(encoding="utf-8")), root=resolved.parent.resolve())
+    if case.bo["selector"]["pool_size"] < (minimum := max(m, case.campaign["leaves"]) * case.candidate["submit_max"]):
         raise ValueError(f"selector pool_size must be at least {minimum}")
     return case

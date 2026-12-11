@@ -1,5 +1,4 @@
 """Remote sandbox tool host implementing HarnessClient's ToolHandler protocol."""
-
 from __future__ import annotations
 
 import base64
@@ -13,8 +12,9 @@ import tempfile
 import threading
 import time
 import uuid
+from collections import namedtuple
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -26,163 +26,74 @@ from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 
 logger = logging.getLogger(__name__)
+_ProfileSandbox = namedtuple("_ProfileSandbox", "sandbox_id image layout working_dir host_workspace read_only opened_at")
+_now = lambda: datetime.now(UTC).isoformat()
 
-_READ_SCRIPT = (
-    "import base64, errno, json, os, stat, sys\n"
-    "p, limit = sys.argv[1], int(sys.argv[2])\n"
-    "try:\n"
-    "    st = os.stat(p)\n"
-    "    if stat.S_ISDIR(st.st_mode):\n"
-    "        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), p)\n"
-    "    if st.st_size > limit:\n"
-    "        raise OSError(errno.EFBIG, 'file too large', p)\n"
-    "    with open(p, 'rb') as f:\n"
-    "        data = f.read(limit + 1)\n"
-    "    if len(data) > limit:\n"
-    "        raise OSError(errno.EFBIG, 'file too large', p)\n"
-    "    sys.stdout.write(json.dumps({'ok': True, 'dataBase64': base64.b64encode(data).decode('ascii')}))\n"
-    "except OSError as e:\n"
-    "    code = errno.errorcode.get(e.errno, 'EIO')\n"
-    "    syscall = 'read' if code in ('EISDIR', 'EFBIG') else 'open'\n"
-    "    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': syscall, "
-    "'path': p, 'message': e.strerror or str(e)}))\n"
-)
-
-_WRITE_SCRIPT = (
-    "import errno, json, sys\n"
-    "p = sys.argv[1]\n"
-    "try:\n"
-    "    data = sys.stdin.buffer.read()\n"
-    "    with open(p, 'wb') as f:\n"
-    "        f.write(data)\n"
-    "    sys.stdout.write(json.dumps({'ok': True}))\n"
-    "except OSError as e:\n"
-    "    code = errno.errorcode.get(e.errno, 'EIO')\n"
-    "    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': 'open', "
-    "'path': p, 'message': e.strerror or str(e)}))\n"
-)
-
-_MKDIR_SCRIPT = (
-    "import errno, json, os, sys\n"
-    "p = sys.argv[1]\n"
-    "try:\n"
-    "    os.makedirs(p, exist_ok=True)\n"
-    "    sys.stdout.write(json.dumps({'ok': True}))\n"
-    "except OSError as e:\n"
-    "    code = errno.errorcode.get(e.errno, 'EIO')\n"
-    "    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': 'mkdir', "
-    "'path': p, 'message': e.strerror or str(e)}))\n"
-)
-
-_ACCESS_SCRIPT = (
-    "import errno, json, os, sys\n"
-    "p = sys.argv[1]\n"
-    "try:\n"
-    "    os.stat(p)\n"
-    "    if not os.access(p, os.R_OK):\n"
-    "        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), p)\n"
-    "    sys.stdout.write(json.dumps({'ok': True}))\n"
-    "except OSError as e:\n"
-    "    code = errno.errorcode.get(e.errno, 'EIO')\n"
-    "    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': 'access', "
-    "'path': p, 'message': e.strerror or str(e)}))\n"
-)
-
-_STAT_SCRIPT = (
-    "import errno, json, os, stat, sys\n"
-    "p, ws = sys.argv[1], os.path.realpath(sys.argv[2])\n"
-    "try:\n"
-    "    st = os.stat(p)\n"
-    "    rp = os.path.realpath(p)\n"
-    "    logical = '/' + 'workspace'\n"
-    "    if ws != logical and (rp == ws or rp.startswith(ws + '/')):\n"
-    "        rp = logical + rp[len(ws):]\n"
-    "    kind = 'file' if stat.S_ISREG(st.st_mode) else 'dir' if stat.S_ISDIR(st.st_mode) else 'other'\n"
-    "    sys.stdout.write(json.dumps({'ok': True, 'type': kind, 'size': st.st_size, 'realpath': rp}))\n"
-    "except OSError as e:\n"
-    "    code = errno.errorcode.get(e.errno, 'EIO')\n"
-    "    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': 'stat', "
-    "'path': p, 'message': e.strerror or str(e)}))\n"
-)
+_FS_SCRIPT = """import base64, errno, json, os, stat, sys
+op, p, out = sys.argv[1], sys.argv[2], {'ok': True}
+try:
+    if op == 'read':
+        lim, st = int(sys.argv[3]), os.stat(p)
+        if stat.S_ISDIR(st.st_mode): raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), p)
+        if st.st_size > lim: raise OSError(errno.EFBIG, 'file too large', p)
+        with open(p, 'rb') as f: data = f.read(lim + 1)
+        if len(data) > lim: raise OSError(errno.EFBIG, 'file too large', p)
+        out['dataBase64'] = base64.b64encode(data).decode('ascii')
+    elif op == 'write':
+        with open(p, 'wb') as f: f.write(sys.stdin.buffer.read())
+    elif op == 'mkdir': os.makedirs(p, exist_ok=True)
+    elif op == 'access':
+        os.stat(p)
+        if not os.access(p, os.R_OK): raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), p)
+    else:
+        st, rp, ws, logical = os.stat(p), os.path.realpath(p), os.path.realpath(sys.argv[3]), '/' + 'workspace'
+        if ws != logical and (rp == ws or rp.startswith(ws + '/')): rp = logical + rp[len(ws):]
+        out.update(type='file' if stat.S_ISREG(st.st_mode) else 'dir' if stat.S_ISDIR(st.st_mode) else 'other', size=st.st_size, realpath=rp)
+    sys.stdout.write(json.dumps(out))
+except OSError as e:
+    code = errno.errorcode.get(e.errno, 'EIO')
+    sc = ('read' if code in ('EISDIR', 'EFBIG') else 'open') if op == 'read' else ('open' if op == 'write' else op)
+    sys.stdout.write(json.dumps({'ok': False, 'errno_code': code, 'syscall': sc, 'path': p, 'message': e.strerror or str(e)}))
+"""
 
 
-@dataclass(frozen=True)
-class _ProfileSandbox:
-    sandbox_id: str
-    image: str
-    layout: dict[str, Any]
-    working_dir: str
-    host_workspace: Path
-    read_only: tuple[str, ...]
-    opened_at: str
+def _rm_path(path: Path) -> None:
+    if os.path.lexists(path):
+        (shutil.rmtree if path.is_dir() and not path.is_symlink() else Path.unlink)(path)
 
+def _req(cond: Any, code: str, syscall: str, path: str, msg: str) -> None:
+    if not cond:
+        raise HarnessToolError(code, syscall, path, msg)
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _workspace_relative_dir(guest_path: str) -> str | None:
-    p = PurePosixPath(guest_path)
-    if p.is_absolute() and len(p.parts) >= 3 and p.parts[1] == "workspace":
-        return "/".join(p.parts[2:])
-    return None
-
+def _nonempty_str(val: Any, syscall: str, label: str) -> str:
+    _req(isinstance(val, str) and val, "EINVAL", syscall, str(val or ""), f"{label} must be a non-empty string")
+    return val
 
 class RemoteToolHost:
     """Manage all per-session sandboxes for one HarnessClient lifecycle; implements ToolHandler."""
-
-    def __init__(
-        self,
-        provider: SandboxProvider,
-        spec_for: Callable[[str], SandboxSpec],
-        layout: dict[str, Any],
-        *,
-        artifact_root: Path,
-        mounts: dict[str, Path],
-        owner: str = "",
-        guest_env: dict[str, str] | None = None,
-        max_rpc_bytes: int = 32 * 1024 * 1024,
-        default_exec_timeout_sec: float = 1800.0,
-    ) -> None:
-        self.provider = provider
-        self.spec_for = spec_for
-        self.layout = dict(layout)
-        self.artifact_root = Path(artifact_root).resolve()
-        self.mounts = {str(guest): Path(host).resolve() for guest, host in mounts.items()}
-        self.owner = owner
+    def __init__(self, provider: SandboxProvider, spec_for: Callable[[str], SandboxSpec], layout: dict[str, Any], *,
+                 artifact_root: Path, mounts: dict[str, Path], owner: str = "", guest_env: dict[str, str] | None = None,
+                 max_rpc_bytes: int = 32 * 1024 * 1024, default_exec_timeout_sec: float = 1800.0) -> None:
+        self.provider, self.spec_for, self.layout = provider, spec_for, dict(layout)
+        self.artifact_root, self.owner = Path(artifact_root).resolve(), owner
+        self.mounts = {str(g): Path(h).resolve() for g, h in mounts.items()}
         self.guest_env = dict(guest_env) if guest_env is not None else None
-        self.max_rpc_bytes = int(max_rpc_bytes)
-        self.default_exec_timeout_sec = float(default_exec_timeout_sec)
-
-        self._lock = threading.Lock()
-        self._log_lock = threading.Lock()
-        self._closed = False
-        self._profile_locks: dict[str, threading.Lock] = {}
-        self._sessions: dict[str, _ProfileSandbox] = {}
-        self._created_sids: set[str] = set()
+        self.max_rpc_bytes, self.default_exec_timeout_sec = int(max_rpc_bytes), float(default_exec_timeout_sec)
+        self._lock, self._log_lock, self._closed = threading.Lock(), threading.Lock(), False
+        self._profile_locks, self._sessions, self._created_sids = {}, {}, set()
 
     def __call__(self, request: HarnessToolRequest) -> dict[str, Any]:
         started = time.monotonic()
-        meta: dict[str, Any] = {
-            "exit_code": None,
-            "bytes_in": 0,
-            "bytes_out": 0,
-            "sandbox_id": self._sandbox_id_for(request.profile_id),
-        }
+        with self._lock:
+            sess = self._sessions.get(request.profile_id)
+        meta: dict[str, Any] = {"exit_code": None, "bytes_in": 0, "bytes_out": 0, "sandbox_id": sess.sandbox_id if sess else None}
         error_record: dict[str, Any] | str | None = None
         try:
-            handler = {
-                "open": self._op_open,
-                "exec": self._op_exec,
-                "read_file": self._op_read_file,
-                "write_file": self._op_write_file,
-                "mkdir": self._op_mkdir,
-                "access": self._op_access,
-                "stat": self._op_stat,
-                "sync": self._op_sync,
-            }.get(request.op)
-            if handler is None:
-                raise HarnessToolError("EINVAL", request.op, "", f"unsupported tool op: {request.op}")
+            handler = {"open": self._op_open, "exec": self._op_exec, "write_file": self._op_write_file, "sync": self._op_sync,
+                       "read_file": lambda r, m: self._fs_op(r, m, "read", "open", (str(self.max_rpc_bytes),)),
+                       "mkdir": lambda r, m: self._fs_op(r, m, "mkdir", "mkdir"), "access": lambda r, m: self._fs_op(r, m, "access", "access"),
+                       "stat": lambda r, m: self._fs_op(r, m, "stat", "stat", ("/workspace",))}.get(request.op)
+            _req(handler is not None, "EINVAL", request.op, "", f"unsupported tool op: {request.op}")
             return handler(request, meta)
         except HarnessToolError as exc:
             error_record = exc.to_dict()
@@ -197,57 +108,32 @@ class RemoteToolHost:
     def _try_kill(self, sid: str) -> bool:
         try:
             self.provider.kill(sid)
+            return True
         except Exception as exc:
             logger.warning("failed to kill sandbox %s: %s", sid, exc)
             return False
-        return True
 
     def close(self) -> None:
-        """Kill all sandboxes created by this host (thread-safe, idempotent)."""
         with self._lock:
             self._closed = True
-            sids = set(self._created_sids)
-            sids.update(session.sandbox_id for session in self._sessions.values())
-        killed: set[str] = set()
-        for sid in sids:
-            if self._try_kill(sid):
-                killed.add(sid)
-        if killed:
+            sids = set(self._created_sids) | {s.sandbox_id for s in self._sessions.values()}
+        if killed := {sid for sid in sids if self._try_kill(sid)}:
             with self._lock:
                 self._created_sids.difference_update(killed)
-                for profile_id in [pid for pid, sess in self._sessions.items() if sess.sandbox_id in killed]:
-                    self._sessions.pop(profile_id, None)
-
-    def _sandbox_id_for(self, profile_id: str) -> str | None:
-        with self._lock:
-            session = self._sessions.get(profile_id)
-            return session.sandbox_id if session is not None else None
-
-    def _profile_lock(self, profile_id: str) -> threading.Lock:
-        with self._lock:
-            lock = self._profile_locks.get(profile_id)
-            if lock is None:
-                lock = threading.Lock()
-                self._profile_locks[profile_id] = lock
-            return lock
+                for pid in [p for p, s in self._sessions.items() if s.sandbox_id in killed]:
+                    self._sessions.pop(pid, None)
 
     def _require_session(self, profile_id: str, op: str, path: str = "") -> _ProfileSandbox:
         with self._lock:
-            if self._closed:
-                raise HarnessToolError("EIO", op, path, "tool host is closed")
+            _req(not self._closed, "EIO", op, path, "tool host is closed")
             session = self._sessions.get(profile_id)
-        if session is None:
-            raise HarnessToolError("EIO", op, path, f"sandbox not opened for profile {profile_id}")
+        _req(session is not None, "EIO", op, path, f"sandbox not opened for profile {profile_id}")
         return session
 
     def _has_prior_turn_record(self, profile_id: str, turn_id: str | None) -> bool:
-        if not turn_id:
+        if not turn_id or not ((tr := self.artifact_root / "sessions" / profile_id / "turns" / turn_id) / "input.json").exists():
             return False
-        turn_root = self.artifact_root / "sessions" / profile_id / "turns" / turn_id
-        if not (turn_root / "input.json").exists():
-            return False
-        rpc_log = turn_root / "tool_rpc.jsonl"
-        if rpc_log.is_file():
+        if (rpc_log := tr / "tool_rpc.jsonl").is_file():
             for line in rpc_log.read_text(encoding="utf-8").splitlines():
                 if not line.strip():
                     continue
@@ -257,355 +143,135 @@ class RemoteToolHost:
                     return True
                 if row.get("op") == "open" and row.get("sandbox_id"):
                     return True
-        return (
-            (turn_root / "provider_index.jsonl").exists()
-            or (turn_root / "provider").exists()
-            or (turn_root / "attempts").exists()
-        )
+        return any((tr / p).exists() for p in ("provider_index.jsonl", "provider", "attempts"))
 
     def _op_open(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        args = request.args
-        raw_workspace = args.get("workspace")
-        if not isinstance(raw_workspace, str) or not raw_workspace:
-            raise HarnessToolError("EINVAL", "open", str(raw_workspace or ""), "workspace must be a non-empty string")
-        host_ws = (self.artifact_root / raw_workspace).resolve()
+        raw_ws = _nonempty_str(request.args.get("workspace"), "open", "workspace")
+        host_ws = (self.artifact_root / raw_ws).resolve()
         try:
             host_ws.relative_to(self.artifact_root)
         except ValueError as exc:
-            raise HarnessToolError("EACCES", "open", raw_workspace, "workspace escapes artifact root") from exc
-
-        read_only_raw = args.get("readOnly") or []
-        read_only = tuple(str(item) for item in read_only_raw if isinstance(item, str))
-
-        with self._profile_lock(request.profile_id):
+            raise HarnessToolError("EACCES", "open", raw_ws, "workspace escapes artifact root") from exc
+        read_only = tuple(str(x) for x in (request.args.get("readOnly") or []) if isinstance(x, str))
+        with self._lock:
+            lock = self._profile_locks.setdefault(request.profile_id, threading.Lock())
+        with lock:
             with self._lock:
-                if self._closed:
-                    raise HarnessToolError("EIO", "open", "/workspace", "tool host is closed")
+                _req(not self._closed, "EIO", "open", "/workspace", "tool host is closed")
                 existing = self._sessions.get(request.profile_id)
             if existing is not None:
                 meta["sandbox_id"] = existing.sandbox_id
-                return {
-                    "sandbox_id": existing.sandbox_id,
-                    "image": existing.image,
-                    "layout": existing.layout,
-                    "opened_at": existing.opened_at,
-                    "reseeded": False,
-                }
-
-            reseeded = self._has_prior_turn_record(request.profile_id, request.turn_id)
-            spec = self.spec_for(request.profile_id)
+                return {"sandbox_id": existing.sandbox_id, "image": existing.image, "layout": existing.layout, "opened_at": existing.opened_at, "reseeded": False}
+            reseeded, spec, sid = self._has_prior_turn_record(request.profile_id, request.turn_id), self.spec_for(request.profile_id), None
             try:
                 sid = self.provider.create(spec)
-            except (SandboxError, OSError) as exc:
-                raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
-
-            with self._lock:
-                self._created_sids.add(sid)
-                closed_during_create = self._closed
-            if closed_during_create:
-                if self._try_kill(sid):
-                    with self._lock:
-                        self._created_sids.discard(sid)
-                raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
-
-            meta["sandbox_id"] = sid
-            try:
-                extra = {guest: path for guest, path in self.mounts.items() if guest != "/workspace/inputs"}
-                inputs = self.mounts.get("/workspace/inputs")
-                seed = host_ws if host_ws.is_dir() else None
-                if inputs is not None:
-                    applied = TaskLayout.apply(
-                        self.provider,
-                        sid,
-                        layout=self.layout,
-                        workspace_seed=seed,
-                        inputs=inputs,
-                        extra=extra,
-                    )
-                else:
-                    with tempfile.TemporaryDirectory() as empty_inputs:
-                        applied = TaskLayout.apply(
-                            self.provider,
-                            sid,
-                            layout=self.layout,
-                            workspace_seed=seed,
-                            inputs=Path(empty_inputs),
-                            extra=extra,
-                        )
-                mk_tmp = self.provider.exec(sid, "mkdir -p /ldm/tmp", timeout_sec=60)
-                if mk_tmp.timed_out or mk_tmp.exit_code != 0:
-                    raise SandboxError(mk_tmp.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
-                working_dir = self.provider.working_dir(sid)
+                with self._lock:
+                    self._created_sids.add(sid)
+                    _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
+                meta["sandbox_id"], inputs = sid, self.mounts.get("/workspace/inputs")
+                with (nullcontext(inputs) if inputs is not None else tempfile.TemporaryDirectory()) as inp:
+                    applied = TaskLayout.apply(self.provider, sid, layout=self.layout, workspace_seed=host_ws if host_ws.is_dir() else None,
+                                               inputs=Path(inp), extra={g: p for g, p in self.mounts.items() if g != "/workspace/inputs"})
+                mk = self.provider.exec(sid, "mkdir -p /ldm/tmp", timeout_sec=60)
+                if mk.timed_out or mk.exit_code != 0:
+                    raise SandboxError(mk.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
+                session = _ProfileSandbox(sid, spec.image, applied, self.provider.working_dir(sid), host_ws, read_only, _now())
+                with self._lock:
+                    _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
+                    self._sessions[request.profile_id] = session
             except Exception as exc:
-                if self._try_kill(sid):
+                if sid is not None and self._try_kill(sid):
                     with self._lock:
                         self._created_sids.discard(sid)
                 if isinstance(exc, HarnessToolError):
                     raise
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
-
-            opened_at = _now()
-            session = _ProfileSandbox(
-                sandbox_id=sid,
-                image=spec.image,
-                layout=applied,
-                working_dir=working_dir,
-                host_workspace=host_ws,
-                read_only=read_only,
-                opened_at=opened_at,
-            )
-            with self._lock:
-                if self._closed:
-                    should_kill = True
-                else:
-                    self._sessions[request.profile_id] = session
-                    should_kill = False
-            if should_kill:
-                if self._try_kill(sid):
-                    with self._lock:
-                        self._created_sids.discard(sid)
-                raise HarnessToolError("EIO", "open", "/workspace", "tool host closed during open")
-
-            return {
-                "sandbox_id": sid,
-                "image": spec.image,
-                "layout": applied,
-                "opened_at": opened_at,
-                "reseeded": reseeded,
-            }
+            return {"sandbox_id": sid, "image": spec.image, "layout": applied, "opened_at": session.opened_at, "reseeded": reseeded}
 
     def _op_exec(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         args = request.args
-        command = args.get("command")
-        if not isinstance(command, str):
-            raise HarnessToolError("EINVAL", "exec", "", "command must be a string")
-        cwd = args.get("cwd") or "/workspace"
-        if not isinstance(cwd, str):
-            raise HarnessToolError("EINVAL", "exec", "", "cwd must be a string")
-        shell_raw = args.get("shell") or ["/bin/bash", "-c"]
-        if not isinstance(shell_raw, list) or not shell_raw or not all(isinstance(x, str) for x in shell_raw):
-            raise HarnessToolError("EINVAL", "exec", cwd, "shell must be a non-empty string list")
-        timeout_raw = args.get("timeoutSec")
-        if timeout_raw is None:
-            timeout_sec = self.default_exec_timeout_sec
-        else:
-            timeout_sec = float(timeout_raw)
-            if timeout_sec <= 0:
-                raise HarnessToolError("EINVAL", "exec", cwd, "timeoutSec must be positive")
-        env = args.get("env") or self.guest_env
-
+        command, cwd, shell = args.get("command"), args.get("cwd") or "/workspace", args.get("shell") or ["/bin/bash", "-c"]
+        _req(isinstance(command, str), "EINVAL", "exec", "", "command must be a string")
+        _req(isinstance(cwd, str), "EINVAL", "exec", "", "cwd must be a string")
+        _req(isinstance(shell, list) and shell and all(isinstance(x, str) for x in shell), "EINVAL", "exec", cwd, "shell must be a non-empty string list")
+        timeout = self.default_exec_timeout_sec if args.get("timeoutSec") is None else float(args["timeoutSec"])
+        _req(timeout > 0, "EINVAL", "exec", cwd, "timeoutSec must be positive")
         session = self._require_session(request.profile_id, "exec", cwd)
-        meta["sandbox_id"] = session.sandbox_id
-        meta["bytes_in"] = len(command.encode("utf-8"))
-
-        shell_cmd = shlex.join([*shell_raw, command])
-        full_cmd = TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shell_cmd} ) 2>&1", cwd=cwd, env=env)
+        meta["sandbox_id"], meta["bytes_in"] = session.sandbox_id, len(command.encode("utf-8"))
+        cmd = TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=args.get("env") or self.guest_env)
         try:
-            result = self.provider.exec(
-                session.sandbox_id,
-                full_cmd,
-                timeout_sec=timeout_sec,
-                cancel=request.cancelled,
-            )
+            res = self.provider.exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "exec", cwd, str(exc)) from exc
+        out = res.stdout + res.stderr
+        if truncated := len(out) > self.max_rpc_bytes:
+            out = out[-self.max_rpc_bytes:]
+        meta["exit_code"], meta["bytes_out"] = res.exit_code, len(out)
+        return {"exitCode": res.exit_code, "timedOut": res.timed_out, "outputBase64": base64.b64encode(out).decode("ascii"), "truncatedHead": truncated}
 
-        output = result.stdout + result.stderr
-        truncated_head = len(output) > self.max_rpc_bytes
-        if truncated_head:
-            output = output[-self.max_rpc_bytes:]
-        meta["exit_code"] = result.exit_code
-        meta["bytes_out"] = len(output)
-        return {
-            "exitCode": result.exit_code,
-            "timedOut": result.timed_out,
-            "outputBase64": base64.b64encode(output).decode("ascii"),
-            "truncatedHead": truncated_head,
-        }
-
-    def _run_agent_python(
-        self,
-        session: _ProfileSandbox,
-        script: str,
-        argv: list[str],
-        *,
-        op: str,
-        path: str,
-        cancel: threading.Event | None = None,
-        stdin_stage_path: str | None = None,
-    ) -> dict[str, Any]:
-        py_cmd = shlex.join(["python3", "-c", script, *argv])
-        agent_cmd = TaskLayout.agent_command(session.layout, py_cmd, cwd="/workspace", env=None)
+    def _run_agent_python(self, session: _ProfileSandbox, argv: list[str], *, op: str, path: str,
+                          cancel: threading.Event | None = None, stdin_stage_path: str | None = None) -> dict[str, Any]:
+        cmd = TaskLayout.agent_command(session.layout, shlex.join(["python3", "-c", _FS_SCRIPT, *argv]), cwd="/workspace", env=None)
         if stdin_stage_path is not None:
-            q_stage = shlex.quote(stdin_stage_path)
-            full_cmd = f"( {agent_cmd} ) < {q_stage}; rc=$?; rm -f {q_stage}; exit $rc"
-        else:
-            full_cmd = agent_cmd
+            cmd = f"( {cmd} ) < {(q := shlex.quote(stdin_stage_path))}; rc=$?; rm -f {q}; exit $rc"
         try:
-            result = self.provider.exec(session.sandbox_id, full_cmd, timeout_sec=60, cancel=cancel)
+            res = self.provider.exec(session.sandbox_id, cmd, timeout_sec=60, cancel=cancel)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", op, path, str(exc)) from exc
-        if result.timed_out or result.exit_code != 0:
-            detail = result.stderr.decode(errors="replace").strip() or f"{op} command failed (exit={result.exit_code})"
-            raise HarnessToolError("EIO", op, path, detail)
+        _req(not res.timed_out and res.exit_code == 0, "EIO", op, path, res.stderr.decode(errors="replace").strip() or f"{op} failed (exit={res.exit_code})")
         try:
-            payload = json.loads(result.stdout.decode("utf-8"))
+            payload = json.loads(res.stdout.decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
             raise HarnessToolError("EIO", op, path, f"invalid helper output: {exc}") from exc
-        if not isinstance(payload, dict):
-            raise HarnessToolError("EIO", op, path, "helper did not return a JSON object")
-        if not payload.get("ok"):
-            raise HarnessToolError(
-                str(payload.get("errno_code") or "EIO"),
-                str(payload.get("syscall") or op),
-                path,
-                str(payload.get("message") or op),
-            )
+        _req(isinstance(payload, dict), "EIO", op, path, "helper did not return a JSON object")
+        _req(payload.get("ok"), str(payload.get("errno_code") or "EIO"), str(payload.get("syscall") or op), path, str(payload.get("message") or op))
         return payload
 
-    def _op_read_file(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        path = request.args.get("path")
-        if not isinstance(path, str) or not path:
-            raise HarnessToolError("EINVAL", "open", str(path or ""), "path must be a non-empty string")
-        session = self._require_session(request.profile_id, "open", path)
+    def _fs_op(self, request: HarnessToolRequest, meta: dict[str, Any], op: str, syscall: str, extra: tuple[str, ...] = ()) -> dict[str, Any]:
+        path = _nonempty_str(request.args.get("path"), syscall, "path")
+        session = self._require_session(request.profile_id, syscall, path)
         meta["sandbox_id"] = session.sandbox_id
-        payload = self._run_agent_python(
-            session,
-            _READ_SCRIPT,
-            [path, str(self.max_rpc_bytes)],
-            op="read_file",
-            path=path,
-            cancel=request.cancelled,
-        )
-        data_b64 = payload["dataBase64"]
-        meta["bytes_out"] = len(base64.b64decode(data_b64))
-        return {"dataBase64": data_b64}
+        payload = self._run_agent_python(session, [op, path, *extra], op=request.op, path=path, cancel=request.cancelled)
+        if op == "read":
+            meta["bytes_out"] = len(base64.b64decode(payload["dataBase64"]))
+            return {"dataBase64": payload["dataBase64"]}
+        return {k: payload[k] for k in ("type", "size", "realpath")} if op == "stat" else {}
 
     def _op_write_file(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        path = request.args.get("path")
-        data_b64 = request.args.get("dataBase64")
-        if not isinstance(path, str) or not path:
-            raise HarnessToolError("EINVAL", "open", str(path or ""), "path must be a non-empty string")
-        if not isinstance(data_b64, str):
-            raise HarnessToolError("EINVAL", "write", path, "dataBase64 must be a string")
+        path, data_b64 = _nonempty_str(request.args.get("path"), "open", "path"), request.args.get("dataBase64")
+        _req(isinstance(data_b64, str), "EINVAL", "write", path, "dataBase64 must be a string")
         try:
             raw = base64.b64decode(data_b64, validate=True)
         except (ValueError, TypeError) as exc:
             raise HarnessToolError("EINVAL", "write", path, f"invalid base64 payload: {exc}") from exc
-        if len(raw) > self.max_rpc_bytes:
-            raise HarnessToolError("EFBIG", "write", path, "file too large")
-        meta["bytes_in"] = len(raw)
-
+        _req(len(raw) <= self.max_rpc_bytes, "EFBIG", "write", path, "file too large")
         session = self._require_session(request.profile_id, "write", path)
-        meta["sandbox_id"] = session.sandbox_id
-        stage_path = f"/ldm/tmp/{uuid.uuid4().hex}"
+        meta["bytes_in"], meta["sandbox_id"], stage_path = len(raw), session.sandbox_id, f"/ldm/tmp/{uuid.uuid4().hex}"
         try:
             with tempfile.TemporaryDirectory() as tmp:
-                local_tmp = Path(tmp) / "payload.bin"
-                local_tmp.write_bytes(raw)
-                self.provider.write(session.sandbox_id, stage_path, local_tmp)
+                (p := Path(tmp) / "payload.bin").write_bytes(raw)
+                self.provider.write(session.sandbox_id, stage_path, p)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "write", path, str(exc)) from exc
-
-        self._run_agent_python(
-            session,
-            _WRITE_SCRIPT,
-            [path],
-            op="write_file",
-            path=path,
-            cancel=request.cancelled,
-            stdin_stage_path=stage_path,
-        )
+        self._run_agent_python(session, ["write", path], op="write_file", path=path, cancel=request.cancelled, stdin_stage_path=stage_path)
         return {}
-
-    def _op_mkdir(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        path = request.args.get("path")
-        if not isinstance(path, str) or not path:
-            raise HarnessToolError("EINVAL", "mkdir", str(path or ""), "path must be a non-empty string")
-        session = self._require_session(request.profile_id, "mkdir", path)
-        meta["sandbox_id"] = session.sandbox_id
-        self._run_agent_python(session, _MKDIR_SCRIPT, [path], op="mkdir", path=path, cancel=request.cancelled)
-        return {}
-
-    def _op_access(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        path = request.args.get("path")
-        if not isinstance(path, str) or not path:
-            raise HarnessToolError("EINVAL", "access", str(path or ""), "path must be a non-empty string")
-        session = self._require_session(request.profile_id, "access", path)
-        meta["sandbox_id"] = session.sandbox_id
-        self._run_agent_python(session, _ACCESS_SCRIPT, [path], op="access", path=path, cancel=request.cancelled)
-        return {}
-
-    def _op_stat(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
-        path = request.args.get("path")
-        if not isinstance(path, str) or not path:
-            raise HarnessToolError("EINVAL", "stat", str(path or ""), "path must be a non-empty string")
-        session = self._require_session(request.profile_id, "stat", path)
-        meta["sandbox_id"] = session.sandbox_id
-        payload = self._run_agent_python(
-            session,
-            _STAT_SCRIPT,
-            [path, "/workspace"],
-            op="stat",
-            path=path,
-            cancel=request.cancelled,
-        )
-        return {
-            "type": payload["type"],
-            "size": payload["size"],
-            "realpath": payload["realpath"],
-        }
 
     def _op_sync(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         session = self._require_session(request.profile_id, "sync", "/workspace")
-        meta["sandbox_id"] = session.sandbox_id
-
-        excludes: list[str] = ["./inputs", "./.ldm-resources"]
-        placeholder_rels: list[str] = ["inputs"]
-        for guest_path in (*self.mounts.keys(), *session.read_only):
-            rel = _workspace_relative_dir(guest_path)
-            if rel is not None:
-                entry = f"./{rel}"
-                if entry not in excludes:
-                    excludes.append(entry)
-                if rel != ".ldm-resources" and rel not in placeholder_rels:
-                    placeholder_rels.append(rel)
-        for item in platform_exclude_dirs(session.working_dir):
-            if item not in excludes:
-                excludes.append(item)
-
-        host_ws = session.host_workspace
+        meta["sandbox_id"], host_ws = session.sandbox_id, session.host_workspace
+        rels = ["/".join(p.parts[2:]) for gp in (*self.mounts, *session.read_only) for p in (PurePosixPath(gp),) if p.is_absolute() and len(p.parts) >= 3 and p.parts[1] == "workspace"]
+        excludes = list(dict.fromkeys(["./inputs", "./.ldm-resources", *(f"./{r}" for r in rels), *platform_exclude_dirs(session.working_dir)]))
         host_ws.parent.mkdir(parents=True, exist_ok=True)
         try:
             with tempfile.TemporaryDirectory(dir=host_ws.parent, prefix=".sync-") as tmp:
-                staged = Path(tmp) / "workspace"
-                stats = get_tree(
-                    self.provider,
-                    session.sandbox_id,
-                    "/workspace",
-                    staged,
-                    exclude=tuple(excludes),
-                )
-                staged_resources = staged / ".ldm-resources"
-                if os.path.lexists(staged_resources):
-                    if staged_resources.is_dir() and not staged_resources.is_symlink():
-                        shutil.rmtree(staged_resources)
-                    else:
-                        staged_resources.unlink()
-                host_resources = host_ws / ".ldm-resources"
-                if host_resources.is_dir():
-                    shutil.copytree(host_resources, staged_resources, symlinks=True)
-
-                for rel in placeholder_rels:
-                    placeholder = staged / rel
-                    if os.path.lexists(placeholder):
-                        if placeholder.is_dir() and not placeholder.is_symlink():
-                            shutil.rmtree(placeholder)
-                        else:
-                            placeholder.unlink()
-                    placeholder.mkdir(parents=True, exist_ok=True)
-
-                backup = Path(tmp) / "previous"
+                staged, backup = Path(tmp) / "workspace", Path(tmp) / "previous"
+                stats = get_tree(self.provider, session.sandbox_id, "/workspace", staged, exclude=tuple(excludes))
+                _rm_path(staged / ".ldm-resources")
+                if (hr := host_ws / ".ldm-resources").is_dir():
+                    shutil.copytree(hr, staged / ".ldm-resources", symlinks=True)
+                for rel in dict.fromkeys(["inputs", *(r for r in rels if r != ".ldm-resources")]):
+                    _rm_path(staged / rel)
+                    (staged / rel).mkdir(parents=True, exist_ok=True)
                 if os.path.lexists(host_ws):
                     host_ws.rename(backup)
                 try:
@@ -616,51 +282,20 @@ class RemoteToolHost:
                     raise
         except (SandboxError, OSError, tarfile.TarError) as exc:
             raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
-
         meta["bytes_out"] = int(stats.get("bytes", 0))
-        return {
-            "files": int(stats.get("files", 0)),
-            "bytes": int(stats.get("bytes", 0)),
-            "skipped": list(stats.get("skipped", [])),
-        }
+        return {"files": int(stats.get("files", 0)), "bytes": int(stats.get("bytes", 0)), "skipped": list(stats.get("skipped", []))}
 
-    def _append_rpc_log(
-        self,
-        request: HarnessToolRequest,
-        started: float,
-        meta: dict[str, Any],
-        error: dict[str, Any] | str | None,
-    ) -> None:
+    def _append_rpc_log(self, request: HarnessToolRequest, started: float, meta: dict[str, Any], error: dict[str, Any] | str | None) -> None:
         assert request.turn_id is not None
-        turn_root = self.artifact_root / "sessions" / request.profile_id / "turns" / request.turn_id
-        record: dict[str, Any] = {
-            "t": _now(),
-            "op": request.op,
-        }
-        if request.op == "exec":
-            record["command"] = request.args.get("command")
-        elif request.op == "open":
-            record["path"] = request.args.get("workspace")
-        elif request.op == "sync":
-            record["path"] = "/workspace"
-        else:
-            record["path"] = request.args.get("path")
-        record.update(
-            exit_code=meta["exit_code"],
-            bytes_in=meta["bytes_in"],
-            bytes_out=meta["bytes_out"],
-            duration_sec=round(time.monotonic() - started, 6),
-            sandbox_id=meta["sandbox_id"],
-            error=error,
-        )
-        line = json.dumps(record, ensure_ascii=False) + "\n"
+        tr = self.artifact_root / "sessions" / request.profile_id / "turns" / request.turn_id
+        tgt = {"command": request.args.get("command")} if request.op == "exec" else {"path": request.args.get("workspace") if request.op == "open" else "/workspace" if request.op == "sync" else request.args.get("path")}
+        line = json.dumps({"t": _now(), "op": request.op, **tgt, **meta, "duration_sec": round(time.monotonic() - started, 6), "error": error}, ensure_ascii=False) + "\n"
         with self._log_lock:
             try:
-                turn_root.mkdir(parents=True, exist_ok=True)
-                with (turn_root / "tool_rpc.jsonl").open("a", encoding="utf-8") as stream:
+                tr.mkdir(parents=True, exist_ok=True)
+                with (tr / "tool_rpc.jsonl").open("a", encoding="utf-8") as stream:
                     stream.write(line)
             except OSError:
                 pass
-
 
 __all__ = ["RemoteToolHost"]

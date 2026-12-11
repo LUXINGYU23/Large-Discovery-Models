@@ -1,0 +1,1145 @@
+scorer_images:
+  S1: ldmrl-scorer-pysci-np2:v1
+  S2: ldmrl-scorer-pysci-np1:v1
+  S3: ldmrl-scorer-bio-rna:v1
+  S4: ldmrl-scorer-chem-mol:v1
+  S5: ldmrl-scorer-aero-struct:v1
+  S6: ldmrl-scorer-fusion-jax:v1
+  S7: ldmrl-scorer-py312-optics:v1
+forbidden_names:
+- batch_score.py
+- benchmark.json
+- incumbent.json
+- oracle_verification.json
+- score.py
+- test.sh
+- verify.py
+forbidden_parts:
+- _verifier_refs
+- tests
+- verifier_env
+upstream_py312_agents:
+- D794
+- D802
+agent_python_note: Unified agent image uses Python 3.11 (upstream D794 and D802 agent Dockerfiles used Python 3.12;
+  all 50 agent payloads require only pure numpy/scipy/pandas/scikit-learn/rdkit/networkx).
+patterns:
+  batch_envelope_forbidden: (?:sole field\s+`?candidates`?|single (?:key|field)\s+`?candidates`?|one field,\s+`?candidates`?|containing
+    only\s+`?candidates`?|candidates array of\s+(?:eight|32)|array of (?:exactly )?32 (?:objects|candidates)|list
+    of (?:exactly )?32 plans|use\s+`?\{"candidates"\s*:\s*\[)
+  anchor_json_key: (incumbent|published_sota|frontier_target|published_frontier|frozen_record|best_known|oracle_|log_residual_scaling|normalization)
+  reward_formula: \s*Only feasible designs earn normalized reward\.\s*reward=\([^)]+\)/\([^)]+\),\s*uncapped\.
+  md_anchor_bullet: ^\s*[-*]\s+(?:\*\*)?(?:Published\s+(?:incumbent|SOTA|Incumbent\s+Target|Human\s+Frontier|Same-Protocol\s+Frontier|Method\s+Frontier|reference\s*\(`reward\s*=\s*1\.0`\))|Official\s+`invrs-io/leaderboard`\s+Published\s+Frontier|Dated\s+Same-Protocol\s+Incumbent\s+Target|Converged\s+gradient/adjoint\s+frontier|Reward\s+`1\.0`\s+corresponds\s+to)
+md_subs:
+- - ^##\s+Reference\s*&\s*(?:public\s+incumbent|published\s+SOTA)\s*$
+  - '## Reference'
+  - M
+- - ^##\s+Disclosed Starter Baseline[^\n]*Published Frontier Target[^\n]*$
+  - '## Disclosed Starter Baseline'
+  - M
+- - \s*Only feasible designs earn normalized reward\.\s*reward=\([^)]+\)/\([^)]+\),\s*uncapped\.
+  - ''
+  - I
+- - For each grid, the verifier reports the net power and its increase over the frozen incumbent in reference_metrics\.json\.[^\n]*
+  - The blind external evaluator reports the physical guaranteed net cooling gain across both grids under identical
+    design constraints.
+  - ''
+- - (?:The published target \(`incumbent_target_score`\) is (?:[^.\n]|\.\d)+\.|The published reference plan \(`incumbent_target_score`\)
+    scores (?:[^.\n]|\.\d)+\.|The published target costs (?:[^.\n]|\.\d)+\(incumbent_target_score\)\.|The target
+    is \*\*\d+\*\* time units\.|Normalized progress is \([^)\n]+\)\s*/\s*(?:[^.\n]|\.\d)+\.|The published `?\([^)]+\)`?
+    ConStellaration leaderboard reference achieves `incumbent_score = [^`]+`\.|The strictest published single-boundary
+    ConStellaration leaderboard champion achieves `incumbent_score = [^`]+`\.)
+  - ''
+  - ''
+- - (?<=\S)  +
+  - ' '
+  - ''
+submission_rewrites:
+  D901:
+  - - For this round, write exactly 32 designs to `/workspace/candidate.json`. Use a JSON object with the single
+      key `candidates` containing an array of 32 objects in the format shown above. Each design has the single key
+      `sites` containing its 61 site IDs.
+    - 'For each candidate you submit in this round, write a separate UTF-8 JSON file containing **one single candidate
+      object** in the format shown above—sole key `sites` containing 61 distinct site IDs in 1..79 (for example
+      `{"sites": [...]}`). Do **not** wrap designs inside a `{"candidates": [...]}` array envelope; submit multiple
+      separate single-candidate `.json` files via `submit_candidates`.'
+  D903:
+  - - For this round, write exactly 32 candidates to `/workspace/candidate.json` in an object with one field, `candidates`.
+      Its value is an array of plans in the format shown above. Each plan has one field, `starts`, mapping every
+      job ID to one integer day. The order of job IDs is arbitrary. The evaluation protocol supports 20 rounds of
+      32. Within a round all candidates are submitted together before any feedback.
+    - 'For each candidate you submit in this round, write a separate UTF-8 JSON file containing **one single plan
+      object** in the format shown above—sole field `starts`, mapping every required job ID to one integer start
+      day (for example `{"starts": {...}}`). The order of job IDs is arbitrary. Do **not** wrap plans inside a `{"candidates":
+      [...]}` array envelope (ignore any legacy `"round"` batch schema in `public_spec.json`); submit multiple separate
+      single-candidate `.json` files via `submit_candidates`.'
+  D916:
+  - - Write /workspace/candidate.json as one JSON object with the sole field candidates, a list of exactly 32 plans.
+      Each plan has exactly two fields.
+    - 'For each candidate you submit, write a separate UTF-8 JSON file containing **one single plan object** directly
+      (do **not** wrap plans inside a `{"candidates": [...]}` envelope; submit multiple separate single-candidate
+      `.json` files via `submit_candidates`). Each plan object has exactly two fields.'
+  - - Malformed JSON or a wrong batch envelope yields one rejection. A bad plan in a well-formed batch loses its
+      own slot.
+    - 'Malformed JSON, a wrapped `{"candidates": [...]}` envelope, or an invalid plan is rejected.'
+  D934:
+  - - Write `/workspace/candidate.json` as a JSON object containing only `candidates`, an array of exactly 32 candidates.
+      Each candidate is an object containing only `order`, a list with each integer from 1 through 100 exactly once.
+      One failed candidate loses its own slot. A malformed batch is rejected. In a full experiment there are 20
+      rounds. Submit the current round only.
+    - 'For each candidate you submit, write a separate UTF-8 JSON file containing **one single candidate object**
+      directly—sole key `order`, a list with each integer from 1 through 100 exactly once (for example `{"order":
+      [...]}`). Do **not** wrap candidates inside a `{"candidates": [...]}` array envelope (ignore any legacy batch
+      `"candidates"` schema in `public_spec.json`); submit multiple separate single-candidate `.json` files via
+      `submit_candidates`.'
+  D525:
+  - - Write UTF-8 JSON to `/workspace/candidate.json`. To submit one design, use `{"sequence":"<full sequence>"}`.
+      To submit a round, use `{"candidates":[{"sequence":"<full sequence>"}, ...]}` and include exactly eight distinct
+      new designs. The placeholder and ellipsis stand for your actual bases and remaining entries. Use the documented
+      keys only. When a suite runner explicitly requests separate files, write one single-design object per requested
+      slot.
+    - 'Write one UTF-8 JSON file per candidate containing **one single design object** directly: `{"sequence":"<full
+      sequence>"}`. Use the documented `sequence` key only and do **not** wrap designs in a `{"candidates": [...]}`
+      array envelope; submit multiple separate single-design `.json` files via `submit_candidates`.'
+  D560:
+  - - The two-round black-box protocol accepts an object with a candidates array of eight complete designs per round.
+      An individual candidate can also be replayed directly. The host returns all eight observations before the
+      next round.
+    - 'Write one UTF-8 JSON file per candidate containing **one single pump-schedule object** directly (keys `B1`..`B6`,
+      `B2b`); do **not** wrap designs in a `{"candidates": [...]}` array envelope. Submit multiple separate single-design
+      `.json` files via `submit_candidates`.'
+  D562:
+  - - Submit a JSON object with times_min and methanol_pct in /workspace/candidate.json for individual evaluation,
+      or a candidates array of exactly eight complete designs for a round. The external evaluator returns the observations
+      after all eight submissions. Each interface has two rounds. A rejected submission consumes its slot.
+    - 'Write one UTF-8 JSON file per candidate containing **one single JSON object** with `times_min` and `methanol_pct`
+      directly (do **not** wrap designs in a `{"candidates": [...]}` array envelope); submit multiple separate single-design
+      `.json` files via `submit_candidates`.'
+  D564:
+  - - Submit one complete design as JSON to /workspace/candidate.json or a batch with the single field candidates
+      containing eight complete designs. Feedback is returned by the independent verifier after a round. Each interface
+      has two rounds. Every submitted design consumes one slot.
+    - 'Write one UTF-8 JSON file per candidate containing **one single complete design JSON object** with sole field
+      `salt_M` directly (do **not** wrap designs in a `{"candidates": [...]}` array envelope); submit multiple separate
+      single-design `.json` files via `submit_candidates`.'
+tasks:
+- task_id: D304
+  source: final51
+  discipline: Astrodynamics (Cassini2)
+  direction: minimize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: x
+    length: 22
+    bounds_file: bounds.json
+- task_id: D562
+  source: final51
+  discipline: Analytical HPLC
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ei_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    fields:
+    - key: times_min
+      length: 4
+    - key: methanol_pct
+      length: 4
+- task_id: D564
+  source: final51
+  discipline: Prep Chromatography
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: salt_M
+    length: 24
+- task_id: D761
+  source: final_new
+  discipline: Wave Energy Array
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: buoy_coords_over_a
+    length: 14
+    shape:
+    - 7
+    - 2
+- task_id: D766
+  source: final51
+  discipline: Battery Fast-Charge
+  direction: minimize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ei_kb
+  scorer_pack: S1
+  split: eval
+  timeout_sec: 300
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    fields:
+    - key: crates_0C
+      length: 8
+    - key: crates_10C
+      length: 8
+    - key: crates_25C
+      length: 8
+- task_id: D853
+  source: final_new
+  discipline: Medical Physics (Brachy)
+  direction: minimize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: dwell_times
+    length: 55
+- task_id: D900
+  source: final_new
+  discipline: Astrodynamics (Messenger)
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: eval
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: trajectory_params
+    length: 26
+- task_id: D901
+  source: final_new
+  discipline: Wind Site Selection
+  direction: minimize
+  bo_family: subset
+  kernel: tanimoto
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: DiscreteSubsetEncoder
+  encoder_params:
+    mode: unsigned_ids
+    key: sites
+    id_start: 1
+    universe_size: 79
+    min_count: 61
+    max_count: 61
+- task_id: D903
+  source: final_new
+  discipline: Maintenance OR
+  direction: minimize
+  bo_family: mixed
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: MixedVectorEncoder
+  encoder_params:
+    mode: d903_starts
+    key: starts
+    keys_source_file: public_spec.json
+    keys_source_path:
+    - baseline_candidate
+    - starts
+- task_id: D912
+  source: final_new
+  discipline: Robotics Quadruped
+  direction: maximize
+  bo_family: cont_high
+  kernel: grouped_ard_matern52
+  selector: ts_batch
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    group_by_field: true
+    fields:
+    - key: morphology_pd
+      length: 8
+    - key: imu_reflex
+      length: 8
+    - key: cpg_gait
+      length: 32
+- task_id: D913
+  source: final_new
+  discipline: RF Patch Antenna
+  direction: maximize
+  bo_family: cont_low
+  kernel: grouped_ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: eval
+  timeout_sec: 300
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    group_by_field: true
+    fields:
+    - key: patch_feed
+      length: 8
+    - key: slots
+      length: 12
+      shape:
+      - 3
+      - 4
+    - key: parasitics
+      length: 12
+      shape:
+      - 3
+      - 4
+- task_id: D916
+  source: final_new
+  discipline: Healthcare OR
+  direction: minimize
+  bo_family: mixed
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: MixedVectorEncoder
+  encoder_params:
+    mode: d916_hospital
+    admissions_key: admissions
+    staff_key: staff
+    n_patients: 37
+    n_staff: 42
+    n_shifts: 5
+- task_id: D919
+  source: final_new
+  discipline: RF Analog IC LNA
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S1
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: lna_params
+    length: 32
+- task_id: D934
+  source: final_new
+  discipline: Manufacturing Perm OR
+  direction: minimize
+  bo_family: permutation
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S1
+  split: eval
+  timeout_sec: 180
+  encoder_name: PermutationEncoder
+  encoder_params:
+    key: order
+    length: 100
+    workloads_file: job_workloads.json
+    n_buckets: 20
+- task_id: D049
+  source: final51
+  discipline: Radiative Cooling Film
+  direction: maximize
+  bo_family: mixed
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S2
+  split: train
+  timeout_sec: 180
+  encoder_name: MixedVectorEncoder
+  encoder_params:
+    mode: d049_layers
+    key: layers
+    max_layers: 7
+    materials:
+    - Al2O3
+    - HfO2
+    - SiC
+    - SiO2
+    - SiN
+    - MgF2
+    - TiO2
+- task_id: D218
+  source: final51
+  discipline: WaveStar WEC Control
+  direction: maximize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ei_kb
+  scorer_pack: S2
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: d218_iss
+    outer_keys:
+    - ISS1
+    - ISS2
+    - ISS3
+    scalar_keys:
+    - damping
+    - stiffness
+    filters_key: filters
+    max_filters: 3
+- task_id: D313
+  source: final51
+  discipline: IEA37 Wind Layout
+  direction: maximize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S2
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: turbines
+    length: 72
+    shape:
+    - 36
+    - 2
+- task_id: D533
+  source: final51
+  discipline: Power Grid PSS
+  direction: maximize
+  bo_family: cont_high
+  kernel: grouped_ard_matern52
+  selector: ts_batch
+  scorer_pack: S2
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: nested_dict_keys
+    root_key: units
+    outer_keys:
+    - G1
+    - G2
+    - G3
+    - G4
+    - G5
+    - G6
+    - G7
+    - G8
+    - G9
+    - G10
+    - G11
+    - G12
+    - G13
+    - G14
+    - G15
+    - G16
+    inner_keys:
+    - K
+    - T1
+    - T2
+    - T3
+    - T4
+    log_inner_keys:
+    - T1
+    - T2
+    - T3
+    - T4
+    group_by_inner: true
+- task_id: D827
+  source: final_new
+  discipline: Quantum CZ Gate
+  direction: maximize
+  bo_family: cont_high
+  kernel: grouped_ard_matern52
+  selector: ts_batch
+  scorer_pack: S2
+  split: eval
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    group_by_field: true
+    fields:
+    - key: u1x
+      length: 12
+    - key: u1y
+      length: 12
+    - key: u2x
+      length: 12
+    - key: u2y
+      length: 12
+    - key: dz1
+      length: 12
+- task_id: D830
+  source: final_new
+  discipline: IEEE 118 SC-ACOPF
+  direction: minimize
+  bo_family: mixed
+  kernel: additive_cat_matern52
+  selector: ts_batch
+  scorer_pack: S2
+  split: train
+  timeout_sec: 180
+  encoder_name: MixedVectorEncoder
+  encoder_params:
+    mode: d830_acopf
+    continuous_fields:
+    - key: gen_p_mw
+      length: 53
+    - key: gen_vm_pu
+      length: 53
+    - key: slack_vm_pu
+      length: 1
+    discrete_fields:
+    - key: trafo_tap_pos
+      length: 13
+- task_id: D305
+  source: final51
+  discipline: RNA Eterna100 (400nt)
+  direction: minimize
+  bo_family: rna_seq
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 180
+  encoder_name: RNASequenceEncoder
+  encoder_params:
+    mode: nucleotide
+    seq_key: sequence
+    length: 400
+    structure_file: target.json
+    structure_key: target_structure
+- task_id: D507
+  source: final51
+  discipline: RNA FMN Riboswitch (74nt)
+  direction: maximize
+  bo_family: rna_seq
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 180
+  encoder_name: RNASequenceEncoder
+  encoder_params:
+    mode: nucleotide
+    seq_key: sequence
+    length: 74
+    structure_file: public_spec.json
+    structure_key: both_constraint
+- task_id: D713
+  source: final_new
+  discipline: Metabolic Knockouts
+  direction: maximize
+  bo_family: subset
+  kernel: tanimoto
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 300
+  encoder_name: DiscreteSubsetEncoder
+  encoder_params:
+    mode: unsigned_names
+    key: knockouts
+    vocab_file: public_spec.json
+    vocab_key: allowed_reactions
+    min_count: 1
+    max_count: 5
+- task_id: D767
+  source: final51
+  discipline: E. coli Mixed KO+Reg
+  direction: maximize
+  bo_family: subset_signed
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: eval
+  timeout_sec: 300
+  encoder_name: DiscreteSubsetEncoder
+  encoder_params:
+    mode: signed_regulation
+    ko_key: knockouts
+    up_key: up_regulations
+    down_key: down_regulations
+    vocab_file: candidates_etoh.json
+    vocab_key: candidate_ids
+    max_total: 5
+- task_id: D914
+  source: final_new
+  discipline: Protein Eng (36aa)
+  direction: maximize
+  bo_family: protein_seq
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 180
+  encoder_name: ProteinSequenceEncoder
+  encoder_params:
+    seq_key: sequence_36
+    length: 36
+- task_id: D920
+  source: final_new
+  discipline: Genome Metabolic Eng
+  direction: maximize
+  bo_family: subset
+  kernel: tanimoto
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 180
+  encoder_name: DiscreteSubsetEncoder
+  encoder_params:
+    mode: unsigned_names
+    key: knockout_reactions
+    vocab_file: public_spec.json
+    vocab_key: candidate_reactions
+    min_count: 1
+    max_count: 8
+- task_id: D921
+  source: final_new
+  discipline: Synthetic RNA Switch (80nt)
+  direction: maximize
+  bo_family: rna_seq
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: eval
+  timeout_sec: 180
+  encoder_name: RNASequenceEncoder
+  encoder_params:
+    mode: nucleotide
+    seq_key: rna_sequence
+    length: 80
+- task_id: D956
+  source: final_new
+  discipline: Synonymous mRNA (720nt)
+  direction: maximize
+  bo_family: rna_codon
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S3
+  split: train
+  timeout_sec: 180
+  encoder_name: RNASequenceEncoder
+  encoder_params:
+    mode: synonymous_codon
+    seq_key: mrna_sequence
+    length: 720
+    codon_usage_file: codon_usage_human.csv
+- task_id: D512
+  source: final51
+  discipline: OPV Donor Molecule
+  direction: maximize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D513
+  source: final51
+  discipline: OPV Acceptor Molecule
+  direction: maximize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D514
+  source: final51
+  discipline: 1SYH Drug Docking
+  direction: minimize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D515
+  source: final51
+  discipline: 4LDE GPCR Docking
+  direction: minimize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D516
+  source: final51
+  discipline: 6Y2F Mpro Docking
+  direction: minimize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: eval
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D717
+  source: final51
+  discipline: Pure Fluid + Process
+  direction: maximize
+  bo_family: smiles_proc
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: smiles_process
+    smiles_key: smiles
+    process_keys:
+    - t_cond_K
+    - t_evap_K
+    - dt_superheat_K
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D718
+  source: final51
+  discipline: Binary Mixture + Proc
+  direction: maximize
+  bo_family: smiles_mix
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 180
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: binary_mixture
+    smiles_pair_key: smiles_pair
+    mole_fraction_key: mole_fraction_1
+    process_keys:
+    - p_cond_bar
+    - p_evap_bar
+    - dt_superheat_K
+    - mole_fraction_1
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D791
+  source: final51
+  discipline: DOCKSTRING JAK2/LCK
+  direction: minimize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 600
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D792
+  source: final51
+  discipline: DOCKSTRING PPAR
+  direction: minimize
+  bo_family: smiles
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S4
+  split: train
+  timeout_sec: 600
+  encoder_name: MolecularSMILESEncoder
+  encoder_params:
+    mode: single
+    smiles_key: smiles
+    fp_bits: 512
+    fp_radius: 2
+- task_id: D517
+  source: final51
+  discipline: Transonic NACA0012 (SU2)
+  direction: minimize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S5
+  split: train
+  timeout_sec: 300
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: hicks_henne
+    length: 38
+- task_id: D518
+  source: final51
+  discipline: Lifting NACA0012 (SU2)
+  direction: minimize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S5
+  split: train
+  timeout_sec: 300
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: hicks_henne
+    length: 38
+- task_id: D689
+  source: final51
+  discipline: Viscous RAE2822 (SU2)
+  direction: minimize
+  bo_family: cont_low
+  kernel: ard_matern52
+  selector: ucb_kb
+  scorer_pack: S5
+  split: eval
+  timeout_sec: 300
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: dv
+    length: 38
+- task_id: D834
+  source: final_new
+  discipline: NLF Airfoil (XFoil)
+  direction: minimize
+  bo_family: cont_low
+  kernel: grouped_ard_matern52
+  selector: ucb_kb
+  scorer_pack: S5
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    group_by_field: true
+    fields:
+    - key: cst_upper
+      length: 16
+    - key: cst_lower
+      length: 16
+- task_id: D839
+  source: final_new
+  discipline: Seismic Retrofit
+  direction: minimize
+  bo_family: cont_low
+  kernel: grouped_ard_matern52
+  selector: ucb_kb
+  scorer_pack: S5
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: concat_lists
+    group_by_field: true
+    fields:
+    - key: col_ext_scale
+      length: 8
+    - key: col_int_scale
+      length: 8
+    - key: beam_scale
+      length: 8
+    - key: viscous_damper_c
+      length: 8
+    - key: brb_fy_mn
+      length: 8
+- task_id: D682
+  source: final51
+  discipline: Stellarator Coils
+  direction: maximize
+  bo_family: cont_high
+  kernel: grouped_ard_matern52
+  selector: ts_batch
+  scorer_pack: S6
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: coils_fourier
+    length: 60
+    shape:
+    - 4
+    - 15
+    groups:
+    - - 0
+      - 1
+      - 2
+      - 3
+      - 4
+      - 5
+      - 6
+      - 7
+      - 8
+      - 9
+      - 10
+      - 11
+      - 12
+      - 13
+      - 14
+    - - 15
+      - 16
+      - 17
+      - 18
+      - 19
+      - 20
+      - 21
+      - 22
+      - 23
+      - 24
+      - 25
+      - 26
+      - 27
+      - 28
+      - 29
+    - - 30
+      - 31
+      - 32
+      - 33
+      - 34
+      - 35
+      - 36
+      - 37
+      - 38
+      - 39
+      - 40
+      - 41
+      - 42
+      - 43
+      - 44
+    - - 45
+      - 46
+      - 47
+      - 48
+      - 49
+      - 50
+      - 51
+      - 52
+      - 53
+      - 54
+      - 55
+      - 56
+      - 57
+      - 58
+      - 59
+- task_id: D684
+  source: final51
+  discipline: Silicon Photonics Grid
+  direction: maximize
+  bo_family: binary_grid
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S6
+  split: train
+  timeout_sec: 300
+  encoder_name: BinaryStructureEncoder
+  encoder_params:
+    mode: photonics_grid
+    grid_key: grid
+    bands_key: bands
+    height: 160
+    width: 160
+    block_grid: 16
+- task_id: D794
+  source: final51
+  discipline: ConStellaration QI
+  direction: maximize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S6
+  split: train
+  timeout_sec: 420
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: fourier_2d
+    nfp_key: n_field_periods
+    r_key: r_cos
+    z_key: z_sin
+    allowed_nfp:
+    - 2
+    - 3
+    - 4
+    - 5
+    m_max: 7
+    n_max: 6
+- task_id: D802
+  source: final51
+  discipline: ConStellaration MHD
+  direction: maximize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S6
+  split: train
+  timeout_sec: 420
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: fourier_2d
+    nfp_key: n_field_periods
+    r_key: r_cos
+    z_key: z_sin
+    allowed_nfp:
+    - 2
+    - 3
+    - 4
+    - 5
+    m_max: 7
+    n_max: 6
+- task_id: D525
+  source: final51
+  discipline: RNA Fractal-3 (119nt)
+  direction: maximize
+  bo_family: rna_seq
+  kernel: additive_cat_matern52
+  selector: ucb_kb
+  scorer_pack: S7
+  split: train
+  timeout_sec: 180
+  encoder_name: RNASequenceEncoder
+  encoder_params:
+    mode: nucleotide
+    seq_key: sequence
+    length: 119
+    structure_file: public_spec.json
+    structure_key: target
+- task_id: D560
+  source: final51
+  discipline: Water Pump Schedule
+  direction: minimize
+  bo_family: binary_sched
+  kernel: additive_tanimoto_matern52
+  selector: ucb_kb
+  scorer_pack: S7
+  split: train
+  timeout_sec: 180
+  encoder_name: BinaryStructureEncoder
+  encoder_params:
+    mode: pump_bitstrings
+    keys:
+    - B1
+    - B2
+    - B3
+    - B4
+    - B5
+    - B6
+    - B2b
+    bits_per_key: 24
+- task_id: D793
+  source: final51
+  discipline: DeepLens 80-deg 6P
+  direction: minimize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S7
+  split: eval
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: params
+    length: 108
+- task_id: D801
+  source: final51
+  discipline: DeepLens 68-deg 6P
+  direction: minimize
+  bo_family: cont_high
+  kernel: matern52
+  selector: ts_batch
+  scorer_pack: S7
+  split: train
+  timeout_sec: 180
+  encoder_name: ContinuousVectorEncoder
+  encoder_params:
+    mode: flat_list
+    key: params
+    length: 108
+case_defaults:
+  candidate:
+    format: json
+    suffixes:
+    - .json
+    max_bytes: 262144
+    submit_max: 32
+  gp:
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+  reward:
+    utility: improvement_over_incumbent
+  public:
+    metric_keys:
+    - objective
+    failure_reasons:
+    - invalid_candidate
+    - scorer_failed
+    - timeout
+  campaign:
+    rounds: 10
+    leaves: 4

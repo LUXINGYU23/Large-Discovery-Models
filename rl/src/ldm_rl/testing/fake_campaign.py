@@ -1,7 +1,5 @@
 """Scripted Responses upstream for d085, d609, and Discovery-Bench smoke tests."""
-
 import argparse
-import copy
 import csv
 import json
 import socket
@@ -12,567 +10,238 @@ from aiohttp import web
 from ldm_rl.cases.config import load_case
 from ldm_rl.testing.fake_model import _events, _response
 
-_DRUGLIKE_SMILES = (
-    "CC(=O)Nc1ccc(O)cc1",
-    "CC(C)Cc1ccc(C(C)C(=O)O)cc1",
-    "COc1ccc2cc(C(C)C(=O)O)ccc2c1",
-    "Cn1c(=O)c2c(ncn2C)n(C)c1=O",
-    "CCOc1ccc(NC(C)=O)cc1",
-    "CCN(CC)CC(=O)Nc1c(C)cccc1C",
-    "CCOC(=O)c1ccc(N)cc1",
-    "CC(C)NCC(O)COc1cccc2ccccc12",
-    "CC(=O)Oc1ccccc1C(=O)O",
-    "CC(C(=O)O)c1ccc(-c2ccccc2)c(F)c1",
-    "CC(C(=O)O)c1cccc(C(=O)c2ccccc2)c1",
-    "Cc1ccc(C(=O)Nc2ccccc2)cc1",
-    "COc1ccc(C(=O)Nc2ccccc2)cc1",
-    "Fc1ccc(C(=O)Nc2ccccc2)cc1",
-    "Clc1ccc(C(=O)Nc2ccccc2)cc1",
-    "CCc1ccc(C(=O)Nc2ccccc2)cc1",
-    "Cc1ccc(NC(=O)c2ccc(C)cc2)cc1",
-    "COc1ccc(NC(=O)c2ccc(F)cc2)cc1",
-    "CC(C)c1ccc(C(=O)Nc2ccccc2)cc1",
-    "O=C(Nc1ccccc1)c1ccc2ccccc2c1",
-    "Cc1ccc(C(=O)NCc2ccccc2)cc1",
-    "COc1ccc(C(=O)NCc2ccccc2)cc1",
-    "Fc1ccc(C(=O)NCc2ccccc2)cc1",
-    "O=C(NCc1ccccc1)c1ccncc1",
-    "Cc1ccnc(NC(=O)c2ccccc2)c1",
-    "COc1ccc(CNc2ccccc2)cc1",
-    "O=C(c1ccccc1)N1CCOCC1",
-    "Cc1ccc(C(=O)N2CCOCC2)cc1",
-    "COc1ccc(C(=O)N2CCOCC2)cc1",
-    "Fc1ccc(C(=O)N2CCOCC2)cc1",
-    "Clc1ccc(C(=O)N2CCOCC2)cc1",
-    "O=C(c1ccccc1)N1CCCCC1",
-    "Cc1ccc(C(=O)N2CCCCC2)cc1",
-    "COc1ccc(C(=O)N2CCCCC2)cc1",
-    "Fc1ccc(C(=O)N2CCCCC2)cc1",
-    "O=C(c1ccncc1)N1CCCCC1",
-)
-
-_NEUTRAL_AAS = "AGILMVSTNQ"
-_RNA_BASES = "ACGU"
-
-
+_SMILES = ("CC(=O)Nc1ccc(O)cc1 CC(C)Cc1ccc(C(C)C(=O)O)cc1 COc1ccc2cc(C(C)C(=O)O)ccc2c1 "
+           "Cn1c(=O)c2c(ncn2C)n(C)c1=O CCOc1ccc(NC(C)=O)cc1 CCN(CC)CC(=O)Nc1c(C)cccc1C "
+           "CCOC(=O)c1ccc(N)cc1 CC(C)NCC(O)COc1cccc2ccccc12 CC(=O)Oc1ccccc1C(=O)O").split()
+_SKEYS = ("starter_baseline_candidate", "baseline_candidate", "baseline_starting_point",
+          "baseline_candidate_x_S0", "reference_baseline_candidate", "starter_baseline")
+_D085 = {"model_weights": [1, 1, 1], "memory": 1, "penetration": 1, "surface_share": 0,
+         "mix": 1, "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0}
+_pub = lambda c, n: json.loads(p.read_text("utf-8-sig")) if (p := Path(c.root) / "public" / n).is_file() else {}
+_cp = lambda v: json.loads(json.dumps(v))
 def d609_peptide(index):
-    """Encode a unique counter as a hydrophilic synthetic peptide."""
-    alphabet = "GNQST"
-    if not 0 <= index < len(alphabet) ** 11:
+    if not 0 <= index < 5 ** 11:
         raise ValueError("synthetic peptide counter exhausted")
-    chars = []
-    for _ in range(11):
-        chars.append(alphabet[index % len(alphabet)])
-        index //= len(alphabet)
-    return "".join(chars)
-
-
-def _read_public_json(case, filename):
-    path = Path(case.root) / "public" / filename
-    if not path.is_file():
-        return {}
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def _starter_from_spec(spec):
-    for key in (
-        "starter_baseline_candidate",
-        "baseline_candidate",
-        "baseline_starting_point",
-        "baseline_candidate_x_S0",
-        "reference_baseline_candidate",
-        "starter_baseline",
-    ):
-        val = spec.get(key)
-        if isinstance(val, dict):
-            return copy.deepcopy(val)
-    anchors = spec.get("anchors")
-    if isinstance(anchors, dict) and isinstance(anchors.get("baseline_candidate"), dict):
-        return copy.deepcopy(anchors["baseline_candidate"])
-    baseline = spec.get("baseline")
-    if isinstance(baseline, dict):
-        if "mrna_sequence" in baseline:
-            return {"mrna_sequence": baseline["mrna_sequence"]}
-        return copy.deepcopy(baseline)
+    return "".join("GNQST"[(index // 5 ** i) % 5] for i in range(11))
+def _starter(spec):
+    v = next((spec[k] for k in _SKEYS if isinstance(spec.get(k), dict)), None) or (
+        a.get("baseline_candidate") if isinstance(a := spec.get("anchors"), dict) else None)
+    if isinstance(v, dict):
+        return _cp(v)
+    if isinstance(b := spec.get("baseline"), dict):
+        return {"mrna_sequence": b["mrna_sequence"]} if "mrna_sequence" in b else _cp(b)
     return None
-
-
-def _perturb_nested_list(arr, index, eps=1e-3):
-    """Apply a tiny deterministic perturbation to a 1D or 2D numeric list."""
-    out = copy.deepcopy(arr)
-    if not out:
-        return out
-    if isinstance(out[0], list):
-        rows, cols = len(out), len(out[0])
-        total = rows * cols
-        pos = index % total
-        r, c = divmod(pos, cols)
-        step = ((index // total) + 1) * eps
-        out[r][c] = float(out[r][c]) + step
-        return out
-    pos = index % len(out)
-    step = ((index // len(out)) + 1) * eps
-    out[pos] = float(out[pos]) + step
+def _perturb(arr, idx, eps=1e-3):
+    out = _cp(arr)
+    if out and isinstance(out[0], list):
+        n, (r, c) = len(out) * len(out[0]), divmod(idx % (len(out) * len(out[0])), len(out[0]))
+        out[r][c] = float(out[r][c]) + ((idx // n) + 1) * eps
+    elif out:
+        out[idx % len(out)] = float(out[idx % len(out)]) + ((idx // len(out)) + 1) * eps
     return out
-
-
-def _synthetic_continuous(case, params, spec, index):
-    mode = params.get("mode", "flat_list")
-    starter = _starter_from_spec(spec)
-    if mode == "flat_list":
-        key = params["key"]
-        if starter is not None and key in starter:
-            if index == 0:
-                return starter
-            doc = copy.deepcopy(starter)
-            eps = 1e-4 if case.case_id in ("d517", "d518", "d689", "d793", "d801") else 1e-3
-            doc[key] = _perturb_nested_list(doc[key], index, eps=eps)
-            return doc
-        bounds = _read_public_json(case, params["bounds_file"]) if params.get("bounds_file") else {}
-        lb, ub = bounds.get("lb"), bounds.get("ub")
-        length = params["length"]
-        if lb and ub and len(lb) == length:
-            vals = [
-                float(lo) + ((0.2 + 0.6 * (((index * 7 + j * 13) % 97) / 96.0)) * (float(hi) - float(lo)))
-                for j, (lo, hi) in enumerate(zip(lb, ub, strict=True))
-            ]
-        else:
-            vals = [0.1 * ((index + j) % 19) for j in range(length)]
-        return {key: vals}
-    if mode == "concat_lists":
-        if starter is not None:
-            if index == 0:
-                return starter
-            doc = copy.deepcopy(starter)
-            if case.case_id == "d562":
-                # Preserve strictly increasing times_min in (0, 60) and nondecreasing methanol_pct in [10, 30].
-                delta_t = 0.25 * ((index % 8) + 1)
-                delta_m = 0.2 * (((index // 8) % 8) + 1)
-                doc["times_min"] = [round(float(t) + delta_t, 4) for t in doc["times_min"]]
-                doc["methanol_pct"] = [min(30.0, round(float(m) + delta_m, 4)) for m in doc["methanol_pct"]]
-                return doc
-            first_key = params["fields"][0]["key"]
-            doc[first_key] = _perturb_nested_list(doc[first_key], index, eps=1e-3)
-            return doc
-        return {f["key"]: [0.05 * ((index + j) % 11) for j in range(f["length"])] for f in params["fields"]}
-    if mode == "nested_dict_keys":
-        root_key = params["root_key"]
-        outer_keys = params["outer_keys"]
-        inner_keys = params["inner_keys"]
-        schema_units = (spec.get("candidate_schema") or {}).get(root_key) or {}
-        units = {}
-        for o_idx, outer in enumerate(outer_keys):
-            bounds_map = schema_units.get(outer, {})
-            entry = {}
-            for i_idx, inner in enumerate(inner_keys):
-                lo, hi = bounds_map.get(inner, [0.1, 1.0])
-                if inner == "K":
-                    val = float(lo) + (0.25 + 0.02 * ((index + o_idx) % 25)) * (float(hi) - float(lo))
-                else:
-                    val = float(lo) + (0.15 + 0.01 * ((index + i_idx) % 20)) * (float(hi) - float(lo))
-                entry[inner] = round(val, 6)
-            units[outer] = entry
-        return {root_key: units}
-    if mode == "d218_iss":
-        doc = copy.deepcopy(starter) if starter is not None else {
-            k: {"damping": 2.5, "stiffness": -20.0, "filters": []} for k in params["outer_keys"]
-        }
-        if index > 0:
-            target = params["outer_keys"][index % len(params["outer_keys"])]
-            doc[target]["damping"] = round(float(doc[target]["damping"]) + 0.05 * (index // 3 + 1), 4)
-        return doc
-    if mode == "fourier_2d":
-        if starter is not None:
-            if index == 0:
-                return starter
-            doc = copy.deepcopy(starter)
-            r_cos = doc[params["r_key"]]
-            center = len(r_cos[0]) // 2
-            r_cos[1][center] = float(r_cos[1][center]) + 1e-4 * index
-            return doc
-        m_max, n_max = params["m_max"], params["n_max"]
-        r_cos = [[0.0] * (2 * n_max + 1) for _ in range(m_max)]
-        z_sin = [[0.0] * (2 * n_max + 1) for _ in range(m_max)]
-        r_cos[0][n_max] = 1.0
-        r_cos[1][n_max] = 0.1 + 1e-4 * index
-        return {params["nfp_key"]: params["allowed_nfp"][0], params["r_key"]: r_cos, params["z_key"]: z_sin}
-    raise ValueError(f"unsupported continuous mode {mode!r}")
-
-
-def _synthetic_mixed(case, params, spec, index):
-    mode = params["mode"]
-    starter = _starter_from_spec(spec)
-    if mode == "d049_layers":
-        doc = copy.deepcopy(starter) if starter is not None else {
-            params["key"]: [{"material": params["materials"][0], "thickness_nm": 500.0}]
-        }
-        if index > 0:
-            layers = doc[params["key"]]
-            pos = index % len(layers)
-            layers[pos]["thickness_nm"] = round(float(layers[pos]["thickness_nm"]) + 1.5 * ((index // len(layers)) + 1), 3)
-        return doc
-    if mode == "d830_acopf":
-        doc = copy.deepcopy(starter)
-        if index > 0:
-            vms = doc["gen_vm_pu"]
-            pos = index % len(vms)
-            vms[pos] = round(min(1.055, max(0.945, float(vms[pos]) + 1e-4 * ((index // len(vms)) + 1))), 6)
-        return doc
-    if mode == "d903_starts":
-        doc = copy.deepcopy(starter)
-        if index > 0:
-            cal = _read_public_json(case, "calendar.json")
-            interventions = cal.get("Interventions", {})
-            keys = sorted(doc[params["key"]])
-            key = keys[index % len(keys)]
-            cur = int(doc[params["key"]][key])
-            tmax = int(interventions.get(key, {}).get("tmax", max(cur, 52)))
-            nxt = cur + 1 if cur < tmax else max(1, cur - 1)
-            doc[params["key"]][key] = nxt
-        return doc
-    if mode == "d916_hospital":
-        doc = copy.deepcopy(starter)
-        if index > 0:
-            adms = doc[params["admissions_key"]]
-            pos = index % len(adms)
-            adms[pos][0] = (int(adms[pos][0]) + 1) % 14
-        return doc
-    raise ValueError(f"unsupported mixed mode {mode!r}")
-
-
-def _synthetic_smiles(params, spec, index):
-    mode = params["mode"]
-    starter = _starter_from_spec(spec)
-    if mode == "single":
-        skey = params["smiles_key"]
-        if index == 0 and starter is not None and skey in starter:
-            return starter
-        idx = index - 1 if (starter is not None and skey in starter) else index
-        if idx < len(_DRUGLIKE_SMILES):
-            return {skey: _DRUGLIKE_SMILES[idx]}
-        extra = idx - len(_DRUGLIKE_SMILES) + 1
-        return {skey: f"{'C' * min(extra, 12)}c1ccc(C(=O)Nc2ccccc2)cc1"}
-    allowed = spec.get("allowed_canonical_smiles") or ["CCCC", "CCC", "CCCCC", "CC(C)C", "C=CCC"]
-    if mode == "smiles_process":
-        smiles = allowed[index % len(allowed)]
-        t_cond = round(318.0 + (index % 7) * 1.5, 4)
-        t_evap = round(398.0 + ((index // 7) % 7) * 1.5, 4)
-        dt_sh = round(2.0 + (index % 5) * 0.5, 4)
-        return {params["smiles_key"]: smiles, "t_cond_K": t_cond, "t_evap_K": t_evap, "dt_superheat_K": dt_sh}
-    if mode == "binary_mixture":
-        n = len(allowed)
-        i = index % n
-        j = (i + 1 + (index // n) % max(n - 1, 1)) % n
-        return {
-            params["smiles_pair_key"]: [allowed[i], allowed[j]],
-            "p_cond_bar": round(2.0 + (index % 5) * 0.3, 4),
-            "p_evap_bar": round(14.0 + (index % 7) * 0.5, 4),
-            "dt_superheat_K": round(2.0 + (index % 4) * 0.5, 4),
-            params["mole_fraction_key"]: round(0.25 + 0.05 * (index % 11), 4),
-        }
-    raise ValueError(f"unsupported SMILES mode {mode!r}")
-
-
-def _synthetic_rna(case, params, spec, index):
-    mode = params["mode"]
-    seq_key = params["seq_key"]
-    starter = _starter_from_spec(spec)
-    if starter is not None and seq_key in starter:
-        base_seq = starter[seq_key]
-    elif isinstance(spec.get("baseline"), str):
-        base_seq = spec["baseline"]
-    else:
-        base_seq = "ACGU" * (params["length"] // 4) + "ACGU"[: params["length"] % 4]
-    if index == 0:
-        return {seq_key: base_seq}
-    if mode == "synonymous_codon":
-        usage_path = Path(case.root) / "public" / params["codon_usage_file"]
-        by_aa: dict[str, list[str]] = {}
-        codon_to_aa: dict[str, str] = {}
-        with usage_path.open(encoding="utf-8-sig", newline="") as stream:
-            for row in csv.reader(stream):
-                if len(row) == 3 and len(row[0]) == 3 and set(row[0]) <= set(_RNA_BASES):
-                    codon, aa, freq = row[0], row[1], float(row[2])
-                    codon_to_aa[codon] = aa
-                    if freq >= 0.2:
-                        by_aa.setdefault(aa, []).append(codon)
-        codons = [base_seq[i : i + 3] for i in range(0, len(base_seq), 3)]
-        mutable = [i for i, c in enumerate(codons[:-1]) if len(by_aa.get(codon_to_aa.get(c, ""), ())) > 1]
-        if mutable:
-            slot = mutable[index % len(mutable)]
-            alts = [c for c in by_aa[codon_to_aa[codons[slot]]] if c != codons[slot]]
-            codons[slot] = alts[(index // len(mutable)) % len(alts)]
-            if index >= len(mutable):
-                slot2 = mutable[(index * 7 + 3) % len(mutable)]
-                alts2 = [c for c in by_aa[codon_to_aa[codons[slot2]]] if c != codons[slot2]]
-                codons[slot2] = alts2[0]
-        return {seq_key: "".join(codons)}
-    template = spec.get("sequence_template")
-    forbidden = tuple(spec.get("forbidden_motifs") or ())
-    mutable = [i for i, ch in enumerate(template) if ch == "N"] if isinstance(template, str) else list(range(len(base_seq)))
-    chars = list(base_seq)
-    if mutable:
-        pos = mutable[index % len(mutable)]
-        orig = chars[pos]
-        for offset in range(1, 4):
-            cand_base = _RNA_BASES[(_RNA_BASES.index(orig) + offset + (index // len(mutable))) % 4]
-            chars[pos] = cand_base
-            candidate_seq = "".join(chars)
-            if not any(motif in candidate_seq for motif in forbidden):
+def _syn_rna(c, p, spec, st, idx):
+    sk = p["seq_key"]
+    base = (st[sk] if st and sk in st else spec["baseline"] if isinstance(spec.get("baseline"), str)
+            else ("ACGU" * (p["length"] // 4 + 1))[: p["length"]])
+    if idx == 0:
+        return {sk: base}
+    if p["mode"] == "synonymous_codon":
+        by_aa, c2a = {}, {}
+        with (Path(c.root) / "public" / p["codon_usage_file"]).open(encoding="utf-8-sig", newline="") as f:
+            for r in (r for r in csv.reader(f) if len(r) == 3 and len(r[0]) == 3 and set(r[0]) <= set("ACGU")):
+                c2a[r[0]] = r[1]
+                float(r[2]) >= 0.2 and by_aa.setdefault(r[1], []).append(r[0])
+        cods = [base[i : i + 3] for i in range(0, len(base), 3)]
+        if mut := [i for i, cd in enumerate(cods[:-1]) if len(by_aa.get(c2a.get(cd, ""), ())) > 1]:
+            s1 = mut[idx % len(mut)]
+            alts = [cd for cd in by_aa[c2a[cods[s1]]] if cd != cods[s1]]
+            cods[s1] = alts[(idx // len(mut)) % len(alts)]
+        return {sk: "".join(cods)}
+    tpl, forb, ch = spec.get("sequence_template"), tuple(spec.get("forbidden_motifs") or ()), list(base)
+    if mut := [i for i, b in enumerate(tpl) if b == "N"] if isinstance(tpl, str) else list(range(len(base))):
+        pos, orig = mut[idx % len(mut)], ch[mut[idx % len(mut)]]
+        for off in range(1, 4):
+            ch[pos] = "ACGU"[("ACGU".index(orig) + off + idx // len(mut)) % 4]
+            if not any(m in "".join(ch) for m in forb):
                 break
-        if index >= len(mutable):
-            pos2 = mutable[(index * 5 + 1) % len(mutable)]
-            orig2 = chars[pos2]
-            for offset in range(1, 4):
-                chars[pos2] = _RNA_BASES[(_RNA_BASES.index(orig2) + offset) % 4]
-                candidate_seq = "".join(chars)
-                if not any(motif in candidate_seq for motif in forbidden):
-                    break
-    return {seq_key: "".join(chars)}
-
-
-def _synthetic_protein(params, spec, index):
-    seq_key = params["seq_key"]
-    starter = _starter_from_spec(spec)
-    base_seq = starter[seq_key] if (starter and seq_key in starter) else "A" * params["length"]
-    if index == 0:
-        return {seq_key: base_seq}
-    chars = list(base_seq)
-    neutral_positions = [i for i, aa in enumerate(chars) if aa not in "KRDE"]
-    pos = neutral_positions[index % len(neutral_positions)]
-    alts = [aa for aa in _NEUTRAL_AAS if aa != chars[pos]]
-    chars[pos] = alts[(index // len(neutral_positions)) % len(alts)]
-    return {seq_key: "".join(chars)}
-
-
-def _synthetic_subset(case, params, spec, index):
-    mode = params["mode"]
-    starter = _starter_from_spec(spec)
-    if mode == "unsigned_ids":
-        key = params["key"]
-        id_min = params.get("id_start", params.get("id_min", 1))
-        universe = params.get("universe_size", 79)
-        id_max = id_min + universe - 1
-        base = list(starter[key]) if (starter and key in starter) else list(range(id_min, id_min + params.get("min_count", 61)))
-        if index == 0:
-            return {key: base}
-        selected = list(base)
-        unselected = [i for i in range(id_min, id_max + 1) if i not in set(selected)]
-        s_idx = index % len(selected)
-        u_idx = (index // len(selected)) % len(unselected)
-        selected[s_idx] = unselected[u_idx]
-        if index >= len(selected) * len(unselected):
-            s_idx2 = (index + 1) % len(selected)
-            u_idx2 = (u_idx + 1) % len(unselected)
-            selected[s_idx2] = unselected[u_idx2]
-        return {key: sorted(selected)}
-    if mode == "unsigned_names":
-        key = params["key"]
-        if "allowed_reactions" in spec:
-            pool = list(spec["allowed_reactions"])
-        elif "candidate_reactions" in spec:
-            pool = [r["id"] if isinstance(r, dict) else r for r in spec["candidate_reactions"]]
-        else:
-            pool = list(starter[key]) if starter else ["R1", "R2"]
-        if index == 0 and starter and key in starter:
-            return starter
-        chosen = list(starter[key]) if (starter and key in starter) else [pool[0]]
-        pool_set = set(chosen)
-        alts = [r for r in pool if r not in pool_set]
-        if alts:
-            pos = index % len(chosen)
-            chosen[pos] = alts[index % len(alts)]
-        return {key: chosen}
-    if mode == "signed_regulation":
-        vocab_doc = _read_public_json(case, params.get("vocab_file", "candidates_etoh.json"))
-        pool = list(vocab_doc.get("candidate_ids", []))
-        if index == 0 and starter is not None:
-            return starter
-        ko = list((starter or {}).get(params.get("ko_key", "knockouts"), []))
-        up = list((starter or {}).get(params.get("up_key", "up_regulations"), []))
-        down = list((starter or {}).get(params.get("down_key", "down_regulations"), []))
-        used = set(ko) | set(up) | set(down)
-        alts = [r for r in pool if r not in used]
-        if alts:
-            alt = alts[index % len(alts)]
-            if len(ko) + len(up) + len(down) < params.get("max_total", 5):
-                down = [alt]
-            elif ko:
-                ko[0] = alt
-            else:
-                ko = [alt]
-        return {
-            params.get("ko_key", "knockouts"): ko,
-            params.get("up_key", "up_regulations"): up,
-            params.get("down_key", "down_regulations"): down,
-        }
-    raise ValueError(f"unsupported subset mode {mode!r}")
-
-
-def _synthetic_binary(params, spec, index):
-    mode = params["mode"]
-    starter = _starter_from_spec(spec)
-    if mode == "pump_bitstrings":
-        keys = params["keys"]
-        doc = copy.deepcopy(starter) if starter is not None else {k: "1" * params.get("bits_per_key", 24) for k in keys}
-        if index > 0:
-            bits_per = params.get("bits_per_key", 24)
-            k_idx, b_idx = divmod(index % (len(keys) * bits_per), bits_per)
-            key = keys[k_idx]
-            bits = list(doc[key])
-            bits[b_idx] = "0" if bits[b_idx] == "1" else "1"
-            doc[key] = "".join(bits)
+    return {sk: "".join(ch)}
+def _syn_cont(c, p, spec, st, idx):
+    m = p.get("mode", "flat_list")
+    if m == "flat_list":
+        k = p["key"]
+        if st and k in st:
+            eps = 1e-4 if c.case_id in ("d517", "d518", "d689", "d793", "d801") else 1e-3
+            return {**st, k: _perturb(st[k], idx, eps)}
+        b, n = _pub(c, p["bounds_file"]) if p.get("bounds_file") else {}, p["length"]
+        lb, ub = b.get("lb"), b.get("ub")
+        return {k: [float(lo) + (0.2 + 0.6 * (((idx * 7 + j * 13) % 97) / 96.0)) * (float(hi) - float(lo))
+                    for j, (lo, hi) in enumerate(zip(lb, ub, strict=True))]
+                if lb and ub and len(lb) == n else [0.1 * ((idx + j) % 19) for j in range(n)]}
+    if m == "concat_lists":
+        if not st:
+            return {f["key"]: [0.05 * ((idx + j) % 11) for j in range(f["length"])] for f in p["fields"]}
+        if c.case_id == "d562":
+            dt, dm = 0.25 * ((idx % 8) + 1), 0.2 * (((idx // 8) % 8) + 1)
+            return {**st, "times_min": [round(float(t) + dt, 4) for t in st["times_min"]],
+                    "methanol_pct": [min(30.0, round(float(x) + dm, 4)) for x in st["methanol_pct"]]}
+        return {**st, p["fields"][0]["key"]: _perturb(st[p["fields"][0]["key"]], idx)}
+    if m == "fourier_2d":
+        if st:
+            rc = st[p["r_key"]]
+            rc[1][len(rc[0]) // 2] = float(rc[1][len(rc[0]) // 2]) + 1e-4 * idx
+            return st
+        mm, nm = p["m_max"], p["n_max"]
+        rc, zs = [[0.0] * (2 * nm + 1) for _ in range(mm)], [[0.0] * (2 * nm + 1) for _ in range(mm)]
+        rc[0][nm], rc[1][nm] = 1.0, 0.1 + 1e-4 * idx
+        return {p["nfp_key"]: p["allowed_nfp"][0], p["r_key"]: rc, p["z_key"]: zs}
+    if m == "d218_iss":
+        doc = st or {k: {"damping": 2.5, "stiffness": -20.0, "filters": []} for k in p["outer_keys"]}
+        t = p["outer_keys"][idx % len(p["outer_keys"])]
+        doc[t]["damping"] = round(float(doc[t]["damping"]) + 0.05 * (idx // 3 + 1), 4)
         return doc
-    if mode == "photonics_grid":
-        if index == 0 and starter is not None:
-            return starter
-        w1 = 20 + ((index * 2) % 60)
-        w2 = 100 - w1
-        top_w = 56 + ((index // 30) % 5) * 2
-        return {"bands": [[40, 0, [top_w, 40, 120 - top_w]], [80, 0, [w1, 60, w2]], [40, 0, [top_w, 40, 120 - top_w]]]}
-    raise ValueError(f"unsupported binary mode {mode!r}")
-
-
-def _synthetic_permutation(params, spec, index):
-    key = params["key"]
-    starter = _starter_from_spec(spec)
-    order = list(starter[key]) if (starter and key in starter) else list(range(1, params["length"] + 1))
-    if index > 0:
-        n = len(order)
-        i = (index - 1) % (n - 1)
-        j = (i + 1 + ((index - 1) // (n - 1))) % n
-        if i == j:
-            j = (i + 1) % n
-        order[i], order[j] = order[j], order[i]
-    return {key: order}
-
-
+    rk, su = p["root_key"], (spec.get("candidate_schema") or {}).get(p["root_key"]) or {}
+    return {rk: {ok: {ik: round(float(lo) + ((0.25 + 0.02 * ((idx + oi) % 25)) if ik == "K"
+        else (0.15 + 0.01 * ((idx + ii) % 20))) * (float(hi) - float(lo)), 6)
+        for ii, ik in enumerate(p["inner_keys"]) for lo, hi in (su.get(ok, {}).get(ik, [0.1, 1.0]),)}
+        for oi, ok in enumerate(p["outer_keys"])}}
+def _syn_mixed(c, p, spec, st, idx):
+    m = p["mode"]
+    if m == "d049_layers":
+        doc = st or {p["key"]: [{"material": p["materials"][0], "thickness_nm": 500.0}]}
+        ls = doc[p["key"]]
+        ls[idx % len(ls)]["thickness_nm"] = round(
+            float(ls[idx % len(ls)]["thickness_nm"]) + 1.5 * ((idx // len(ls)) + 1), 3)
+        return doc
+    if m == "d830_acopf":
+        vs, i = st["gen_vm_pu"], idx % len(st["gen_vm_pu"])
+        vs[i] = round(min(1.055, max(0.945, float(vs[i]) + 1e-4 * ((idx // len(vs)) + 1))), 6)
+        return st
+    if m == "d903_starts":
+        iv, ks = _pub(c, "calendar.json").get("Interventions", {}), sorted(st[p["key"]])
+        k, cur = ks[idx % len(ks)], int(st[p["key"]][ks[idx % len(ks)]])
+        st[p["key"]][k] = cur + 1 if cur < int(iv.get(k, {}).get("tmax", max(cur, 52))) else max(1, cur - 1)
+        return st
+    ad = st[p["admissions_key"]]
+    ad[idx % len(ad)][0] = (int(ad[idx % len(ad)][0]) + 1) % 14
+    return st
+def _syn_subset(c, p, spec, st, idx):
+    m = p["mode"]
+    if m == "unsigned_ids":
+        k, lo = p["key"], p.get("id_start", p.get("id_min", 1))
+        sel = list(st[k]) if st and k in st else list(range(lo, lo + p.get("min_count", 61)))
+        uns = [i for i in range(lo, lo + p.get("universe_size", 79)) if i not in set(sel)]
+        sel[idx % len(sel)] = uns[(idx // len(sel)) % len(uns)]
+        return {k: sorted(sel)}
+    if m == "unsigned_names":
+        k = p["key"]
+        pool = (list(spec["allowed_reactions"]) if "allowed_reactions" in spec else
+                [r["id"] if isinstance(r, dict) else r for r in spec["candidate_reactions"]]
+                if "candidate_reactions" in spec else list(st[k]) if st else ["R1", "R2"])
+        ch = list(st[k]) if st and k in st else [pool[0]]
+        if alts := [r for r in pool if r not in set(ch)]:
+            ch[idx % len(ch)] = alts[idx % len(alts)]
+        return {k: ch}
+    pool = list(_pub(c, p.get("vocab_file", "candidates_etoh.json")).get("candidate_ids", []))
+    ks = (p.get("ko_key", "knockouts"), p.get("up_key", "up_regulations"), p.get("down_key", "down_regulations"))
+    ko, up, dn = [list((st or {}).get(k, [])) for k in ks]
+    if alts := [r for r in pool if r not in set(ko) | set(up) | set(dn)]:
+        alt = alts[idx % len(alts)]
+        under = len(ko) + len(up) + len(dn) < p.get("max_total", 5)
+        ko, dn = (ko, [alt]) if under else ([alt, *ko[1:]] if ko else [alt], dn)
+    return dict(zip(ks, (ko, up, dn)))
+_DISPATCH = {"ContinuousVectorEncoder": _syn_cont, "MixedVectorEncoder": _syn_mixed,
+             "RNASequenceEncoder": _syn_rna, "DiscreteSubsetEncoder": _syn_subset}
 def synthetic_db_candidate(case, index: int) -> dict:
-    """Build a deterministic, schema-valid synthetic candidate for a discovery_bench case."""
-    spec = _read_public_json(case, "public_spec.json")
-    enc_cfg = case.bo["encoder"]
-    name = enc_cfg["name"]
-    params = enc_cfg.get("params", {})
-    if name == "ContinuousVectorEncoder":
-        return _synthetic_continuous(case, params, spec, index)
-    if name == "MixedVectorEncoder":
-        return _synthetic_mixed(case, params, spec, index)
+    spec, enc = _pub(case, "public_spec.json"), case.bo["encoder"]
+    name, p, st = enc["name"], enc.get("params", {}), _starter(spec)
+    m = p.get("mode")
+    if index == 0 and st is not None and m not in ("nested_dict_keys", "smiles_process", "binary_mixture"):
+        return st
+    if fn := _DISPATCH.get(name):
+        return fn(case, p, spec, st, index)
     if name == "MolecularSMILESEncoder":
-        return _synthetic_smiles(params, spec, index)
-    if name == "RNASequenceEncoder":
-        return _synthetic_rna(case, params, spec, index)
+        if m == "single":
+            sk, i = p["smiles_key"], index - 1 if (st and p["smiles_key"] in st) else index
+            return {sk: _SMILES[i] if i < len(_SMILES)
+                    else f"{'C' * min(i - len(_SMILES) + 1, 12)}c1ccc(C(=O)Nc2ccccc2)cc1"}
+        al = spec.get("allowed_canonical_smiles") or ["CCCC", "CCC", "CCCCC", "CC(C)C", "C=CCC"]
+        if m == "smiles_process":
+            return {p["smiles_key"]: al[index % len(al)], "t_cond_K": round(318.0 + (index % 7) * 1.5, 4),
+                    "t_evap_K": round(398.0 + ((index // 7) % 7) * 1.5, 4),
+                    "dt_superheat_K": round(2.0 + (index % 5) * 0.5, 4)}
+        n, i = len(al), index % len(al)
+        return {p["smiles_pair_key"]: [al[i], al[(i + 1 + (index // n) % max(n - 1, 1)) % n]],
+                "p_cond_bar": round(2.0 + (index % 5) * 0.3, 4), "p_evap_bar": round(14.0 + (index % 7) * 0.5, 4),
+                "dt_superheat_K": round(2.0 + (index % 4) * 0.5, 4),
+                p["mole_fraction_key"]: round(0.25 + 0.05 * (index % 11), 4)}
     if name == "ProteinSequenceEncoder":
-        return _synthetic_protein(params, spec, index)
-    if name == "DiscreteSubsetEncoder":
-        return _synthetic_subset(case, params, spec, index)
+        sk, ch = p["seq_key"], list(st[p["seq_key"]] if st and p["seq_key"] in st else "A" * p["length"])
+        np = [i for i, aa in enumerate(ch) if aa not in "KRDE"]
+        pos = np[index % len(np)]
+        ch[pos] = [aa for aa in "AGILMVSTNQ" if aa != ch[pos]][(index // len(np)) % 9]
+        return {sk: "".join(ch)}
     if name == "BinaryStructureEncoder":
-        return _synthetic_binary(params, spec, index)
+        if m == "pump_bitstrings":
+            ks, bp = p["keys"], p.get("bits_per_key", 24)
+            doc, (ki, bi) = st or {k: "1" * bp for k in ks}, divmod(index % (len(ks) * bp), bp)
+            bs = list(doc[ks[ki]])
+            bs[bi] = "0" if bs[bi] == "1" else "1"
+            return {**doc, ks[ki]: "".join(bs)}
+        w1, tw = 20 + ((index * 2) % 60), 56 + ((index // 30) % 5) * 2
+        return {"bands": [[40, 0, [tw, 40, 120 - tw]], [80, 0, [w1, 60, 100 - w1]], [40, 0, [tw, 40, 120 - tw]]]}
     if name == "PermutationEncoder":
-        return _synthetic_permutation(params, spec, index)
+        k, od = p["key"], list(st[p["key"]]) if st and p["key"] in st else list(range(1, p["length"] + 1))
+        n, i = len(od), (index - 1) % (len(od) - 1)
+        j = (i + 1 + ((index - 1) // (n - 1))) % n
+        od[i], od[(i + 1) % n if i == j else j] = od[(i + 1) % n if i == j else j], od[i]
+        return {k: od}
     raise ValueError(f"unsupported discovery_bench encoder {name!r}")
-
-
 async def response(request):
     body = await request.json()
-    model = body.get("model")
-    episodes = Path(request.app["data_root"]) / "episodes/inject"
-    finished = any(episodes.rglob(f"{model}/p0-a0/record.json")) if model else False
-    if model in ("retry-provider", "retry-throttled") and not finished:
-        status = 500 if model == "retry-provider" else 429
-        return web.json_response(
-            {"error": {"message": "injected failure", "type": "server_error"}},
-            status=status,
-            headers={"Retry-After": "0"},
-        )
-    if model == "no-retry-long":
-        return web.json_response(
-            {
-                "error": {
-                    "message": "This model's maximum context length has been exceeded.",
-                    "type": "invalid_request_error",
-                    "code": "context_length_exceeded",
-                }
-            },
-            status=400,
-        )
-    messages = body["input"]
-    latest = max(i for i, item in enumerate(messages) if item.get("role") == "user")
-    after = messages[latest + 1 :]
-    main = any(tool.get("name") == "submit_research" for tool in body["tools"])
-    if any(item.get("type") == "function_call" for item in after):
+    m, eps = body.get("model"), Path(request.app["data_root"]) / "episodes/inject"
+    if m in ("retry-provider", "retry-throttled") and not any(eps.rglob(f"{m}/p0-a0/record.json")):
+        return web.json_response({"error": {"message": "injected failure", "type": "server_error"}},
+                                 status=500 if m == "retry-provider" else 429, headers={"Retry-After": "0"})
+    if m == "no-retry-long":
+        return web.json_response({"error": {"message": "This model's maximum context length has been exceeded.",
+            "type": "invalid_request_error", "code": "context_length_exceeded"}}, status=400)
+    msgs = body["input"]
+    latest = max(i for i, it in enumerate(msgs) if it.get("role") == "user")
+    if any(it.get("type") == "function_call" for it in msgs[latest + 1 :]):
         turn = {"text": "Done."}
-    elif main:
+    elif any(t.get("name") == "submit_research" for t in body["tools"]):
         turn = {"function_calls": [{"name": "submit_research", "arguments": {"brief": "Explore."}}]}
     else:
-        content = json.dumps(messages[latest])
-        start = 1.25 if "Round 1 of 2" in content else 0.5
-        base = {
-            "model_weights": [1, 1, 1],
-            "memory": 1,
-            "penetration": 1,
-            "surface_share": 0,
-            "mix": 1,
-            "wind_power": 1,
-            "strat": 1,
-            "mix_depth": 1,
-            "weather": 0,
-        }
-        case_config = request.app.get("case_config")
-        if request.app["case"] == "d609":
-            # The counter is shared by all requests to produce distinct synthetic peptides.
-            number = request.app["counter"]
-            request.app["counter"] += 1
-            payloads = [{"peptide_11": d609_peptide(number * 2 + offset)} for offset in range(2)]
-        elif case_config is not None and case_config.backend == "discovery_bench":
-            number = request.app["counter"]
-            request.app["counter"] += 1
-            payloads = [synthetic_db_candidate(case_config, number * 2 + offset) for offset in range(2)]
+        cfg = request.app.get("case_config")
+        if request.app["case"] == "d609" or (cfg and cfg.backend == "discovery_bench"):
+            n, request.app["counter"] = request.app["counter"], request.app["counter"] + 1
+            ps = ([{"peptide_11": d609_peptide(n * 2 + o)} for o in range(2)] if request.app["case"] == "d609"
+                  else [synthetic_db_candidate(cfg, n * 2 + o) for o in range(2)])
         else:
-            payloads = [{**base, "model_share": start + i * 0.25} for i in range(2)]
-        calls = [
-            {"name": "write", "arguments": {"path": f"c{i}.json", "content": json.dumps(payloads[i])}}
-            for i in range(2)
-        ]
-        calls.append({"name": "submit_candidates", "arguments": {"candidates": ["c0.json", "c1.json"]}})
-        turn = {"function_calls": calls}
-    result = _response(turn, body.get("model", "fake"))
-    stream = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
-    await stream.prepare(request)
-    for event in _events(result):
-        await stream.write(f'event: {event["type"]}\ndata: {json.dumps(event)}\n\n'.encode())
-    await stream.write(b"data: [DONE]\n\n")
-    await stream.write_eof()
-    return stream
-
-
+            st = 1.25 if "Round 1 of 2" in json.dumps(msgs[latest]) else 0.5
+            ps = [{**_D085, "model_share": st + i * 0.25} for i in range(2)]
+        turn = {"function_calls": [
+            *({"name": "write", "arguments": {"path": f"c{i}.json", "content": json.dumps(ps[i])}}
+              for i in range(2)), {"name": "submit_candidates", "arguments": {"candidates": ["c0.json", "c1.json"]}}]}
+    await (stream := web.StreamResponse(headers={"Content-Type": "text/event-stream"})).prepare(request)
+    for ev in _events(_response(turn, m or "fake")):
+        await stream.write(f"event: {ev['type']}\ndata: {json.dumps(ev)}\n\n".encode())
+    return (await stream.write(b"data: [DONE]\n\n")) or (await stream.write_eof()) or stream
 def main():
-    parser = argparse.ArgumentParser(description="Fake Responses upstream for campaigns")
-    parser.add_argument("--port-file", type=Path, required=True)
-    parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--case", default="d085", help="Case ID (d085, d609, d304, ...) or path to case.yaml")
-    parser.add_argument("--listen", default="0.0.0.0")
-    args = parser.parse_args()
-    app = web.Application()
-    app["data_root"] = args.data_root
-    app["case"] = args.case
-    app["case_config"] = None
-    if args.case not in ("d085", "d609"):
-        loaded = load_case(args.case, m=1)
-        if loaded.case_id == "d609":
-            app["case"] = "d609"
-        elif loaded.case_id == "dev_d085":
-            app["case"] = "d085"
-        else:
-            app["case"] = loaded.case_id
-            app["case_config"] = loaded
-    app["counter"] = 0
+    p = argparse.ArgumentParser(description="Fake Responses upstream for campaigns")
+    for a, kw in (("--port-file", {"type": Path, "required": True}), ("--data-root", {"type": Path, "required": True}),
+                  ("--case", {"default": "d085"}), ("--listen", {"default": "0.0.0.0"})):
+        p.add_argument(a, **kw)
+    a = p.parse_args()
+    ld = None if a.case in ("d085", "d609") else load_case(a.case, m=1)
+    cid = {"d609": "d609", "dev_d085": "d085"}.get(ld.case_id, ld.case_id) if ld else a.case
+    app, sock = web.Application(), socket.socket()
+    app.update(data_root=a.data_root, case=cid, counter=0,
+               case_config=ld if ld and cid not in ("d085", "d609") else None)
     app.router.add_post("/v1/responses", response)
-    sock = socket.socket()
-    sock.bind((args.listen, 0))
+    sock.bind((a.listen, 0))
     sock.listen()
-    args.port_file.write_text(str(sock.getsockname()[1]))
+    a.port_file.write_text(str(sock.getsockname()[1]))
     web.run_app(app, sock=sock, print=None, access_log=None)
-
-
 if __name__ == "__main__":
     main()

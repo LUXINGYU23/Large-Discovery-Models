@@ -6,40 +6,20 @@ from urllib.parse import quote
 
 
 def read_access_token(deploy: dict) -> str | None:
-    path = deploy.get('gateway', {}).get('access_token_file')
-    if not path:
-        return None
-    token = Path(path).read_text(encoding='utf-8').strip()
-    if not token:
-        raise ValueError('gateway access token file is empty')
-    return token
-
-
-def _with_token(url, deploy):
-    token = read_access_token(deploy)
-    return url.rstrip('/') + ('/k/' + quote(token, safe='') if token else '')
-
-
+    if (path := deploy.get("gateway", {}).get("access_token_file")) and not (token := Path(path).read_text(encoding="utf-8").strip()):
+        raise ValueError("gateway access token file is empty")
+    return token if path else None
+_with_token = lambda url, deploy: url.rstrip("/") + ("/k/" + quote(t, safe="") if (t := read_access_token(deploy)) else "")
 def resolve_gateway_url(deploy: dict, *, wait_sec: float = 0.0) -> str:
-    config = deploy['gateway']
-    path = config.get('url_file')
-    if path:
-        deadline = time.monotonic() + wait_sec
-        while True:
-            try:
-                lines = Path(path).read_text(encoding='utf-8').splitlines()
-            except FileNotFoundError:
-                lines = []
-            url = next((line.strip() for line in lines if line.strip()), None)
-            if url:
+    cfg, deadline = deploy["gateway"], time.monotonic() + wait_sec
+    while path := cfg.get("url_file"):
+        try:
+            if url := next((ln.strip() for ln in Path(path).read_text(encoding="utf-8").splitlines() if ln.strip()), None):
                 return _with_token(url, deploy)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            time.sleep(min(0.05, remaining))
-    return _with_token(config['url'], deploy)
-
-
-def resolve_local_gateway_url(deploy: dict) -> str:
-    url = deploy['gateway'].get('local_url')
-    return _with_token(url, deploy) if url else resolve_gateway_url(deploy)
+        except FileNotFoundError:
+            pass
+        if (rem := deadline - time.monotonic()) <= 0:
+            break
+        time.sleep(min(0.05, rem))
+    return _with_token(cfg["url"], deploy)
+resolve_local_gateway_url = lambda deploy: _with_token(u, deploy) if (u := deploy["gateway"].get("local_url")) else resolve_gateway_url(deploy)

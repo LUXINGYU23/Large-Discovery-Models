@@ -1,13 +1,13 @@
 """Execution interface, local implementation and backend factory."""
 
-import json
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import field, make_dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Protocol
 
+from ldm_rl._util import read_json
 from ldm_rl.index import Index, Task
 from ldm_rl.providers.config import ProviderConfig
 from ldm_rl.sandbox.config import Execution, build_provider, load_sandbox_config
@@ -17,48 +17,24 @@ from ldm_rl.storage import Storage
 from .paths import resolve_path
 
 TASK_KINDS = ("episode", "campaign", "close")
-
-
-@dataclass
-class RunContext:
-    data_root: Path
-    storage: Storage
-    index: Index
-    providers: dict[str, ProviderConfig]
-    gateway_url: str
-    deploy: dict
-    execution: Execution = field(default_factory=Execution)
-
-
-@dataclass
-class TaskResult:
-    task_id: str
-    state: str
-    result: dict
-
-
+_EXEC_ALLOWED = {"episode": {"harbor", "sandbox"}, "scorer": {"local_docker", "sandbox"}, "tts_sidecar": {None, "docker", "process"}, "tts_tools": {None, "gondolin", "remote"}}
+RunContext = make_dataclass("RunContext", [("data_root", Path), ("storage", Storage), ("index", Index), ("providers", dict[str, ProviderConfig]), ("gateway_url", str), ("deploy", dict), ("execution", Execution, field(default_factory=Execution))], namespace={"__module__": __name__})
+TaskResult = make_dataclass("TaskResult", [("task_id", str), ("state", str), ("result", dict)], namespace={"__module__": __name__})
 class ExecutionBackend(Protocol):
     def slots(self) -> dict[str, int]: ...
     def run(self, task: Task, ctx: RunContext) -> TaskResult: ...
-
-
 BackendFactory = Callable[[dict, dict], ExecutionBackend]
-
-
+def _pull_if_missing(storage, prefix: str, local_dir: Path, marker: str) -> None:
+    if not (local_dir / marker).exists() and storage.exists(f"{prefix}/{marker}"):
+        storage.get_tree(prefix, local_dir)
 class LocalDockerBackend:
     def __init__(self, limits: dict[str, int]):
-        self.execution = Execution()
-        self.close_infra_failures: dict[str, int] = {}
-        self.campaign_infra_failures: dict[str, int] = {}
-        self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0),
-                       "close": limits.get("scorer", limits.get("close", 0))}
+        self.execution, self.close_infra_failures, self.campaign_infra_failures, self.lock = Execution(), {}, {}, threading.Lock()
+        self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0), "close": limits.get("scorer", limits.get("close", 0))}
         self.active = dict.fromkeys(self.limits, 0)
-        self.lock = threading.Lock()
-
     def slots(self):
         with self.lock:
-            return {kind: self.limits[kind] - self.active[kind] for kind in self.limits}
-
+            return {k: self.limits[k] - self.active[k] for k in self.limits}
     def run(self, task, ctx):
         with self.lock:
             self.active[task.kind] += 1
@@ -67,262 +43,116 @@ class LocalDockerBackend:
         finally:
             with self.lock:
                 self.active[task.kind] -= 1
-
+    def _infra_retry(self, counts, task_id, limit, failure, exc):
+        with self.lock:
+            counts[task_id] = (n := counts.get(task_id, 0) + 1)
+        return TaskResult(task_id, "done", {"status": "pending", "failure": failure}) if n <= limit else TaskResult(task_id, "failed", {"error": str(exc)})
+    def _clear(self, counts, task_id):
+        with self.lock:
+            counts.pop(task_id, None)
     def _run(self, task, ctx):
         from ldm_rl.cases.config import load_case
-
-        payload = task.payload
-        case = load_case(resolve_path(payload["case"]), m=payload.get("m", 4))
+        case = load_case(resolve_path((p := task.payload)["case"]), m=p.get("m", 4))
         if task.kind == "episode":
             from ldm_rl.episode.run_episode import run_episode
             from ldm_rl.episode.spec import EpisodeSpec, ModelEndpoint, episode_dir
-
-            values = dict(payload["spec"])
-            values["endpoint"] = ModelEndpoint(**values["endpoint"])
-            spec = EpisodeSpec(**values)
-            snapshot = ctx.data_root / "snapshots" / spec.snapshot
-            if not (snapshot / "meta.json").exists() and ctx.storage.exists(f"snapshots/{spec.snapshot}/meta.json"):
-                ctx.storage.get_tree(f"snapshots/{spec.snapshot}", snapshot)
-            record_path = episode_dir(ctx.data_root, spec) / "record.json"
-            prefix = record_path.parent.relative_to(ctx.data_root).as_posix()
-            if not record_path.exists() and ctx.storage.exists(prefix + "/record.json"):
-                ctx.storage.get_tree(prefix, record_path.parent)
-            record = run_episode(spec, case, resolve_path(payload["profile"]), ctx)
-            return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
+            spec = EpisodeSpec(**{**p["spec"], "endpoint": ModelEndpoint(**p["spec"]["endpoint"])})
+            _pull_if_missing(ctx.storage, f"snapshots/{spec.snapshot}", ctx.data_root / "snapshots" / spec.snapshot, "meta.json")
+            _pull_if_missing(ctx.storage, (ep := episode_dir(ctx.data_root, spec)).relative_to(ctx.data_root).as_posix(), ep, "record.json")
+            rec = run_episode(spec, case, resolve_path(p["profile"]), ctx)
+            return TaskResult(task.task_id, "done", {"status": rec.status, "failure": rec.failure})
         if task.kind == "campaign":
             from ldm_tts.contracts.evaluation import EvaluationPaused
 
+            from ldm_rl.index.schema import columns
             from ldm_rl.tts.campaign import run_tts_campaign
             from ldm_rl.tts.coordinator import MainNoBrief
-
-            run_dir = Path(payload["run_dir"])
-            metadata = run_dir / "run.json"
-            checkpoint = run_dir / "checkpoint.json"
-            campaign_prefix = run_dir.relative_to(ctx.data_root).as_posix()
-            if not metadata.exists() and ctx.storage.exists(campaign_prefix + "/run.json"):
-                ctx.storage.get_tree(campaign_prefix, run_dir)
-
-            def publish_existing():
-                from ldm_rl.index.schema import columns
-
-                values = json.loads(metadata.read_text())
-                values.update(case_id=case.case_id, run_id=run_dir.name)
-                ctx.storage.put_tree(campaign_prefix, run_dir, plain=("run.json", "checkpoint.json", "task.json"))
-                ctx.index.upsert("campaigns", [{key: values[key] for key in columns("campaigns") if key in values}])
-
-            if metadata.exists() and json.loads(metadata.read_text()).get("state") == "stopped_main_no_brief":
-                publish_existing()
-                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
-            if checkpoint.exists():
-                data = json.loads(checkpoint.read_text())
-                if data.get("next_round", data.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
-                    if metadata.exists():
-                        publish_existing()
-                    return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+            run_dir = Path(p["run_dir"])
+            meta, ckpt, prefix = run_dir / "run.json", run_dir / "checkpoint.json", run_dir.relative_to(ctx.data_root).as_posix()
+            _pull_if_missing(ctx.storage, prefix, run_dir, "run.json")
+            def publish():
+                vals = {**read_json(meta), "case_id": case.case_id, "run_id": run_dir.name}
+                ctx.storage.put_tree(prefix, run_dir, plain=("run.json", "checkpoint.json", "task.json"))
+                ctx.index.upsert("campaigns", [{k: vals[k] for k in columns("campaigns") if k in vals}])
+            if meta.exists() and read_json(meta).get("state") == "stopped_main_no_brief":
+                return publish() or TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
+            if ckpt.exists() and (d := read_json(ckpt)).get("next_round", d.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
+                return (meta.exists() and publish()) or TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
             try:
-                result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
-                                          seed=payload.get("seed", 0), resume=checkpoint.exists())
+                res = run_tts_campaign(case, p["teacher"], run_dir, ctx, seed=p.get("seed", 0), resume=ckpt.exists())
             except MainNoBrief:
-                with self.lock:
-                    self.campaign_infra_failures.pop(task.task_id, None)
-                return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
+                return self._clear(self.campaign_infra_failures, task.task_id) or TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             except EvaluationPaused as exc:
-                with self.lock:
-                    count = self.campaign_infra_failures.get(task.task_id, 0) + 1
-                    self.campaign_infra_failures[task.task_id] = count
-                if count <= ctx.deploy["scheduler"].get("campaign_infra_retries", 3):
-                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "paused_evaluation"})
-                return TaskResult(task.task_id, "failed", {"error": str(exc)})
-            with self.lock:
-                self.campaign_infra_failures.pop(task.task_id, None)
-            if result.engine.state.next_round < case.campaign["rounds"]:
-                return TaskResult(task.task_id, "failed", {"error": "campaign stopped before completing rounds"})
-            return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+                return self._infra_retry(self.campaign_infra_failures, task.task_id, ctx.deploy["scheduler"].get("campaign_infra_retries", 3), "paused_evaluation", exc)
+            self._clear(self.campaign_infra_failures, task.task_id)
+            return TaskResult(task.task_id, "failed", {"error": "campaign stopped before completing rounds"}) if res.engine.state.next_round < case.campaign["rounds"] else TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
         if task.kind == "close":
             from ldm_rl.cases.adapter import CaseAdapter
             from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
             from ldm_rl.cli import close, reward
-
-            args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
-            # One leased close task consumes one scorer slot across all local schedulers.
-            args.scorer_parallel = 1
-            adapter = CaseAdapter(case, scorer=build_scorer_runner(ctx.execution, ctx.deploy))
+            args, adapter = SimpleNamespace(**{**p, "scorer_parallel": 1}, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx), CaseAdapter(case, scorer=build_scorer_runner(ctx.execution, ctx.deploy))
             try:
-                result = close(args, case, adapter)
+                res = close(args, case, adapter)
             except ScorerInfraError as exc:
-                with self.lock:
-                    count = self.close_infra_failures.get(task.task_id, 0) + 1
-                    self.close_infra_failures[task.task_id] = count
-                if count <= ctx.deploy["scheduler"].get("close_infra_retries", 3):
-                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "scorer_infra"})
-                return TaskResult(task.task_id, "failed", {"error": str(exc)})
-            with self.lock:
-                self.close_infra_failures.pop(task.task_id, None)
-            if result["status"] != "complete":
+                return self._infra_retry(self.close_infra_failures, task.task_id, ctx.deploy["scheduler"].get("close_infra_retries", 3), "scorer_infra", exc)
+            self._clear(self.close_infra_failures, task.task_id)
+            if res["status"] != "complete":
                 return TaskResult(task.task_id, "done", {"status": "pending", "failure": None})
-            for kind in payload["reward_types"]:
-                args.type = kind
-                reward(args, case, adapter)
+            [setattr(args, "type", k) or reward(args, case, adapter) for k in p["reward_types"]]
             return TaskResult(task.task_id, "done", {"status": "complete", "failure": None})
         raise ValueError(f"unknown task kind: {task.kind}")
-
-
-def reap_sandboxes(deploy: dict, *, all_hosts: bool = False) -> list[str]:
-    config = load_sandbox_config(deploy)
-    ledger = config.get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl"
-    providers = {name: build_provider(name, deploy) for name in config.get("providers", {})}
-    return reap(ledger, providers, all_hosts=all_hosts)
-
-
+reap_sandboxes = lambda deploy, *, all_hosts=False: reap((cfg := load_sandbox_config(deploy)).get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl", {n: build_provider(n, deploy) for n in cfg.get("providers", {})}, all_hosts=all_hosts)
 class SandboxBackend(LocalDockerBackend):
     def __init__(self, limits: dict[str, int], execution: Execution, *, deploy: dict | None = None):
         super().__init__(limits)
         self.execution = execution
-        if deploy is not None:
-            reap_sandboxes(deploy)
-
-
+        deploy is not None and reap_sandboxes(deploy)
 def _build_sandbox(cfg: dict, deploy: dict) -> SandboxBackend:
-    sandbox_cfg = load_sandbox_config(deploy)
-    profile = cfg.get("profile") or sandbox_cfg.get("default_profile")
-    tts = deploy.get("tts", {})
-    sidecar = tts.get("sidecar", {})
-    sidecar_transport = tts.get("sidecar_transport", sidecar.get("transport", "process"))
-    execution = Execution(episode="sandbox", scorer="sandbox", tts_sidecar="process",
-                          tts_tools="remote", profile=profile)
-    execution = replace(execution, tts_sidecar=sidecar_transport, tts_tools=tts.get("tool_backend", "remote"))
-    execution = replace(execution, **cfg.get("execution", {}))
-    for key, allowed in {
-        "episode": {"harbor", "sandbox"}, "scorer": {"local_docker", "sandbox"},
-        "tts_sidecar": {None, "docker", "process"}, "tts_tools": {None, "gondolin", "remote"},
-    }.items():
-        if getattr(execution, key) not in allowed:
-            raise ValueError(f"invalid execution {key}: {getattr(execution, key)!r}")
-    return SandboxBackend(cfg.get("slots") or deploy["scheduler"]["slots"], execution, deploy=deploy)
-
-
+    sb, tts = load_sandbox_config(deploy), deploy.get("tts", {})
+    ex = replace(Execution("sandbox", "sandbox", tts.get("sidecar_transport", tts.get("sidecar", {}).get("transport", "process")), tts.get("tool_backend", "remote"), cfg.get("profile") or sb.get("default_profile")), **cfg.get("execution", {}))
+    if bad := [k for k, a in _EXEC_ALLOWED.items() if getattr(ex, k) not in a]:
+        raise ValueError(f"invalid execution {bad[0]}: {getattr(ex, bad[0])!r}")
+    return SandboxBackend(cfg.get("slots") or deploy["scheduler"]["slots"], ex, deploy=deploy)
 class CompositeBackend:
-    """Route each task kind to a configured ExecutionBackend."""
-
     def __init__(self, by_kind: Mapping[str, ExecutionBackend]):
-        unknown = [kind for kind in by_kind if kind not in TASK_KINDS]
-        if unknown:
-            raise ValueError(f"unknown task kind: {unknown[0]}")
+        if bad := [k for k in by_kind if k not in TASK_KINDS]:
+            raise ValueError(f"unknown task kind: {bad[0]}")
         self.by_kind: dict[str, ExecutionBackend] = dict(by_kind)
-
     def slots(self) -> dict[str, int]:
-        snapshots: dict[int, dict[str, int]] = {}
-        result: dict[str, int] = {}
-        for kind in TASK_KINDS:
-            backend = self.by_kind.get(kind)
-            if backend is None:
-                result[kind] = 0
-                continue
-            backend_id = id(backend)
-            if backend_id not in snapshots:
-                snapshots[backend_id] = backend.slots()
-            result[kind] = snapshots[backend_id].get(kind, 0)
-        return result
-
+        snaps: dict[int, dict[str, int]] = {}
+        return {k: 0 if (b := self.by_kind.get(k)) is None else (snaps[id(b)] if id(b) in snaps else snaps.setdefault(id(b), b.slots())).get(k, 0) for k in TASK_KINDS}
     def run(self, task: Task, ctx: RunContext) -> TaskResult:
-        backend = self.by_kind.get(task.kind)
-        if backend is None:
+        if (b := self.by_kind.get(task.kind)) is None:
             raise ValueError(f"no execution backend configured for task kind: {task.kind}")
-        return backend.run(task, ctx)
-
-
-def _build_local_docker(cfg: dict, deploy: dict) -> LocalDockerBackend:
-    slots = cfg.get("slots")
-    if slots is None:
-        slots = deploy["scheduler"]["slots"]
-    return LocalDockerBackend(slots)
-
-
-_BACKENDS: dict[str, BackendFactory] = {
-    "local_docker": _build_local_docker,
-}
-
-
+        return b.run(task, ctx)
+_BACKENDS: dict[str, BackendFactory] = {"local_docker": lambda cfg, deploy: LocalDockerBackend(cfg["slots"] if cfg.get("slots") is not None else deploy["scheduler"]["slots"]), "sandbox": _build_sandbox, "delta_sandbox": _build_sandbox}
 def register_backend(name: str, factory: BackendFactory) -> None:
-    """Register an execution backend factory called as factory(cfg, deploy)."""
-    if not isinstance(name, str) or not name:
-        raise ValueError(f"invalid execution backend name: {name!r}")
-    if name == "composite":
-        raise ValueError("cannot override built-in 'composite' execution backend")
+    if not isinstance(name, str) or not name or name == "composite":
+        raise ValueError("cannot override built-in 'composite' execution backend" if name == "composite" else f"invalid execution backend name: {name!r}")
     if not callable(factory):
         raise TypeError(f"execution backend factory for {name!r} must be callable")
     _BACKENDS[name] = factory
-
-
-register_backend("sandbox", _build_sandbox)
-register_backend("delta_sandbox", _build_sandbox)
-
-
-def _build_composite(
-    cfg: dict,
-    deploy: dict,
-    registry: Mapping[str, BackendFactory],
-) -> CompositeBackend:
-    backends_cfg = cfg.get("backends")
-    if not isinstance(backends_cfg, dict) or not backends_cfg:
-        raise ValueError("composite backend requires a non-empty 'backends' mapping")
-    by_kind_cfg = cfg.get("by_kind")
-    if not isinstance(by_kind_cfg, dict) or not by_kind_cfg:
-        raise ValueError("composite backend requires a non-empty 'by_kind' mapping")
-
-    routed: dict[str, str] = {}
-    for raw_kind, target in by_kind_cfg.items():
-        kind = "close" if raw_kind == "scorer" else raw_kind
-        if kind not in TASK_KINDS:
-            raise ValueError(f"unknown task kind in composite by_kind: {raw_kind}")
-        if not isinstance(target, str) or target not in backends_cfg:
-            raise ValueError(f"unknown backend {target!r} for task kind {raw_kind!r}")
-        if kind in routed and routed[kind] != target:
-            raise ValueError(
-                f"conflicting backends for task kind 'close': {routed[kind]!r} vs {target!r}"
-            )
-        routed[kind] = target
-
-    built = {
-        name: _build_from_config(sub_cfg, deploy, registry)
-        for name, sub_cfg in backends_cfg.items()
-    }
-    composite = CompositeBackend({kind: built[name] for kind, name in routed.items()})
-    if sum(composite.slots().values()) < 1:
-        raise ValueError("composite backend must provide at least 1 slot")
-    return composite
-
-
-def _build_from_config(
-    cfg: dict,
-    deploy: dict,
-    registry: Mapping[str, BackendFactory],
-) -> ExecutionBackend:
+def _build_from_config(cfg: dict, deploy: dict, reg: Mapping[str, BackendFactory]) -> ExecutionBackend:
     if not isinstance(cfg, dict):
         raise ValueError("scheduler.backend must be a mapping")
-    backend_type = cfg.get("type")
-    if not isinstance(backend_type, str) or not backend_type:
-        raise ValueError(f"unknown execution backend: {backend_type}")
-    if backend_type == "composite":
-        return _build_composite(cfg, deploy, registry)
-    factory = registry.get(backend_type)
-    if factory is None:
-        raise ValueError(f"unknown execution backend: {backend_type}")
-    resolved_cfg = dict(cfg)
-    if resolved_cfg.get("slots") is None and "slots" in deploy.get("scheduler", {}):
-        resolved_cfg["slots"] = deploy["scheduler"]["slots"]
-    return factory(resolved_cfg, deploy)
-
-
-def build_backend(
-    deploy: dict,
-    *,
-    registry: Mapping[str, BackendFactory] | None = None,
-) -> ExecutionBackend:
-    """Build an execution backend from deploy['scheduler'] configuration."""
-    scheduler_cfg = deploy["scheduler"]
-    backend_cfg = scheduler_cfg.get("backend")
-    if backend_cfg is None:
-        backend_cfg = {"type": "local_docker"}
-    active_registry = _BACKENDS if registry is None else {**_BACKENDS, **registry}
-    return _build_from_config(backend_cfg, deploy, active_registry)
+    if (btype := cfg.get("type")) == "composite":
+        bcfg, kcfg = cfg.get("backends"), cfg.get("by_kind")
+        if not isinstance(bcfg, dict) or not bcfg or not isinstance(kcfg, dict) or not kcfg:
+            raise ValueError("composite backend requires a non-empty 'backends' mapping" if not isinstance(bcfg, dict) or not bcfg else "composite backend requires a non-empty 'by_kind' mapping")
+        routed: dict[str, str] = {}
+        for raw, target in kcfg.items():
+            if (kind := "close" if raw == "scorer" else raw) not in TASK_KINDS:
+                raise ValueError(f"unknown task kind in composite by_kind: {raw}")
+            if not isinstance(target, str) or target not in bcfg:
+                raise ValueError(f"unknown backend {target!r} for task kind {raw!r}")
+            if kind in routed and routed[kind] != target:
+                raise ValueError(f"conflicting backends for task kind 'close': {routed[kind]!r} vs {target!r}")
+            routed[kind] = target
+        built = {n: _build_from_config(sub, deploy, reg) for n, sub in bcfg.items()}
+        if sum((comp := CompositeBackend({k: built[n] for k, n in routed.items()})).slots().values()) < 1:
+            raise ValueError("composite backend must provide at least 1 slot")
+        return comp
+    if not isinstance(btype, str) or btype not in reg:
+        raise ValueError(f"unknown execution backend: {btype}")
+    return reg[btype]({**cfg, **({"slots": deploy["scheduler"]["slots"]} if cfg.get("slots") is None and "slots" in deploy.get("scheduler", {}) else {})}, deploy)
+build_backend = lambda deploy, *, registry=None: _build_from_config({"type": "local_docker"} if (b := deploy["scheduler"].get("backend")) is None else b, deploy, _BACKENDS if registry is None else {**_BACKENDS, **registry})

@@ -1,5 +1,4 @@
 """Fixed-dimensional Discovery-Bench candidate representations."""
-
 import csv
 import hashlib
 import itertools
@@ -13,701 +12,457 @@ import numpy as np
 from ldm_tts.contracts import SurrogateSpaceSpec
 from ldm_tts.optimization.records import SurrogateVector
 
-from ldm_rl.cases.d609.plugin import (
-    _D609_AA_INDEX,
-    _D609_BLOSUM62,
-    _D609_HYDROPHOBIC,
-    _D609_KYTE_DOOLITTLE,
-    D609_AMINO_ACIDS,
-)
+from ldm_rl._util import strict_json_loads
+from ldm_rl.cases.d609.plugin import D609_AMINO_ACIDS, protein_features
+
+_ERRS = (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError)
+_RNA = "ACGU"
+_KMERS = {n: tuple("".join(x) for x in itertools.product(_RNA, repeat=n)) for n in (1, 2, 3)}
+_KMER_IDX = {n: {k: i for i, k in enumerate(ks)} for n, ks in _KMERS.items()}
 
 
-def _pairs(items):
-    result = {}
-    for key, value in items:
-        if key in result:
-            raise ValueError("duplicate JSON key")
-        result[key] = value
-    return result
+def _check(cond, msg="invalid candidate"):
+    if not cond:
+        raise ValueError(msg)
 
+def _number(v):
+    _check(not isinstance(v, bool) and isinstance(v, (int, float, Decimal)) and math.isfinite(float(v)), "expected finite number")
+    return 0.0 if (n := float(v)) == 0 else n
 
-def _constant(value):
-    raise ValueError(f"invalid JSON constant {value}")
+def _exact_int(v):
+    _check(not isinstance(v, bool), "expected integer")
+    if isinstance(v, int):
+        return v
+    if (isinstance(v, Decimal) and v.is_finite() and v == v.to_integral_value()) or (isinstance(v, float) and math.isfinite(v) and v.is_integer()):
+        return int(v)
+    raise ValueError("expected exact integer")
 
+def _strict_int(v):
+    _check(not isinstance(v, bool) and isinstance(v, int), "expected JSON integer")
+    return v
 
-def _json(raw):
-    if isinstance(raw, (str, bytes, bytearray)):
-        doc = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant, parse_float=Decimal)
-    else:
-        doc = raw
-        if isinstance(doc, dict):
-            json.dumps(doc, allow_nan=False)
-    if not isinstance(doc, dict):
-        raise ValueError("candidate must be an object")
-    return doc
+def _float_fields(v):
+    if isinstance(v, dict):
+        return {k: _float_fields(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_float_fields(x) for x in v]
+    return _number(v) if isinstance(v, (int, float, Decimal)) and not isinstance(v, bool) else v
 
+def _vec(v, length, shape=None):
+    arr = np.asarray(v, dtype=object)
+    _check(arr.shape == (tuple(shape) if shape is not None else (length,)), "wrong shape")
+    res = [_number(x) for x in arr.flat]
+    _check(len(res) == length, "wrong length")
+    return res
 
-def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
-        raise ValueError("expected finite number")
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError("expected finite number")
-    return 0.0 if number == 0 else number
-
-
-def _exact_int(value):
-    if isinstance(value, bool):
-        raise ValueError("expected integer")
-    if isinstance(value, int):
-        return value
-    if isinstance(value, Decimal):
-        if not value.is_finite() or value != value.to_integral_value():
-            raise ValueError("expected exact integer")
-        return int(value)
-    if isinstance(value, float):
-        if not math.isfinite(value) or not value.is_integer():
-            raise ValueError("expected exact integer")
-        return int(value)
-    raise ValueError("expected integer")
-
-
-def _strict_int(value):
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ValueError("expected JSON integer")
-    return value
-
-
-def _float_fields(value):
-    """Normalize real-valued candidate fields without changing their shape."""
-    if isinstance(value, dict):
-        return {key: _float_fields(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_float_fields(item) for item in value]
-    if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
-        number = _number(value)
-        return 0.0 if number == 0 else number
-    return value
-
-
-def _vector(value, length, shape=None):
-    array = np.asarray(value, dtype=object)
-    if shape is not None and array.shape != tuple(shape):
-        raise ValueError("wrong shape")
-    if shape is None and array.shape != (length,):
-        raise ValueError("wrong length")
-    result = [_number(v) for v in array.flat]
-    if len(result) != length:
-        raise ValueError("wrong length")
-    return result
-
-
-def _read(root, name):
-    return json.loads((Path(root) / 'public' / name).read_text(encoding='utf-8-sig'))
-
-
-def _require_keys(doc, keys):
-    if set(doc) != set(keys):
-        raise ValueError("unexpected candidate fields")
+_read = lambda root, name: json.loads((Path(root) / "public" / name).read_text(encoding="utf-8-sig"))
+_req_keys = lambda doc, keys: _check(isinstance(doc, dict) and set(doc) == set(keys), "unexpected candidate fields")
+_nums = lambda it: [n for v in (it.values() if isinstance(it, dict) else it) for n in _nums(v)] if isinstance(it, (dict, list)) else ([_number(it)] if isinstance(it, (int, float, Decimal)) and not isinstance(it, bool) else [])
 
 
 class BaseDBEncoder:
-    candidate_format = 'json'
-    categorical_dims = ()
-    tanimoto_dims = ()
-    continuous_dims = ()
-    continuous_groups = ()
-
+    candidate_format, categorical_dims, tanimoto_dims, continuous_dims, continuous_groups = "json", (), (), (), ()
     def __init__(self, case, params, version):
-        self.root = case.root
-        self.params = params
-        self.version = version
-
+        self.root, self.params, self.version = case.root, params, version
     def _dims(self, cat=0, tan=0, cont=0, groups=()):
-        self.categorical_dims = tuple(range(cat))
-        self.tanimoto_dims = tuple(range(cat, cat + tan))
-        self.continuous_dims = tuple(range(cat + tan, cat + tan + cont))
-        self.continuous_groups = tuple(tuple(g) for g in groups)
-        self.dimension = cat + tan + cont
-
+        self.categorical_dims, self.tanimoto_dims = tuple(range(cat)), tuple(range(cat, cat + tan))
+        self.continuous_dims, self.continuous_groups, self.dimension = tuple(range(cat + tan, cat + tan + cont)), tuple(tuple(g) for g in groups), cat + tan + cont
     def describe(self):
-        return SurrogateSpaceSpec(kind='vector', representation='DB50 features', dimension_policy='fixed',
-                                  dimension=self.dimension, encoder=type(self).__name__, version=self.version)
-
+        return SurrogateSpaceSpec("vector", "DB50 features", "fixed", self.dimension, type(self).__name__, self.version)
+    def _eval(self, raw):
+        doc, vals = self._transform(strict_json_loads(raw, parse_float=Decimal))
+        _check(len(vals) == self.dimension and np.isfinite(vals).all(), "invalid feature vector")
+        return doc, vals
     def canonicalize(self, raw):
         try:
-            doc, values = self._transform(_json(raw))
-            if len(values) != self.dimension or not np.isfinite(values).all():
-                raise ValueError("invalid feature vector")
-            data = json.dumps(doc, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
+            data = json.dumps(self._eval(raw)[0], sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
             return data, hashlib.sha256(data).hexdigest()
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
+        except _ERRS:
             return None
-
     def encode(self, candidate):
         try:
-            doc = _json(candidate.payload)
-            _, values = self._transform(doc)
-            if len(values) != self.dimension or not np.isfinite(values).all():
-                raise ValueError("invalid feature vector")
-            return SurrogateVector(tuple(float(x) for x in values), self.version, candidate.candidate_id,
-                                   {'representable': True})
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
-            return SurrogateVector((), self.version, candidate.candidate_id, {'representable': False})
+            return SurrogateVector(tuple(float(x) for x in self._eval(candidate.payload)[1]), self.version, candidate.candidate_id, {"representable": True})
+        except _ERRS:
+            return SurrogateVector((), self.version, candidate.candidate_id, {"representable": False})
 
 
 class ContinuousVectorEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        p, mode = params, params['mode']
-        groups = p.get('groups', [])
-        if mode == 'flat_list':
-            dimension = p['length']
-        elif mode == 'concat_lists':
-            dimension = sum(f['length'] for f in p['fields'])
-            if p.get('group_by_field'):
-                groups, offset = [], 0
-                for f in p['fields']:
-                    groups.append(list(range(offset, offset + f['length'])))
-                    offset += f['length']
-        elif mode == 'nested_dict_keys':
-            dimension = len(p['outer_keys']) * len(p['inner_keys'])
-            if p.get('group_by_inner'):
-                groups = [list(range(i, dimension, len(p['inner_keys']))) for i in range(len(p['inner_keys']))]
-        elif mode == 'd218_iss':
-            dimension = len(p['outer_keys']) * (len(p['scalar_keys']) + 1)
-        elif mode == 'fourier_2d':
-            dimension = 1 + 2 * p['m_max'] * (2 * p['n_max'] + 1)
+        p, mode, groups = params, params["mode"], params.get("groups", [])
+        if mode == "flat_list":
+            dim = p["length"]
+        elif mode == "concat_lists":
+            dim, off = sum(f["length"] for f in p["fields"]), 0
+            if p.get("group_by_field"):
+                groups = [list(range(off, (off := off + f["length"]))) for f in p["fields"]]
+        elif mode == "nested_dict_keys":
+            dim = len(p["outer_keys"]) * len(p["inner_keys"])
+            if p.get("group_by_inner"):
+                groups = [list(range(i, dim, len(p["inner_keys"]))) for i in range(len(p["inner_keys"]))]
+        elif mode == "d218_iss":
+            dim = len(p["outer_keys"]) * (len(p["scalar_keys"]) + 1)
+        elif mode == "fourier_2d":
+            dim = 1 + 2 * p["m_max"] * (2 * p["n_max"] + 1)
         else:
-            raise ValueError(f'unknown continuous mode {mode!r}')
-        self.bounds = _read(self.root, p['bounds_file']) if p.get('bounds_file') else None
-        self._dims(cont=dimension, groups=groups)
+            raise ValueError(f"unknown continuous mode {mode!r}")
+        self.bounds = _read(self.root, p["bounds_file"]) if p.get("bounds_file") else None
+        self._dims(cont=dim, groups=groups)
 
     def _transform(self, doc):
-        p, mode = self.params, self.params['mode']
-        if mode == 'flat_list':
-            _require_keys(doc, [p['key']])
-            values = _vector(doc[p['key']], p['length'], p.get('shape'))
-            for i in p.get('log_dims', []):
-                values[i] = math.log10(values[i])
+        p, mode = self.params, self.params["mode"]
+        if mode == "flat_list":
+            _req_keys(doc, [p["key"]])
+            vals = _vec(doc[p["key"]], p["length"], p.get("shape"))
+            for i in p.get("log_dims", []):
+                vals[i] = math.log10(vals[i])
             if self.bounds:
-                lb, ub = self.bounds['lb'], self.bounds['ub']
-                values = [(v - lb[i]) / (ub[i] - lb[i]) for i, v in enumerate(values)]
-        elif mode == 'concat_lists':
-            _require_keys(doc, [f['key'] for f in p['fields']])
-            values = []
-            for f in p['fields']:
-                part = _vector(doc[f['key']], f['length'], f.get('shape'))
-                values.extend([math.log10(v) for v in part] if f.get('log') else part)
-        elif mode == 'nested_dict_keys':
-            _require_keys(doc, [p['root_key']])
-            obj = doc[p['root_key']]
-            _require_keys(obj, p['outer_keys'])
-            values = []
-            for outer in p['outer_keys']:
-                _require_keys(obj[outer], p['inner_keys'])
-                for inner in p['inner_keys']:
-                    v = _number(obj[outer][inner])
-                    values.append(math.log10(v) if inner in p.get('log_inner_keys', []) else v)
-        elif mode == 'd218_iss':
-            _require_keys(doc, p['outer_keys'])
-            core, summaries = [], []
-            for key in p['outer_keys']:
-                unit = doc[key]
-                _require_keys(unit, p['scalar_keys'] + [p['filters_key']])
-                core.extend(_number(unit[k]) for k in p['scalar_keys'])
-                filters = unit[p['filters_key']]
-                if not isinstance(filters, list) or len(filters) > 3:
-                    raise ValueError('invalid filters')
-                # Fixed summary preserves filter count and numeric parameter magnitude.
-                def numbers(item):
-                    if isinstance(item, dict):
-                        return sum((numbers(v) for v in item.values()), [])
-                    if isinstance(item, list):
-                        return sum((numbers(v) for v in item), [])
-                    if isinstance(item, (int, float, Decimal)) and not isinstance(item, bool):
-                        return [_number(item)]
-                    return []
-                summaries.append(float(len(filters)) + sum(abs(v) for v in numbers(filters)))
-            values = core + summaries
+                lb, ub = self.bounds["lb"], self.bounds["ub"]
+                vals = [(v - lb[i]) / (ub[i] - lb[i]) for i, v in enumerate(vals)]
+        elif mode == "concat_lists":
+            _req_keys(doc, [f["key"] for f in p["fields"]])
+            vals = [math.log10(v) if f.get("log") else v for f in p["fields"] for v in _vec(doc[f["key"]], f["length"], f.get("shape"))]
+        elif mode == "nested_dict_keys":
+            _req_keys(doc, [p["root_key"]])
+            obj, lk = doc[p["root_key"]], set(p.get("log_inner_keys", []))
+            _req_keys(obj, p["outer_keys"])
+            vals = []
+            for o in p["outer_keys"]:
+                _req_keys(obj[o], p["inner_keys"])
+                vals.extend(math.log10(_number(obj[o][k])) if k in lk else _number(obj[o][k]) for k in p["inner_keys"])
+        elif mode == "d218_iss":
+            _req_keys(doc, p["outer_keys"])
+            core, sums = [], []
+            for k in p["outer_keys"]:
+                u = doc[k]
+                _req_keys(u, p["scalar_keys"] + [p["filters_key"]])
+                core.extend(_number(u[s]) for s in p["scalar_keys"])
+                _check(isinstance(flts := u[p["filters_key"]], list) and len(flts) <= 3, "invalid filters")
+                sums.append(float(len(flts)) + sum(abs(v) for v in _nums(flts)))
+            vals = core + sums
         else:
-            _require_keys(doc, [p['nfp_key'], p['r_key'], p['z_key']])
-            nfp = _strict_int(doc[p['nfp_key']])
-            if nfp not in p['allowed_nfp']:
-                raise ValueError('invalid field periods')
-            normalized = {p['nfp_key']: nfp}
-            values = [nfp]
-            matrices = [np.asarray(doc[key], dtype=object) for key in (p['r_key'], p['z_key'])]
-            if (any(matrix.ndim != 2 for matrix in matrices) or matrices[0].shape != matrices[1].shape):
-                raise ValueError('Fourier matrices must have the same two-dimensional shape')
-            m, width = matrices[0].shape
-            if not 2 <= m <= p['m_max'] or width % 2 != 1 or not 1 <= width // 2 <= p['n_max']:
-                raise ValueError('Fourier shape outside allowed range')
-            for key, matrix in zip((p['r_key'], p['z_key']), matrices, strict=True):
-                m, width = matrix.shape
-                n = width // 2
-                result = np.zeros((p['m_max'], 2 * p['n_max'] + 1))
-                for i in range(m):
-                    for j in range(width):
-                        v = _number(matrix[i, j])
-                        col = p['n_max'] + j - n
-                        if i < p['m_max'] and 0 <= col < result.shape[1]:
-                            result[i, col] = v
-                        elif v != 0:
-                            raise ValueError('nonzero Fourier coefficient outside canonical box')
-                normalized[key] = _float_fields(result.tolist())
-                values.extend(result.ravel())
-            return normalized, values
-        return _float_fields(doc), values
+            _req_keys(doc, [p["nfp_key"], p["r_key"], p["z_key"]])
+            _check((nfp := _strict_int(doc[p["nfp_key"]])) in p["allowed_nfp"], "invalid field periods")
+            norm, vals, mats = {p["nfp_key"]: nfp}, [nfp], [np.asarray(doc[k], dtype=object) for k in (p["r_key"], p["z_key"])]
+            _check(all(m.ndim == 2 for m in mats) and mats[0].shape == mats[1].shape, "Fourier shape mismatch")
+            rows, w = mats[0].shape
+            _check(2 <= rows <= p["m_max"] and w % 2 == 1 and 1 <= w // 2 <= p["n_max"], "Fourier shape out of range")
+            for key, mat in zip((p["r_key"], p["z_key"]), mats, strict=True):
+                box = np.zeros((p["m_max"], 2 * p["n_max"] + 1))
+                for i in range(rows):
+                    for j in range(w):
+                        v, col = _number(mat[i, j]), p["n_max"] + j - w // 2
+                        if i < p["m_max"] and 0 <= col < box.shape[1]:
+                            box[i, col] = v
+                        else:
+                            _check(v == 0, "nonzero Fourier coefficient outside box")
+                norm[key] = _float_fields(box.tolist())
+                vals.extend(box.ravel())
+            return norm, vals
+        return _float_fields(doc), vals
 
 
 class MixedVectorEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        p, mode = params, params['mode']
-        if mode == 'd049_layers':
-            self._dims(cat=p['max_layers'], cont=p['max_layers'] + 2 + len(p['materials']))
-        elif mode == 'd830_acopf':
-            self._dims(cat=sum(f['length'] for f in p['discrete_fields']),
-                       cont=sum(f['length'] for f in p['continuous_fields']))
-        elif mode == 'd903_starts':
-            source = _read(self.root, p['keys_source_file'])
-            for key in p['keys_source_path']:
-                source = source[key]
-            self.keys = sorted(source)
+        p, mode = params, params["mode"]
+        if mode == "d049_layers":
+            self._dims(cat=p["max_layers"], cont=p["max_layers"] + 2 + len(p["materials"]))
+        elif mode == "d830_acopf":
+            self._dims(cat=sum(f["length"] for f in p["discrete_fields"]), cont=sum(f["length"] for f in p["continuous_fields"]))
+        elif mode == "d903_starts":
+            src = _read(self.root, p["keys_source_file"])
+            for k in p["keys_source_path"]:
+                src = src[k]
+            self.keys = sorted(src)
             self._dims(cont=len(self.keys) + 4)
-        elif mode == 'd916_hospital':
-            self._dims(cat=p['n_patients'] * 3, cont=35)
+        elif mode == "d916_hospital":
+            self._dims(cat=p["n_patients"] * 3, cont=35)
         else:
-            raise ValueError(f'unknown mixed mode {mode!r}')
+            raise ValueError(f"unknown mixed mode {mode!r}")
 
     def _transform(self, doc):
-        p, mode = self.params, self.params['mode']
-        if mode == 'd049_layers':
-            _require_keys(doc, [p['key']])
-            layers = doc[p['key']]
-            if not isinstance(layers, list) or not 1 <= len(layers) <= p['max_layers']:
-                raise ValueError('invalid layers')
-            cats, thickness, totals = [], [], [0.] * len(p['materials'])
-            for layer in layers:
-                _require_keys(layer, ['material', 'thickness_nm'])
-                idx = p['materials'].index(layer['material'])
-                value = _number(layer['thickness_nm'])
-                if value <= 0:
-                    raise ValueError('invalid thickness')
+        p, mode = self.params, self.params["mode"]
+        if mode == "d049_layers":
+            _req_keys(doc, [p["key"]])
+            _check(isinstance(layers := doc[p["key"]], list) and 1 <= len(layers) <= p["max_layers"], "invalid layers")
+            cats, thick, totals = [], [], [0.0] * len(p["materials"])
+            for l in layers:
+                _req_keys(l, ["material", "thickness_nm"])
+                idx, v = p["materials"].index(l["material"]), _number(l["thickness_nm"])
+                _check(v > 0, "invalid thickness")
                 cats.append(idx + 1)
-                thickness.append(value)
-                totals[idx] += value
-            values = cats + [0] * (p['max_layers'] - len(cats))
-            values += thickness + [0.] * (p['max_layers'] - len(thickness))
-            values += [len(layers), sum(thickness)] + totals
-            doc = {p['key']: [{'material': layer['material'], 'thickness_nm': value}
-                              for layer, value in zip(layers, thickness, strict=True)]}
-        elif mode == 'd830_acopf':
-            _require_keys(doc, [f['key'] for f in p['continuous_fields'] + p['discrete_fields']])
-            cats, cont, normalized = [], [], {}
-            for f in p['discrete_fields']:
-                raw_disc = doc[f['key']]
-                if not isinstance(raw_disc, list) or len(raw_disc) != f['length']:
-                    raise ValueError('invalid discrete field')
-                disc_vals = [_strict_int(v) for v in raw_disc]
-                cats += disc_vals
-                normalized[f['key']] = disc_vals
-            for f in p['continuous_fields']:
-                obj = doc[f['key']]
-                cont += [_number(obj)] if f['length'] == 1 else _vector(obj, f['length'])
-                normalized[f['key']] = _float_fields(obj)
-            doc = normalized
-            values = cats + cont
-        elif mode == 'd903_starts':
-            _require_keys(doc, [p['key']])
-            starts = doc[p['key']]
-            _require_keys(starts, self.keys)
-            norm_starts = {k: _exact_int(starts[k]) for k in self.keys}
-            values = [norm_starts[k] for k in self.keys]
-            values += [min(values), max(values), float(np.mean(values)), float(np.std(values))]
-            doc = {p['key']: norm_starts}
-        else:
-            _require_keys(doc, [p['admissions_key'], p['staff_key']])
-            admissions = doc[p['admissions_key']]
-            raw_staff = doc[p['staff_key']]
-            staff = np.asarray(raw_staff, dtype=object)
-            if (not isinstance(admissions, list) or len(admissions) != p['n_patients']
-                    or not isinstance(raw_staff, list)
-                    or staff.shape != (p['n_staff'], p['n_shifts'])):
-                raise ValueError('invalid hospital shape')
-            cats, admission_days, norm_admissions = [], [], []
-            for row in admissions:
-                if row is None:
-                    cats.extend([-1, -1, -1])
-                    norm_admissions.append(None)
-                elif isinstance(row, list) and len(row) == 3:
-                    codes = [_exact_int(x) for x in row]
-                    if any(x < 0 for x in codes):
-                        raise ValueError('negative hospital code')
-                    cats.extend(codes)
-                    admission_days.append(codes[0])
-                    norm_admissions.append(codes)
-                else:
-                    raise ValueError('invalid admission')
-            norm_staff = []
-            staff_ids = []
-            for row in raw_staff:
-                if not isinstance(row, list) or len(row) != p['n_shifts']:
-                    raise ValueError('invalid staff row')
-                norm_row = []
-                for x in row:
-                    if x is None:
-                        norm_row.append(None)
-                    else:
-                        code = _exact_int(x)
-                        if code < 0:
-                            raise ValueError('negative hospital code')
-                        staff_ids.append(code)
-                        norm_row.append(code)
-                norm_staff.append(norm_row)
-            # Fixed 14 admission-day bins, 13 staff assignment bins and 8 load summaries.
-            days = np.bincount(np.clip(np.array(admission_days, dtype=int), 0, 13), minlength=14)
-            assignments = np.bincount(np.clip(np.array(staff_ids, dtype=int), 0, 12), minlength=13)
-            row_load = np.array([sum(v is not None for v in row) for row in norm_staff], dtype=float)
-            loads = [float(np.mean(row_load)), float(np.std(row_load)), float(np.min(row_load)),
-                     float(np.max(row_load)), float(np.mean(assignments)), float(np.std(assignments)),
-                     float(np.min(assignments)), float(np.max(assignments))]
-            values = cats + days.tolist() + assignments.tolist() + loads
-            doc = {p['admissions_key']: norm_admissions, p['staff_key']: norm_staff}
-        return doc, values
-
-
-def _chem():
-    try:
-        from rdkit import Chem, DataStructs
-        from rdkit.Chem import QED, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
-    except ImportError as exc:
-        raise ImportError('MolecularSMILESEncoder requires rdkit') from exc
-    return Chem, DataStructs, Descriptors, Lipinski, QED, rdMolDescriptors, rdFingerprintGenerator
+                thick.append(v)
+                totals[idx] += v
+            pad = p["max_layers"] - len(cats)
+            return {p["key"]: [{"material": l["material"], "thickness_nm": v} for l, v in zip(layers, thick, strict=True)]}, cats + [0] * pad + thick + [0.0] * pad + [len(layers), sum(thick)] + totals
+        if mode == "d830_acopf":
+            _req_keys(doc, [f["key"] for f in p["continuous_fields"] + p["discrete_fields"]])
+            cats, cont, norm = [], [], {}
+            for f in p["discrete_fields"]:
+                _check(isinstance(raw := doc[f["key"]], list) and len(raw) == f["length"], "invalid discrete field")
+                norm[f["key"]] = [_strict_int(v) for v in raw]
+                cats += norm[f["key"]]
+            for f in p["continuous_fields"]:
+                obj = doc[f["key"]]
+                cont += [_number(obj)] if f["length"] == 1 else _vec(obj, f["length"])
+                norm[f["key"]] = _float_fields(obj)
+            return norm, cats + cont
+        if mode == "d903_starts":
+            _req_keys(doc, [p["key"]])
+            _req_keys(doc[p["key"]], self.keys)
+            ns = {k: _exact_int(doc[p["key"]][k]) for k in self.keys}
+            vals = [ns[k] for k in self.keys]
+            return {p["key"]: ns}, vals + [min(vals), max(vals), float(np.mean(vals)), float(np.std(vals))]
+        _req_keys(doc, [p["admissions_key"], p["staff_key"]])
+        adms, raw_s = doc[p["admissions_key"]], doc[p["staff_key"]]
+        _check(isinstance(adms, list) and len(adms) == p["n_patients"] and isinstance(raw_s, list) and np.asarray(raw_s, dtype=object).shape == (p["n_staff"], p["n_shifts"]), "invalid hospital shape")
+        cats, adm_days, n_adms, n_staff, s_ids = [], [], [], [], []
+        for row in adms:
+            if row is None:
+                cats.extend([-1, -1, -1])
+                n_adms.append(None)
+            else:
+                _check(isinstance(row, list) and len(row) == 3, "invalid admission")
+                codes = [_exact_int(x) for x in row]
+                _check(all(x >= 0 for x in codes), "negative hospital code")
+                cats.extend(codes)
+                adm_days.append(codes[0])
+                n_adms.append(codes)
+        for row in raw_s:
+            _check(isinstance(row, list) and len(row) == p["n_shifts"], "invalid staff row")
+            nrow = [None if x is None else _exact_int(x) for x in row]
+            _check(all(x is None or x >= 0 for x in nrow), "negative hospital code")
+            s_ids.extend(x for x in nrow if x is not None)
+            n_staff.append(nrow)
+        days, asg = np.bincount(np.clip(np.array(adm_days, dtype=int), 0, 13), minlength=14), np.bincount(np.clip(np.array(s_ids, dtype=int), 0, 12), minlength=13)
+        rload = np.array([sum(v is not None for v in r) for r in n_staff], dtype=float)
+        return {p["admissions_key"]: n_adms, p["staff_key"]: n_staff}, cats + days.tolist() + asg.tolist() + [float(f(a)) for a in (rload, asg) for f in (np.mean, np.std, np.min, np.max)]
 
 
 class MolecularSMILESEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        mode = params['mode']
-        if mode not in ('single', 'smiles_process', 'binary_mixture'):
-            raise ValueError(f'unknown molecular mode {mode!r}')
-        extra = 12 if mode == 'binary_mixture' else 0
-        extra += len(params.get('process_keys', []))
-        bits = params.get('fp_bits', 512)
-        desc_dims = 24 if mode == 'binary_mixture' else 12
-        process_dims = len(params.get('process_keys', []))
-        groups = (tuple(range(bits, bits + desc_dims)),
-                  tuple(range(bits + desc_dims, bits + desc_dims + process_dims))) if process_dims else ()
-        self._dims(tan=bits, cont=12 + extra, groups=groups)
+        _check((mode := params["mode"]) in ("single", "smiles_process", "binary_mixture"), f"unknown molecular mode {mode!r}")
+        bits, p_dims, d_dims = params.get("fp_bits", 512), len(params.get("process_keys", [])), 24 if mode == "binary_mixture" else 12
+        self._dims(tan=bits, cont=d_dims + p_dims, groups=(tuple(range(bits, bits + d_dims)), tuple(range(bits + d_dims, bits + d_dims + p_dims))) if p_dims else ())
 
-    def _molecule(self, smiles):
-        if not isinstance(smiles, str) or any(char.isspace() for char in smiles):
-            raise ValueError('SMILES must be a string without whitespace')
-        Chem, DataStructs, Descriptors, Lipinski, QED, rd, generator = _chem()
-        mol = Chem.MolFromSmiles(smiles)
-        if mol is None or not mol.GetNumAtoms():
-            raise ValueError('invalid SMILES')
-        canonical = Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True)
-        fpgen = generator.GetMorganGenerator(radius=self.params.get('fp_radius', 2),
-                                             fpSize=self.params.get('fp_bits', 512))
-        fp = np.zeros(self.params.get('fp_bits', 512), dtype=float)
-        DataStructs.ConvertToNumpyArray(fpgen.GetFingerprint(mol), fp)
-        desc = np.array([Descriptors.MolWt(mol), Descriptors.MolLogP(mol), rd.CalcTPSA(mol),
-                         Lipinski.NumHDonors(mol), Lipinski.NumHAcceptors(mol), Lipinski.NumRotatableBonds(mol),
-                         rd.CalcNumAromaticRings(mol), QED.qed(mol), rd.CalcFractionCSP3(mol),
-                         Lipinski.HeavyAtomCount(mol), rd.CalcNumRings(mol), Descriptors.BertzCT(mol)])
-        return canonical, fp, desc
+    def _mol(self, smiles):
+        _check(isinstance(smiles, str) and not any(ch.isspace() for ch in smiles), "invalid SMILES")
+        try:
+            from rdkit import Chem, DataStructs
+            from rdkit.Chem import QED, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
+        except ImportError as exc:
+            raise ImportError("MolecularSMILESEncoder requires rdkit") from exc
+        _check((mol := Chem.MolFromSmiles(smiles)) is not None and mol.GetNumAtoms() > 0, "invalid SMILES")
+        bits = self.params.get("fp_bits", 512)
+        fp = np.zeros(bits, dtype=float)
+        DataStructs.ConvertToNumpyArray(rdFingerprintGenerator.GetMorganGenerator(radius=self.params.get("fp_radius", 2), fpSize=bits).GetFingerprint(mol), fp)
+        desc = np.array([Descriptors.MolWt(mol), Descriptors.MolLogP(mol), rdMolDescriptors.CalcTPSA(mol), Lipinski.NumHDonors(mol), Lipinski.NumHAcceptors(mol),
+                         Lipinski.NumRotatableBonds(mol), rdMolDescriptors.CalcNumAromaticRings(mol), QED.qed(mol), rdMolDescriptors.CalcFractionCSP3(mol),
+                         Lipinski.HeavyAtomCount(mol), rdMolDescriptors.CalcNumRings(mol), Descriptors.BertzCT(mol)])
+        return Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True), fp, desc
 
     def _transform(self, doc):
-        p, mode = self.params, self.params['mode']
-        keys = p.get('process_keys', [])
-        if mode != 'binary_mixture':
-            _require_keys(doc, [p['smiles_key']] + keys)
-            smiles, fp, desc = self._molecule(doc[p['smiles_key']])
-            normalized = {p['smiles_key']: smiles, **{k: _number(doc[k]) for k in keys}}
-            return normalized, np.concatenate((fp, desc, [normalized[k] for k in keys]))
-        pair_key, fraction_key = p['smiles_pair_key'], p['mole_fraction_key']
-        _require_keys(doc, [pair_key] + keys + ([] if fraction_key in keys else [fraction_key]))
-        pair = doc[pair_key]
-        if not isinstance(pair, list) or len(pair) != 2:
-            raise ValueError('expected two molecules')
-        s1, fp1, d1 = self._molecule(pair[0])
-        s2, fp2, d2 = self._molecule(pair[1])
-        fraction = Decimal(str(_number(doc[fraction_key])))
-        if not 0 <= fraction <= 1:
-            raise ValueError('invalid mole fraction')
-        if s1 > s2 or (s1 == s2 and fraction < Decimal('0.5')):
-            s1, s2, fp1, fp2, d1, d2 = s2, s1, fp2, fp1, d2, d1
-            fraction = Decimal(1) - fraction
-        x = float(fraction)
-        normalized = {pair_key: [s1, s2], **{k: _number(doc[k]) for k in keys}}
-        normalized[fraction_key] = x
-        values = np.concatenate((x * fp1 + (1 - x) * fp2, x * d1 + (1 - x) * d2,
-                                 np.abs(d1 - d2), [normalized[k] for k in keys]))
-        return normalized, values
+        p, keys = self.params, self.params.get("process_keys", [])
+        if p["mode"] != "binary_mixture":
+            _req_keys(doc, [p["smiles_key"]] + keys)
+            s, fp, desc = self._mol(doc[p["smiles_key"]])
+            norm = {p["smiles_key"]: s, **{k: _number(doc[k]) for k in keys}}
+            return norm, np.concatenate((fp, desc, [norm[k] for k in keys]))
+        pk, fk = p["smiles_pair_key"], p["mole_fraction_key"]
+        _req_keys(doc, [pk] + keys + ([] if fk in keys else [fk]))
+        _check(isinstance(pair := doc[pk], list) and len(pair) == 2, "expected two molecules")
+        (s1, fp1, d1), (s2, fp2, d2) = self._mol(pair[0]), self._mol(pair[1])
+        _check(0 <= (frac := Decimal(str(_number(doc[fk])))) <= 1, "invalid mole fraction")
+        if s1 > s2 or (s1 == s2 and frac < Decimal("0.5")):
+            s1, s2, fp1, fp2, d1, d2, frac = s2, s1, fp2, fp1, d2, d1, Decimal(1) - frac
+        x = float(frac)
+        norm = {pk: [s1, s2], **{k: _number(doc[k]) for k in keys}, fk: x}
+        return norm, np.concatenate((x * fp1 + (1 - x) * fp2, x * d1 + (1 - x) * d2, np.abs(d1 - d2), [norm[k] for k in keys]))
 
 
-_RNA = 'ACGU'
-_KMERS = {n: tuple(''.join(x) for x in itertools.product(_RNA, repeat=n)) for n in (1, 2, 3)}
-
-
-def _frequencies(seq, n):
-    counts = dict.fromkeys(_KMERS[n], 0)
+def _freqs(seq, n):
+    counts, denom = dict.fromkeys(_KMERS[n], 0), max(len(seq) - n + 1, 1)
     for i in range(len(seq) - n + 1):
         counts[seq[i:i + n]] += 1
-    denom = max(len(seq) - n + 1, 1)
     return [counts[k] / denom for k in _KMERS[n]]
-
-
-def _homopolymer(seq):
-    return max((len(m.group()) for m in re.finditer(r'(.)\1*', seq)), default=0)
 
 
 class RNASequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        mode = params['mode']
-        if mode == 'nucleotide':
-            self._dims(cat=params['length'], cont=88)
-            self.structure = None
-            if params.get('structure_file'):
-                self.structure = _read(self.root, params['structure_file'])[params['structure_key']]
-        elif mode == 'synonymous_codon':
-            if params['length'] % 3:
-                raise ValueError('codon sequence length must be divisible by three')
-            self._dims(cat=params['length'] // 3, cont=24)
-            self.usage = {}
-            with (Path(self.root) / 'public' / params['codon_usage_file']).open(encoding='utf-8-sig', newline='') as f:
-                for row in csv.reader(f):
-                    if len(row) == 3 and len(row[0]) == 3 and set(row[0]) <= set(_RNA):
-                        self.usage[row[0]] = (row[1], float(row[2]))
-            self.maximum = {aa: max(freq for _, (a, freq) in self.usage.items() if a == aa)
-                            for aa, _ in self.usage.values()}
+        if (mode := params["mode"]) == "nucleotide":
+            self._dims(cat=params["length"], cont=88)
+            self.structure = _read(self.root, params["structure_file"])[params["structure_key"]] if params.get("structure_file") else None
+        elif mode == "synonymous_codon":
+            _check(params["length"] % 3 == 0, "codon length must be divisible by 3")
+            self._dims(cat=params["length"] // 3, cont=24)
+            with (Path(self.root) / "public" / params["codon_usage_file"]).open(encoding="utf-8-sig", newline="") as f:
+                self.usage = {r[0]: (r[1], float(r[2])) for r in csv.reader(f) if len(r) == 3 and len(r[0]) == 3 and set(r[0]) <= set(_RNA)}
+            self.maximum = {aa: max(f for a, f in self.usage.values() if a == aa) for aa, _ in self.usage.values()}
         else:
-            raise ValueError(f'unknown RNA mode {mode!r}')
+            raise ValueError(f"unknown RNA mode {mode!r}")
 
     def _transform(self, doc):
         p = self.params
-        _require_keys(doc, [p['seq_key']])
-        seq = doc[p['seq_key']]
-        if isinstance(seq, str) and p['mode'] == 'synonymous_codon':
-            seq = seq.strip().upper()
-            doc = {p['seq_key']: seq}
-        if not isinstance(seq, str) or len(seq) != p['length'] or not set(seq) <= set(_RNA):
-            raise ValueError('invalid RNA sequence')
-        gc = (seq.count('G') + seq.count('C')) / len(seq)
-        if p['mode'] == 'nucleotide':
-            cat = [_RNA.index(c) for c in seq]
-            valid, invalid, stack = 0, 0, []
+        _req_keys(doc, [p["seq_key"]])
+        seq = doc[p["seq_key"]]
+        if isinstance(seq, str) and p["mode"] == "synonymous_codon":
+            seq, doc = seq.strip().upper(), {p["seq_key"]: seq.strip().upper()}
+        _check(isinstance(seq, str) and len(seq) == p["length"] and set(seq) <= set(_RNA), "invalid RNA sequence")
+        gc, homo = (seq.count("G") + seq.count("C")) / len(seq), max((len(m.group()) for m in re.finditer(r"(.)\1*", seq)), default=0)
+        if p["mode"] == "nucleotide":
+            cat, valid, invalid = [_RNA.index(c) for c in seq], 0, 0
             if self.structure is not None:
-                if len(self.structure) != len(seq):
-                    raise ValueError('structure length mismatch')
+                _check(len(self.structure) == len(seq), "structure length mismatch")
+                stack = []
                 for i, ch in enumerate(self.structure):
-                    if ch == '(':
+                    if ch == "(":
                         stack.append(i)
-                    elif ch == ')':
-                        if not stack:
-                            raise ValueError('unbalanced structure')
-                        pair = seq[stack.pop()] + seq[i]
-                        if pair in ('AU', 'UA', 'GC', 'CG', 'GU', 'UG'):
-                            valid += 1
-                        else:
-                            invalid += 1
-                if stack:
-                    raise ValueError('unbalanced structure')
+                    elif ch == ")":
+                        _check(stack, "unbalanced structure")
+                        valid += seq[stack.pop()] + seq[i] in ("AU", "UA", "GC", "CG", "GU", "UG")
+                _check(not stack, "unbalanced structure")
+                invalid = self.structure.count("(") - valid
             denom = max(valid + invalid, 1)
-            values = cat + _frequencies(seq, 1) + _frequencies(seq, 2) + _frequencies(seq, 3)
-            values += [gc, _homopolymer(seq), valid / denom, invalid / denom]
-        else:
-            codons = [seq[i:i + 3] for i in range(0, len(seq), 3)]
-            cat = [_KMERS[3].index(c) for c in codons]
-            gc3 = sum(c[2] in 'GC' for c in codons) / len(codons)
-            ratios = [self.usage[c][1] / self.maximum[self.usage[c][0]] for c in codons]
-            cai = math.exp(sum(math.log(x) for x in ratios) / len(ratios))
-            values = cat + _frequencies(seq, 1) + _frequencies(seq, 2) + [gc, gc3, _homopolymer(seq), cai]
-        return doc, values
+            return doc, cat + _freqs(seq, 1) + _freqs(seq, 2) + _freqs(seq, 3) + [gc, homo, valid / denom, invalid / denom]
+        codons = [seq[i:i + 3] for i in range(0, len(seq), 3)]
+        cai = math.exp(sum(math.log(self.usage[c][1] / self.maximum[self.usage[c][0]]) for c in codons) / len(codons))
+        return doc, [_KMER_IDX[3][c] for c in codons] + _freqs(seq, 1) + _freqs(seq, 2) + [gc, sum(c[2] in "GC" for c in codons) / len(codons), homo, cai]
 
 
 class ProteinSequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        self._dims(cat=params['length'], cont=params['length'] * 20 + 5)
-
+        self._dims(cat=params["length"], cont=params["length"] * 20 + 5)
     def _transform(self, doc):
-        p = self.params
-        _require_keys(doc, [p['seq_key']])
-        seq = doc[p['seq_key']]
-        if not isinstance(seq, str) or len(seq) != p['length'] or any(c not in D609_AMINO_ACIDS for c in seq):
-            raise ValueError('invalid protein sequence')
-        indices = [_D609_AA_INDEX[c] for c in seq]
-        profile = [v for idx in indices for v in _D609_BLOSUM62[idx]]
-        descriptors = [sum(seq.count(a) for a in 'KR') - sum(seq.count(a) for a in 'DE'),
-                       sum(_D609_KYTE_DOOLITTLE[a] for a in seq) / len(seq),
-                       sum(seq.count(a) for a in 'FWY'),
-                       max((len(x) for x in re.findall(f'[{_D609_HYDROPHOBIC}]+', seq)), default=0),
-                       sum(seq.count(a) for a in _D609_HYDROPHOBIC) / len(seq)]
-        return doc, indices + profile + descriptors
+        _req_keys(doc, [self.params["seq_key"]])
+        _check(isinstance(seq := doc[self.params["seq_key"]], str) and len(seq) == self.params["length"] and all(c in D609_AMINO_ACIDS for c in seq), "invalid protein")
+        return doc, list(protein_features(seq))
 
 
 class DiscreteSubsetEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        p, mode = params, params['mode']
-        if mode == 'unsigned_ids':
-            start = p.get('id_start', 0)
-            self.vocab = list(range(start, start + p['universe_size']))
-        elif mode in ('unsigned_names', 'signed_regulation'):
-            vocab = _read(self.root, p['vocab_file'])[p['vocab_key']]
-            self.vocab = [x['id'] if isinstance(x, dict) else x for x in vocab]
+        p, mode = params, params["mode"]
+        if mode == "unsigned_ids":
+            self.vocab = list(range(p.get("id_start", 0), p.get("id_start", 0) + p["universe_size"]))
+        elif mode in ("unsigned_names", "signed_regulation"):
+            self.vocab = [x["id"] if isinstance(x, dict) else x for x in _read(self.root, p["vocab_file"])[p["vocab_key"]]]
         else:
-            raise ValueError(f'unknown subset mode {mode!r}')
-        if len(set(self.vocab)) != len(self.vocab):
-            raise ValueError('duplicate vocabulary entries')
-        self.index = {value: i for i, value in enumerate(self.vocab)}
-        self._dims(tan=len(self.vocab) * (3 if mode == 'signed_regulation' else 1),
-                   cont=4 if mode == 'signed_regulation' else 0)
+            raise ValueError(f"unknown subset mode {mode!r}")
+        _check(len(set(self.vocab)) == len(self.vocab), "duplicate vocabulary")
+        self.index = {v: i for i, v in enumerate(self.vocab)}
+        self._dims(tan=len(self.vocab) * (3 if mode == "signed_regulation" else 1), cont=4 if mode == "signed_regulation" else 0)
 
     def _transform(self, doc):
-        p, mode = self.params, self.params['mode']
-        keys = [p['ko_key'], p['up_key'], p['down_key']] if mode == 'signed_regulation' else [p['key']]
-        _require_keys(doc, keys)
-        values, normalized, seen, counts = [], {}, set(), []
-        for key in keys:
-            items = doc[key]
-            if not isinstance(items, list):
-                raise ValueError('invalid subset')
-            if mode == 'unsigned_ids':
-                items = [_exact_int(x) for x in items]
-            if len(items) != len(set(items)):
-                raise ValueError('invalid subset')
-            if any(x not in self.index for x in items) or seen.intersection(items):
-                raise ValueError('unknown or repeated subset item')
+        p, mode = self.params, self.params["mode"]
+        keys = [p["ko_key"], p["up_key"], p["down_key"]] if mode == "signed_regulation" else [p["key"]]
+        _req_keys(doc, keys)
+        vals, norm, seen, counts = [], {}, set(), []
+        for k in keys:
+            _check(isinstance(items := doc[k], list), "invalid subset")
+            items = [_exact_int(x) for x in items] if mode == "unsigned_ids" else items
+            _check(len(items) == len(set(items)) and all(x in self.index for x in items) and not seen.intersection(items), "invalid subset item")
             seen.update(items)
             counts.append(len(items))
-            normalized[key] = sorted(items)
-            arr = [0.] * len(self.vocab)
+            norm[k] = sorted(items)
+            arr = [0.0] * len(self.vocab)
             for item in items:
-                arr[self.index[item]] = 1.
-            values += arr
-        if mode == 'signed_regulation':
-            if not 1 <= sum(counts) <= p['max_total']:
-                raise ValueError('invalid number of interventions')
-            values += counts + [sum(counts)]
-        elif not p.get('min_count', 0) <= counts[0] <= p.get('max_count', len(self.vocab)):
-            raise ValueError('invalid subset size')
-        return normalized, values
+                arr[self.index[item]] = 1.0
+            vals += arr
+        if mode == "signed_regulation":
+            _check(1 <= sum(counts) <= p["max_total"], "invalid number of interventions")
+            vals += counts + [sum(counts)]
+        else:
+            _check(p.get("min_count", 0) <= counts[0] <= p.get("max_count", len(self.vocab)), "invalid subset size")
+        return norm, vals
 
 
 class BinaryStructureEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        if params['mode'] == 'pump_bitstrings':
-            n = len(params['keys'])
-            self._dims(tan=n * params['bits_per_key'], cont=2 * n)
-        elif params['mode'] == 'photonics_grid':
-            self._dims(tan=params['block_grid'] ** 2, cont=16)
+        if params["mode"] == "pump_bitstrings":
+            self._dims(tan=len(params["keys"]) * params["bits_per_key"], cont=2 * len(params["keys"]))
+        elif params["mode"] == "photonics_grid":
+            self._dims(tan=params["block_grid"] ** 2, cont=16)
         else:
-            raise ValueError('unknown binary structure mode')
+            raise ValueError("unknown binary structure mode")
 
     def _transform(self, doc):
         p = self.params
-        if p['mode'] == 'pump_bitstrings':
-            _require_keys(doc, p['keys'])
-            bits, duty, switches = [], [], []
-            for key in p['keys']:
-                s = doc[key]
-                if not isinstance(s, str) or len(s) != p['bits_per_key'] or set(s) - {'0', '1'}:
-                    raise ValueError('invalid pump schedule')
+        if p["mode"] == "pump_bitstrings":
+            _req_keys(doc, p["keys"])
+            bits, duty, sw = [], [], []
+            for k in p["keys"]:
+                _check(isinstance(s := doc[k], str) and len(s) == p["bits_per_key"] and not (set(s) - {"0", "1"}), "invalid pump schedule")
                 bits.extend(int(x) for x in s)
-                duty.append(s.count('1') / len(s))
-                switches.append(sum(a != b for a, b in zip(s, s[1:])))
-            return doc, bits + duty + switches
-        h, w, blocks = p['height'], p['width'], p['block_grid']
-        if set(doc) == {p['grid_key']}:
-            grid = np.asarray(doc[p['grid_key']], dtype=object)
-            if grid.shape != (h, w) or any(type(x) is not int or x not in (0, 1) for x in grid.flat):
-                raise ValueError('invalid grid')
+                duty.append(s.count("1") / len(s))
+                sw.append(sum(a != b for a, b in zip(s, s[1:])))
+            return doc, bits + duty + sw
+        h, w, blocks = p["height"], p["width"], p["block_grid"]
+        _check(h % blocks == 0 and w % blocks == 0, "grid must divide evenly into blocks")
+        if set(doc) == {p["grid_key"]}:
+            grid = np.asarray(doc[p["grid_key"]], dtype=object)
+            _check(grid.shape == (h, w) and all(type(x) is int and x in (0, 1) for x in grid.flat), "invalid grid")
             grid = grid.astype(float)
-        elif set(doc) == {p['bands_key']}:
+        elif set(doc) == {p["bands_key"]}:
             rows = []
-            for band in doc[p['bands_key']]:
-                if not isinstance(band, list) or len(band) != 3:
-                    raise ValueError('invalid band')
-                height, start, runs = band
-                height, start = _strict_int(height), _strict_int(start)
-                if height <= 0 or start not in (0, 1) or not isinstance(runs, list):
-                    raise ValueError('invalid band')
+            for band in doc[p["bands_key"]]:
+                _check(isinstance(band, list) and len(band) == 3, "invalid band")
+                bh, start, runs = _strict_int(band[0]), _strict_int(band[1]), band[2]
+                _check(bh > 0 and start in (0, 1) and isinstance(runs, list), "invalid band")
                 row, bit = [], start
-                for run in runs:
-                    run = _strict_int(run)
-                    if run <= 0:
-                        raise ValueError('invalid run')
-                    row.extend([bit] * run)
+                for r in runs:
+                    _check((r := _strict_int(r)) > 0, "invalid run")
+                    row.extend([bit] * r)
                     bit = 1 - bit
-                if len(row) != w:
-                    raise ValueError('invalid band width')
-                rows.extend([row] * height)
-            if len(rows) != h:
-                raise ValueError('invalid band height')
+                _check(len(row) == w, "invalid band width")
+                rows.extend([row] * bh)
+            _check(len(rows) == h, "invalid band height")
             grid = np.asarray(rows, dtype=float)
         else:
-            raise ValueError('expected grid or bands')
-        if h % blocks or w % blocks:
-            raise ValueError('grid must divide evenly into blocks')
+            raise ValueError("expected grid or bands")
         density = grid.reshape(blocks, h // blocks, blocks, w // blocks).mean(axis=(1, 3)).ravel()
         fft = np.abs(np.fft.rfft2(grid)) ** 2 / (h * w) ** 2
-        # Thirteen low-frequency energies plus occupancy and boundary lengths.
         energy = [float(fft[i, j]) for i in range(3) for j in range(5) if (i, j) not in ((0, 0), (0, 1))]
-        stats = [float(grid.mean()), float(np.abs(np.diff(grid, axis=0)).sum()),
-                 float(np.abs(np.diff(grid, axis=1)).sum())] + energy
+        stats = [float(grid.mean()), float(np.abs(np.diff(grid, axis=0)).sum()), float(np.abs(np.diff(grid, axis=1)).sum())] + energy
         bands = []
         for row in grid.astype(int).tolist():
-            runs = [len(list(group)) for _, group in itertools.groupby(row)]
+            runs = [len(list(g)) for _, g in itertools.groupby(row)]
             if bands and bands[-1][1:] == [row[0], runs]:
                 bands[-1][0] += 1
             else:
                 bands.append([1, row[0], runs])
-        normalized = {p['bands_key']: bands}
-        return normalized, density.tolist() + stats
+        return {p["bands_key"]: bands}, density.tolist() + stats
 
 
 class PermutationEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        workloads = np.asarray(_read(self.root, params['workloads_file']), dtype=float)
-        if workloads.shape != (params['length'], 4) or not np.isfinite(workloads).all():
-            raise ValueError('invalid workload table')
-        self.workloads = workloads.sum(axis=1)
-        self._dims(cont=params['length'] + params['n_buckets'])
-
+        wl = np.asarray(_read(self.root, params["workloads_file"]), dtype=float)
+        _check(wl.shape == (params["length"], 4) and np.isfinite(wl).all(), "invalid workload table")
+        self.workloads = wl.sum(axis=1)
+        self._dims(cont=params["length"] + params["n_buckets"])
     def _transform(self, doc):
         p = self.params
-        _require_keys(doc, [p['key']])
-        order = doc[p['key']]
-        if not isinstance(order, list):
-            raise ValueError('invalid permutation')
-        order = [_exact_int(x) for x in order]
-        if sorted(order) != list(range(1, p['length'] + 1)):
-            raise ValueError('invalid permutation')
-        ranks = [0.] * p['length']
+        _req_keys(doc, [p["key"]])
+        _check(isinstance(doc[p["key"]], list), "invalid permutation")
+        order = [_exact_int(x) for x in doc[p["key"]]]
+        _check(sorted(order) == list(range(1, p["length"] + 1)), "invalid permutation")
+        ranks, denom = [0.0] * p["length"], max(p["length"] - 1, 1)
         for i, job in enumerate(order):
-            ranks[job - 1] = i / max(p['length'] - 1, 1)
-        cumulative = np.cumsum(self.workloads[np.asarray(order) - 1])
-        positions = np.linspace(1, p['length'], p['n_buckets'], dtype=int) - 1
-        curve = cumulative[positions] / cumulative[-1] if cumulative[-1] else np.zeros(p['n_buckets'])
-        return {p['key']: order}, ranks + curve.tolist()
+            ranks[job - 1] = i / denom
+        cum, pos = np.cumsum(self.workloads[np.asarray(order) - 1]), np.linspace(1, p["length"], p["n_buckets"], dtype=int) - 1
+        return {p["key"]: order}, ranks + (cum[pos] / cum[-1] if cum[-1] else np.zeros(p["n_buckets"])).tolist()
 
 
+_ENCODERS = {c.__name__: c for c in (ContinuousVectorEncoder, MixedVectorEncoder, MolecularSMILESEncoder, RNASequenceEncoder,
+                                     ProteinSequenceEncoder, DiscreteSubsetEncoder, BinaryStructureEncoder, PermutationEncoder)}
 def make_encoder(case):
-    config = case.bo['encoder']
-    classes = {cls.__name__: cls for cls in (
-        ContinuousVectorEncoder, MixedVectorEncoder, MolecularSMILESEncoder, RNASequenceEncoder,
-        ProteinSequenceEncoder, DiscreteSubsetEncoder, BinaryStructureEncoder, PermutationEncoder,
-    )}
+    cfg = case.bo["encoder"]
     try:
-        cls = classes[config['name']]
+        return _ENCODERS[cfg["name"]](case, cfg["params"], cfg["version"])
     except KeyError as exc:
-        raise ValueError(f"unknown DB50 encoder {config.get('name')!r}") from exc
-    return cls(case, config['params'], config['version'])
+        raise ValueError(f"unknown DB50 encoder {cfg.get('name')!r}") from exc

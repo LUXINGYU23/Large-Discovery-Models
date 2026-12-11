@@ -1,5 +1,4 @@
 """Scoring execution via local Docker or a sandbox provider."""
-
 import math
 import os
 import shlex
@@ -17,13 +16,7 @@ from ldm_rl.sandbox.base import (
     SandboxTransferError,
     SandboxUnknownState,
 )
-from ldm_rl.sandbox.config import (
-    Execution,
-    build_provider,
-    load_sandbox_config,
-    map_image,
-    resolve_profile,
-)
+from ldm_rl.sandbox.config import Execution, build_provider, load_sandbox_config, map_image, resolve_profile
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
 Mount = tuple[Path, str, bool]
@@ -32,38 +25,23 @@ Mount = tuple[Path, str, bool]
 class ScorerInfraError(RuntimeError):
     """Sandbox creation, transfer, or unknown execution state; not a verdict."""
 
-
 class ScorerRunner(Protocol):
     name: str
-
-    def run(self, image: str, mounts: list[Mount], command: list[str],
-            seconds: float, env: dict[str, str]) -> int: ...
+    def run(self, image: str, mounts: list[Mount], command: list[str], seconds: float, env: dict[str, str]) -> int: ...
     def descriptor(self, image: str) -> dict[str, str]: ...
-
 
 class LocalDockerScorer:
     name = "local_docker"
-
     def descriptor(self, image: str) -> dict[str, str]:
         return {"runner": self.name, "image": image}
-
-    def run(self, image: str, mounts: list[Mount], command: list[str],
-            seconds: float, env: dict[str, str]) -> int:
+    def run(self, image: str, mounts: list[Mount], command: list[str], seconds: float, env: dict[str, str]) -> int:
         name = "ldm-case-" + uuid.uuid4().hex
-        args = [
-            "docker", "run", "--rm", "--pull=never", "--name", name,
-            "--network=none", "--cpus=4", "--memory=8g", "--pids-limit=128",
-            "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
-            "--tmpfs", "/tmp:rw,size=512m,mode=1777",
-            "--tmpfs", "/workspace:rw,size=128m,mode=1777",
-            "--user", f"{os.getuid()}:{os.getgid()}",
-        ]
-        for key, value in env.items():
-            args.extend(["--env", f"{key}={value}"])
-        for source, target, readonly in mounts:
-            args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
-        proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        args = ["docker", "run", "--rm", "--pull=never", "--name", name, "--network=none", "--cpus=4", "--memory=8g",
+                "--pids-limit=128", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
+                "--tmpfs", "/tmp:rw,size=512m,mode=1777", "--tmpfs", "/workspace:rw,size=128m,mode=1777",
+                "--user", f"{os.getuid()}:{os.getgid()}", *(x for k, v in env.items() for x in ("--env", f"{k}={v}")),
+                *(x for s, t, ro in mounts for x in ("-v", f"{s}:{t}:{'ro' if ro else 'rw'}")), image, *command]
+        proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             return proc.wait(timeout=seconds)
         except subprocess.TimeoutExpired as exc:
@@ -71,32 +49,15 @@ class LocalDockerScorer:
             proc.wait()
             raise TimeoutError("scorer timed out") from exc
 
-
 class SandboxScorerRunner:
     name = "sandbox"
-
-    def __init__(self, provider: SandboxProvider, profile: dict, provider_name: str,
-                 deploy: dict, *, max_retries: int = 2):
-        self.provider = provider
-        self.profile = profile
-        self.provider_name = provider_name
-        self.deploy = deploy
-        self.max_retries = max_retries
-
+    def __init__(self, provider: SandboxProvider, profile: dict, provider_name: str, deploy: dict, *, max_retries: int = 2):
+        self.provider, self.profile, self.provider_name, self.deploy, self.max_retries = provider, profile, provider_name, deploy, max_retries
     def descriptor(self, image: str) -> dict[str, str]:
         return {"runner": self.name, "image": map_image(image, self.provider_name, self.deploy)}
-
-    def run(self, image: str, mounts: list[Mount], command: list[str],
-            seconds: float, env: dict[str, str]) -> int:
-        profile = self.profile
-        spec = SandboxSpec(
-            image=map_image(image, self.provider_name, self.deploy),
-            cpu=profile["cpu"], memory=profile["memory"], gpu=profile.get("gpu", 0),
-            gpu_mem=profile.get("gpu_mem"), gpu_type=profile.get("gpu_type"),
-            max_life_min=max(int(profile.get("max_life_min", 60)), math.ceil((seconds + 300) / 60)),
-            ready_timeout_sec=int(profile.get("ready_timeout_sec", 600)),
-            shared_workspace=False, key=f"scorer-{uuid.uuid4().hex[:16]}",
-        )
+    def run(self, image: str, mounts: list[Mount], command: list[str], seconds: float, env: dict[str, str]) -> int:
+        spec = SandboxSpec.from_profile(self.profile, map_image(image, self.provider_name, self.deploy),
+                                        min_life_min=math.ceil((seconds + 300) / 60), key=f"scorer-{uuid.uuid4().hex[:16]}")
         sid = None
         for attempt in range(self.max_retries + 1):
             if sid is not None:
@@ -105,44 +66,32 @@ class SandboxScorerRunner:
             try:
                 sid = self.provider.create(spec)
                 try:
-                    dirs: list[str] = []
-                    for local_path, remote_path, readonly in mounts:
-                        lp = Path(local_path)
-                        if readonly and not lp.is_dir():
-                            parent = str(PurePosixPath(remote_path).parent)
-                            if parent not in dirs:
-                                dirs.append(parent)
-                        elif not readonly and remote_path not in dirs:
-                            dirs.append(remote_path)
-                    if dirs:
-                        self._mkdir(sid, *dirs)
-                    for local_path, remote_path, readonly in mounts:
-                        local_path = Path(local_path)
-                        if readonly and local_path.is_dir():
-                            put_tree(self.provider, sid, local_path, remote_path)
-                        elif readonly:
-                            self.provider.write(sid, remote_path, local_path)
-                        elif local_path.is_dir() and any(local_path.iterdir()):
-                            put_tree(self.provider, sid, local_path, remote_path)
+                    dirs = list(dict.fromkeys(str(PurePosixPath(rp).parent) if ro and not Path(lp).is_dir() else rp
+                                              for lp, rp, ro in mounts if not (ro and Path(lp).is_dir())))
+                    if dirs and (res := self.provider.exec(sid, "mkdir -p " + " ".join(shlex.quote(d) for d in dirs), timeout_sec=60)).exit_code != 0:
+                        raise SandboxTransferError(res.stderr.decode(errors="replace"))
+                    for lp, rp, ro in mounts:
+                        if (p := Path(lp)).is_dir() and (ro or any(p.iterdir())):
+                            put_tree(self.provider, sid, p, rp)
+                        elif ro:
+                            self.provider.write(sid, rp, p)
                 except OSError as exc:
                     raise SandboxTransferError(str(exc)) from exc
-                assignments = " ".join(shlex.quote(f"{key}={value}") for key, value in env.items())
-                cmd = " ".join(part for part in ("env", assignments, shlex.join(command)) if part)
-                result = self.provider.exec(sid, cmd, timeout_sec=seconds)
+                assigns = " ".join(shlex.quote(f"{k}={v}") for k, v in env.items())
+                result = self.provider.exec(sid, " ".join(p for p in ("env", assigns, shlex.join(command)) if p), timeout_sec=seconds)
                 if result.timed_out:
                     raise TimeoutError("scorer timed out")
                 if result.exit_code is None:
                     raise SandboxUnknownState("scorer execution returned no exit code")
                 try:
-                    for local_path, remote_path, readonly in mounts:
-                        if not readonly:
-                            get_tree(self.provider, sid, remote_path, Path(local_path))
+                    for lp, rp, ro in mounts:
+                        if not ro:
+                            get_tree(self.provider, sid, rp, Path(lp))
                 except OSError as exc:
                     raise SandboxTransferError(str(exc)) from exc
                 return result.exit_code
             except SandboxError as exc:
-                if (isinstance(exc, SandboxCreateError) and not exc.retryable
-                        or attempt == self.max_retries):
+                if (isinstance(exc, SandboxCreateError) and not exc.retryable) or attempt == self.max_retries:
                     raise ScorerInfraError(str(exc)) from exc
             finally:
                 if sid is not None:
@@ -152,21 +101,12 @@ class SandboxScorerRunner:
                         pass
         raise AssertionError("unreachable")
 
-    def _mkdir(self, sid: str, *paths: str) -> None:
-        quoted = " ".join(shlex.quote(path) for path in paths)
-        result = self.provider.exec(sid, f"mkdir -p {quoted}", timeout_sec=60)
-        if result.exit_code != 0:
-            raise SandboxTransferError(result.stderr.decode(errors="replace"))
-
-
 def build_scorer_runner(execution: Execution | None, deploy: dict) -> ScorerRunner:
     if execution is None or execution.scorer == "local_docker":
         return LocalDockerScorer()
     if execution.scorer == "sandbox":
-        profile_name = load_sandbox_config(deploy).get("scorer_profile") or execution.profile
-        if not profile_name:
+        if not (profile_name := load_sandbox_config(deploy).get("scorer_profile") or execution.profile):
             raise ValueError("sandbox scorer profile is required")
         profile = resolve_profile(profile_name, deploy)
-        provider_name = profile["provider"]
-        return SandboxScorerRunner(build_provider(provider_name, deploy), profile, provider_name, deploy)
+        return SandboxScorerRunner(build_provider(profile["provider"], deploy), profile, profile["provider"], deploy)
     raise ValueError(f"unknown scorer runner: {execution.scorer}")

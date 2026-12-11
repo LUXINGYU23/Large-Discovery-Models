@@ -1,110 +1,65 @@
 """Encode the common scripted turn in the four supported wire protocols."""
-
 import json
 import uuid
 
 from ldm_rl.testing.fake_model import _events, _response
 
-
-def _json(value):
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _args(call):
-    value = call.get("arguments", {})
-    return json.loads(value) if isinstance(value, str) else value
-
-
+_j = lambda v: json.dumps(v, ensure_ascii=False)
+_args = lambda c: json.loads(v) if isinstance(v := c.get("arguments", {}), str) else v
+_out = lambda s, o, ch: ("text/event-stream", ch) if s else ("application/json", [_j(o).encode()])
+_sse = lambda e, v=0, t=(): [*(((f"event: {x['type']}\n" if v else "") + f"data: {_j(x)}\n\n").encode() for x in e), *t]
+_AST = {"text": {"text": ""}, "tool_use": {"input": {}}}
 def encode(api, turn, model, streaming):
-    usage = turn.get("usage", {})
-    inp, out = usage.get("input", 0), usage.get("output", 0)
-    calls = turn.get("function_calls", [])
-    reasoning = turn.get("reasoning", "")
-    if isinstance(reasoning, dict):
-        reasoning = reasoning.get("text", reasoning.get("summary", ""))
-    text = turn.get("text", "")
-    truncated = turn.get("status") == "incomplete"
+    u, calls, text = turn.get("usage", {}), turn.get("function_calls", []), turn.get("text", "")
+    inp, out, trunc = u.get("input", 0), u.get("output", 0), turn.get("status") == "incomplete"
+    r = r.get("text", r.get("summary", "")) if isinstance(r := turn.get("reasoning", ""), dict) else r
     if api == "openai-responses":
-        response = _response(turn, model)
-        if not streaming:
-            return "application/json", [_json(response).encode()]
-        chunks = [f"event: {event['type']}\ndata: {_json(event)}\n\n".encode() for event in _events(response)]
-        return "text/event-stream", chunks + [b"data: [DONE]\n\n"]
+        resp = _response(turn, model)
+        return _out(streaming, resp, _sse(_events(resp), 1, [b"data: [DONE]\n\n"]))
     if api == "openai-completions":
-        tool_calls = [{"id": f"call_{i}", "type": "function", "function": {"name": c["name"],
-                       "arguments": _json(_args(c))}} for i, c in enumerate(calls)]
-        finish = "length" if truncated else "tool_calls" if calls else "stop"
-        msg = {"role": "assistant", "content": text or None}
-        if reasoning:
-            msg["reasoning_content"] = reasoning
-        if calls:
-            msg["tool_calls"] = tool_calls
-        common = {"id": "chatcmpl-fake", "created": 0, "model": model}
-        counts = {"prompt_tokens": inp, "completion_tokens": out, "total_tokens": inp + out,
-                  "prompt_tokens_details": {"cached_tokens": usage.get("cached", 0)},
-                  "completion_tokens_details": {"reasoning_tokens": usage.get("reasoning", 0)}}
-        if not streaming:
-            return "application/json", [_json({**common, "object": "chat.completion", "choices": [
-                {"index": 0, "message": msg, "finish_reason": finish}], "usage": counts}).encode()]
-        delta = dict(msg)
-        if calls:
-            delta["tool_calls"] = [{**call, "index": i} for i, call in enumerate(tool_calls)]
-        events = [{**common, "object": "chat.completion.chunk", "choices": [
-            {"index": 0, "delta": delta, "finish_reason": None}]},
-            {**common, "object": "chat.completion.chunk", "choices": [
-                {"index": 0, "delta": {}, "finish_reason": finish}], "usage": counts}]
-        return "text/event-stream", [f"data: {_json(e)}\n\n".encode() for e in events] + [b"data: [DONE]\n\n"]
+        tcs = [{"id": f"call_{i}", "type": "function",
+                "function": {"name": c["name"], "arguments": _j(_args(c))}} for i, c in enumerate(calls)]
+        fin = "length" if trunc else "tool_calls" if calls else "stop"
+        msg = {"role": "assistant", "content": text or None,
+               **({"reasoning_content": r} if r else {}), **({"tool_calls": tcs} if calls else {})}
+        base = {"id": "chatcmpl-fake", "created": 0, "model": model}
+        cnt = {"prompt_tokens": inp, "completion_tokens": out, "total_tokens": inp + out,
+               "prompt_tokens_details": {"cached_tokens": u.get("cached", 0)},
+               "completion_tokens_details": {"reasoning_tokens": u.get("reasoning", 0)}}
+        dl = {**msg, **({"tool_calls": [{**c, "index": i} for i, c in enumerate(tcs)]} if calls else {})}
+        evs = [{**base, "object": "chat.completion.chunk", "choices": [c], **kw} for c, kw in (
+            ({"index": 0, "delta": dl, "finish_reason": None}, {}),
+            ({"index": 0, "delta": {}, "finish_reason": fin}, {"usage": cnt}))]
+        return _out(streaming, {**base, "object": "chat.completion", "usage": cnt,
+                    "choices": [{"index": 0, "message": msg, "finish_reason": fin}]},
+                    _sse(evs, 0, [b"data: [DONE]\n\n"]))
     if api == "anthropic-messages":
-        blocks = []
-        if reasoning:
-            blocks.append({"type": "thinking", "thinking": reasoning, "signature": "fake-signature"})
-        if text:
-            blocks.append({"type": "text", "text": text})
-        blocks.extend({"type": "tool_use", "id": f"toolu_{i}", "name": c["name"], "input": _args(c)}
-                      for i, c in enumerate(calls))
-        reason = "max_tokens" if truncated else "tool_use" if calls else "end_turn"
-        counts = {"input_tokens": inp, "output_tokens": out, "cache_read_input_tokens": usage.get("cached", 0)}
-        msg = {"id": "msg_fake", "type": "message", "role": "assistant", "model": model,
-               "content": blocks, "stop_reason": reason, "stop_sequence": None, "usage": counts}
-        if not streaming:
-            return "application/json", [_json(msg).encode()]
-        events = [{"type": "message_start", "message": {**msg, "content": [], "stop_reason": None}}]
-        for i, block in enumerate(blocks):
-            typ = block["type"]
-            start = dict(block)
-            if typ == "text":
-                start["text"] = ""
-                delta = {"type": "text_delta", "text": block["text"]}
-            elif typ == "thinking":
-                start.update(thinking="", signature="")
-                delta = {"type": "thinking_delta", "thinking": block["thinking"]}
-            else:
-                start["input"] = {}
-                delta = {"type": "input_json_delta", "partial_json": _json(block["input"])}
-            events.extend([{"type": "content_block_start", "index": i, "content_block": start},
-                           {"type": "content_block_delta", "index": i, "delta": delta}])
-            if typ == "thinking":
-                events.append({"type": "content_block_delta", "index": i,
-                               "delta": {"type": "signature_delta", "signature": block["signature"]}})
-            events.append({"type": "content_block_stop", "index": i})
-        events.extend([{"type": "message_delta", "delta": {"stop_reason": reason, "stop_sequence": None},
-                        "usage": {"output_tokens": out}}, {"type": "message_stop"}])
-        return "text/event-stream", [f"event: {e['type']}\ndata: {_json(e)}\n\n".encode() for e in events]
+        blks = [*([{"type": "thinking", "thinking": r, "signature": "fake-signature"}] if r else []),
+                *([{"type": "text", "text": text}] if text else []),
+                *({"type": "tool_use", "id": f"toolu_{i}", "name": c["name"], "input": _args(c)}
+                  for i, c in enumerate(calls))]
+        rsn = "max_tokens" if trunc else "tool_use" if calls else "end_turn"
+        msg = {"id": "msg_fake", "type": "message", "role": "assistant", "model": model, "content": blks,
+               "stop_reason": rsn, "stop_sequence": None, "usage": {"input_tokens": inp,
+               "output_tokens": out, "cache_read_input_tokens": u.get("cached", 0)}}
+        evs = [{"type": "message_start", "message": {**msg, "content": [], "stop_reason": None}}]
+        for i, b in enumerate(blks):
+            t, cb = b["type"], lambda k, **kw: {"type": "content_block_" + k, "index": i, **kw}
+            dl = ({"type": f"{t}_delta", t: b[t]} if t != "tool_use"
+                  else {"type": "input_json_delta", "partial_json": _j(b["input"])})
+            evs += [cb("start", content_block={**b, **_AST.get(t, {"thinking": "", "signature": ""})}),
+                    cb("delta", delta=dl), *([cb("delta", delta={"type": "signature_delta",
+                    "signature": b["signature"]})] if t == "thinking" else []), cb("stop")]
+        evs += [{"type": "message_delta", "delta": {"stop_reason": rsn, "stop_sequence": None},
+                 "usage": {"output_tokens": out}}, {"type": "message_stop"}]
+        return _out(streaming, msg, _sse(evs, 1))
     if api == "google-generative-ai":
-        parts = []
-        if reasoning:
-            parts.append({"text": reasoning, "thought": True})
-        if text:
-            parts.append({"text": text})
-        parts.extend({"functionCall": {"name": c["name"], "args": _args(c)}} for c in calls)
-        response = {"responseId": "fake-" + uuid.uuid4().hex, "modelVersion": model,
-                    "candidates": [{"index": 0, "content": {"role": "model", "parts": parts},
-                                    "finishReason": "MAX_TOKENS" if truncated else "STOP"}],
-                    "usageMetadata": {"promptTokenCount": inp, "candidatesTokenCount": out,
-                                      "totalTokenCount": inp + out,
-                                      "cachedContentTokenCount": usage.get("cached", 0),
-                                      "thoughtsTokenCount": usage.get("reasoning", 0)}}
-        if streaming:
-            return "text/event-stream", [f"data: {_json(response)}\n\n".encode()]
-        return "application/json", [_json(response).encode()]
+        parts = [*([{"text": r, "thought": True}] if r else []), *([{"text": text}] if text else []),
+                 *({"functionCall": {"name": c["name"], "args": _args(c)}} for c in calls)]
+        resp = {"responseId": "fake-" + uuid.uuid4().hex, "modelVersion": model, "candidates": [{"index": 0,
+                "content": {"role": "model", "parts": parts}, "finishReason": "MAX_TOKENS" if trunc else "STOP"}],
+                "usageMetadata": {"promptTokenCount": inp, "candidatesTokenCount": out,
+                "totalTokenCount": inp + out, "cachedContentTokenCount": u.get("cached", 0),
+                "thoughtsTokenCount": u.get("reasoning", 0)}}
+        return _out(streaming, resp, _sse([resp]))
     raise ValueError(f"Unknown API: {api}")

@@ -1,84 +1,48 @@
-"""Test-only capture proxy: assumptions about the Y2/Y3 session interface.
-
-The bearer token is a session ID, not the upstream API key. Both protocol paths
-and request bodies are forwarded unchanged; storage is local to this process.
-"""
-
+"""Test-only capture proxy: assumptions about the Y2/Y3 session interface."""
 import argparse
-import json
 from pathlib import Path
 
-from aiohttp import ClientSession, ClientTimeout, web
-from yarl import URL
+from aiohttp import ClientSession as CS
+from aiohttp import ClientTimeout as CT
+from aiohttp import web
 
-from ldm_rl.gateway.server import headers_without as _headers
-
-
-class CaptureStandin:
-    def __init__(self, upstream, key, store):
-        self.upstream, self.key, self.store = URL(upstream), key, Path(store)
-        self.sequences = {}
-
-    async def start(self, app):
-        self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_read=300))
-
-    async def close(self, app):
-        await self.session.close()
-
-    async def forward(self, request):
-        auth = request.headers.get("Authorization", "")
-        session = auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else ""
-        if not session or session in (".", "..") or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in session):
-            raise web.HTTPBadRequest(text="Invalid session ID")
-        folder = self.store / session
-        folder.mkdir(parents=True, exist_ok=True)
-        if session not in self.sequences:
-            self.sequences[session] = max((int(p.name.split('.')[0]) for p in folder.glob('*.request.json')),
-                                          default=0)
-        seq = self.sequences[session] = self.sequences[session] + 1
-        body = await request.read()
-        (folder / f"{seq}.request.json").write_bytes(body)
-        headers = _headers(request.headers, {"authorization", "x-api-key", "api-key", "host", "content-length"})
-        headers["Authorization"] = f"Bearer {self.key}"
-        headers["Accept-Encoding"] = "identity"
-        url = self.upstream.with_path(self.upstream.path.rstrip("/") + request.path).with_query(request.query_string)
-        status = None
-        try:
-            async with self.session.request(request.method, url, data=body, headers=headers) as upstream:
-                status = upstream.status
-                response = web.StreamResponse(status=status, headers=_headers(upstream.headers))
-                await response.prepare(request)
-                with (folder / f"{seq}.response.bin").open("wb") as file:
-                    async for chunk in upstream.content.iter_any():
-                        file.write(chunk)
-                        await response.write(chunk)
-                await response.write_eof()
-                return response
-        finally:
-            with (folder / "index.jsonl").open("a", encoding="utf-8") as file:
-                file.write(json.dumps({"seq": seq, "path": request.path, "status": status}) + "\n")
+from ldm_rl.gateway.server import STRIP, append
+from ldm_rl.gateway.server import headers_without as _hdrs
 
 
 def create_app(upstream, key, store):
-    capture = CaptureStandin(upstream, key, store)
-    app = web.Application()
-    app.on_startup.append(capture.start)
-    app.on_cleanup.append(capture.close)
-    app.router.add_post("/v1/{tail:responses|chat/completions}", capture.forward)
-    return app
-
-
+    up_base, store_dir, seqs, holder, app = upstream.rstrip("/"), Path(store), {}, [], web.Application()
+    @app.cleanup_ctx.append
+    async def lifecycle(_app):
+        async with CS(auto_decompress=False, timeout=CT(total=None, sock_read=300)) as s:
+            yield holder.append(s)
+    async def forward(req):
+        sid = a[7:] if (a := req.headers.get("Authorization", "")).startswith("Bearer ") else ""
+        if not sid or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in sid):
+            raise web.HTTPBadRequest(text="Invalid session ID")
+        (d := store_dir / sid).mkdir(parents=True, exist_ok=True)
+        n = seqs.get(sid) or max((int(p.name.split(".")[0]) for p in d.glob("*.request.json")), default=0)
+        seq, body, status = (seqs.__setitem__(sid, n + 1) or n + 1), await req.read(), None
+        (d / f"{seq}.request.json").write_bytes(body)
+        hdrs = {**_hdrs(req.headers, STRIP), "Authorization": f"Bearer {key}", "Accept-Encoding": "identity"}
+        url = up_base + req.path + (f"?{req.query_string}" if req.query_string else "")
+        try:
+            async with holder[0].request(req.method, url, data=body, headers=hdrs) as up:
+                resp = web.StreamResponse(status=(status := up.status), headers=_hdrs(up.headers))
+                await resp.prepare(req)
+                with (d / f"{seq}.response.bin").open("wb") as f:
+                    async for ch in up.content.iter_any():
+                        await resp.write(ch if f.write(ch) >= 0 else ch)
+                return (await resp.write_eof()) or resp
+        finally:
+            append(d / "index.jsonl", {"seq": seq, "path": req.path, "status": status})
+    return app.router.add_post("/v1/{tail:responses|chat/completions}", forward) and app
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--listen", required=True)
-    parser.add_argument("--upstream", required=True)
-    parser.add_argument("--key-file", required=True, type=Path)
-    parser.add_argument("--store", required=True, type=Path)
-    args = parser.parse_args()
-    host, port = args.listen.rsplit(":", 1)
-    web.run_app(create_app(args.upstream, args.key_file.read_text().strip(), args.store),
-                host=host.strip("[]"), port=int(port), access_log=None)
-
-
+    p = argparse.ArgumentParser(description=__doc__)
+    for a, t in (("--listen", str), ("--upstream", str), ("--key-file", Path), ("--store", Path)):
+        p.add_argument(a, required=True, type=t)
+    h, pt = (a := p.parse_args()).listen.rsplit(":", 1)
+    web.run_app(create_app(a.upstream, a.key_file.read_text().strip(), a.store),
+                host=h.strip("[]"), port=int(pt), access_log=None)
 if __name__ == "__main__":
     main()
