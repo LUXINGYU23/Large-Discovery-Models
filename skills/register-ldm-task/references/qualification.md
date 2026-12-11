@@ -90,9 +90,10 @@ Required evidence:
   offline methods remain service-free while direct and Harness methods verify
   their actual wire API.
 - A Harness backend additionally runs the real sidecar capability smoke using
-  its configured wire API, container isolation, tools, and one persistent
-  session. A Chat Completions-only probe does not qualify a Responses-based
-  Harness.
+  its configured wire API, sandbox isolation (local Gondolin or configured
+  Docker/Delta remote sandbox; see [`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)),
+  tools, and one persistent session. A Chat Completions-only probe does not
+  qualify a Responses-based Harness.
 - One configured test-time-search reservoir is generated and cheaply validated.
 - Acquisition scores every valid candidate and follows the task's declared
   fixed-count or up-to-batch contract for expensive evaluation.
@@ -134,10 +135,11 @@ Required evidence:
   portable `result.json` plus `trajectory.csv` when the task reports a scalar
   trajectory.
 
-For Delta or another remote execution backend, archive pull, task-aware upload,
-blocking cancellation (`kill --wait` or equivalent), and repeated terminal
-status/cancel calls must be idempotent. These are backend requirements rather
-than repository-local lifecycle implementations.
+For Delta or another remote execution backend, use the shared `ldm_tts/sandbox/`
+primitives via `HarnessRuntime` and `scripts/remote_run.sh` (see
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)), verify ledger cleanup
+(`python -m ldm_tts.sandbox reap`), and require idempotent terminal status/cancel
+calls rather than repository-local PID assumptions.
 
 ## Incident Rules
 

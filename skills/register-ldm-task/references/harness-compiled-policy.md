@@ -1,6 +1,7 @@
 # Harness-Compiled LDM Registration
 
-Read [`docs/research-harness.md`](../../../docs/research-harness.md) first. Use
+Read [`docs/research-harness.md`](../../../docs/research-harness.md) and
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md) first. Use
 this reference only when one persistent Harness session designs a task-local
 optimization policy in addition to the existing proposal Harness.
 
@@ -107,10 +108,13 @@ Use the generic `HarnessSubmissionContract` with one terminal action:
 
 Snapshot the file before task validation. Pi's built-in policy MCP uses a
 sidecar Python subprocess to inspect, validate, and evaluate drafts. The
-campaign must execute the
-accepted snapshot again through `PolicyExecutor` with read-only inputs, no
-network, and bounded CPU, memory, processes, and time. Never execute Agent code
-with the host interpreter.
+campaign must execute the accepted snapshot again through `PolicyExecutor`
+(`DockerPolicyExecutor` in local mode or `SandboxPolicyExecutor` in remote
+sandbox mode via `HarnessRuntime`) with read-only inputs, no network, and
+bounded CPU, memory, processes, and time. Never execute Agent code with the
+host interpreter. Infrastructure failures (`PolicyInfraError` /
+`HarnessInfraError`) must propagate cleanly without writing `runtime_fallback`
+or `rounds/round_NNN/result.json` so the round can be resumed cleanly.
 
 Draft evaluation should expose enough current-history diagnostics to catch a
 raw-versus-standardized scale error, reversed sign, non-finite output, or

@@ -14,7 +14,9 @@ real config or launching an external evaluator. Treat `tasks/README.md` as the
 authoritative human-facing repository contract when present.
 Read [references/harness-proposals.md](references/harness-proposals.md) only
 when a task will use persistent research sessions, task-provided tools,
-`AGENTS.md` profiles, or the shared `ldm_tts.harness` client.
+`AGENTS.md` profiles, or the shared `ldm_tts.harness` client (and
+[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md) for unified local
+Gondolin vs. Docker/Delta remote sandbox wiring via `HarnessRuntime`).
 Read [references/harness-compiled-policy.md](references/harness-compiled-policy.md)
 when a separate Harness session will compile a task-local GP prior mean or LDM
 weight schedule.
@@ -71,8 +73,11 @@ and real evaluator checks support `qualified`.
    `CampaignRuntime` directly while preserving the same budget, event,
    checkpoint, status, and summary contracts. Use `ProposalClient` for direct
    model requests. For a persistent research backend, implement the task's
-   `ReservoirExpander` around `HarnessClient` on either engine path; do not
-   create a second optimization loop.
+   `ReservoirExpander` around `HarnessClient` assembled via
+   `ldm_tts.harness.HarnessRuntime` (registering CLI overrides with
+   `add_runtime_cli_args()` so local Gondolin remains the zero-config default
+   while Docker/Delta cloud sandboxes work transparently); do not create a
+   second optimization loop.
    Keep compact measured-history lookup, annotated file admission, duplicate
    semantics, and research Skill selection task-local. Use the Harness
    registration reference for fixed minibatches, recovery, and guest smoke
@@ -194,7 +199,11 @@ evaluator rather than a standalone benchmark agent.
   provisional submission can be corrected before the turn commits.
 - Keep compiled-policy features, scientific validation, residual-GP wiring, and
   capability selection task-local. Execute accepted artifacts through an
-  isolated runner, never through host `import`, `exec`, or `eval`.
+  isolated `PolicyExecutor` (`DockerPolicyExecutor` in local mode or
+  `SandboxPolicyExecutor` in remote sandbox mode via `HarnessRuntime`), never
+  through host `import`, `exec`, or `eval`. Let infrastructure failures
+  (`PolicyInfraError` / `HarnessInfraError`) abort cleanly for resume without
+  writing `runtime_fallback`.
 - Store artifact references relative to the run directory. Prefer a portable
   `result.json` and `trajectory.csv` for completed campaigns.
 - Represent detached work with a backend-neutral durable execution handle, not
@@ -204,11 +213,15 @@ evaluator rather than a standalone benchmark agent.
 
 ## External Execution Backends
 
-When registration is tested through Delta or another remote backend, require a
-task-aware upload bundle, archive download for complete run directories,
-idempotent terminal lifecycle operations, and a blocking `kill --wait`
-equivalent. Treat those as backend/CLI requirements; do not imitate them with
-repository-local PID files or partial artifact copies.
+For cloud or zero-KVM remote sandboxes, reuse the shared primitives under
+`ldm_tts/sandbox/` (`SandboxProvider`, `DeltaCliSandbox`, `DockerSandbox`,
+`TaskLayout`, `sandbox_ledger.jsonl` + `python -m ldm_tts.sandbox reap`) via
+`HarnessRuntime`, and run remote test/smoke suites via `scripts/remote_run.sh`
+(see [`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md)). Never map task or
+`policy_runner` images to prebuilt `discovery-bench-*-agent` images containing
+hidden evaluators. When testing external orchestration backends, require
+idempotent lifecycle operations and blocking cleanup (`kill --wait` or
+equivalent) rather than repository-local PID assumptions.
 
 ## Existing Task Repair
 

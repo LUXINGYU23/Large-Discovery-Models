@@ -35,11 +35,12 @@ inventing flags.
      the shared `LDMEngine` and `CampaignRuntime` for a documented specialized
      lifecycle; expect
      the shared lifecycle, budget, event, checkpoint, status, and summary
-     artifacts. All built-in tasks (`nanogpt`, `small_molecule`, `antibody`,
-     `llm_kv_adaptive_quantization`, `causal_discovery_discrete`,
-     `ai4bio_mutation_effect_prediction`, `iron_mind`, `synthonbench`, and
-     `nucleobench`) are
-     engine-native.
+     artifacts. All twelve built-in tasks (`nanogpt`, `small_molecule`,
+     `antibody`, `llm_kv_adaptive_quantization`, `causal_discovery_discrete`,
+     `ai4bio_mutation_effect_prediction`, `iron_mind`, `synthonbench`,
+     `nucleobench`, `reasyn`, `atomworld`, and `alphabench`) are engine-native
+     (AlphaBench's native CoT/ToT/EA reference paths use shared `CampaignRuntime`
+     directly).
    - **Task-owned runtime**: a task-specific loop is not engine-native; follow
      its README and do not claim shared lifecycle, budget, or resume behavior.
    - Emitting `LDMTaskSpec` does not by itself make a task engine-native. Verify
@@ -102,11 +103,18 @@ true, identify the configured backend, base URL, API key source, model ID, and
 wire API. Keep the base URL at the API root, normally ending in `/v1`.
 
 For a direct proposal backend, probe its configured wire API, not a different
-route exposed by the same provider. For a research Harness, run its documented sidecar capability
-smoke with the configured wire API, profiles, container isolation, and task
-tools; the current Pi implementation uses OpenAI Responses. Do not certify a
-Harness with only a `/chat/completions` request. Skip endpoint-only probes when
-the declared provider does not require them, while still running its documented
+route exposed by the same provider. For a research Harness, run its documented
+sidecar capability smoke with the configured wire API, sandbox backend,
+profiles, and task tools; the Pi sidecar (`0.5.0`) defaults to OpenAI Responses.
+Do not certify a Harness with only a `/chat/completions` request. For unified
+local Gondolin vs. zero-KVM Docker / zero-Docker Delta cloud sandboxes
+(`--harness-runtime-config`, top-level YAML `sandbox:`, or
+`LDM_HARNESS_RUNTIME_CONFIG`), follow
+[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md): under `remote_sandbox`
+with `process` transport and `delta_cli`, `scripts/check_task_dependencies.py`
+checks Node.js `>=22.15`, `harnesses/pi/dist/main.js`, and `delta-cli` without
+requiring local Docker or `/dev/kvm`. Skip endpoint-only probes when the
+declared provider does not require them, while still running its documented
 dependency and contract checks.
 
 For Harness-Compiled LDM, preflight both independent pools. Confirm that the
@@ -184,7 +192,11 @@ actually provides them.
 
 For recovery, distinguish the single-session timeout from the task's recovery
 window, which includes the first attempt. Resume unchanged turn identities so
-accepted peers replay and unfinished sessions continue. Check the task's
+accepted peers replay and unfinished sessions continue. In `remote_sandbox`
+mode, `HarnessInfraError` and `PolicyInfraError` abort cleanly without writing
+`runtime_fallback`, and orphan remote sandboxes can be reaped from
+`sandbox_ledger.jsonl` via `python -m ldm_tts.sandbox reap` (see
+[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md)). Check the task's
 remaining campaign allowance; never reset a benchmark clock or remove budget
 receipts to make a resumed run fit. Changed profiles, Skills, or guest/runtime
 identities require a new artifact root, not a forced resume.

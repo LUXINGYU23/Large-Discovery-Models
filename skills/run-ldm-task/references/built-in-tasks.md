@@ -56,8 +56,11 @@ See `docs/pilot-evaluation.md` for six-round and twelve-round entry points.
 
 Resolve the direct proposal wire API from the task config: Iron Mind and
 SynthonBench use Chat Completions; NucleoBench also supports Responses.
-The Pi sidecar uses Responses and must be checked through its documented
-capability smoke.
+The Pi sidecar (`0.5.0`) defaults to Responses and supports both default local
+Docker + `/dev/kvm` + Gondolin and unified zero-KVM Docker / zero-Docker Delta
+cloud sandboxes via `--harness-runtime-config`, YAML `sandbox:`, or
+`LDM_HARNESS_RUNTIME_CONFIG` (Node.js `>=22.15` for `process` transport; see
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)).
 
 ## Other Registered Tasks
 
@@ -70,6 +73,7 @@ requirements:
 - [Discrete causal discovery](../../../tasks/causal_discovery_discrete/README.md)
 - [AtomWorld](../../../tasks/atomworld/README.md)
 - [ReaSyn](../../../tasks/reasyn/README.md)
+- [AlphaBench](../../../tasks/alphabench/README.md)
 
 ## nanoGPT
 
@@ -110,8 +114,10 @@ config/small_molecule/real_m1_seed_analog.yaml
 ```
 
 Model variables: `LLM_BASE_URL`, `LLM_MODEL_NAME`, and `LLM_API_KEY`. Evaluator
-variables include `VINA_BIN` and `G12D`; ReaSyn paths are needed only by methods
-that generate analogues.
+variables include `VINA_BIN` and `G12D` (pointing to an external caller-supplied
+`best_g12d_model.joblib`, not stored in Git, verified against tracked
+`tasks/small_molecule/resources/models/best_g12d_model_metadata.json`); ReaSyn
+paths are needed only by methods that generate analogues.
 
 The real profile locks `budget`, `batch-size`, and `acq`. Follow
 `tasks/small_molecule/README.md` for contract and tiny runs; it explicitly clears
@@ -166,20 +172,23 @@ config/pilot_evaluation/iron_mind.yaml
 
 All model-backed methods use `LLM_BASE_URL`, `LLM_MODEL_NAME`, and `LLM_API_KEY`.
 Direct sampling uses Chat Completions. Harness methods use the Pi Responses
-sidecar and additionally require Docker, Linux KVM, a built Harness image, and
-writable external run/cache roots. A protected API-key file may be selected by
-`--harness-api-key-file`.
+sidecar (`--harness-api-key-file` supported) on either default local Docker +
+`/dev/kvm` + Gondolin (`HARNESS_CACHE_DIR`) or a configured zero-KVM Docker /
+Delta cloud sandbox (`--harness-runtime-config`, Node.js `>=22.15`; see
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)).
 
 Iron Mind constructs the shared `LDMEngine` directly around source-pinned
-finite reaction tables. Four independent persistent sessions share one
-comprehensive researcher template and each submit 16 distinct conditions in an
-annotated `candidates.json`. Task-local Python rejects invalid and historically
-evaluated candidates before commit; agreement across sessions retains its
-proposal-frequency mass and all contributing research notes. Accepted occurrences then use
-the same empirical `q0`, factor-aware categorical GP-UCB, acquisition tilt,
-and frozen evaluator as direct LDM. The direct research Harness instead uses
-one persistent session to choose the evaluated condition without `q0`, GP, or
-acquisition.
+finite reaction tables. By default (`MainHistoryForks 1+3`), one persistent
+main researcher and four proposal branches share the `comprehensive_research`
+template (independent sessions remain selectable via
+`--harness-research-strategy-config`) and each branch submits 16 distinct
+conditions in an annotated `candidates.json`. Task-local Python rejects invalid
+and historically evaluated candidates before commit; agreement across branches
+retains its proposal-frequency mass and all contributing research notes. Accepted
+occurrences then use the same empirical `q0`, factor-aware categorical GP-UCB,
+acquisition tilt, and frozen evaluator as direct LDM. The direct research
+Harness instead uses one persistent session to choose the evaluated condition
+without `q0`, GP, or acquisition.
 
 Candidate sessions expose experimental-design, scientific-critical-thinking,
 and statsmodels Skills on demand. Their task guest includes the corresponding
@@ -217,13 +226,12 @@ config/synthonbench/ldm_harness_surrogate_smoke.yaml
 config/pilot_evaluation/synthonbench.yaml
 ```
 
-Direct methods use the common `LLM_BASE_URL`, `LLM_MODEL_NAME`, and
-`LLM_API_KEY` settings. Harness methods use the same provider identity but run
-the Pi sidecar over the OpenAI Responses wire format. They additionally
-require Docker, Linux KVM, the configured Harness image, writable run and cache
-directories, and read-only task profiles/tools. An ignored protected key file
-may be selected by the task config instead of placing a key in process
-arguments.
+Direct methods use `LLM_BASE_URL`, `LLM_MODEL_NAME`, and `LLM_API_KEY` over Chat
+Completions. Harness methods use the Pi Responses sidecar on either default
+local Docker + `/dev/kvm` + Gondolin (`HARNESS_CACHE_DIR`) or a configured
+zero-KVM Docker / Delta cloud sandbox (`--harness-runtime-config`, Node.js
+`>=22.15`; see [`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)). An
+ignored protected key file may be selected via `--harness-api-key-file`.
 
 Follow `tasks/synthonbench/QUICKSTART.md` to prepare the official data and build
 the image. Before a real Harness campaign, run the Pi unit tests and capability
@@ -231,10 +239,12 @@ smoke documented in `harnesses/pi/README.md`; a direct Chat Completions probe is
 not sufficient.
 
 SynthonBench constructs the shared `LDMEngine` directly for its specialized
-official-oracle lifecycle. Four independent persistent sessions share the
-comprehensive researcher template and submit annotated `candidates.json`
-files through one `HarnessClient`. Each minibatch contains 16 distinct tuples;
-cross-session agreement retains empirical mass and all original notes.
+official-oracle lifecycle. By default (`MainHistoryForks 1+3`), one persistent
+main researcher and four proposal branches share the `comprehensive_research`
+template (independent sessions remain selectable via
+`--harness-research-strategy-config`) and submit annotated `candidates.json`
+files. Each minibatch contains 16 distinct tuples; cross-branch agreement
+retains empirical mass and all original notes.
 The task validates exact reaction and ordered-synthon tuples before each turn commits, then routes accepted
 occurrences through the same empirical `q0`, task-local GP-UCB, acquisition,
 and official evaluator used by the ordinary LDM path. Direct research Harness
@@ -275,10 +285,13 @@ config/pilot_evaluation/nucleobench.yaml
 ```
 
 Direct and Harness methods use `LLM_BASE_URL`, `LLM_MODEL_NAME`, and
-`LLM_API_KEY`. Direct methods can select Chat Completions or Responses; the
-committed real profiles use Responses. Harness methods require the Pi sidecar,
-Linux KVM, the built task guest, and external cache and run roots. An ignored
-protected key file may be selected with `--api-key-file`.
+`LLM_API_KEY` (or `--api-key-file`). Direct methods support Chat Completions or
+Responses (committed real profiles use Responses). Harness methods use the Pi
+Responses sidecar on either default local Docker + `/dev/kvm` + Gondolin
+(`HARNESS_CACHE_DIR`, with optional `--harness-sol-pi-config` supported in local
+Gondolin mode only) or a configured zero-KVM Docker / Delta cloud sandbox
+(`--harness-runtime-config`, Node.js `>=22.15`; see
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md)).
 
 NucleoBench exposes the shared `LDMEngine` through the source-pinned official
 `SequenceOptimizer` lifecycle. Candidates are mutation patches relative to

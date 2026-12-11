@@ -1,8 +1,10 @@
 # Research Harness Registration Checklist
 
-Read [`docs/research-harness.md`](../../../docs/research-harness.md) before
-implementing a persistent proposal backend. That document is authoritative for
-the shared interface, ownership boundary, resources, traces, and qualification.
+Read [`docs/research-harness.md`](../../../docs/research-harness.md) and
+[`docs/cloud-sandbox.md`](../../../docs/cloud-sandbox.md) before
+implementing a persistent proposal backend. Those documents are authoritative
+for the shared interface, `HarnessRuntime` local/cloud sandbox assembly,
+ownership boundary, resources, traces, and qualification.
 Use this reference only as the task-registration checklist.
 For an independent policy-artifact session, use
 [harness-compiled-policy.md](harness-compiled-policy.md) instead of extending
@@ -38,8 +40,14 @@ unchanged after recovery.
 
 The Harness remains inside the task's `ReservoirExpander`. Do not add another
 Campaign, BO loop, optimization history, evaluator path, or central task branch.
-Use `PiHarnessConfig` from `ldm_tts.harness.pi` for Pi-specific provider, tools,
-and guest settings. Keep `HarnessPoolConfig` and the shared client backend-neutral.
+Use `PiHarnessConfig` from `ldm_tts.harness.pi` and assemble clients/preflight
+through `ldm_tts.harness.HarnessRuntime` (`add_runtime_cli_args()`). Omitting
+runtime config preserves local Linux Docker + `/dev/kvm` + Gondolin; setting
+`--harness-runtime-config`, YAML `sandbox:`, or `LDM_HARNESS_RUNTIME_CONFIG`
+switches to `RemoteToolHost` (protocol `0.5.0`, bare Node.js `>=22.15`
+`process` transport or Docker sidecar) backed by Docker or Delta cloud
+sandboxes. `PiHarnessConfig.sol_pi` is local Gondolin only and rejected in
+remote mode. Keep `HarnessPoolConfig` and the shared client backend-neutral.
 
 ## Implement The Task Boundary
 
@@ -117,10 +125,13 @@ provider transport, and input/submission/commit lineage below
 `<run_dir>/harness/`. Do not write credentials there and do not treat raw
 multi-turn traces as `ldm-2.0` accepted-action rows.
 
-Sandbox isolation and network policy are separate concerns. The Pi sidecar may
-give the Agent root shell, file, package-installation, and unrestricted HTTP(S)
-access inside its isolated microVM without mounting host task data. An empty
-host allow list means unrestricted network access. Benchmark-name and
+Sandbox isolation and network policy are separate concerns. Under local
+Gondolin, the Pi sidecar gives the Agent isolated microVM shell/file access
+without mounting host task data; under `remote_sandbox`, `RemoteToolHost` runs
+commands as non-root `ldmagent` (`TaskLayout`) with host-authoritative
+read-only `.ldm-resources/` and `.web-evidence/` (never use
+`discovery-bench-*-agent` images containing hidden evaluators). An empty host
+allow list means unrestricted outbound HTTP(S). Benchmark-name and
 hidden-answer query prohibitions are evaluation-integrity rules, not a
 substitute for sandbox isolation.
 
