@@ -1,0 +1,539 @@
+{
+  "task_id": "D920",
+  "title": "Genome-Scale E. coli iJO1366 Growth-Coupled Succinate Production via Bilevel RobustKnock",
+  "direction": "maximize",
+  "objective_units": "guaranteed_succinate_flux_mmol_gdw_h",
+  "model": "BiGG Escherichia coli K-12 MG1655 iJO1366 (2,583 reactions, 1,805 metabolites)",
+  "medium_conditions": {
+    "EX_glc__D_e_lower_bound": -10.0,
+    "EX_o2_e_lower_bound": -2.5,
+    "biomass_reaction": "BIOMASS_Ec_iJO1366_core_53p95M",
+    "target_reaction": "EX_succ_e",
+    "wt_growth_rate_h_inv": 0.366858
+  },
+  "decision_schema": {
+    "key": "knockout_reactions",
+    "type": "list of unique reaction ID strings chosen from candidate_reactions",
+    "min_knockouts": 1,
+    "max_knockouts": 8,
+    "n_candidates": 100
+  },
+  "candidate_reactions": [
+    {
+      "id": "ACALD",
+      "name": "Acetaldehyde dehydrogenase (acetylating)",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "ACCOAL",
+      "name": "Acetate-CoA ligase (ADP-forming)",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "ACKr",
+      "name": "Acetate kinase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "ACOAD4f",
+      "name": "Acyl-CoA dehydrogenase (decanoyl-CoA)",
+      "subsystem": "Membrane Lipid Metabolism"
+    },
+    {
+      "id": "ACOAD5f",
+      "name": "Acyl-CoA dehydrogenase (dodecanoyl-CoA)",
+      "subsystem": "Membrane Lipid Metabolism"
+    },
+    {
+      "id": "ACS",
+      "name": "Acetyl-CoA synthetase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "ACtex",
+      "name": "Acetate transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "ADK1",
+      "name": "Adenylate kinase",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "AKGDH",
+      "name": "2-Oxogluterate dehydrogenase",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "ALATA_L",
+      "name": "L-alanine transaminase",
+      "subsystem": "Alanine and Aspartate Metabolism"
+    },
+    {
+      "id": "ALAtex",
+      "name": "L-alanine transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "ALCD2x",
+      "name": "Alcohol dehydrogenase (ethanol)",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "ALLTAMH",
+      "name": "Allantoate amidohydrolase",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "ASNS2",
+      "name": "Asparagine synthetase",
+      "subsystem": "Alanine and Aspartate Metabolism"
+    },
+    {
+      "id": "ATPS4rpp",
+      "name": "ATP synthase (four protons for one ATP) (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "CBMKr",
+      "name": "Carbamate kinase",
+      "subsystem": "Unassigned"
+    },
+    {
+      "id": "CITt7pp",
+      "name": "Citrate transport via succinate antiport (periplasm)",
+      "subsystem": "Transport, Inner Membrane"
+    },
+    {
+      "id": "CYTBO3_4pp",
+      "name": "Cytochrome oxidase bo3 (ubiquinol-8: 4 protons) (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "DGK1",
+      "name": "Deoxyguanylate kinase (dGMP:ATP)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "DRPA",
+      "name": "Deoxyribose-phosphate aldolase",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "D_LACt2pp",
+      "name": "D-lactate transport via proton symport (periplasm)",
+      "subsystem": "Transport, Inner Membrane"
+    },
+    {
+      "id": "D_LACtex",
+      "name": "D-lactate transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "ECOAH5",
+      "name": "3-hydroxyacyl-CoA dehydratase (3-hydroxydodecanoyl-CoA)",
+      "subsystem": "Membrane Lipid Metabolism"
+    },
+    {
+      "id": "ENO",
+      "name": "Enolase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "ETOHtex",
+      "name": "Ethanol transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "ETOHtrpp",
+      "name": "Ethanol reversible transport via diffusion (periplasm)",
+      "subsystem": "Transport, Inner Membrane"
+    },
+    {
+      "id": "FADRx",
+      "name": "FAD reductase",
+      "subsystem": "Cofactor and Prosthetic Group Biosynthesis"
+    },
+    {
+      "id": "FBA",
+      "name": "Fructose-bisphosphate aldolase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "FLDR2",
+      "name": "Flavodoxin reductase (NADPH)",
+      "subsystem": "Unassigned"
+    },
+    {
+      "id": "FORtex",
+      "name": "Formate transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "FORtppi",
+      "name": "Formate transport via diffusion (cytoplasm to periplasm)",
+      "subsystem": "Transport, Inner Membrane"
+    },
+    {
+      "id": "FRD2",
+      "name": "Fumarate reductase",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "FRD3",
+      "name": "Fumarate reductase",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "FUM",
+      "name": "Fumarase",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "G5SD",
+      "name": "Glutamate-5-semialdehyde dehydrogenase",
+      "subsystem": "Arginine and Proline Metabolism"
+    },
+    {
+      "id": "G6PDH2r",
+      "name": "Glucose 6-phosphate dehydrogenase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "GARFT",
+      "name": "Phosphoribosylglycinamide formyltransferase",
+      "subsystem": "Purine and Pyrimidine Biosynthesis"
+    },
+    {
+      "id": "GART",
+      "name": "GAR transformylase-T",
+      "subsystem": "Purine and Pyrimidine Biosynthesis"
+    },
+    {
+      "id": "GHMT2r",
+      "name": "Glycine hydroxymethyltransferase, reversible",
+      "subsystem": "Glycine and Serine Metabolism"
+    },
+    {
+      "id": "GLCtex_copy1",
+      "name": "Glucose transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "GLU5K",
+      "name": "Glutamate 5-kinase",
+      "subsystem": "Arginine and Proline Metabolism"
+    },
+    {
+      "id": "GLUDy",
+      "name": "Glutamate dehydrogenase (NADP)",
+      "subsystem": "Glutamate Metabolism"
+    },
+    {
+      "id": "GND",
+      "name": "Phosphogluconate dehydrogenase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "GUAPRT",
+      "name": "Guanine phosphoribosyltransferase",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "HEX7",
+      "name": "Hexokinase (D-fructose:ATP)",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "Htex",
+      "name": "Proton transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "ICL",
+      "name": "Isocitrate lyase",
+      "subsystem": "Anaplerotic Reactions"
+    },
+    {
+      "id": "IMPD",
+      "name": "IMP dehydrogenase",
+      "subsystem": "Purine and Pyrimidine Biosynthesis"
+    },
+    {
+      "id": "LDH_D",
+      "name": "D-lactate dehydrogenase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "MALS",
+      "name": "Malate synthase",
+      "subsystem": "Anaplerotic Reactions"
+    },
+    {
+      "id": "MDH",
+      "name": "Malate dehydrogenase",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "ME2",
+      "name": "Malic enzyme (NADP)",
+      "subsystem": "Anaplerotic Reactions"
+    },
+    {
+      "id": "MGSA",
+      "name": "Methylglyoxal synthase",
+      "subsystem": "Methylglyoxal Metabolism"
+    },
+    {
+      "id": "MTHFC",
+      "name": "Methenyltetrahydrofolate cyclohydrolase",
+      "subsystem": "Folate Metabolism"
+    },
+    {
+      "id": "MTHFD",
+      "name": "Methylenetetrahydrofolate dehydrogenase (NADP)",
+      "subsystem": "Folate Metabolism"
+    },
+    {
+      "id": "NADH16pp",
+      "name": "NADH dehydrogenase (ubiquinone-8 & 3 protons) (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "NADH17pp",
+      "name": "NADH dehydrogenase (menaquinone-8 & 3 protons) (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "NADH18pp",
+      "name": "NADH dehydrogenase (demethylmenaquinone-8 & 3 protons) (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "NDPK1",
+      "name": "Nucleoside-diphosphate kinase (ATP:GDP)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "NDPK5",
+      "name": "Nucleoside-diphosphate kinase (ATP:dGDP)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "NTD8",
+      "name": "5'-nucleotidase (dGMP)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "PDH",
+      "name": "Pyruvate dehydrogenase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "PFK",
+      "name": "Phosphofructokinase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "PFL",
+      "name": "Pyruvate formate lyase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "PGCD",
+      "name": "Phosphoglycerate dehydrogenase",
+      "subsystem": "Glycine and Serine Metabolism"
+    },
+    {
+      "id": "PGI",
+      "name": "Glucose-6-phosphate isomerase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "PGL",
+      "name": "6-phosphogluconolactonase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "PGM",
+      "name": "Phosphoglycerate mutase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "PIt2rpp",
+      "name": "Phosphate reversible transport via symport (periplasm)",
+      "subsystem": "Inorganic Ion Transport and Metabolism"
+    },
+    {
+      "id": "POR5",
+      "name": "Pyruvate synthase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "PPC",
+      "name": "Phosphoenolpyruvate carboxylase",
+      "subsystem": "Anaplerotic Reactions"
+    },
+    {
+      "id": "PPCSCT",
+      "name": "Propanoyl-CoA: succinate CoA-transferase",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "PPK",
+      "name": "Polyphosphate kinase",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "PPM",
+      "name": "Phosphopentomutase",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "PPM2",
+      "name": "Phosphopentomutase 2 (deoxyribose)",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "PSERT",
+      "name": "Phosphoserine transaminase",
+      "subsystem": "Glycine and Serine Metabolism"
+    },
+    {
+      "id": "PSP_L",
+      "name": "Phosphoserine phosphatase (L-serine)",
+      "subsystem": "Glycine and Serine Metabolism"
+    },
+    {
+      "id": "PTAr",
+      "name": "Phosphotransacetylase",
+      "subsystem": "Pyruvate Metabolism"
+    },
+    {
+      "id": "PUNP4",
+      "name": "Purine-nucleoside phosphorylase (Deoxyguanosine)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "PYK",
+      "name": "Pyruvate kinase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "PYRtex",
+      "name": "Pyruvate transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "R15BPK",
+      "name": "Ribose-1,5-bisphosphokinase",
+      "subsystem": "Alternate Carbon Metabolism"
+    },
+    {
+      "id": "RNTR2c2",
+      "name": "Ribonucleoside-triphosphate reductase (GTP) (flavodoxin)",
+      "subsystem": "Nucleotide Salvage Pathway"
+    },
+    {
+      "id": "RPE",
+      "name": "Ribulose 5-phosphate 3-epimerase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "RPI",
+      "name": "Ribose-5-phosphate isomerase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "SERD_L",
+      "name": "L-serine deaminase",
+      "subsystem": "Glycine and Serine Metabolism"
+    },
+    {
+      "id": "SUCCtex",
+      "name": "Succinate transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "SUCDi",
+      "name": "Succinate dehydrogenase (irreversible)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "SUCOAS",
+      "name": "Succinyl-CoA synthetase (ADP-forming)",
+      "subsystem": "Citric Acid Cycle"
+    },
+    {
+      "id": "TALA",
+      "name": "Transaldolase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "THD2pp",
+      "name": "NAD(P) transhydrogenase (periplasm)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "THRA",
+      "name": "Threonine aldolase",
+      "subsystem": "Threonine and Lysine Metabolism"
+    },
+    {
+      "id": "TKT1",
+      "name": "Transketolase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "TKT2",
+      "name": "Transketolase",
+      "subsystem": "Pentose Phosphate Pathway"
+    },
+    {
+      "id": "TPI",
+      "name": "Triose-phosphate isomerase",
+      "subsystem": "Glycolysis/Gluconeogenesis"
+    },
+    {
+      "id": "TRDR",
+      "name": "Thioredoxin reductase (NADPH)",
+      "subsystem": "Oxidative Phosphorylation"
+    },
+    {
+      "id": "VALTA",
+      "name": "Valine transaminase",
+      "subsystem": "Valine, Leucine, and Isoleucine Metabolism"
+    },
+    {
+      "id": "VALt2rpp",
+      "name": "L-valine reversible transport via proton symport (periplasm)",
+      "subsystem": "Transport, Inner Membrane"
+    },
+    {
+      "id": "VALtex",
+      "name": "L-valine transport via diffusion (extracellular to periplasm)",
+      "subsystem": "Transport, Outer Membrane Porin"
+    },
+    {
+      "id": "XYLI2",
+      "name": "Xylose isomerase",
+      "subsystem": "Alternate Carbon Metabolism"
+    }
+  ],
+  "hard_constraints": {
+    "knockout_budget": "1 <= len(knockout_reactions) <= 8 unique IDs from candidate_reactions",
+    "viability_floor": "Knockout strain FBA max growth rate mu_max >= 0.12 h^-1"
+  },
+  "baseline_score": 0.0,
+  "baseline_metrics": {
+    "mu_max": 0.320855,
+    "flux_min": 0.0,
+    "flux_max": 0.562
+  },
+  "baseline_candidate": {
+    "knockout_reactions": [
+      "LDH_D",
+      "PFL"
+    ]
+  }
+}

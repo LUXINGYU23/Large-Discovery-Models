@@ -1,0 +1,395 @@
+{
+  "task_id": "D533",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or power-system simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "name": "Robust coordinated tuning of 16 power-system stabilisers for the IEEE 68-bus NETS-NYPS system (ANDES small-signal over 7 operating conditions + fault test)",
+  "discipline": "Energy / power-system stability control",
+  "direction": "maximize",
+  "units": "minimum damping ratio over all oscillatory modes and seven operating conditions (-)",
+  "baseline_score": 0.04676395209370294,
+  "incumbent_score": 0.1406338691893168,
+  "incumbent_label": "Published coordinated PSS design targeting 15% damping (peer-reviewed literature), re-scored",
+  "candidate_schema": {
+    "units": {
+      "G1": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G2": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G3": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G4": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G5": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G6": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G7": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G8": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G9": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G10": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G11": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G12": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G13": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G14": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G15": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      },
+      "G16": {
+        "K": [
+          0,
+          20
+        ],
+        "T1": [
+          0.01,
+          1.0
+        ],
+        "T2": [
+          0.01,
+          1.0
+        ],
+        "T3": [
+          0.01,
+          1.0
+        ],
+        "T4": [
+          0.01,
+          1.0
+        ]
+      }
+    }
+  },
+  "fixed": {
+    "Tw_s": 10.0,
+    "pss_output_limits_pu": [
+      -0.1,
+      0.15
+    ],
+    "exciter": "static, TA = 0.05 s, gain T'do/(2 TA), unlimited",
+    "machines": "GENROU sub-transient, D = 0, no governors",
+    "system_frequency_hz": 60
+  },
+  "operating_conditions": [
+    "case1_base_CI",
+    "case2_out_53_54",
+    "case3_out_60_61",
+    "case4_out_27_53",
+    "case7_50CI_50CC",
+    "case8_50CI_50CP",
+    "case9_out_53_54_and_60_61"
+  ],
+  "objective": "min over the 7 conditions of min damping ratio over oscillatory eigenvalues (f > 0.01 Hz), excluding |lambda| <= 1e-3",
+  "feasibility": [
+    "all non-reference eigenvalues have Re < 0 in all 7 conditions",
+    "70 ms 3-phase fault at bus 53 (one 60-61 circuit out), cleared by removing one 53-54 circuit; 15 s simulation completes, rotor-angle spread < 180 deg, relative speed deviation < 1e-3 pu over 12-15 s",
+    "bounds + strict JSON"
+  ]
+}

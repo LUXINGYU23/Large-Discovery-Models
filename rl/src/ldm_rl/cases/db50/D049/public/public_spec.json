@@ -1,0 +1,39 @@
+{
+  "task_id": "D049",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "starter_baseline_candidate": {
+    "layers": [
+      {
+        "material": "MgF2",
+        "thickness_nm": 2902.2
+      },
+      {
+        "material": "TiO2",
+        "thickness_nm": 1764.224
+      },
+      {
+        "material": "MgF2",
+        "thickness_nm": 577.836
+      },
+      {
+        "material": "MgF2",
+        "thickness_nm": 1632.708
+      },
+      {
+        "material": "SiN",
+        "thickness_nm": 391.636
+      },
+      {
+        "material": "SiO2",
+        "thickness_nm": 2370.452
+      },
+      {
+        "material": "MgF2",
+        "thickness_nm": 2036.076
+      }
+    ]
+  }
+}

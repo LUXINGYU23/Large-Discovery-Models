@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 from ldm_rl.cases.adapter import CaseAdapter
-from ldm_rl.cases.config import load_case
+from ldm_rl.cases.config import load_case, resolve_case_config_path
 from ldm_rl.index import SqliteIndex
 from ldm_rl.storage import LocalStorage
 
@@ -86,11 +86,16 @@ def export_snapshots(run_dir, out_dir, *, ctx=None):
         run = _read(run_dir / "run.json")
         case_id, version = run["case_id"], run["case_version"]
         rounds, k = run["rounds"], run["k"]
+        case = load_case(resolve_case_config_path(case_id, cases_dir=_CASES))
     else:
         checkpoint = _read(run_dir / "checkpoint.json")
         raw_task = checkpoint["task"].removeprefix("discovery_").lower()
-        case_id = raw_task if (_CASES / raw_task / "case.yaml").is_file() else "dev_" + raw_task
-    case = load_case(_CASES / case_id / "case.yaml")
+        try:
+            case_path = resolve_case_config_path(raw_task, cases_dir=_CASES)
+        except FileNotFoundError:
+            case_path = resolve_case_config_path("dev_" + raw_task, cases_dir=_CASES)
+        case = load_case(case_path)
+        case_id = case.case_id
     if not tts:
         version, rounds, k = case.version, case.campaign["rounds"], case.bo["selector"]["k"]
         adapter = CaseAdapter(case)

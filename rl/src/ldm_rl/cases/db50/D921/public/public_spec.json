@@ -1,0 +1,55 @@
+{
+  "task_id": "D921",
+  "title": "Cooperative Tandem Dual-Aptamer Theophylline Translational ON-Riboswitch (ViennaRNA 2.6.4)",
+  "direction": "maximize",
+  "objective_units": "worst_temp_ddg_switch_kcal_mol",
+  "architecture": {
+    "full_length_nt": 156,
+    "designable_length_nt": 80,
+    "assembly": "x[0:10] + APTAMER(33nt) + x[10:34] + APTAMER(33nt) + x[34:68] + RBS(7nt) + x[68:74] + START(3nt) + x[74:80]",
+    "fixed_aptamer_33nt": "GGUGAUACCAGCCGAAAGGCCCUUGGCAGCACC",
+    "fixed_rbs_7nt": "AGGAGGU",
+    "fixed_start_3nt": "AUG",
+    "initiation_window_0based": [
+      134,
+      150
+    ],
+    "ligand_motif_seq": "GAUACCAG&CCCUUGGCAGC",
+    "ligand_motif_ss": "(...((((&)...)))...)",
+    "ligand_dg_bind_kcal_mol": -9.22,
+    "temperatures_c": [
+      30.0,
+      37.0
+    ]
+  },
+  "decision_schema": {
+    "key": "rna_sequence",
+    "type": "RNA string of exact length 80 over alphabet {'A','C','G','U'}"
+  },
+  "hard_constraints": {
+    "holo_on_state": "DeltaG_init(HOLO) <= 2.00 kcal/mol at BOTH 30 C and 37 C",
+    "apo_off_state": "DeltaG_init(APO) >= 7.50 kcal/mol at BOTH 30 C and 37 C",
+    "tandem_cooperativity": "Ligand stabilization gain F_APO - F_HOLO >= 10.50 kcal/mol at BOTH 30 C and 37 C (exceeds single-aptamer limit of 9.22 kcal/mol)",
+    "ligand_occupancy": "P_bound(HOLO) >= 0.95 at both temperatures",
+    "gc_content": "0.42 <= GC_fraction(rna_sequence) <= 0.58",
+    "homopolymer_limit": "Max consecutive identical nucleotides <= 4",
+    "no_premature_start": "Zero 'AUG' occurrences in x[10:74] (inter-aptamer bridge + expression platform + SD-AUG spacer)",
+    "inter_domain_diversity": "Zero shared 7-mers between inter-aptamer bridge x[10:34] and expression platform x[34:68]"
+  },
+  "baseline_score": 6.10406494140625,
+  "baseline_metrics": {
+    "worst_ddg_kcal": 6.104065,
+    "ddg_30c_kcal": 6.671623,
+    "ddg_37c_kcal": 6.104065,
+    "worst_dg_apo_kcal": 7.515842,
+    "worst_dg_holo_kcal": 1.963127,
+    "worst_bind_gain_kcal": 10.606216,
+    "gc_frac": 0.5125,
+    "max_hrun": 3,
+    "premature_aug": 0,
+    "n_rep7": 0
+  },
+  "baseline_candidate": {
+    "rna_sequence": "GGAAUUGGAGGGUACCCUGCGGCCUAAAGAACAGAACUACAACCUCCUGUCGGCGCACGGUAUCAGAAGUCAAAUGUUGA"
+  }
+}

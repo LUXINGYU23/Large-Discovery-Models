@@ -1,0 +1,2406 @@
+{
+  "model": "E. coli iML1515 (OMIX network-reduced candidate reaction pool)",
+  "target_product_reaction": "EX_etoh_e",
+  "regulation_fold_factor_F": 1.3,
+  "min_mutant_growth_fraction_of_WT": 0.05,
+  "max_total_interventions_K": 5,
+  "n_candidates": 342,
+  "candidate_ids": [
+    "2MAHMP",
+    "5DGLCNR",
+    "5DKGR",
+    "ABTA",
+    "ACALD",
+    "ACCOAL",
+    "ACM6PH/ANHMK",
+    "ACP1_FMN",
+    "ACS",
+    "ADNUC",
+    "AGDC",
+    "AHGDx/SHGO",
+    "AI2K/PAI2I/PAI2T",
+    "AKGDH",
+    "ALATA_D2",
+    "ALATA_L",
+    "ALATA_L2",
+    "ALCD19",
+    "ALDD2y",
+    "ALKP",
+    "ALLTN/ALLTAMH2/UGCIAMH",
+    "ALR2",
+    "ALR2x",
+    "AMPTASECG/CGLYabcpp",
+    "ARGDC",
+    "ARGDCpp",
+    "ASNN",
+    "ASNNpp",
+    "ASNS1",
+    "ASNS2",
+    "ASPT",
+    "AST/SGDS/SOTA/SGSAD/SADH",
+    "ATPS4rpp",
+    "CBMKr",
+    "CBPS",
+    "CITL",
+    "CITtex",
+    "CMtpp/CMtex",
+    "CPPPGO",
+    "CPPPGO2",
+    "CYSDS",
+    "CYTBD2pp",
+    "CYTBDpp",
+    "CYTBO3_4pp",
+    "CYTDH",
+    "DAAD",
+    "DGUNC/CDGUNPD/LDGUNPD",
+    "DHAPT",
+    "DHBD/ICHORT",
+    "DHBSH/ENTERES",
+    "DHORD2",
+    "DHORD5",
+    "DM_oxam_c/OXAMTC/URDGLYCD",
+    "DOXRBCNtex/DOXRBCNtpp",
+    "EDA/EDD",
+    "EDTXS1/EDTXS2",
+    "ENTCS/DHBS/SERASr",
+    "EX_12ppd__R_e/12PPDRtpp/12PPDRtex",
+    "EX_12ppd__S_e/12PPDStex/12PPDStpp",
+    "EX_15dap_e/DAPtex/CADVtpp/LYSDC",
+    "EX_4abut_e/ABUTtex",
+    "EX_4abzglu_e/4ABZGLUtex/4ABZGLUtr/4ABZGLUH",
+    "EX_5dglcn_e/5DGLCNtex/5DGLCNt2rpp",
+    "EX_LalaDgluMdapDala_e/4PEPTtex",
+    "EX_LalaDgluMdap_e/3PEPTtex",
+    "EX_ac_e/ACtex",
+    "EX_acser_e/ACSERtpp/ACSERtex",
+    "EX_ade_e/ADEtex/ADEt2rpp",
+    "EX_adn_e/ADNtex",
+    "EX_agm_e/AGMtex",
+    "EX_akg_e/AKGtex/AKGt2rpp",
+    "EX_ala__D_e/DALAtex",
+    "EX_ala__L_e/ALAtex",
+    "EX_alaala_e/ALAALAtex",
+    "EX_alltn_e/ALLTNtex/ALLTNt2rpp",
+    "EX_anhgm_e/ANHGMtex",
+    "EX_arg__L_e/ARGtex",
+    "EX_asn__L_e/ASNtex",
+    "EX_asp__L_e/ASPtex",
+    "EX_cgly_e/CGLYtex",
+    "EX_cu2_e/CU2tex",
+    "EX_cys__L_e/CYStex",
+    "EX_cytd_e/CYTDtex",
+    "EX_dha_e/DHAtex/DHAtpp",
+    "EX_dxylnt_e/DXYLONtpp/DXYLONtex/DXYLTD/2DDARAA",
+    "EX_etha_e/ETHAtex",
+    "EX_fad_e/FADt/FADtex",
+    "EX_fe2_e/FE2tex",
+    "EX_fmn_e/FMNtex/FMNt",
+    "EX_for_e/FORtex",
+    "EX_fum_e/FUMtex",
+    "EX_g3pe_e/G3PEtex",
+    "EX_g3pg_e/G3PGtex",
+    "EX_glcn_e/GLCNtex",
+    "EX_glu__L_e/GLUtex",
+    "EX_gly_e/GLYtex",
+    "EX_glyald_e/GLYALDtex/GLYALDtpp",
+    "EX_glyc3p_e/GLYC3Ptex",
+    "EX_glyc__R_e/GLYCAtex/GLYCAt2rpp",
+    "EX_glyc_e/GLYCtex",
+    "EX_glyclt_e/GLYCLTtex",
+    "EX_gsn_e/GSNtex",
+    "EX_gthrd_e/GTHRDtex",
+    "EX_gua_e/GUAtex",
+    "EX_his__L_e/HIStex",
+    "EX_hom__L_e/HOMtex/HOMt2pp",
+    "EX_hxa_e/HXAtex",
+    "EX_hxan_e/HYXNtpp/HYXNtex",
+    "EX_idon__L_e/IDONtex/IDONt2rpp",
+    "EX_ile__L_e/ILEtex",
+    "EX_indole_e/INDOLEtex",
+    "EX_ins_e/INStex",
+    "EX_lac__D_e/D_LACtex/D_LACt2pp",
+    "EX_lac__L_e/L_LACtex/L_LACt2rpp",
+    "EX_leu__L_e/LEUtex",
+    "EX_lys__L_e/LYStex",
+    "EX_mal__L_e/MALtex",
+    "EX_met__L_e/METtex",
+    "EX_mn2_e/MNtex",
+    "EX_mththf_e/AI2tex",
+    "EX_ni2_e/NI2tex",
+    "EX_o2_e/O2tex",
+    "EX_orn_e/ORNtex",
+    "EX_phe__L_e/PHEtex",
+    "EX_pheme_e/PHEMEtiex/PHEMEabcpp",
+    "EX_pro__L_e/PROtex",
+    "EX_ptrc_e/PTRCtex",
+    "EX_pyr_e/PYRt2rpp/PYRtex",
+    "EX_ser__L_e/SERtex",
+    "EX_spmd_e/SPMDtex",
+    "EX_succ_e/SUCCtex",
+    "EX_thr__L_e/THRtex",
+    "EX_thym_e/TMDPP/THYMt3pp/THYMtex",
+    "EX_thymd_e/THMDtex",
+    "EX_trp__L_e/TRPtex",
+    "EX_tyr__L_e/TYRtex",
+    "EX_ura_e/URAtex",
+    "EX_urea_e/AGMT/UREAtpp/UREAtex",
+    "EX_uri_e/URItex",
+    "EX_val__L_e/VALtex",
+    "EX_xan_e/XANtex",
+    "EX_xtsn_e/XTSNt2rpp/XTSNtex",
+    "EX_zn2_e/Zn2tex",
+    "F6PA",
+    "F6PP",
+    "FADRx",
+    "FBA",
+    "FBP",
+    "FCLT",
+    "FDH4pp",
+    "FDH5pp",
+    "FE3Ri",
+    "FE3tex",
+    "FLVR",
+    "FLVRx",
+    "FMNRx",
+    "FMNRx2",
+    "FRD2",
+    "FRD3",
+    "FTHFD",
+    "FUM",
+    "FUSAtpp/FUSAtex",
+    "G1PP",
+    "G3PD5",
+    "G3PD6",
+    "G3PD7",
+    "G3PT",
+    "G6PDA",
+    "G6PP",
+    "GAPP",
+    "GARFT",
+    "GART",
+    "GCALDD",
+    "GDPDPK",
+    "GGGABAH/GGGABADr/GGPTRCS/GGPTRCO",
+    "GHMT2r",
+    "GLBRAN2",
+    "GLCDpp",
+    "GLCtex_copy2",
+    "GLDBRAN2",
+    "GLGC/GLCS1",
+    "GLUCYS/GTHS",
+    "GLUDC",
+    "GLUDy",
+    "GLUN",
+    "GLUSy",
+    "GLXCL",
+    "GLYAT",
+    "GLYCDx",
+    "GLYCK",
+    "GLYCK2",
+    "GLYCL",
+    "GLYCLTDx",
+    "GLYCLTDy",
+    "GLYCTO2",
+    "GLYCTO3",
+    "GLYCTO4",
+    "GLYK",
+    "GLYOX3",
+    "GMPR",
+    "GND",
+    "GNK",
+    "GNP",
+    "GSPMDA/GSPMDS",
+    "GTHOr",
+    "GTHRDHpp",
+    "GTPDPDP",
+    "GTPDPK",
+    "HCYSMT",
+    "HEX1",
+    "HEX7",
+    "HPYRI",
+    "HPYRP",
+    "HPYRRx",
+    "HPYRRy",
+    "HXCT",
+    "HYPOE/PYDAMK",
+    "ICHORS_copy1",
+    "ICHORS_copy2",
+    "ICL",
+    "IDOND",
+    "IDOND2",
+    "IMPD",
+    "IPDDI",
+    "LCADi",
+    "LCARS",
+    "LCARSyi",
+    "LDH_D",
+    "LDH_D2",
+    "LGTHL/GLYOX",
+    "L_LACD2",
+    "L_LACD3",
+    "MALS",
+    "MCITL2/MICITDr/MCITD/MCITS",
+    "MDH",
+    "MDH2",
+    "MDH3",
+    "ME1",
+    "ME2",
+    "MGSA",
+    "MINCYCtex/MINCYCtpp",
+    "MLTG3/MLTP1",
+    "MLTP2/MLTG4",
+    "MLTP3/MLTG5",
+    "MMCD/MMM",
+    "MN6PP",
+    "NADDP",
+    "NADH10",
+    "NADH16pp",
+    "NADH17pp",
+    "NADH18pp",
+    "NADH5",
+    "NADH9",
+    "NADHHR/NADHXE",
+    "NADHHS",
+    "NADHXD",
+    "NADN/ADPRDP",
+    "NADPHHS",
+    "NADPHQR2",
+    "NADPHQR3",
+    "NADPHQR4",
+    "NADPHXD",
+    "NADPHXE/NADPHHR",
+    "NADTRHD",
+    "NMNAT",
+    "NMNDA",
+    "NNAM/NAMNPP",
+    "NTP1",
+    "OAADC",
+    "OBTFL",
+    "OHPBAT/PERD/E4PD",
+    "OPHHXy",
+    "ORNDC",
+    "P5CD",
+    "PACCOAL/PACOAT",
+    "PDH",
+    "PDX5POi",
+    "PETNT161pp",
+    "PETNT181pp",
+    "PFK",
+    "PFL",
+    "PGCD",
+    "PGI",
+    "PGL/G6PDH2r",
+    "PGMT",
+    "PMANM",
+    "POR5",
+    "POX",
+    "PPA2",
+    "PPC",
+    "PPCK",
+    "PPCSCT",
+    "PPDOy/LALDO2x",
+    "PPK",
+    "PPK2",
+    "PPM",
+    "PPM2/DRPA",
+    "PPS",
+    "PROD3",
+    "PSERT/PSP_L",
+    "PTA2/PPAKr",
+    "PTAr/ACKr",
+    "PTRCTA/ABUTD",
+    "PYAM5PO",
+    "PYDXNK/PDXPP",
+    "PYDXPP/PYDXK",
+    "PYK",
+    "QMO2",
+    "QMO3",
+    "R1PK/R15BPK",
+    "R5PP",
+    "RBK",
+    "RPE",
+    "RPI",
+    "S2FE2SS",
+    "S4FE4SR/S2FE2SS2/S4FE4ST",
+    "SCYSDS",
+    "SERD_D/DSERDHr/LSERDHr",
+    "SERD_L",
+    "SSALx",
+    "SSALy",
+    "SUCDi",
+    "SUCOAS",
+    "TALA",
+    "TDP",
+    "THD2pp",
+    "THRA",
+    "THRA2/ATHRDHr",
+    "THRD",
+    "TKT1",
+    "TKT2",
+    "TPI",
+    "TRE6PH",
+    "TRE6PP/TREH",
+    "TRE6PS",
+    "TRPAS2",
+    "TRSARr",
+    "TTRCYCtex/TTRCYCtpp",
+    "UGLYCH",
+    "URIH",
+    "VPAMTr",
+    "XYLI2"
+  ],
+  "candidate_reaction_metadata": [
+    {
+      "id": "2MAHMP",
+      "name": "2-Methyl-4-amino-5-hydroxymethylpyrimidine diphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "5DGLCNR",
+      "name": "5-dehydro-D-gluconate reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "5DKGR",
+      "name": "5-keto-D-gluconate 5-reductase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ABTA",
+      "name": "4-aminobutyrate transaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ACALD",
+      "name": "Acetaldehyde dehydrogenase (acetylating)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ACCOAL",
+      "name": "Acetate-CoA ligase (ADP-forming)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ACM6PH/ANHMK",
+      "name": "N-acetylmuramate 6-phosphate hydrolase/1,6-anhydrous-N-Acetylmuramate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ACP1_FMN",
+      "name": "Acid phosphatase (FMN)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ACS",
+      "name": "Acetyl-CoA synthetase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ADNUC",
+      "name": "Adenosine hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "AGDC",
+      "name": "N-acetylglucosamine-6-phosphate deacetylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "AHGDx/SHGO",
+      "name": "(S)-alpha-hydroxyglutarate dehydrogenase/S-2-hydroxyglutarate oxidase",
+      "lb": -100.0,
+      "ub": -0.0
+    },
+    {
+      "id": "AI2K/PAI2I/PAI2T",
+      "name": "Autoinducer-2 kinase/Phospho-AI-2 isomerase/3-hydroxy-2,4-pentadione 5-phosphate thiolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "AKGDH",
+      "name": "2-Oxogluterate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALATA_D2",
+      "name": "D-alanine transaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALATA_L",
+      "name": "L-alanine transaminase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALATA_L2",
+      "name": "Alanine transaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALCD19",
+      "name": "Alcohol dehydrogenase (glycerol)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALDD2y",
+      "name": "Aldehyde dehydrogenase (acetaldehyde, NADP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALKP",
+      "name": "Alkaline phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALLTN/ALLTAMH2/UGCIAMH",
+      "name": "Allantoinase/Allantoate amidinohydrolase/Ureidoglycine aminohydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALR2",
+      "name": "Aldose reductase (methylglyoxal)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ALR2x",
+      "name": "Aldose reductase (methylglyoxal) (nadh)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "AMPTASECG/CGLYabcpp",
+      "name": "Alanyl aminopeptidase (cys-gly)/L-Cysteinylglycine (Cys-Gly) transport via ABC system (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ARGDC",
+      "name": "Arginine decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ARGDCpp",
+      "name": "Arginine decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ASNN",
+      "name": "L-asparaginase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ASNNpp",
+      "name": "L-asparaginase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ASNS1",
+      "name": "Asparagine synthase (glutamine-hydrolysing)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ASNS2",
+      "name": "Asparagine synthetase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ASPT",
+      "name": "L-aspartase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "AST/SGDS/SOTA/SGSAD/SADH",
+      "name": "Arginine succinyltransferase/Succinylglutamate desuccinylase/Succinylornithine transaminase/Succinylglutamic semialdehyde dehydrogenase/Succinylarginine dihydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ATPS4rpp",
+      "name": "ATP synthase (four protons for one ATP) (periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CBMKr",
+      "name": "Carbamate kinase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CBPS",
+      "name": "Carbamoyl-phosphate synthase (glutamine-hydrolysing)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CITL",
+      "name": "Citrate lyase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CITtex",
+      "name": "Citrate transport via diffusion (extracellular to periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CMtpp/CMtex",
+      "name": "Chloramphenicol transport via TolC system/Chloramphenicol transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CPPPGO",
+      "name": "Coproporphyrinogen oxidase (O2 required)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CPPPGO2",
+      "name": "Oxygen Independent coproporphyrinogen-III oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CYSDS",
+      "name": "Cysteine Desulfhydrase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CYTBD2pp",
+      "name": "Cytochrome oxidase bd (menaquinol-8: 2 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CYTBDpp",
+      "name": "Cytochrome oxidase bd (ubiquinol-8: 2 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CYTBO3_4pp",
+      "name": "Cytochrome oxidase bo3 (ubiquinol-8: 4 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "CYTDH",
+      "name": "Cytidine hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DAAD",
+      "name": "D-Amino acid dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DGUNC/CDGUNPD/LDGUNPD",
+      "name": "Diguanylate cyclase/3,5-cyclic-nucleotide phosphodiesterase/Linear diguanylate phosphodiesterase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DHAPT",
+      "name": "Dihydroxyacetone phosphotransferase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DHBD/ICHORT",
+      "name": "2,3-dihydro-2,3-dihydroxybenzoate dehydrogenase/Isochorismatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DHBSH/ENTERES",
+      "name": "2,3-dihydroxybenzoylserine hydrolase/Enterochelin Esterase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DHORD2",
+      "name": "Dihydoorotic acid dehydrogenase (quinone8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DHORD5",
+      "name": "Dihydroorotic acid (menaquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DM_oxam_c/OXAMTC/URDGLYCD",
+      "name": "Sink needed to allow oxamate to leave system/Oxamate transcarbamoylase/Ureidoglycolate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "DOXRBCNtex/DOXRBCNtpp",
+      "name": "Doxorubicin transport via diffusion (extracellular to periplasm)/Doxorubicin transport via TolC system",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EDA/EDD",
+      "name": "2-dehydro-3-deoxy-phosphogluconate aldolase/6-phosphogluconate dehydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EDTXS1/EDTXS2",
+      "name": "Endotoxin Synthesis (lauroyl transferase)/Endotoxin Synthesis (myristoyl transferase)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ENTCS/DHBS/SERASr",
+      "name": "Enterochelin synthase/2,3-dihydroxybenzoate adenylate synthase/(L-seryl)adenylate synthase",
+      "lb": 0.0,
+      "ub": 33.3333
+    },
+    {
+      "id": "EX_12ppd__R_e/12PPDRtpp/12PPDRtex",
+      "name": "(R)-Propane-1,2-diol exchange/(R)-Propane-1,2-diol facilitated transport (periplasm)/(R)-Propane-1,2-diol transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_12ppd__S_e/12PPDStex/12PPDStpp",
+      "name": "(S)-Propane-1,2-diol exchange/(S)-Propane-1,2-diol transport via diffusion (extracellular to periplasm)/(S)-Propane-1,2-diol facilitated transport (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_15dap_e/DAPtex/CADVtpp/LYSDC",
+      "name": "1,5-Diaminopentane exchange/1,5-Diaminopentane transport via diffusion (extracellular to periplasm)/Lysine/Cadaverine antiporter (periplasm)/Lysine decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_4abut_e/ABUTtex",
+      "name": "4-Aminobutanoate exchange/4-aminobutyrate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_4abzglu_e/4ABZGLUtex/4ABZGLUtr/4ABZGLUH",
+      "name": "4-aminobenzoyl-glutamate exchange/P-aminobenzoyl glutamate transport via diffusion (extracellular to periplasm)/P-aminobenzoyl glutamate:H+ symporter/P-aminobenzoyl-glutamate hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_5dglcn_e/5DGLCNtex/5DGLCNt2rpp",
+      "name": "5-Dehydro-D-gluconate exchange/5-Dehydro-D-gluconate transport via diffusion (extracellular to periplasm)/5-Dehydro-D-gluconate transport via proton symport, reversible (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_LalaDgluMdapDala_e/4PEPTtex",
+      "name": "L-alanine-D-glutamate-meso-2,6-diaminoheptanedioate-D-alanine exchange/LalaDgluMdapDala (pentapeptide) transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_LalaDgluMdap_e/3PEPTtex",
+      "name": "L-alanine-D-glutamate-meso-2,6-diaminoheptanedioate exchange/LalaDgluMdap (tripeptide) transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ac_e/ACtex",
+      "name": "Acetate exchange/Acetate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_acser_e/ACSERtpp/ACSERtex",
+      "name": "O-Acetyl-L-serine exchange/O-Acetyl-L-serine export via facilitated transport/O-Acetyl-L-serine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ade_e/ADEtex/ADEt2rpp",
+      "name": "Adenine exchange/Adenine transport via diffusion (extracellular to periplasm)/Adenine transport via proton symport (reversible) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_adn_e/ADNtex",
+      "name": "Adenosine exchange/Adenosine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_agm_e/AGMtex",
+      "name": "Agmatine exchange/Agmatine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_akg_e/AKGtex/AKGt2rpp",
+      "name": "2-Oxoglutarate exchange/Alpha-ketoglutarate transport via diffusion (extracellular to periplasm)/2-oxoglutarate reversible transport via symport (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ala__D_e/DALAtex",
+      "name": "D-Alanine exchange/D-Alanine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ala__L_e/ALAtex",
+      "name": "L-Alanine exchange/L-alanine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_alaala_e/ALAALAtex",
+      "name": "D-Alanyl-D-alanine exchange/D-alanyl-D-alanine (DalaDala) transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_alltn_e/ALLTNtex/ALLTNt2rpp",
+      "name": "Allantoin exchange/Allantoin transport via diffusion (extracellular to periplasm)/Allantoin transport in via proton symport (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_anhgm_e/ANHGMtex",
+      "name": "N-Acetyl-D-glucosamine(anhydrous)N-Acetylmuramic acid exchange/GlcNAc-anhMurNAc transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_arg__L_e/ARGtex",
+      "name": "L-Arginine exchange/L-arginine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_asn__L_e/ASNtex",
+      "name": "L-Asparagine exchange/L-asparagine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_asp__L_e/ASPtex",
+      "name": "L-Aspartate exchange/L-aspartate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_cgly_e/CGLYtex",
+      "name": "Cys-Gly exchange/L-Cysteinylglycine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_cu2_e/CU2tex",
+      "name": "Cu2+ exchange/Copper (Cu+2) transport via diffusion (extracellular to periplasm)",
+      "lb": -0.1,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_cys__L_e/CYStex",
+      "name": "L-Cysteine exchange/L-cysteine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_cytd_e/CYTDtex",
+      "name": "Cytidine exchange/Cytidine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_dha_e/DHAtex/DHAtpp",
+      "name": "Dihydroxyacetone exchange/Dihydroxyacetone transport via diffusion (extracellular to periplasm)/Dihydroxyacetone transport via facilitated diffusion (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_dxylnt_e/DXYLONtpp/DXYLONtex/DXYLTD/2DDARAA",
+      "name": "D-Xylonate exchange/D-xylonate reversible tranposrt (periplasm)/D-xylonate transport via diffusion (extracellular)/D-xylonate dehydratase/2-dehydro-3-deoxy-D-arabinonate Aldolase",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "EX_etha_e/ETHAtex",
+      "name": "Ethanolamine exchange/Ethanolamine transport via diffusion (extracellular)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_fad_e/FADt/FADtex",
+      "name": "Exchange of Flavin adenine dinucleotide oxidized/FAD transporter, periplasm/FAD transport, outer membrane",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_fe2_e/FE2tex",
+      "name": "Fe2+ exchange/Iron (II) transport via diffusion (extracellular to periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_fmn_e/FMNtex/FMNt",
+      "name": "FMN exchange/FMN transport, outer membrane/FMN transporter, periplasm",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_for_e/FORtex",
+      "name": "Formate exchange/Formate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_fum_e/FUMtex",
+      "name": "Fumarate exchange/Fumarate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_g3pe_e/G3PEtex",
+      "name": "Sn-Glycero-3-phosphoethanolamine exchange/Glycero-3-phosphoethanolamine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_g3pg_e/G3PGtex",
+      "name": "Glycerophosphoglycerol exchange/Glycerophoglycerol transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glcn_e/GLCNtex",
+      "name": "D-Gluconate exchange/D-gluconate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glu__L_e/GLUtex",
+      "name": "L-Glutamate exchange/L-glutamate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_gly_e/GLYtex",
+      "name": "Glycine exchange/Glycine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glyald_e/GLYALDtex/GLYALDtpp",
+      "name": "D-Glyceraldehyde exchange/Glyceraldehyde transport via diffusion (extracellular to periplasm)/Glyceraldehyde facilitated diffusion (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glyc3p_e/GLYC3Ptex",
+      "name": "Glycerol 3-phosphate exchange/Glycerol-3-phosphate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glyc__R_e/GLYCAtex/GLYCAt2rpp",
+      "name": "(R)-Glycerate exchange/D-glycerate transport via diffusion (extracellular to periplasm)/D-glycerate transport via proton symport, reversible (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glyc_e/GLYCtex",
+      "name": "Glycerol exchange/Glycerol transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_glyclt_e/GLYCLTtex",
+      "name": "Glycolate exchange/Glycolate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_gsn_e/GSNtex",
+      "name": "Guanosine exchange/Guanosine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_gthrd_e/GTHRDtex",
+      "name": "Reduced glutathione exchange/Glutathione transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_gua_e/GUAtex",
+      "name": "Guanine exchange/Guanine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_his__L_e/HIStex",
+      "name": "L-Histidine exchange/L-histidine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_hom__L_e/HOMtex/HOMt2pp",
+      "name": "L-Homoserine exchange/L-homoserine transport via diffusion (extracellular to periplasm)/L-homoserineserine efflux via proton symport",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_hxa_e/HXAtex",
+      "name": "Hexanoate (n-C6:0) exchange/Hexanoate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_hxan_e/HYXNtpp/HYXNtex",
+      "name": "Hypoxanthine exchange/Hypoxanthine transport (periplasm)/Hypoxanthine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_idon__L_e/IDONtex/IDONt2rpp",
+      "name": "L-Idonate exchange/L-idonate transport via diffusion (extracellular to periplasm)/L-idonate transport via proton symport, reversible (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ile__L_e/ILEtex",
+      "name": "L-Isoleucine exchange/L-isoleucine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_indole_e/INDOLEtex",
+      "name": "Indole exchange/Indole transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ins_e/INStex",
+      "name": "Inosine exchange/Inosine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_lac__D_e/D_LACtex/D_LACt2pp",
+      "name": "D-lactate exchange/D-lactate transport via diffusion (extracellular to periplasm)/D-lactate transport via proton symport (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_lac__L_e/L_LACtex/L_LACt2rpp",
+      "name": "L-Lactate exchange/L-lactate transport via diffusion (extracellular to periplasm)/L-lactate reversible transport via proton symport (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_leu__L_e/LEUtex",
+      "name": "L-Leucine exchange/L-leucine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_lys__L_e/LYStex",
+      "name": "L-Lysine exchange/L-lysine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_mal__L_e/MALtex",
+      "name": "L-Malate exchange/Malate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_met__L_e/METtex",
+      "name": "L-Methionine exchange/L-methionine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_mn2_e/MNtex",
+      "name": "Mn2+ exchange/Manganese (Mn+2) transport via diffusion (extracellular to periplasm)",
+      "lb": -0.1,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_mththf_e/AI2tex",
+      "name": "(2R,4S)-2-methyl-2,3,3,4-tetrahydroxytetrahydrofuran exchange/Ai2 transport, outer membrane",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ni2_e/NI2tex",
+      "name": "Ni2+ exchange/Nickel transport via diffusion (extracellular to periplasm)",
+      "lb": -0.1,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_o2_e/O2tex",
+      "name": "O2 exchange/Oxygen transport via diffusion (extracellular to periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_orn_e/ORNtex",
+      "name": "Ornithine exchange/Ornithine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_phe__L_e/PHEtex",
+      "name": "L-Phenylalanine exchange/L-phenylalanine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_pheme_e/PHEMEtiex/PHEMEabcpp",
+      "name": "Protoheme exchange/Protoheme transport irreversible out via diffusion (periplasm to extracellular)/Protoheme transport via ABC system (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_pro__L_e/PROtex",
+      "name": "L-Proline exchange/L-proline transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ptrc_e/PTRCtex",
+      "name": "Putrescine exchange/Putrescine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_pyr_e/PYRt2rpp/PYRtex",
+      "name": "Pyruvate exchange/Pyruvate reversible transport via proton symport (periplasm)/Pyruvate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ser__L_e/SERtex",
+      "name": "L-Serine exchange/L-serine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_spmd_e/SPMDtex",
+      "name": "Spermidine exchange/Spermidine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_succ_e/SUCCtex",
+      "name": "Succinate exchange/Succinate transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_thr__L_e/THRtex",
+      "name": "L-Threonine exchange/L-threonine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_thym_e/TMDPP/THYMt3pp/THYMtex",
+      "name": "Thymine exchange/Thymidine phosphorylase/Thymine transport out via proton antiport (periplasm)/Thymine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_thymd_e/THMDtex",
+      "name": "Thymidine exchange/Thymidine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_trp__L_e/TRPtex",
+      "name": "L-Tryptophan exchange/L-tryptophan transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_tyr__L_e/TYRtex",
+      "name": "L-Tyrosine exchange/L-tyrosine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_ura_e/URAtex",
+      "name": "Uracil exchange/Uracil transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_urea_e/AGMT/UREAtpp/UREAtex",
+      "name": "Urea exchange/Agmatinase/Urea transport via facilitate diffusion (periplasm)/Urea transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_uri_e/URItex",
+      "name": "Uridine exchange/Uridine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_val__L_e/VALtex",
+      "name": "L-Valine exchange/L-valine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_xan_e/XANtex",
+      "name": "Xanthine exchange/Xanthine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_xtsn_e/XTSNt2rpp/XTSNtex",
+      "name": "Xanthosine exchange/Xanthosine transport via proton symport (periplasm)/Xanthosine transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "EX_zn2_e/Zn2tex",
+      "name": "Zinc exchange/Zinc (Zn+2) transport via diffusion (extracellular to periplasm)",
+      "lb": -0.1,
+      "ub": 100.0
+    },
+    {
+      "id": "F6PA",
+      "name": "Fructose 6-phosphate aldolase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "F6PP",
+      "name": "D-fructose 6-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FADRx",
+      "name": "FAD reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FBA",
+      "name": "Fructose-bisphosphate aldolase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FBP",
+      "name": "Fructose-bisphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FCLT",
+      "name": "Ferrochelatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FDH4pp",
+      "name": "Formate dehydrogenase (quinone-8) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FDH5pp",
+      "name": "Formate Dehydrogenase (menaquinone-8) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FE3Ri",
+      "name": "Fe(III) reduction",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FE3tex",
+      "name": "Iron (III) transport via diffusion (extracellular to periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FLVR",
+      "name": "Flavin reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FLVRx",
+      "name": "Flavin reductase (NAD)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FMNRx",
+      "name": "FMN reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FMNRx2",
+      "name": "FMN reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FRD2",
+      "name": "Fumarate reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FRD3",
+      "name": "Fumarate reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FTHFD",
+      "name": "Formyltetrahydrofolate deformylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FUM",
+      "name": "Fumarase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "FUSAtpp/FUSAtex",
+      "name": "Fusidic acid transport via TolC system/Fusidic acid transport via diffusion (extracellular to periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G1PP",
+      "name": "Glucose-1-phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G3PD5",
+      "name": "Glycerol-3-phosphate dehydrogenase (ubiquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G3PD6",
+      "name": "Glycerol-3-phosphate dehydrogenase (menaquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G3PD7",
+      "name": "Glycerol-3-phosphate dehydrogenase (demethylmenaquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G3PT",
+      "name": "Glycerol-3-phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G6PDA",
+      "name": "Glucosamine-6-phosphate deaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "G6PP",
+      "name": "Glucose-6-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GAPP",
+      "name": "Glyceraldehyde-3-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GARFT",
+      "name": "Phosphoribosylglycinamide formyltransferase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GART",
+      "name": "GAR transformylase-T",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GCALDD",
+      "name": "Glycolaldehyde dehydrogenase",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "GDPDPK",
+      "name": "GDP diphosphokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GGGABAH/GGGABADr/GGPTRCS/GGPTRCO",
+      "name": "Gamma-glutamyl-gamma-aminobutyric acid hydrolase/Gamma-glutamyl-gamma aminobutyric acid dehydrogenase/Gamma glutamyl putrescine synthase/Gamma glutamyl putrescine oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GHMT2r",
+      "name": "Glycine hydroxymethyltransferase, reversible",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLBRAN2",
+      "name": "1,4-alpha-glucan branching enzyme (glycogen -> bglycogen)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLCDpp",
+      "name": "Glucose dehydrogenase (ubiquinone-8 as acceptor) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLCtex_copy2",
+      "name": "Glucose transport via diffusion (extracellular to periplasm)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLDBRAN2",
+      "name": "Glycogen debranching enzyme (bglycogen -> glycogen)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLGC/GLCS1",
+      "name": "Glucose-1-phosphate adenylyltransferase/Glycogen synthase (ADPGlc)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLUCYS/GTHS",
+      "name": "Gamma-glutamylcysteine synthetase/Glutathione synthetase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLUDC",
+      "name": "Glutamate Decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLUDy",
+      "name": "Glutamate dehydrogenase (NADP)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLUN",
+      "name": "Glutaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLUSy",
+      "name": "Glutamate synthase (NADPH)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLXCL",
+      "name": "Glyoxalate carboligase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYAT",
+      "name": "Glycine C-acetyltransferase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCDx",
+      "name": "Glycerol dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCK",
+      "name": "Glycerate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCK2",
+      "name": "Glycerate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCL",
+      "name": "Glycine Cleavage System",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCLTDx",
+      "name": "Glycolate dehydrogenase (NAD)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCLTDy",
+      "name": "Glycolate dehydrogenase (NADP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCTO2",
+      "name": "Glycolate oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCTO3",
+      "name": "Glycolate oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYCTO4",
+      "name": "Glycolate oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYK",
+      "name": "Glycerol kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GLYOX3",
+      "name": "Glyoxalase III",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GMPR",
+      "name": "GMP reductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GND",
+      "name": "Phosphogluconate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GNK",
+      "name": "Gluconokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GNP",
+      "name": "Phosphogluconate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GSPMDA/GSPMDS",
+      "name": "Glutathionylspermidine amidase/Glutathionylspermidine synthetase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GTHOr",
+      "name": "Glutathione oxidoreductase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GTHRDHpp",
+      "name": "Glutathione hydralase (periplasmic)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GTPDPDP",
+      "name": "Guanosine-5'-triphosphate,3'-diphosphate diphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "GTPDPK",
+      "name": "GTP diphosphokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HCYSMT",
+      "name": "Homocysteine S-methyltransferase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HEX1",
+      "name": "Hexokinase (D-glucose:ATP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HEX7",
+      "name": "Hexokinase (D-fructose:ATP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HPYRI",
+      "name": "Hydroxypyruvate isomerase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HPYRP",
+      "name": "3-phosphohydroxypyruvate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HPYRRx",
+      "name": "Hydroxypyruvate reductase (NADH)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HPYRRy",
+      "name": "Hydroxypyruvate reductase (NADPH)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HXCT",
+      "name": "Acetyl-CoA:hexanoate-CoA transferase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "HYPOE/PYDAMK",
+      "name": "Hypothetical enyme/Pyridoxamine kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ICHORS_copy1",
+      "name": "Isochorismate synthase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ICHORS_copy2",
+      "name": "Isochorismate synthase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ICL",
+      "name": "Isocitrate lyase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "IDOND",
+      "name": "L-idonate 5-dehydrogenase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "IDOND2",
+      "name": "L-indonate 5-dehydrogenase (NADP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "IMPD",
+      "name": "IMP dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "IPDDI",
+      "name": "Isopentenyl-diphosphate D-isomerase",
+      "lb": -100.0,
+      "ub": 0.1
+    },
+    {
+      "id": "LCADi",
+      "name": "Lactaldehyde dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "LCARS",
+      "name": "Lacaldehyde reductase (S-propane-1,2-diol forming)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "LCARSyi",
+      "name": "Lacaldehyde reductase (S-propane-1,2-diol forming)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "LDH_D",
+      "name": "D-lactate dehydrogenase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "LDH_D2",
+      "name": "D-lactate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "LGTHL/GLYOX",
+      "name": "Lactoylglutathione lyase/Hydroxyacylglutathione hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "L_LACD2",
+      "name": "L-Lactate dehydrogenase (ubiquinone)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "L_LACD3",
+      "name": "L-Lactate dehydrogenase (menaquinone)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MALS",
+      "name": "Malate synthase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MCITL2/MICITDr/MCITD/MCITS",
+      "name": "Methylisocitrate lyase/2-methylisocitrate dehydratase/2-methylcitrate dehydratase/2-methylcitrate synthase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MDH",
+      "name": "Malate dehydrogenase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MDH2",
+      "name": "Malate dehydrogenase (ubiquinone 8 as acceptor)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MDH3",
+      "name": "Malate dehydrogenase (menaquinone 8 as acceptor)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ME1",
+      "name": "Malic enzyme (NAD)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "ME2",
+      "name": "Malic enzyme (NADP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MGSA",
+      "name": "Methylglyoxal synthase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MINCYCtex/MINCYCtpp",
+      "name": "Minocycline transport via diffusion (extracellular to periplasm)/Minocycline transport via TolC system",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MLTG3/MLTP1",
+      "name": "Maltodextrin glucosidase (maltopentaose)/Maltodextrin phosphorylase (maltopentaose)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MLTP2/MLTG4",
+      "name": "Maltodextrin phosphorylase (maltohexaose)/Maltodextrin glucosidase (maltohexaose)",
+      "lb": -100.0,
+      "ub": -0.0
+    },
+    {
+      "id": "MLTP3/MLTG5",
+      "name": "Maltodextrin phosphorylase (maltoheptaose)/Maltodextrin glucosidase (maltoheptaose)",
+      "lb": -100.0,
+      "ub": -0.0
+    },
+    {
+      "id": "MMCD/MMM",
+      "name": "Methylmalonyl-CoA decarboxylase/Methylmalonyl-CoA mutase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "MN6PP",
+      "name": "Mannose 6-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADDP",
+      "name": "NAD diphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH10",
+      "name": "NADH dehydrogenase (menaquinone-8 & 0 protons)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH16pp",
+      "name": "NADH dehydrogenase (ubiquinone-8 & 3 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH17pp",
+      "name": "NADH dehydrogenase (menaquinone-8 & 3 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH18pp",
+      "name": "NADH dehydrogenase (demethylmenaquinone-8 & 3 protons) (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH5",
+      "name": "NADH dehydrogenase (ubiquinone-8 )",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADH9",
+      "name": "NADH dehydrogenase (demethylmenaquinone-8 & 0 protons)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADHHR/NADHXE",
+      "name": "NADH hydratase/NADHX epimerase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADHHS",
+      "name": "NADH hydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADHXD",
+      "name": "NADHX dehydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADN/ADPRDP",
+      "name": "NAD nucleosidase/ADPribose diphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHHS",
+      "name": "NADPH hydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHQR2",
+      "name": "NADPH Quinone Reductase (Ubiquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHQR3",
+      "name": "NADPH Quinone Reductase (Menaquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHQR4",
+      "name": "NADPH Quinone Reductase (2-Demethylmenaquinone-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHXD",
+      "name": "NADPHX dehydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADPHXE/NADPHHR",
+      "name": "NADPHX epimerase/NADPH hydratase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NADTRHD",
+      "name": "NAD transhydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NMNAT",
+      "name": "Nicotinamide-nucleotide adenylyltransferase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NMNDA",
+      "name": "Nicotinamide-nucleotide amidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NNAM/NAMNPP",
+      "name": "Nicotinamidase/Nicotinic acid mononucleotide pyrophosphorylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "NTP1",
+      "name": "Nucleoside-triphosphatase (ATP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "OAADC",
+      "name": "Oxaloacetate decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "OBTFL",
+      "name": "2-Oxobutanoate formate lyase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "OHPBAT/PERD/E4PD",
+      "name": "O-Phospho-4-hydroxy-L-threonine:2-oxoglutarate aminotransferase/Erythronate 4-phosphate (4per) dehydrogenase/Erythrose 4-phosphate dehydrogenase",
+      "lb": -100.0,
+      "ub": 0.1
+    },
+    {
+      "id": "OPHHXy",
+      "name": "2-Octaprenylphenol hydroxylase (NADPH)",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "ORNDC",
+      "name": "Ornithine Decarboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "P5CD",
+      "name": "1-pyrroline-5-carboxylate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PACCOAL/PACOAT",
+      "name": "Phenylacetate-CoA ligase/Phenylacetyl-CoA thioesterase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PDH",
+      "name": "Pyruvate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PDX5POi",
+      "name": "Pyridoxine 5'-phosphate oxidase",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "PETNT161pp",
+      "name": "Phosphoethanolamine transferase (c-C16:1)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PETNT181pp",
+      "name": "Phosphoethanolamine transferase (c-C16:1)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PFK",
+      "name": "Phosphofructokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PFL",
+      "name": "Pyruvate formate lyase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PGCD",
+      "name": "Phosphoglycerate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PGI",
+      "name": "Glucose-6-phosphate isomerase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PGL/G6PDH2r",
+      "name": "6-phosphogluconolactonase/Glucose 6-phosphate dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PGMT",
+      "name": "Phosphoglucomutase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PMANM",
+      "name": "Phosphomannomutase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "POR5",
+      "name": "Pyruvate synthase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "POX",
+      "name": "Pyruvate oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPA2",
+      "name": "Inorganic triphosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPC",
+      "name": "Phosphoenolpyruvate carboxylase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPCK",
+      "name": "Phosphoenolpyruvate carboxykinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPCSCT",
+      "name": "Propanoyl-CoA: succinate CoA-transferase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPDOy/LALDO2x",
+      "name": "Propane-1,2-diol:NADP+ 1-oxidoreductase/D-Lactaldehyde:NAD+ 1-oxidoreductase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPK",
+      "name": "Polyphosphate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPK2",
+      "name": "Polyphosphate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPM",
+      "name": "Phosphopentomutase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPM2/DRPA",
+      "name": "Phosphopentomutase 2 (deoxyribose)/Deoxyribose-phosphate aldolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PPS",
+      "name": "Phosphoenolpyruvate synthase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PROD3",
+      "name": "Proline dehydrogenase (q8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PSERT/PSP_L",
+      "name": "Phosphoserine transaminase/Phosphoserine phosphatase (L-serine)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PTA2/PPAKr",
+      "name": "Phosphate acetyltransferase/Propionate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PTAr/ACKr",
+      "name": "Phosphotransacetylase/Acetate kinase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PTRCTA/ABUTD",
+      "name": "Putrescine Transaminase/Aminobutyraldehyde dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PYAM5PO",
+      "name": "Pyridoxamine 5'-phosphate oxidase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PYDXNK/PDXPP",
+      "name": "Pyridoxine kinase/Pyridoxine 5-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PYDXPP/PYDXK",
+      "name": "Pyridoxal 5-phosphate phosphatase/Pyridoxal kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "PYK",
+      "name": "Pyruvate kinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "QMO2",
+      "name": "Quinol monooxygenase (Ubiquinol-8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "QMO3",
+      "name": "Quinol monooxygenase (menaquinol 8)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "R1PK/R15BPK",
+      "name": "Ribose 1-phosphokinase/Ribose-1,5-bisphosphokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "R5PP",
+      "name": "Ribose 5-phosphate phosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "RBK",
+      "name": "Ribokinase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "RPE",
+      "name": "Ribulose 5-phosphate 3-epimerase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "RPI",
+      "name": "Ribose-5-phosphate isomerase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "S2FE2SS",
+      "name": "SUF [2Fe-2S] Synthesis",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "S4FE4SR/S2FE2SS2/S4FE4ST",
+      "name": "SUF [4Fe-4S] Reduction/SUF [2Fe-2S] Synthesis II/SUF [4Fe-4S] Transfer",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "SCYSDS",
+      "name": "SUF Cysteine desulfuration",
+      "lb": 0.0,
+      "ub": 0.1
+    },
+    {
+      "id": "SERD_D/DSERDHr/LSERDHr",
+      "name": "D-serine deaminase/D-serine dehydrogenase/L-serine dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "SERD_L",
+      "name": "L-serine deaminase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "SSALx",
+      "name": "Succinate-semialdehyde dehydrogenase (NAD)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "SSALy",
+      "name": "Succinate-semialdehyde dehydrogenase (NADP)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "SUCDi",
+      "name": "Succinate dehydrogenase (irreversible)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "SUCOAS",
+      "name": "Succinyl-CoA synthetase (ADP-forming)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TALA",
+      "name": "Transaldolase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TDP",
+      "name": "Thiamin pyrophosphatase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "THD2pp",
+      "name": "NAD(P) transhydrogenase (periplasm)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "THRA",
+      "name": "Threonine aldolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "THRA2/ATHRDHr",
+      "name": "L-allo-Threonine Aldolase/L-allo-threonine dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "THRD",
+      "name": "L-threonine dehydrogenase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TKT1",
+      "name": "Transketolase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TKT2",
+      "name": "Transketolase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TPI",
+      "name": "Triose-phosphate isomerase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TRE6PH",
+      "name": "Trehalose-6-phosphate hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TRE6PP/TREH",
+      "name": "Trehalose-phosphatase/Alpha,alpha-trehalase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TRE6PS",
+      "name": "Alpha,alpha-trehalose-phosphate synthase (UDP-forming)",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TRPAS2",
+      "name": "Tryptophanase (L-tryptophan)",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TRSARr",
+      "name": "Tartronate semialdehyde reductase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "TTRCYCtex/TTRCYCtpp",
+      "name": "Tetracycline transport via diffusion (extracellular to periplasm)/Tetracycline transport via TolC system",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "UGLYCH",
+      "name": "Ureidoglycolate hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "URIH",
+      "name": "Uridine hydrolase",
+      "lb": 0.0,
+      "ub": 100.0
+    },
+    {
+      "id": "VPAMTr",
+      "name": "Valine-pyruvate aminotransferase",
+      "lb": -100.0,
+      "ub": 100.0
+    },
+    {
+      "id": "XYLI2",
+      "name": "Xylose isomerase",
+      "lb": -100.0,
+      "ub": 100.0
+    }
+  ]
+}

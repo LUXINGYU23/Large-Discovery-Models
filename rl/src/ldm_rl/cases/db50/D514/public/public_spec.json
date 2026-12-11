@@ -1,0 +1,27 @@
+{
+  "task_id": "D514",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "name": "Tartarus Drug Discovery Docking: 1SYH Ionotropic Glutamate Receptor Ligand Design",
+  "discipline": "Medicinal chemistry & structural biology",
+  "direction": "minimize",
+  "units": "QuickVina2 binding affinity score (kcal/mol; lower is stronger)",
+  "baseline_score": -5.7,
+  "incumbent_score": -9.9,
+  "incumbent_label": "Tartarus-1SYH-Docking-NeurIPS2023",
+  "box_center": [
+    21.492800140380858,
+    13.457733376820881,
+    23.175899950663247
+  ],
+  "box_size": [
+    20,
+    20,
+    20
+  ],
+  "starter_baseline_candidate": {
+    "smiles": "ClC(Cl)(Cl)C(=O)OCCCCCCC"
+  }
+}

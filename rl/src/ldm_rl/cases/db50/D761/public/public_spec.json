@@ -1,0 +1,71 @@
+{
+  "task_id": "D761",
+  "title": "Nearshore 7-Buoy Heaving WEC Array Layout Optimization Seaward of a Reflecting Vertical Breakwater (3D BEM)",
+  "domain": "Ocean Engineering / Marine Hydrodynamics & Wave Energy Conversion",
+  "objective": {
+    "metric": "mean_capture_width_ratio_CWR",
+    "direction": "maximize",
+    "units": "dimensionless_CWR",
+    "formula": "CWR = P_total / (N * a * P_I_unit)",
+    "baseline_S0": 2.62697091,
+    "published_frontier_H": 2.98714544
+  },
+  "hydrodynamic_parameters": {
+    "num_buoys_N": 7,
+    "cylinder_radius_a_m": 5.0,
+    "cylinder_draft_h_m": 5.0,
+    "water_depth_d_m": 40.0,
+    "seawater_density_rho_kg_m3": 1025.0,
+    "gravity_g_m_s2": 9.81,
+    "dimensionless_wavenumber_k0_a": 0.4,
+    "incident_wave_angle_beta_rad": 0.0,
+    "vertical_breakwater_wall_plane": "x = 0 (perfectly reflecting rigid vertical wall modeled via exact 14-body BEM method of images; buoys occupy x < 0)",
+    "pto_damping_B_pto": "2.94 * rho * omega_0 * a^3 (with K_pto = 0, heave-only linear PTO)",
+    "mesh_resolution_per_cylinder": "(nr=4, ntheta=16, nz=5) wetted panels"
+  },
+  "hard_constraints": {
+    "num_buoys": 7,
+    "x_over_a_bounds": [
+      -180.0,
+      -3.0
+    ],
+    "y_over_a_bounds": [
+      -90.0,
+      90.0
+    ],
+    "min_center_to_center_spacing_over_a": 3.0,
+    "note_on_wall_clearance": "x_j / a <= -3.0 guarantees distance >= 3a (and >= 6a to image buoy across x=0)."
+  },
+  "baseline_candidate_x_S0": {
+    "buoy_coords_over_a": [
+      [
+        -15.0,
+        0.0
+      ],
+      [
+        -24.0,
+        81.0
+      ],
+      [
+        -24.0,
+        27.0
+      ],
+      [
+        -30.0,
+        51.0
+      ],
+      [
+        -24.0,
+        -81.0
+      ],
+      [
+        -24.0,
+        -27.0
+      ],
+      [
+        -30.0,
+        -51.0
+      ]
+    ]
+  }
+}

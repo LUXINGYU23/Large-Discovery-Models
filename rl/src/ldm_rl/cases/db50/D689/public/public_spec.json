@@ -1,0 +1,71 @@
+{
+  "task_id": "D689",
+  "name": "AIAA ADODG Case 2 Viscous Transonic RAE 2822 Airfoil Drag Minimization (SU2 v8.6.0 SA-RANS)",
+  "benchmark": "AIAA ADODG Benchmark Case 2: RAE 2822 Viscous Transonic Airfoil Drag Minimization",
+  "flow_conditions": {
+    "mach_number": 0.734,
+    "reynolds_number": 6500000.0,
+    "turbulence_model": "Spalart-Allmaras (SA) RANS",
+    "solver": "SU2 v8.6.0 (SU2_DEF + SU2_GEO + SU2_CFD, FIXED_CL_MODE=YES, TARGET_CL=0.824)"
+  },
+  "parameterization": {
+    "type": "38 Hicks-Henne bump functions",
+    "dv_0_to_18": "Lower surface (side=0) at x/c = 0.05, 0.10, ..., 0.95",
+    "dv_19_to_37": "Upper surface (side=1) at x/c = 0.05, 0.10, ..., 0.95",
+    "dv_bound": 0.2,
+    "dv_scale_to_su2": 0.001
+  },
+  "hard_constraints": {
+    "target_cl": "0.824 +/- 0.005 (enforced by FIXED_CL_MODE=YES)",
+    "pitching_moment": "CMz <= 0.092 (aerodynamic C_m = -CMz >= -0.092)",
+    "area": "Area >= 0.0778446 (A_init of unmodified RAE 2822)",
+    "min_thickness": "Thickness >= 0.10",
+    "convergence": "rms[Rho] <= -4.0"
+  },
+  "objective_direction": "minimize",
+  "objective_units": "Drag counts (10^4 * C_D)",
+  "baseline_score": 214.575842,
+  "incumbent_score": 122.602212,
+  "baseline_candidate": {
+    "dv": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.00375,
+      0.00625,
+      0.00875,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  }
+}

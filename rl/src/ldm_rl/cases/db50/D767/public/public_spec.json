@@ -1,0 +1,39 @@
+{
+  "task_id": "D767",
+  "name": "Genome-Scale E. coli iML1515 Mixed Knockout & Flux-Regulation Ethanol Strain Design (OMIX)",
+  "direction": "maximize",
+  "units": "mmol/(gDW*h)",
+  "baseline_score": 6.178519748599528,
+  "published_frontier_score": 15.719050831862141,
+  "baseline_score_directed": 6.178519748599528,
+  "incumbent_score_directed": 15.719050831862141,
+  "baseline_candidate": {
+    "knockouts": [
+      "TPI",
+      "EX_o2_e/O2tex"
+    ],
+    "up_regulations": [
+      "PDH"
+    ],
+    "down_regulations": []
+  },
+  "candidate_pool_file": "/workspace/inputs/public/candidates_etoh.json",
+  "n_candidate_reactions": 342,
+  "hard_constraints": {
+    "min_interventions_K": 1,
+    "max_interventions_K": 5,
+    "disjoint_intervention_sets": true,
+    "regulation_fold_factor_F": 1.3,
+    "min_mutant_growth_fraction_of_WT": 0.05
+  },
+  "feedback_fields": [
+    "min_guaranteed_etoh_flux",
+    "mutant_max_growth_hr",
+    "wt_growth_hr",
+    "mutant_growth_fraction",
+    "n_interventions",
+    "n_knockouts",
+    "n_up_regulations",
+    "n_down_regulations"
+  ]
+}

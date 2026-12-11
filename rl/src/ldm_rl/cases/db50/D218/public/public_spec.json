@@ -1,0 +1,24 @@
+{
+  "task_id": "D218",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "starter_baseline_candidate": {
+    "ISS1": {
+      "damping": 2.74,
+      "stiffness": -32.31,
+      "filters": []
+    },
+    "ISS2": {
+      "damping": 4.14,
+      "stiffness": -24.73,
+      "filters": []
+    },
+    "ISS3": {
+      "damping": 2.79,
+      "stiffness": -2.59,
+      "filters": []
+    }
+  }
+}
