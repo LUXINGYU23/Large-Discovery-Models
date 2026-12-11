@@ -1,23 +1,8 @@
 # AtomWorld
 
-New Pi research runs default to `ldm_harness_compiled` with a persistent main
-researcher and **1 latest-main + 3 dynamically selected main-history forks**.
-Branches inherit conversation/workspace history, reconcile the same latest
-authorized feedback, and receive refinement, alternative, reconsideration and
-challenge roles. Domain tools, skills and evaluation rules remain task-specific.
-See [shared research architecture](../../docs/research-search-architecture.md).
-Explicit baseline methods and named baseline profiles retain their own protocols.
-
-
-The default LDM Harness strategy is **MainHistoryForks 1+3**: one latest-main fork
-and three dynamically selected main-history forks. The main research
-turn is additional to the four proposal turns; evaluation budgets
-remain task-owned. See the [shared tree guide](../../docs/research-search-architecture.md)
-for history, accounting and recovery. Use `--harness-research-strategy-config`
-with a file in `config/research_strategies/` to select independent sessions
-or latest-main 4fork. Strategy changes require a new campaign identity.
-
 This task uses the shared `run_campaign → LDMEngine → CampaignRuntime` lifecycle to apply a public natural-language operation to a public input CIF. The official evaluator owns the private target. All scheduled revisions are fixed before execution; the **last scheduled answer** determines the final score.
+
+New Pi research runs default to `ldm_harness_compiled` with the shared **MainHistoryForks 1+3** tree (one persistent main researcher + 1 latest-main and 3 dynamically selected main-history forks; select alternatives via `--harness-research-strategy-config` with `config/research_strategies/`). See [`docs/research-search-architecture.md`](../../docs/research-search-architecture.md), [`docs/research-harness.md`](../../docs/research-harness.md), and [`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md) (for local Gondolin vs. zero-KVM Docker / zero-Docker Delta cloud sandboxes via `--harness-runtime-config`, YAML `sandbox:`, or `LDM_HARNESS_RUNTIME_CONFIG`).
 
 ## Code boundaries
 
@@ -111,10 +96,10 @@ Configure the existing provider environment (`LLM_BASE_URL`, `LLM_MODEL_NAME`, `
 uv run --locked --project tasks/atomworld python scripts/run_ldm_tts.py config/atomworld/extended_operations.yaml
 ```
 
-For Harness execution, prepare the shared sidecar and task guest on a Linux Docker/KVM host as described in `harnesses/pi/README.md`:
+For **default local Linux Gondolin** Harness execution (Docker + `/dev/kvm`), prepare the pinned sidecar and task guest as described in [`harnesses/pi/README.md`](../../harnesses/pi/README.md):
 
 ```bash
-docker build -t ldm-pi-harness:latest harnesses/pi
+docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:latest harnesses/pi
 npm --prefix harnesses/pi ci
 npm --prefix harnesses/pi run build:task-guest -- --task atomworld --cache-dir /absolute/path/to/harness-cache
 npm --prefix harnesses/pi run smoke:task-guest -- --task atomworld --cache-dir /absolute/path/to/harness-cache
@@ -128,7 +113,9 @@ uv run --locked --project tasks/atomworld python scripts/run_ldm_tts.py config/a
 uv run --locked --project tasks/atomworld python scripts/run_ldm_tts.py config/atomworld/ldm_harness_compiled.yaml
 ```
 
-The guest includes ASE, NumPy, pymatgen and the delivered `atomworld_tools` package. Agents obtain task context and paginated history through structured tools and execute geometry or scratch analysis themselves using the guest's `bash` tool. Task roles and selected skills are digest-bound resources. Shared network/MCP policies and per-tool budgets are wired through `PiHarnessConfig`; `--harness-mcp-config` loads optional shared MCP configuration. The compiled policy runs in a separate network-disabled, read-only, resource-limited Docker container.
+For **cloud or zero-KVM remote sandboxes**, build the bare Node.js `>=22.15` sidecar (`npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build`), map your clean image built from `tasks/atomworld/resources/harness/image/Dockerfile`, and pass `--harness-runtime-config` (or YAML `sandbox:` / `LDM_HARNESS_RUNTIME_CONFIG`); see [`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md). Under `process` transport, `HarnessRuntime` selects `public_context_process.mjs` (mapping `LDM_ATOMWORLD_SCHEMA_PATH`) while preserving verbatim `public_context.mjs` under Docker sidecar transport for backward-compatible resumes.
+
+The guest includes ASE, NumPy, pymatgen and the delivered `atomworld_tools` package. Agents obtain task context and paginated history through structured tools and execute geometry or scratch analysis themselves using the guest's `bash` tool. Task roles and selected skills are digest-bound resources. Shared network/MCP policies and per-tool budgets are wired through `PiHarnessConfig`; `--harness-mcp-config` loads optional shared MCP configuration. The compiled policy executes outside the host interpreter via `DockerPolicyExecutor` (local) or `SandboxPolicyExecutor` (remote sandbox).
 
 Only the current question's public artifact directory and research resources are mounted into its sidecar. The campaign root, prepared private labels, judge files, other questions and evaluator implementation are never mounted. Closed question pools remain on disk for provenance, without accumulating live processes. A public draft can itself equal the correct answer; isolation forbids access to private labels, not accurate reasoning from public input.
 
@@ -150,4 +137,4 @@ The run includes shared lifecycle/checkpoint/budget files, `result.json`, `traje
 
 ## Verification status
 
-Qualification remains **draft/scaffolded** until a real provider → persistent research/tool use → repaired submission → official evaluation loop is verified on a Linux/KVM host with the required images, endpoint credentials and official assets. At a fixed code revision, acceptance must cover at least two rounds, policy artifacts, subsequent history updates, native/provider traces and interrupt/resume accounting. Deterministic protocol tests, mock accuracy, and local geometry/judge parity are regression evidence, not live agent benchmark results. Historical local verification records retain their original scope; live acceptance remains pending. Feedback-enabled LDM qualification is distinct from reproducing the official no-feedback protocol.
+Qualification remains **draft/scaffolded** until a real provider → persistent research/tool use → repaired submission → official evaluation loop is verified (on either a local Linux/KVM host or a configured remote/cloud sandbox runtime) with the required images, endpoint credentials and official assets. At a fixed code revision, acceptance must cover at least two rounds, policy artifacts, subsequent history updates, native/provider traces and interrupt/resume accounting. Deterministic protocol tests, mock accuracy, and local geometry/judge parity are regression evidence, not live agent benchmark results. Historical local verification records retain their original scope; live acceptance remains pending. Feedback-enabled LDM qualification is distinct from reproducing the official no-feedback protocol.

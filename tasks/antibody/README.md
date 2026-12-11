@@ -41,19 +41,6 @@ CUDA_VISIBLE_DEVICES='' uv run --locked --project tasks/antibody \
 
 Mock runs do not need Absolut or a real LLM endpoint.
 
-## Real Campaign Example
-
-The evaluator-backed example below completed 100 Absolut evaluations on
-antigen `1ADQ_A`: 20 initialization evaluations followed by 80 UCB selections.
-The best binding energy improved from `-88.56` after initialization to
-`-96.72`.
-
-![Antibody UCB trajectory](../../assets/examples/real_100_20260809/antibody_ucb_100.png)
-
-See the [campaign provenance and evidence boundary](../../assets/examples/real_100_20260809/README.md).
-The trajectory demonstrates end-to-end optimization progress, not a controlled
-causal estimate of the LDM component.
-
 ## Paper Methods
 
 The workflow exposes the four antibody LDM variants from the paper as stable

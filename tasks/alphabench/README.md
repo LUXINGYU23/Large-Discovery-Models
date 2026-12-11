@@ -1,15 +1,6 @@
 # AlphaBench T3
 
-New Pi research runs default to `ldm_harness_compiled` with a persistent main
-researcher and **1 latest-main + 3 dynamically selected main-history forks**.
-Branches inherit conversation/workspace history, reconcile the same latest
-authorized feedback, and receive refinement, alternative, reconsideration and
-challenge roles. Domain tools, skills and evaluation rules remain task-specific.
-See [shared research architecture](../../docs/research-search-architecture.md).
-Explicit baseline methods and named baseline profiles retain their own protocols.
-
-
-LDM Harness 默认使用 **MainHistoryForks 1+3**：两条最新主干分叉、一条较早主干分叉、一条存档侧枝延续。每轮额外运行一次主研究，计入 `harness_turns` 和模型请求预算；每分支候选配额与评估预算不变，默认从两个提案身份增为四个。冻结协议的 `research_strategy_config` 或 `--harness-research-strategy-config config/research_strategies/coverage_2plus2.json` 可显式指定策略；CLI 与冻结协议必须一致。独立 session 和 4fork 仍可选。协议须为每轮主研究加四条提案分支预留有限预算。完整接口、身份与恢复约束见[共享树搜索文档](../../docs/research-search-architecture.md)。
+LDM Harness 默认使用 `ldm_harness_compiled` 与共享 **MainHistoryForks 1+3** 树（1 个持久主研究 session + 1 条最新主干分叉 + 3 条动态选择的历史主干分叉）。每轮额外运行一次主研究，计入 `harness_turns` 和模型请求预算；每分支候选配额与评估预算不变。冻结协议的 `research_strategy_config` 或 `--harness-research-strategy-config`（如 `config/research_strategies/` 中的 `coverage_2plus2.json`、`independent.json`、`main_forks.json`）可显式指定策略，CLI 与冻结协议须一致；协议须为每轮主研究加四条提案分支预留有限预算。完整接口、身份与恢复约束见[共享树搜索文档](../../docs/research-search-architecture.md)，本地 Gondolin 与云端/远端沙箱切换（`--harness-runtime-config`、YAML `sandbox:` 或 `LDM_HARNESS_RUNTIME_CONFIG`）见[云端沙箱文档](../../docs/cloud-sandbox.md)。
 
 目标是完整 T3，包括全部初始化、双方言、三种原生算法、五种 LDM/Agent 方法、私有 validation、冻结后完整 test、组合分析和全市场验收。目前处于实施中，`qualification=draft`；未完成的能力不会映射到其他算法或后端。
 
@@ -32,7 +23,7 @@ LDM Harness 默认使用 **MainHistoryForks 1+3**：两条最新主干分叉、�
 
 原生 CoT/ToT/EA 的 [workflow](NATIVE.md) 已接入固定算法、原生 cold/修复、整批预算、并发重放、私有 validation 和终局报告。Qlib/Assay searcher source 与 example source 使用实际原生最终池，matched 使用完整已测池；source 保留原生轮数，预算不足即暂停。example 原入口没有 validation/test，本 task 明确冻结独立的后续区间。Assay source 固定原始面板、开盘标签、复权及诊断规则，完整独立 portfolio 在初始化前校验。
 
-`harness` 与 `ldm_harness` 已接入持久 Pi session、发送前模型请求授权、Host 工具服务和隔离 guest。前者按提交顺序评价，后者默认使用共享 1+3 树：一个主研究 session，四个提案分支，合并候选后用冻结 GP 选择；GP 查询只在显式启用的 LDM Harness 变体开放。`ldm_harness_compiled` 另启独立 policy session，在受限 Docker runner 中执行其提交的 prior/weight 策略；Host 仍固定 GP、选择、Oracle 和预算。
+`harness` 与 `ldm_harness` 已接入持久 Pi session、发送前模型请求授权、Host 工具服务和隔离沙箱（默认本地 Gondolin，或经 `HarnessRuntime` 切换到无 KVM Docker / Delta 云端沙箱）。前者按提交顺序评价，后者默认使用共享 1+3 树：一个主研究 session，四个提案分支，合并候选后用冻结 GP 选择；GP 查询只在显式启用的 LDM Harness 变体开放。`ldm_harness_compiled` 另启独立 policy session，经 `DockerPolicyExecutor`（本地）或 `SandboxPolicyExecutor`（远端沙箱）隔离执行其提交的 prior/weight 策略；Host 仍固定 GP、选择、Oracle 和预算。
 
 固定 CSI300 部分数据上的真实 DeepSeek Responses/Qlib pilot 已覆盖 [llm](resources/evidence/partial_csi300_llm_pilot.json)、[ldm](resources/evidence/partial_csi300_ldm_pilot.json)、[CoT](resources/evidence/partial_csi300_cot_pilot.json)、[ToT](resources/evidence/partial_csi300_tot_pilot.json)、[EA](resources/evidence/partial_csi300_ea_pilot.json)、[Harness](resources/evidence/partial_csi300_harness_pilot.json)、[LDM Harness](resources/evidence/partial_csi300_ldm_harness_pilot.json) 和 [compiled policy](resources/evidence/partial_csi300_ldm_harness_compiled_pilot.json)。原始冻结协议、结果、receipt 和模型轨迹留在证据所指的远端运行目录。三种 Harness 方法与原生 CoT/ToT/EA 使用同一份已测 Alpha158 `kbar` 种子信息；不同 pilot 的搜索评价预算未完全匹配，不能据此排列性能。Assay portfolio REST 已在离线 fixture 验证；其他市场、故障矩阵和完整资格矩阵尚未关闭，故这些运行仍标记 `partial_comparison`、`complete_t3=false`。
 
@@ -52,7 +43,7 @@ uv run --locked --project tasks/alphabench python scripts/run_ldm_tts.py config/
 ```
 
 真实运行要求完整冻结的 `--protocol-file`、已复核的 `--data-manifest`、固定 `--upstream-root` 和受控 `--oracle-url`。
-模型固定为 DeepSeek Responses API 的 `deepseek-flash`、`reasoning.effort=max`；Host 从 `--api-key-file` 或 `DEEPSEEK_API_KEY` 读取凭证。凭证不写入配置、报告或 guest。Harness 还需要本地构建的 Pi sidecar 和指定的 KVM guest 镜像；`--harness-sidecar-image` 默认 `ldm-pi-t3:local`。
+模型固定为 DeepSeek Responses API 的 `deepseek-flash`、`reasoning.effort=max`；Host 从 `--api-key-file` 或 `DEEPSEEK_API_KEY` 读取凭证。凭证不写入配置、报告或 guest。Harness 默认使用本地 Docker + KVM 的 Pi sidecar（`--harness-sidecar-image` 默认 `ldm-pi-t3:local`）与任务 guest 镜像；也可通过 `--harness-runtime-config`（或 YAML `sandbox:` / `LDM_HARNESS_RUNTIME_CONFIG`）在 Node.js `>=22.15` 裸进程模式与无 KVM Docker / Delta 云端沙箱上运行（见[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md)）。
 
 `--resume-run` 仅恢复同一不可变协议；`--init-mode import_pool` 导入表达式并重新评价，不能替代恢复。
 未知请求结果暂停并对账，不能伪造失败分数或隐式重发。

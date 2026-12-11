@@ -42,7 +42,7 @@ LDM_DATA_COLLECTION_ENABLED=1 "$T3_PY" -m tasks.alphabench.ldm_task.procedure \
   --out-dir "$T3_ROOT/runs/alphabench/campaign-001"
 ```
 
-Host 从 `DEEPSEEK_API_KEY` 或 `--api-key-file` 读取凭证。Harness 方法另需 Pi sidecar/KVM；`ALPHABENCH_RUNTIME_ROOT` 可指定可写的 Host 缓存和 socket 根目录，路径须足够短以满足 Unix socket 的长度限制。真实协议应明确 `qualified_only` 或 `partial_comparison`；后者必须标记共享数据缺口，不能宣称原论文数值复现。
+Host 从 `DEEPSEEK_API_KEY` 或 `--api-key-file` 读取凭证。Harness 方法默认使用本地 Docker + KVM 的 Pi sidecar，也可通过 `--harness-runtime-config`（或 YAML `sandbox:` / `LDM_HARNESS_RUNTIME_CONFIG`）切换至无 KVM Docker / Delta 云端沙箱（Node.js `>=22.15` 裸进程模式，见[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md)）；`ALPHABENCH_RUNTIME_ROOT` 可指定可写的 Host 缓存和 socket 根目录，路径须足够短以满足 Unix socket 的长度限制。真实协议应明确 `qualified_only` 或 `partial_comparison`；后者必须标记共享数据缺口，不能宣称原论文数值复现。
 
 恢复只使用原运行目录和原冻结协议，重新提供相同的数据、源码、Oracle 与凭证参数，并将 `--out-dir` 换成 `--resume-run`。已完成运行只核验和重放；未知的模型或 Oracle 物理结果会暂停，必须先核对持久 receipt，不能盲目重发。
 

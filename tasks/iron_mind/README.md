@@ -1,196 +1,81 @@
 # Iron Mind Reaction-Condition Optimization
 
-New Pi research runs default to `ldm_harness_compiled` with a persistent main
-researcher and **1 latest-main + 3 dynamically selected main-history forks**.
-Branches inherit conversation/workspace history, reconcile the same latest
-authorized feedback, and receive refinement, alternative, reconsideration and
-challenge roles. Domain tools, skills and evaluation rules remain task-specific.
-See [shared research architecture](../../docs/research-search-architecture.md).
-Explicit baseline methods and named baseline profiles retain their own protocols.
+This task evaluates LDM on source-pinned Iron Mind reaction-condition tables
+(without running the upstream Iron Mind optimizer). Each external round
+evaluates exactly one reaction condition (`20` rounds per standard campaign,
+`20` campaigns per dataset in suite configs).
 
-
-The default LDM Harness strategy is **MainHistoryForks 1+3**: one latest-main fork
-and three dynamically selected main-history forks. The main research
-turn is additional to the four proposal turns; candidate and evaluation budgets
-remain task-owned. See the [shared tree guide](../../docs/research-search-architecture.md)
-for history, accounting and recovery. Use `--harness-research-strategy-config`
-with a file in `config/research_strategies/` to select independent sessions
-or latest-main 4fork. Strategy changes require a new campaign identity.
-
-This task evaluates the repository's LDM method on source-pinned Iron Mind
-reaction-condition tables. It does not run the upstream Iron Mind optimizer.
-
-Each external round follows the Iron Mind comparison protocol: exactly one
-reaction condition is evaluated. The direct backend asks the model for 64
-independent proposal samples. `ldm_harness` instead collects 16 candidates from
-each of four research branches; both LDM methods estimate empirical
-`q0` and use the same task-local GP and acquisition-tilted policy.
-`ldm_harness_compiled` keeps that 4-by-16 proposal path and adds one independent
-persistent policy session that may define the GP prior mean and round-specific
-LDM `alpha` and `eta`. The separate `harness` method uses one persistent
-research session to choose the single condition evaluated that round, without
-`q0`, a GP, or an acquisition selector.
+New Pi research runs default to `ldm_harness_compiled` with the shared
+**MainHistoryForks 1+3** tree (one persistent main researcher + 1 latest-main
+and 3 dynamically selected main-history forks; select alternatives via
+`--harness-research-strategy-config` with `config/research_strategies/`). See
+[`docs/research-search-architecture.md`](../../docs/research-search-architecture.md),
+[`docs/research-harness.md`](../../docs/research-harness.md), and
+[`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md) (for local Gondolin vs.
+zero-KVM Docker / zero-Docker Delta cloud sandboxes via
+`--harness-runtime-config`, YAML `sandbox:`, or `LDM_HARNESS_RUNTIME_CONFIG`).
 
 ## Architecture
 
 ```text
-shared runner
-  -> tasks.iron_mind.ldm_task.procedure
-  -> tasks.iron_mind.core.workflow
-  -> ldm_tts.engine.LDMEngine
-  -> Iron Mind domain, proposal, reaction-GP, and oracle adapters
+ldm_task/               stable shared-runner adapter
+core/task_spec.py       declarative candidate, response, surrogate, and search contract
+core/factory.py         domain, selector, evaluator, and engine assembly
+core/workflow.py        campaign configuration and runtime orchestration
+core/harness_runtime.py Pi proposal trees, policy assembly, and client lifetimes
+core/research.py        measured-history projection and candidate-file admission
+core/                   ldm_policy, proposal_base_measure, proposal_pool, ldm_selector,
+                        factor-aware categorical GP, optimization_policy, frozen oracle
+resources/              versioned fixtures, Harness profiles/tools/guest, provenance
+scripts/                data preparation and result aggregation
+tests/                  task-local tests
 ```
 
-`ldm_task/` is only the stable shared-runner seam. The campaign lifecycle,
-contracts, budgets, checkpoints, data collection, and acquisition interface
-come from the outer `ldm_tts` core. The task-local `core/` package contains
-the complete Iron Mind behavior: source-pinned schemas and tables, candidate
-admission, proposal parsing, the factor-aware GP surrogate, task-specific LDM
-policy, and the frozen oracle evaluator. `core/ldm_policy.py`,
-`core/proposal_base_measure.py`, `core/proposal_pool.py`, and
-`core/ldm_selector.py` own the tilt math, empirical proposal distribution,
-maintained BO pool, and selector adapter respectively; no algorithm code is
-imported from another task. `core/optimization_policy.py` owns the task-local
-feature and validation boundary for compiled policies.
+## Campaign Protocol & LDM Selection
 
-```text
-ldm_task/          shared-runner adapter
-core/task_spec.py  declarative candidate, response, surrogate, and search contract
-core/factory.py    executable domain, selector, evaluator, and engine assembly
-core/workflow.py   campaign configuration and runtime orchestration
-core/harness_runtime.py Pi proposal trees, policy assembly and client lifetimes
-core/research.py   measured-history projection and candidate-file admission
-resources/         versioned fixtures, Harness profiles/tools, and upstream provenance
-scripts/           data preparation and result aggregation
-tests/             task-local tests
-```
+| Method | Candidate generation | Selection before oracle evaluation |
+| --- | --- | --- |
+| `ldm` | 64 independent one-candidate Chat Completions requests (`--proposal-max-workers`). | Empirical `q0`, factor-aware categorical GP-UCB, and LDM tilt. |
+| `ldm_harness` | Persistent main researcher + four 1+3 branches, each submitting 16 distinct unseen conditions (`64` occurrences). | Same `q0 + GP-UCB + LDM` path. |
+| `ldm_harness_compiled` | Same 4×16 proposal branches + independent `policy_architect` session. | Policy sets standardized GP prior mean and round `alpha`/`eta`; GP kernel/variance/UCB/pool remain fixed. |
+| `bo` | Offline score-blind evaluation over all unseen table conditions. | Factor-aware GP-UCB (no LLM calls). |
+| `llm` | 1 independent request per round (`direct_v1` prompt). | None; direct evaluation. |
+| `harness` | 1 persistent `comprehensive_research` session submitting 1 unseen condition. | None; direct evaluation. |
 
-The workflow owns the resource `ExitStack`; runtime assembly registers proposal
-and policy clients before startup. `MeasuredResearchExpander` coordinates the
-shared research tree, while task adapters retain legal conditions, measured
-evidence and compiled-policy validation. Evaluation reservation and replay use
-the shared engine; reaction scoring and empirical q0 remain task-owned.
+- **Proposal & Pool Sizes**: `--proposal-samples` (default `64`) and
+  `--bo-pool-size` (default `32`, must satisfy `proposal-samples > bo-pool-size`)
+  are internal LDM controls preserving the 1-evaluation-per-round protocol.
+  Invalid and previously evaluated conditions are excluded from
+  `q0(x_i) = n_i / sum_j n_j`; if unique candidates exceed `bo-pool-size`, a
+  `q0`-weighted Gumbel top-k sample maintains the pool.
+- **Surrogate & Tilt**: Fits a factor-aware categorical GP (with small
+  model-mismatch variance regularization) and computes
+  `a_t(x) = mu_t(x) + beta * sigma_t(x)`, then samples without replacement from
+  `pi_t(x_i) proportional to q0(x_i)^alpha * exp(eta * robust_z(a_t(x_i)))`.
+  Released defaults: `--acquisition-beta=1`, `--alpha=2`, `--eta=0.25`,
+  `--z-clip=5` (pilot configs lock `--z-clip=2`).
+- **Prompt Policies (`ldm`)**: Default `portfolio_v1` assigns each request a
+  deterministic rotated factor focus under four roles (exploitation,
+  counterfactual probing, underexplored coverage, mechanistic divergence).
+  `baseline_v1` is available as an ablation:
 
-## Campaign Protocol
+  ```bash
+  uv run --locked python scripts/run_ldm_tts.py \
+    config/iron_mind/ldm_20_reductive_amination.yaml \
+    --set contract_profile=ldm_prompt_baseline_20 \
+    --set args.prompt-policy=baseline_v1
+  ```
 
-The public Iron Mind paper reports a batch size of one and a budget of 20
-experiments per campaign. This task preserves those externally evaluated
-quantities:
-
-- One frozen-oracle evaluation per round.
-- Twenty rounds for every `ldm_20_<dataset>.yaml` campaign.
-- Twenty independent campaigns per dataset in the suite configurations.
-
-The internal proposal and BO pool sizes are LDM settings, not Iron Mind
-benchmark restrictions. `--proposal-samples` controls the number of independent
-model samples and defaults to 64. `--bo-pool-size` controls the maintained
-candidate pool and defaults to 32. Proposal samples must exceed the BO pool
-size. Changing either value preserves the one-evaluation external protocol,
-but changes the internal search distribution and must be reported.
-
-With `--search-method=ldm`, one reservoir is generated by one independent
-OpenAI-compatible Chat Completions request per candidate. Each request returns
-one candidate JSON object. The client launches up to
-`--proposal-max-workers` requests at once. Consequently, a
-20-round campaign makes 1,280 proposal requests and evaluates 20 reaction
-conditions at the default setting. A real campaign also makes one startup
-preflight request, which is excluded from the proposal budget.
-
-Responses are processed independently. The task records malformed responses,
-and the Iron Mind proposal adapter computes occurrence counts over valid,
-previously unseen proposals before the shared reservoir builder performs
-canonical deduplication. The surviving candidate carries the task-owned
-empirical base measure `q0`; invalid and previously evaluated proposals do not
-contribute to it.
-
-## LDM Selection Policy
-
-For admitted proposal candidates, the Iron Mind proposal adapter estimates
-
-```math
-q_0(x_i) = \frac{n_i}{\sum_j n_j},
-```
-
-where `n_i` is the number of independently sampled proposals that canonicalize
-to candidate `i`. If the unique proposal reservoir exceeds the configured BO
-pool, the task first samples the maintained pool without replacement from
-`q0` using Gumbel top-k.
-
-The factor-aware categorical GP then predicts the reaction score on the
-maintained pool. A small model-mismatch variance regularizes the exact GP so
-that early categorical ARD fits do not interpolate sparse observations as if
-the kernel were exact. Its acquisition score is GP-UCB,
-
-```math
-a_t(x) = \mu_t(x) + \beta \sigma_t(x).
-```
-
-The evaluated condition is sampled without replacement from
-
-```math
-\pi_t(x_i) \propto q_0(x_i)^\alpha
-\exp\!\left\{\eta\,\operatorname{robust-z}(a_t(x_i))\right\}.
-```
-
-`--acquisition-beta` is the constant exploration coefficient inside UCB. `--alpha` controls the
-model base measure and `--eta` controls the outer acquisition tilt; these are
-different quantities. Released configurations use `beta=1`, `alpha=2`, and
-`eta=0.25`. `--z-clip` defaults to 5.
-The campaign index seeds task-side pool
-maintenance and final sampling; endpoint determinism remains provider-controlled.
-
-## Proposal Prompt Policy
-
-Released configurations use `portfolio_v1`. It gives every independently
-issued request a deterministic, distinct focus from a seed- and round-rotated
-permutation of the complete focus space. Every focused factor is covered within
-each batch when the reservoir is large enough, and consecutive batches visit
-new focus combinations before cycling. The model must preserve its
-assigned focus, then uses chemical knowledge and the observed history to choose
-the remaining factors under one of four roles: evidence exploitation,
-counterfactual probing, underexplored coverage, or mechanistic divergence.
-
-The prompt policy only shapes the empirical proposal distribution. The LLM
-does not predict objective values or select the evaluated condition. The
-factor-aware GP-UCB supplies the acquisition signal, the tilted policy performs
-the final sampling, and the frozen table remains the only evaluator.
-`baseline_v1` is the frozen earlier unallocated one-candidate
-prompt, available through `config/iron_mind/prompt_baseline_smoke.yaml` and the
-`ldm_prompt_baseline_20` contract profile. Campaign artifacts record the policy,
-per-request role and focus, and a digest of the rendered prompt.
-
-For a 20-evaluation baseline ablation, keep a dataset configuration unchanged
-except for the paired profile and policy override:
-
-```bash
-uv run --locked python scripts/run_ldm_tts.py \
-  config/iron_mind/ldm_20_reductive_amination.yaml \
-  --set contract_profile=ldm_prompt_baseline_20 \
-  --set args.prompt-policy=baseline_v1
-```
-
-## Quick Start
-
-Run these commands from the repository root:
+## Quick Start & Model Endpoint
 
 ```bash
 uv sync --locked --project tasks/iron_mind
-uv run --locked --project tasks/iron_mind \
-  python -m pytest tasks/iron_mind/tests
-uv run --locked --project tasks/iron_mind \
-  python scripts/run_ldm_tts.py config/iron_mind/mock.yaml
+uv run --locked --project tasks/iron_mind python -m pytest tasks/iron_mind/tests
+uv run --locked --project tasks/iron_mind python scripts/run_ldm_tts.py config/iron_mind/mock.yaml
 ```
 
-The mock campaign is self-contained. It does not require an external model,
-GPU, or the official data. See [QUICKSTART.md](QUICKSTART.md) for the full
-first-run procedure.
-
-## Model Endpoint Configuration
-
-Direct campaigns use an OpenAI-compatible Chat Completions endpoint. Harness
-campaigns use the same provider identity over the OpenAI Responses API. The
-committed YAML files intentionally do not bind the task to a provider. Set the
-endpoint, model, and credentials in your environment:
+Configure user-defined endpoints (overrides: `--llm-url`, `--llm-model-name`,
+`--api-key`, `--harness-api-key-file`):
 
 ```bash
 export LLM_BASE_URL=https://your-model-host.example/v1
@@ -198,210 +83,68 @@ export LLM_MODEL_NAME=your-served-model
 export LLM_API_KEY=your-api-key
 ```
 
-Command-line values (`--llm-url`, `--llm-model-name`, and `--api-key`)
-override the environment. `LLM_API_KEY` may be omitted for a local endpoint
-that does not require authentication. The provider settings are recorded
-without persisting the API key.
-
-The default `--llm-max-tokens` is 512, sized for a one-candidate non-thinking
-completion. Raise it only when a selected model needs more room to produce the
-required JSON.
-Set `--proposal-max-workers` to the endpoint's supported client-side
-concurrency when needed; it does not change the number of candidates requested.
-Use `--llm-json-mode` only when the selected OpenAI-compatible provider supports
-`response_format={"type":"json_object"}`. It is optional and does not change
-the proposal policy or benchmark budget. For provider-specific request fields,
-pass a JSON object through `--llm-extra-body-json`; it is merged into the
-OpenAI-compatible request body without changing the committed configuration.
-The default request body disables optional thinking for the short single-JSON
-proposal. Providers that do not support this extension can use
-`--llm-extra-body-json '{}'` or their documented request object.
+Direct sampling uses Chat Completions (`--llm-max-tokens` defaults to `512`,
+`--llm-json-mode` optional, default `--llm-extra-body-json` disables optional
+thinking; override with `--llm-extra-body-json '{}'` if unsupported). Harness
+methods use the Pi Responses API. See [QUICKSTART.md](QUICKSTART.md) for the
+staged first-run sequence.
 
 ## Persistent Research Harness
 
-The `ldm_harness` method defaults to a persistent main researcher with four
-proposal branches: two fork its latest node, one restarts from older main history,
-and one continues an archived side lineage. Each branch uses the task-local
-`comprehensive_research/AGENTS.md` in its own transcript and workspace. The researcher combines chemical mechanisms,
-measured interactions, literature, and design-space coverage. Instructions call
-for evidence-driven refinement, credible alternatives, and informative controls;
-the tree selects parents while researchers choose their candidate designs.
+- **Proposal Sessions**: Four 1+3 branches share
+  `comprehensive_research/AGENTS.md` in independent workspaces/transcripts,
+  each writing `candidates.json` with 16 distinct legal unseen conditions
+  (`dataset_id`, `conditions`, `change_summary`, `rationale`, optional
+  `comparison_candidate_ids`) and submitting
+  `{"artifact_path": "candidates.json"}`. Equal conditions across branches stay
+  separate occurrences for `q0`; historical repeats (including failed
+  evaluations) are rejected, while previously proposed unmeasured conditions
+  remain eligible.
+- **Task Tools & Skills**: Exposes `describe_reaction_space` (exports full legal
+  catalog without scores), `search_reaction_conditions`,
+  `validate_reaction_candidate`, and paginated `get_measured_history`
+  (projecting `harness/measured_history/observations.json` + read-only
+  `guest_file` exports). On-demand Skills: `experimental-design`,
+  `scientific-critical-thinking`, and `statsmodels` (see
+  [ATTRIBUTION.md](resources/harness/skills/ATTRIBUTION.md)); `policy_architect`
+  loads `compile-ldm-policy`.
+- **Compiled Policy (`ldm_harness_compiled`)**: Exposes `prior_mean@1` over
+  schema-ordered one-hot factor groups (regularized / reference-coded) and
+  `ldm_weights@1` (`alpha`, `eta`), sharing `ldm_tts/harness/ucb_diagnostics.py`
+  for holdout diagnostics and frozen-prediction feedback. Artifacts live under
+  `<run_dir>/policy_harness/`; configure limits via `--policy-tool-budget`.
+- **Guest & Sandbox Runtime**: The pinned task guest (`resources/harness/image/`)
+  includes NumPy, SciPy, pandas, pyDOE3, statsmodels, scikit-learn, Matplotlib,
+  and seaborn. Default local execution uses Docker + `/dev/kvm` + Gondolin:
 
-Each session writes `candidates.json` with exactly 16 distinct legal conditions
-and submits `{"artifact_path":"candidates.json"}`. Each candidate contains
-`dataset_id`, `conditions`, `change_summary`, `rationale`, and optional `comparison_candidate_ids`; the two notes
-are short English descriptions of the proposed change and its hypothesis.
-Python validates the immutable snapshot, official table membership, historical
-exclusion, annotations, and within-session uniqueness. Rejections identify the
-entry, reason, and repair action. The Agent repairs and resubmits the complete
-file in the same session.
+  ```bash
+  export HARNESS_CACHE_DIR=/path/to/harness-cache
+  npm --prefix harnesses/pi ci
+  npm --prefix harnesses/pi run build:task-guest -- --task iron_mind --cache-dir "$HARNESS_CACHE_DIR"
+  npm --prefix harnesses/pi run smoke:task-guest -- --task iron_mind --cache-dir "$HARNESS_CACHE_DIR"
+  docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:latest harnesses/pi
 
-Historical repeats are forbidden, including failed evaluations. Previously
-proposed but unmeasured candidates remain eligible. Equal new conditions from
-different sessions remain separate occurrences for empirical `q0`; all their
-research annotations survive canonical reservoir deduplication and are attached
-to the measured observation. No per-session balancing is applied.
+  uv run --locked --project tasks/iron_mind python \
+    scripts/check_task_dependencies.py config/iron_mind/ldm_harness_smoke.yaml --no-optional \
+    --set args.harness-cache-dir="$HARNESS_CACHE_DIR"
+  uv run --locked --project tasks/iron_mind python \
+    scripts/run_ldm_tts.py config/iron_mind/ldm_harness_smoke.yaml \
+    --set args.harness-cache-dir="$HARNESS_CACHE_DIR"
+  ```
 
-The structured tools expose only legal table conditions and measured outcomes:
-`describe_reaction_space`, `search_reaction_conditions`,
-`validate_reaction_candidate`, and `get_measured_history`.
-Turn messages carry compact new-measurement indexes: candidate ID, round, and
-reaction score. The paginated history tool filters by ID or round, sorts by
-recency or utility, and returns exact conditions and original research notes on
-request. Validation also returns `already_evaluated`. The authoritative history
-is projected from engine observations to
-`harness/measured_history/observations.json`; it is shared read-only with the
-policy session, not maintained as a second optimization history.
+  For zero-KVM local Docker or zero-Docker Delta cloud sandboxes, build the
+  sidecar (`npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build`,
+  Node.js `>=22.15`) and pass `--harness-runtime-config` (or YAML `sandbox:` /
+  `LDM_HARNESS_RUNTIME_CONFIG`); see
+  [`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md).
+- **Turn Budgets, MCP & Recovery**: Default wall time is 30 min (60 min recovery
+  window); configure MCP and tool limits with `--harness-mcp-config`,
+  `--harness-tool-budget`, and `--policy-tool-budget` (see
+  [`docs/research-harness.md`](../../docs/research-harness.md)).
 
-`describe_reaction_space` exports the legal catalog without scores, and history
-queries export all matching detailed records to a read-only `guest_file` with
-a path and SHA-256. Pagination affects only the displayed response. An unfiltered
-history export is the complete evaluated set; private proposal files are not
-exclusions. Scripts load exact conditions and IDs directly from these files.
-Optional `comparison_candidate_ids` must refer to measured records; unknown IDs
-receive indexed repair errors. References remain metadata, not oracle inputs
-or GP features. `weight_context.proposal_sampling` supplies the policy with the
-actual session count, panel size and repeat rules.
+## Prepare Official Data & Run Real Campaigns
 
-Candidate sessions load `experimental-design`, `scientific-critical-thinking`,
-and `statsmodels` on demand. These task-local adaptations of K-Dense Skills
-include pinned provenance and licenses in
-[the attribution record](resources/harness/skills/ATTRIBUTION.md).
-The guest preinstalls NumPy, SciPy, pandas, pyDOE3, statsmodels, scikit-learn,
-Matplotlib, and seaborn for numerical checks. Neither fitting a model nor
-searching the web is mandatory on every turn. The policy session separately
-loads only `compile-ldm-policy`.
-
-The default turn budget is 30 minutes. Instructions derive research and
-first-submission milestones from the configured wall time. Recoverable failed
-sessions continue in their existing workspace within a recovery window of twice
-the session wall time, measured from the first attempt (60 minutes by default);
-accepted peers are replayed without new sampling. Pi's automatic compaction
-uses the existing 256K context window.
-Proposal and policy calls have separate recovery windows. No new retry starts
-after its window closes; an in-flight attempt keeps its session time limit.
-Failed proposal calls retain their measured usage in `budget.json`; cumulative
-per-turn accounting prevents replay from charging the same calls twice.
-
-The direct `harness` method uses one persistent comprehensive-research session.
-It submits one legal unseen condition per active round, and that condition is
-evaluated directly in submission order. It reuses the same task-owned history,
-validation, rejection, and refill rules but does not instantiate the reaction
-GP, maintained BO pool, or LDM selector.
-
-Build the Pi sidecar and run the two-round real capability gate before a larger
-Harness experiment:
-
-```bash
-export HARNESS_CACHE_DIR=/path/to/harness-cache
-
-npm --prefix harnesses/pi ci
-npm --prefix harnesses/pi run build:task-guest -- \
-  --task iron_mind --cache-dir "$HARNESS_CACHE_DIR"
-npm --prefix harnesses/pi run smoke:task-guest -- \
-  --task iron_mind --cache-dir "$HARNESS_CACHE_DIR"
-
-docker build -t ldm-pi-harness:latest harnesses/pi
-
-uv run --locked --project tasks/iron_mind python \
-  scripts/check_task_dependencies.py config/iron_mind/ldm_harness_smoke.yaml --no-optional \
-  --set args.harness-cache-dir="$HARNESS_CACHE_DIR"
-
-uv run --locked --project tasks/iron_mind python \
-  scripts/run_ldm_tts.py config/iron_mind/ldm_harness_smoke.yaml \
-  --set args.harness-cache-dir="$HARNESS_CACHE_DIR"
-```
-
-Guest building requires Docker, `e2fsprogs`, `cpio`, and `lz4` on Linux. Guest
-smoke additionally requires the host-architecture QEMU system emulator; the
-sidecar requires Linux KVM at campaign time. Set `--harness-api-key-file` to use
-an ignored, protected key file instead of `LLM_API_KEY`. Harness traces are
-written below `<run_dir>/harness/`; profiles, tools, schemas, requests,
-responses, sessions, submissions, and the resolved guest environment are
-recorded in the run artifacts.
-
-Pi provides web retrieval, Context7, and an isolated Gondolin microVM with root
-shell, file, package-installation, and unrestricted HTTP(S) access. The host
-repository and task data are not mounted into the guest. Benchmark names,
-repository paths, datasets, and hidden scores remain blocked from research
-queries and fetched URLs as an evaluation-integrity rule.
-
-Optional MCP servers are loaded with `--harness-mcp-config`. The task accepts
-only explicit stdio or Streamable HTTP tool allowlists and exposes them as
-namespaced tools. Configure hard per-Agent, per-turn limits with repeated
-`--harness-tool-budget NAME=COUNT` values. Default web and Context7 budgets,
-secret references, and trace semantics are documented in
-[`docs/research-harness.md`](../../docs/research-harness.md).
-
-## Harness-Compiled LDM
-
-`ldm_harness_compiled` preserves the complete Harness proposal path: four
-proposal branches still produce 64 valid unseen occurrences, and
-the task still computes empirical `q0` and maintains the same 32-candidate BO
-pool. Before final selection, one separate `policy_architect` session receives
-compact measured indexes, factor schema, proposal-distribution summaries,
-and the fixed GP/acquisition contract. It can query exact conditions and original
-research notes through the same read-only history tool. It returns `replace`, `keep`, or `disable`;
-`replace` references a complete `optimization_policy.py` file.
-
-The current policy API exposes exactly two capabilities:
-
-- `prior_mean@1` computes one standardized mean for every measured and query
-  factor one-hot row. The unchanged categorical GP is fit to the residual after
-  subtracting this mean, then adds the mean back to its predictions.
-- `ldm_weights@1` selects a stage label and finite non-negative `alpha` and
-  `eta` for `q0^alpha * exp(eta * robust_z(UCB))`.
-
-History utilities are raw task values; the adapter supplies their current
-location and scale, and the generated mean returns standardized conditional
-expectations. Its features are schema-ordered one-hot factor groups. Policy
-instructions therefore require reference coding, within-group centering, or
-regularization and reject unsupported interpretation of confounded main effects
-or interactions. Draft evaluation compares chronological measured-history
-holdouts with training-prefix GP hyperparameters frozen. The policy also receives
-exact sampling logits and subsequent errors of frozen pre-measurement predictions.
-Historical holdouts are development diagnostics, not an untouched test set.
-These calculations share `ldm_tts/harness/ucb_diagnostics.py` with Iron Mind,
-NucleoBench and SynthonBench. Pi loads the same file as a digest-pinned hook.
-Measured feedback retains the original pool's q0 ranks and relative mass,
-acquisition ranks, first-draw probabilities, and actual alpha/eta. These describe
-the selection context, not validation of a ranking or weight policy. Proposal
-and policy Agents can derive measured-only condition coverage and matched
-single-factor comparisons from queried history; different complete conditions
-are not replicates. The policy's numeric diagnostics also summarize measured
-factor evidence.
-
-Candidate identity, row order, `q0`, acquisition values, selection
-probabilities, and hidden scores are unavailable to the prior-mean function.
-The categorical kernel, model-mismatch variance, observation noise, UCB rule,
-pool maintenance, Gumbel sampling, evaluation budget, and frozen oracle remain
-task-owned and fixed. A zero prior with the configured default weights is
-equivalent to `ldm_harness`. Policy instructions start from `alpha=2` and
-`eta=0.25`, assess both weights as well as the mean, and require evidence before
-removing either signal. ESS is a distribution diagnostic, not a target to
-maximize. The weight context includes the requested and effective evaluation
-batch, so large-batch selection is not mistaken for first-draw sampling.
-
-The policy Agent can inspect and test drafts with the built-in policy MCP. The
-accepted immutable snapshot is then executed again outside the host interpreter
-in a read-only, network-disabled container. Formal profiles allow at most three
-submission attempts. If a turn still fails, the task re-evaluates the previous
-valid policy epoch for the current inputs; if none remains valid, it uses the
-static zero-prior/default-weight policy and marks the round degraded.
-
-Policy research uses the same user-configured provider, model, Responses wire
-API, thinking level, and turn wall time as the proposal Harness. Its tool limits
-are configured independently with `--policy-tool-budget`. Proposal traces stay
-under `<run_dir>/harness/`; policy sessions, round inputs, validations, accepted
-epochs, and compiled outputs stay under `<run_dir>/policy_harness/`.
-The task-local profile and Skill remain the versioned sources; the sidecar
-digest-verifies and exposes only their per-session snapshot read-only inside the
-guest so Pi can load the full Skill and relative references.
-
-## Prepare the Official Data
-
-Keep upstream checkouts, generated data, and run outputs outside the source
-repository:
+Keep upstream checkouts, prepared data, and runs outside the repository:
 
 ```bash
 export IRON_MIND_WORK_ROOT=/absolute/path/to/iron-mind-work
@@ -409,15 +152,11 @@ export IRON_MIND_DATA_ROOT="$IRON_MIND_WORK_ROOT/data/official-complete"
 export IRON_MIND_RUNS_ROOT="$IRON_MIND_WORK_ROOT/runs"
 mkdir -p "$IRON_MIND_WORK_ROOT/sources" "$IRON_MIND_RUNS_ROOT"
 
-git clone https://github.com/gomesgroup/iron-mind-public \
-  "$IRON_MIND_WORK_ROOT/sources/iron-mind-public"
-git -C "$IRON_MIND_WORK_ROOT/sources/iron-mind-public" checkout \
-  476c555e45e2556e2ee4b24c726e774c2bfb7762
+git clone https://github.com/gomesgroup/iron-mind-public "$IRON_MIND_WORK_ROOT/sources/iron-mind-public"
+git -C "$IRON_MIND_WORK_ROOT/sources/iron-mind-public" checkout 476c555e45e2556e2ee4b24c726e774c2bfb7762
 
-git clone https://github.com/gomesgroup/olympus \
-  "$IRON_MIND_WORK_ROOT/sources/olympus"
-git -C "$IRON_MIND_WORK_ROOT/sources/olympus" checkout \
-  7b4bb35c04eb31dc57a8e46cc79a9cab71dee06d
+git clone https://github.com/gomesgroup/olympus "$IRON_MIND_WORK_ROOT/sources/olympus"
+git -C "$IRON_MIND_WORK_ROOT/sources/olympus" checkout 7b4bb35c04eb31dc57a8e46cc79a9cab71dee06d
 
 uv run --locked --project tasks/iron_mind python \
   tasks/iron_mind/scripts/prepare_official_data.py \
@@ -426,121 +165,53 @@ uv run --locked --project tasks/iron_mind python \
   --output "$IRON_MIND_DATA_ROOT"
 ```
 
-## Run a Real Campaign
-
-Validate the source-pinned data and endpoint configuration, then run a
-one-round smoke test:
+Run smoke, single-dataset, 2x-oversampled, or full suites:
 
 ```bash
 uv run --locked --project tasks/iron_mind python \
   scripts/check_task_dependencies.py config/iron_mind/real_smoke.yaml --no-optional
-
 uv run --locked --project tasks/iron_mind python \
   scripts/run_ldm_tts.py config/iron_mind/real_smoke.yaml
-```
 
-Run a 20-evaluation campaign for one dataset:
-
-```bash
+# Single 20-evaluation dataset campaign (or add --set args.proposal-samples=128 --set args.bo-pool-size=64)
 uv run --locked --project tasks/iron_mind python \
   scripts/run_ldm_tts.py config/iron_mind/ldm_20_buchwald_hartwig.yaml
-```
 
-Use a larger 2x-oversampled internal search without changing the external
-evaluation budget:
-
-```bash
-uv run --locked --project tasks/iron_mind python \
-  scripts/run_ldm_tts.py config/iron_mind/ldm_20_buchwald_hartwig.yaml \
-  --set args.proposal-samples=128 \
-  --set args.bo-pool-size=64
-```
-
-The paper suite expands to six datasets times 20 campaigns:
-
-```bash
+# Paper suite (6 datasets x 20 campaigns) or public-union suite (7 datasets x 20 campaigns)
 uv run --locked --project tasks/iron_mind python \
   scripts/run_ldm_tts.py config/iron_mind/paper_v2_ldm_20x20.yaml
-```
-
-The public-union suite adds the remaining public dataset:
-
-```bash
 uv run --locked --project tasks/iron_mind python \
   scripts/run_ldm_tts.py config/iron_mind/public_union_ldm_20x20.yaml
 ```
 
 ## Fixed-Budget Pilot Evaluation
 
-`config/pilot_evaluation/iron_mind.yaml` compares direct LDM, Harness-backed
-LDM, Harness-Compiled LDM, plain task-local GP-UCB BO, direct LLM sampling, and
-direct research Harness on two source-pinned datasets. Each case uses three
-seeds, one shared random initialization round, and five optimization rounds.
-Every campaign therefore makes six official evaluations.
-
-`config/pilot_evaluation/iron_mind_extended.yaml` is the twelve-round
-confirmation matrix for the same six methods. The six-round standard matrix
-provides the corresponding lower-cost screen.
-
-Direct LDM retains 64 independent requests with at most 4 concurrent workers.
-Harness LDM uses four concurrent research branches with 16 candidates each.
-Harness-Compiled LDM uses the same proposal sessions and adds one independent
-policy session per campaign. All three use empirical `q0`, a 32-candidate
-maintained pool, `beta=1`, and acquisition z-clipping at 2. The two fixed LDM
-methods use `alpha=2` and `eta=0.25`; the compiled method starts from those values
-and may replace them through its validated policy artifact. The smaller pool
-preserves oversampling headroom when independent sessions agree on the same
-candidate. Pure BO
-does not call a model endpoint: it scores every unseen condition in the finite
-reaction table with the same factor-aware GP-UCB. The direct LLM baseline makes
-one independent request per optimization round and evaluates its admitted
-candidate directly. Its explicit `direct_v1` prompt removes GP language and
-rotates a hard condition focus across rounds to preserve the one-request,
-one-evaluation baseline. Direct research Harness also evaluates one candidate
-per optimization round, but obtains it from one persistent Agent session with
-tools and the accumulated private research transcript.
-
-The pilot direct methods request maximum reasoning through the Chat Completions
-`reasoning_effort` field. Proposal and policy Harness sessions use Pi's
-Responses API thinking-level mapping instead; these provider fields are
-intentionally different. Direct requests retain four workers and apply bounded
-backoff to transient provider failures without changing the logical candidate
-count. Endpoint, API key, model, and thinking configuration remain
-user-supplied.
+`config/pilot_evaluation/iron_mind.yaml` (6 rounds: 1 shared init + 5 active)
+and `config/pilot_evaluation/iron_mind_extended.yaml` (12 rounds confirmation)
+compare all 6 methods across 2 source-pinned datasets and 3 seeds (`K=32`,
+`beta=1`, `alpha=2`, `eta=0.25`, `z-clip=2`, max reasoning effort). Harness
+children use either local Gondolin or a configured remote/cloud sandbox runtime.
 
 ```bash
 uv run --locked --project tasks/iron_mind python \
   scripts/run_pilot_evaluation.py config/pilot_evaluation/iron_mind.yaml --dry-run
-
 uv run --locked --project tasks/iron_mind python \
   scripts/run_pilot_evaluation.py config/pilot_evaluation/iron_mind.yaml
-
 uv run --locked --project tasks/iron_mind python \
   scripts/run_pilot_evaluation.py config/pilot_evaluation/iron_mind_extended.yaml
 ```
 
-The matrix needs `IRON_MIND_WORK_ROOT`, `IRON_MIND_DATA_ROOT`,
-`IRON_MIND_RUNS_ROOT`, and model endpoint variables for the model-backed
-children. Harness children additionally require Docker, KVM, and the built Pi
-image. It writes a
-portable manifest, per-campaign standard artifacts, round-level trajectories,
-an English `summary.json`, and `compiled_policy_rounds.csv` below
-`$IRON_MIND_RUNS_ROOT/pilot_evaluation/`.
-Use `--resume` only for the same repository revision and unchanged configs.
-For a source archive rather than a Git checkout, set
-`LDM_PILOT_EVALUATION_COMMIT` to the archive release commit so the manifest records
-explicit provenance.
+Outputs write below `$IRON_MIND_RUNS_ROOT/pilot_evaluation/` (including
+`summary.json` and `compiled_policy_rounds.csv`). Use `--resume` only with
+unchanged revision and configs; for source archives set
+`LDM_PILOT_EVALUATION_COMMIT`.
 
-## Outputs
+## Outputs & Aggregation
 
-Each campaign creates `campaign.json`, `budget.json`, `checkpoint.json`,
-`selection_record.json`, `result.json`, and `trajectory.csv`. The
-selection record contains posterior predictions, GP kernel parameters,
-effective UCB exploration weight, empirical `q0`, normalized acquisition,
-tilt weights, final sampling probabilities, maintained BO pool, random seeds,
-and the selected candidate.
-
-Aggregate a completed paper suite with:
+Each campaign writes `campaign.json`, `budget.json`, `checkpoint.json`,
+`selection_record.json`, `result.json`, and `trajectory.csv`. Aggregate a
+completed paper suite into `summary.json`, `dataset_summary.csv`, and
+`aggregate_trajectory.csv`:
 
 ```bash
 uv run --locked --project tasks/iron_mind python \
@@ -549,6 +220,3 @@ uv run --locked --project tasks/iron_mind python \
   --output-dir "$IRON_MIND_RUNS_ROOT/summary/paper_v2" \
   --suite paper_v2
 ```
-
-The aggregate directory contains `summary.json`, `dataset_summary.csv`,
-and `aggregate_trajectory.csv`.

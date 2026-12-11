@@ -4,41 +4,36 @@ Versioned evaluator metadata and other redistributable inputs live here.
 Generated docking files, caches, trajectories, and reports belong in `../runs/`
 and are ignored by Git.
 
-## KRAS G12D model
+## KRAS G12D Model Metadata
 
-The reference KRAS G12D activity model and its metadata are located in
+Only the model metadata sidecar and documentation are tracked in Git under
 `models/`:
 
 ```text
-tasks/small_molecule/resources/models/best_g12d_model.joblib
 tasks/small_molecule/resources/models/best_g12d_model_metadata.json
 ```
 
-Configure real small-molecule runs to use the included model from the
-repository root:
+The `best_g12d_model.joblib` binary artifact itself is **not stored in Git**.
+Obtain a trusted external copy (or train one locally), keep the tracked
+metadata sidecar beside it, and point real runs at it via `G12D` or
+`args.nn-model-path`:
 
 ```bash
-export G12D="$PWD/tasks/small_molecule/resources/models/best_g12d_model.joblib"
+export G12D=/trusted/path/best_g12d_model.joblib
 ```
 
-The metadata sidecar records the model's training provenance, evaluation
-results, and SHA-256 digest:
+The tracked metadata sidecar records training provenance, split metrics, and
+the expected SHA-256 digest:
 
 ```text
 a4c15c1124eced2e8dc80a18fdf94752da106168209d804002b0defbf63986ed
 ```
 
-Keep the metadata beside the joblib file. The scorer and real-run preflight
-discover it automatically and verify the declared digest before loading the
-model. See [`models/README.md`](models/README.md) for the model summary,
-validation metrics, configuration options, and manual verification command.
+Both `tasks/small_molecule/core/dependencies.py` and the scorer automatically
+discover the metadata sidecar beside the joblib file and verify the declared
+SHA-256 before loading. See [`models/README.md`](models/README.md) for full
+model metrics, usage, and manual verification commands.
 
 Joblib uses pickle-compatible deserialization, which can execute arbitrary
-code. A matching checksum establishes integrity, not trust. Never load the
-included artifact or a replacement from an untrusted source.
-
-The root MIT license covers repository code. It does not establish that every
-third-party dataset or derived model can be redistributed under MIT. The
-metadata describes the public direct-assay inputs used to train the model;
-review its provenance and any applicable source terms before redistributing or
-using the artifact outside this project.
+code. A matching checksum verifies integrity, not trust; never load a joblib
+artifact from an untrusted source.
