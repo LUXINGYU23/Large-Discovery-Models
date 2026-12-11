@@ -11,9 +11,9 @@
       "env": {},
       "path_rewrites": [],
       "oracle_anchors": {
-        "baseline_objective": null,
-        "incumbent_objective": null,
-        "source": null,
+        "baseline_objective": -13.42859347,
+        "incumbent_objective": 0.0,
+        "source": "reference_metrics.json: derived guaranteed gain",
         "rtol": 1e-06,
         "atol": 1e-06
       }
@@ -28,9 +28,9 @@
       "env": {},
       "path_rewrites": [],
       "oracle_anchors": {
-        "baseline_objective": null,
-        "incumbent_objective": null,
-        "source": null,
+        "baseline_objective": 0.3325824521,
+        "incumbent_objective": 0.702135751,
+        "source": "check_contract.py and oracle_verification.json",
         "rtol": 1e-06,
         "atol": 1e-06
       }
