@@ -362,15 +362,16 @@ rl/scripts/remote_run.sh --remote-config /path/to/remote.yaml --remote delta-cpu
   Cancellable or long-running commands (`cancel` provided or
   `timeout_sec > 60`, such as model `bash` calls, episodes, and scorers) submit
   with `delta-cli sandbox run-bg` to obtain an `execution_id`, then stream logs
-  (`logs --stream`) or poll status (`executions`), issuing
+  (`logs --stream`) or poll status (`logs --execution-id`), issuing
   `delta-cli sandbox cancel` on cancellation. Both paths inline small
   `stdout`/`stderr` (`<= 4096 B`) as base64 (`out_b64`/`err_b64`) in the JSON
   summary and fall back to reading `{path}/summary` and `log_file` when CLI
   output is truncated.
 - **Transient network retries**: idempotent `delta-cli` calls (`create` with
   `--idempotency-key`, `working-directory`, `write`, `read`, `stat`, `expose`,
-  `kill`) and pre-connect `exec` DNS/TCP dial failures automatically retry up to
-  3 times. Once an `execution_id` is obtained, `exec` never re-submits the
+  `kill`) and pre-connect `exec` DNS/TCP dial failures automatically retry on
+  transient network errors (up to 3 total attempts; up to 4 for `kill`). Once
+  an `execution_id` is obtained, `exec` never re-submits the
   command and raises `SandboxUnknownState` on unrecoverable post-connect
   interruptions.
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
