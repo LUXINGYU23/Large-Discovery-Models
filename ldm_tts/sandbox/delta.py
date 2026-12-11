@@ -373,7 +373,22 @@ class DeltaCliSandbox:
         raise SandboxCreateError("sandbox create did not return a sandbox_id")
 
     _TERMINAL_SANDBOX_STATUSES = frozenset(
-        {"killed", "stopped", "terminated", "deleted", "expired", "failed", "completed", "exited"}
+        {
+            "killed",
+            "killing",
+            "stopped",
+            "stopping",
+            "terminated",
+            "terminating",
+            "deleted",
+            "deleting",
+            "destroying",
+            "shutting_down",
+            "expired",
+            "failed",
+            "completed",
+            "exited",
+        }
     )
 
     def _raise_if_sandbox_gone(self, sandbox_id: str) -> None:
@@ -805,11 +820,15 @@ class DeltaCliSandbox:
             "--format",
             "json",
         ]
-        rc, result = self._call_retry(
-            args,
-            timeout=timeout_sec + 60,
-            retry_on=self._is_pre_connect_network_error,
-        )
+        try:
+            rc, result = self._call_retry(
+                args,
+                timeout=timeout_sec + 60,
+                retry_on=self._is_pre_connect_network_error,
+            )
+        except SandboxUnknownState:
+            self._raise_if_sandbox_gone(sandbox_id)
+            raise
         error = result.get("error") or {}
         data = result.get("data") or {}
         if rc == 13 or error.get("type") == "unknown_execution_state":

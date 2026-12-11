@@ -1372,3 +1372,18 @@ def test_working_dir_timeout_checks_status_and_raises_gone_for_killed_sandbox(
     with pytest.raises(SandboxUnknownState, match="local CLI wait timed out"):
         provider.working_dir("sid-live")
     assert [c[0] for c in calls] == ["working-directory", "status"]
+
+    calls.clear()
+
+    def fake_exec_terminating(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(list(args))
+        if args[0] == "run":
+            raise SandboxUnknownState("local CLI wait timed out")
+        if args[0] == "status":
+            return _reply(data={"sandbox_id": "sid-term", "status": "terminating"})
+        raise AssertionError(f"unexpected _call: {args}")
+
+    monkeypatch.setattr(provider, "_call", fake_exec_terminating)
+    with pytest.raises(SandboxGone, match="terminating"):
+        provider.exec("sid-term", "true", timeout_sec=30)
+    assert [c[0] for c in calls] == ["run", "status"]
