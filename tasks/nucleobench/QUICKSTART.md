@@ -1,9 +1,12 @@
 # NucleoBench Quick Start
 
-LDM Harness defaults to **MainHistoryForks 1+3**. Use `--harness-research-strategy-config` with `config/research_strategies/` to select another strategy; see the [shared tree guide](../../docs/research-search-architecture.md) for configuration, budgets and recovery.
+LDM Harness defaults to **MainHistoryForks 1+3**. Use
+`--harness-research-strategy-config` with `config/research_strategies/` to
+select another strategy; see the
+[shared tree guide](../../docs/research-search-architecture.md).
 
-Run every command from the repository root. Real source, data, model, cache,
-trace, and run directories should be outside the clone.
+Run every command from the repository root. Keep real source, data, model,
+cache, trace, and run directories outside the clone.
 
 ## 1. Install and Verify the Task
 
@@ -21,8 +24,7 @@ uv run --locked --project tasks/nucleobench \
   python scripts/run_ldm_tts.py config/nucleobench/mock.yaml
 ```
 
-The mock campaign is deterministic. It does not download official artifacts or
-call a model endpoint.
+The mock campaign is deterministic and needs no official artifacts or endpoint.
 
 ## 2. Prepare a Source-Pinned Case
 
@@ -38,8 +40,9 @@ export NUCLEOBENCH_RUNS_ROOT="$NUCLEOBENCH_WORK_ROOT/runs"
 export NUCLEOBENCH_API_KEY_FILE="$NUCLEOBENCH_WORK_ROOT/secrets/api-key"
 ```
 
-For Malinois or BPNet, provide the published CSV start table and corresponding
-official model artifact:
+For Malinois or BPNet, provide the published CSV start table and official model
+artifact (Enformer uses published Parquet starts and checkpoint; RiNALMo
+requires an explicit digest-pinned start set):
 
 ```bash
 uv run --locked --project tasks/nucleobench --extra official \
@@ -52,14 +55,7 @@ uv run --locked --project tasks/nucleobench --extra official \
   --bending-factor 1.0
 ```
 
-The preparation command verifies source and artifact digests, selects the
-declared 100-row start block, and writes an external
-`prepared_manifest.json`. Enformer instead uses the published Parquet starts
-and checkpoint. RiNALMo can be prepared only with an explicitly digest-pinned
-external paired-start set and is not an official paired-start claim until the
-benchmark publishes that set.
-
-Export the digest written by the prepared manifest:
+Export the digest written into `prepared_manifest.json`:
 
 ```bash
 export NUCLEOBENCH_START_SET_SHA256=<prepared-start-set-sha256>
@@ -78,13 +74,10 @@ unset key_value
 chmod 600 "$NUCLEOBENCH_API_KEY_FILE"
 ```
 
-The endpoint and model are not tied to one provider. Direct proposal methods
-support both `chat_completions` and `responses` through
-`args.llm-wire-api`. The committed real configs use Responses and maximum
-reasoning; override them only for a separately labeled experiment. Harness
-methods use the same provider identity through the Pi Responses sidecar.
-
-Inspect the resolved task contract before a real run:
+Direct proposal methods support `chat_completions` and `responses` via
+`args.llm-wire-api` (committed real configs use Responses and maximum
+reasoning). Harness methods use the Pi Responses sidecar. Inspect the resolved
+plan without exposing secrets:
 
 ```bash
 uv run --locked --project tasks/nucleobench --extra official \
@@ -92,52 +85,57 @@ uv run --locked --project tasks/nucleobench --extra official \
   config/nucleobench/malinois_k562_tiny_campaign.yaml --dry-run
 ```
 
-Dry-run output never includes the key or key-file path.
+## 4. Prepare the Pi Sidecar and Sandbox Backend
 
-## 4. Build the Task Guest and Pi Sidecar
+Harness methods support two execution backends through `HarnessRuntime`:
 
-Real Harness methods require Linux, Docker, KVM, the host-architecture QEMU
-system emulator, `e2fsprogs`, `cpio`, and `lz4`.
+- **Default local Linux Gondolin** (requires Docker, `/dev/kvm`, QEMU,
+  `e2fsprogs`, `cpio`, and `lz4`):
 
-```bash
-export HARNESS_CACHE_DIR="$NUCLEOBENCH_WORK_ROOT/gondolin-cache"
+  ```bash
+  export HARNESS_CACHE_DIR="$NUCLEOBENCH_WORK_ROOT/gondolin-cache"
 
-npm --prefix harnesses/pi ci
-npm --prefix harnesses/pi run build:task-guest -- \
-  --task nucleobench --cache-dir "$HARNESS_CACHE_DIR"
-npm --prefix harnesses/pi run smoke:task-guest -- \
-  --task nucleobench --cache-dir "$HARNESS_CACHE_DIR"
+  npm --prefix harnesses/pi ci
+  npm --prefix harnesses/pi run build:task-guest -- \
+    --task nucleobench --cache-dir "$HARNESS_CACHE_DIR"
+  npm --prefix harnesses/pi run smoke:task-guest -- \
+    --task nucleobench --cache-dir "$HARNESS_CACHE_DIR"
 
-docker build -t ldm-pi-harness:latest harnesses/pi
-```
+  docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:latest harnesses/pi
+  ```
 
-The task guest is derived from the committed recipe under
-`resources/harness/image/`. The cache stores base images, task build records,
-Gondolin sessions, and copy-on-write overlays. Its smoke test verifies the
-preinstalled sequence-analysis, statistics (including statsmodels and pyDOE3),
-plotting, FASTA, interval, and alignment/RNA-folding tools before a campaign starts.
+- **Cloud / Remote Sandbox** (zero-KVM local Docker or zero-Docker Delta cloud
+  sandbox; requires Node.js `>=22.15` for bare `process` transport):
 
-Candidate sessions load four task-local scientific Skills on demand from
-`resources/harness/skills/`. No global skill installation or extra service
-credentials are needed. Rebuild the guest after changing its package lock;
-use a new campaign after changing profile or Skill content, whose digests are
-part of the recorded session configuration. See the [research Harness section](README.md#persistent-research-harness)
-for the Skill selection and its source attribution.
+  ```bash
+  npm --prefix harnesses/pi ci
+  npm --prefix harnesses/pi run build
+  ```
 
-Optional MCP tools are loaded with `args.harness-mcp-config`. Proposal-session
-network budgets use `args.harness-tool-budget`; the independent compiled
-policy session uses `args.policy-tool-budget`. Tools not listed in a budget
-remain unlimited. See [the shared Harness guide](../../docs/research-harness.md).
+  Copy `config/sandbox/delta.example.yaml` (or `docker.example.yaml`) outside
+  Git, map your clean image built from
+  `tasks/nucleobench/resources/harness/image/Dockerfile` under
+  `sandbox.images.<provider>.nucleobench`, and pass
+  `--set args.harness-runtime-config=/path/to/runtime.yaml` (or set top-level
+  YAML `sandbox:` / `LDM_HARNESS_RUNTIME_CONFIG`). See
+  [`docs/cloud-sandbox.md`](../../docs/cloud-sandbox.md).
 
-To enable SoL-Pi in both proposal and compiled-policy sessions, set
-`args.harness-sol-pi-config=/absolute/path/to/sol-pi.json`. Omit it to retain
-ordinary Pi behavior. The [sidecar guide](../../harnesses/pi/README.md#sol-pi)
-describes its four mechanisms, guest integration, and version recording.
-`args.llm-extra-body-json` supplies provider-specific options to every Harness
-model call, including compaction and reduction. Configure reasoning and tool
-choice according to the selected provider; if it requires automatic tool
-selection, set `tool_choice` to `auto`. The task validator still enforces
-complete structured submissions independently.
+Optional Harness knobs:
+
+- `args.harness-mcp-config`, `args.harness-tool-budget`, and
+  `args.policy-tool-budget` (see
+  [`docs/research-harness.md`](../../docs/research-harness.md)).
+- `args.harness-sol-pi-config=/absolute/path/to/sol-pi.json` (local Gondolin
+  mode only; rejected in remote sandbox mode — see
+  [`harnesses/pi/README.md#sol-pi`](../../harnesses/pi/README.md#sol-pi)).
+- `args.llm-extra-body-json` for provider-specific options (e.g.,
+  `{"tool_choice": "auto"}` if a provider disallows forced tool use).
+- `args.harness-surrogate-query=true` to enable read-only baseline GP queries
+  via `query_surrogate`.
+
+Candidate roles load four task-local Skills on demand from
+`resources/harness/skills/`; see
+[README.md#persistent-research-harness](README.md#persistent-research-harness).
 
 ## 5. Run the Qualified Tiny Campaign
 
@@ -153,57 +151,30 @@ uv run --locked --project tasks/nucleobench --extra official \
   config/nucleobench/malinois_k562_tiny_campaign.yaml
 ```
 
-The pinned Malinois wrapper uses its official CPU path because its CUDA output
-does not match the NumPy values expected by the source-pinned runner. Enformer
-uses CUDA when available.
-
-For long-sequence cases, set `args.oracle-batch-size` to limit each inference
-call without changing `args.evaluations-per-round`. Enformer defaults to four
-sequences per call; a 128-candidate evaluation round therefore runs 32 inference
-minibatches before advancing optimization. Adjust this size to measured CPU or
-GPU throughput and available memory. Actual model calls and candidate evaluations
-are recorded separately.
+Malinois uses its official CPU path; Enformer uses CUDA when available and
+defaults to `args.oracle-batch-size=4` independently of
+`args.evaluations-per-round`.
 
 ## 6. Run the Six-Method Pilot Evaluation
-
-Review the resolved matrix first:
 
 ```bash
 uv run --locked --project tasks/nucleobench --extra official \
   python scripts/run_pilot_evaluation.py \
   config/pilot_evaluation/nucleobench.yaml --dry-run
-```
 
-The matrix contains direct-API LDM, four-Agent Harness LDM,
-Harness-Compiled LDM, task-local BO, direct LLM, and one-Agent direct Harness.
-It uses three seeds, one shared initialization evaluation, eleven active rounds,
-16 real evaluations per active round, and 64 proposal occurrences for each LDM
-method.
-
-Then run:
-
-```bash
 uv run --locked --project tasks/nucleobench --extra official \
   python scripts/run_pilot_evaluation.py \
   config/pilot_evaluation/nucleobench.yaml
 ```
 
-Results are written below `$NUCLEOBENCH_RUNS_ROOT/pilot_evaluation/`.
-Use `--resume` only with the same repository revision, prepared inputs, model,
-and resolved configuration.
-
-Candidate sessions submit annotated mutation patches through `candidates.json`.
-Agents receive compact measurement updates and can query detailed history.
-See [the Harness contract](README.md#persistent-research-harness) for submission,
-validation, and history tools.
-
-To verify the feedback path, use a separately named tiny run with `args.iterations=3`: one
-paired-start evaluation followed by two active rounds, so the second proposal
-turn consumes the first batch's measured results and annotations.
+Compares `ldm`, `ldm_harness`, `ldm_harness_compiled`, `bo`, `llm`, and
+`harness` across 3 seeds, 1 shared init round + 11 active rounds (`B=16`, 64 LDM
+proposal occurrences). Results write under
+`$NUCLEOBENCH_RUNS_ROOT/pilot_evaluation/`. Use `--resume` only with unchanged
+revision, prepared inputs, model, and config. To test multi-round feedback
+quickly, run a separately named tiny campaign with `args.iterations=3`.
 
 ## 7. Official Wall-Time Run
-
-The official profile uses the source-pinned runner's wall-time termination:
 
 ```bash
 uv run --locked --project tasks/nucleobench --extra official \
@@ -215,11 +186,8 @@ uv run --locked --project tasks/nucleobench --extra official \
   config/nucleobench/malinois_k562_official_base.yaml
 ```
 
-Pilot Evaluation results are development diagnostics and must not be reported
-as official wall-time benchmark results.
-
-For eight independent comprehensive researchers with compiled policy, use the
-same base config with overrides:
+Example override for eight independent `comprehensive_research` sessions with
+compiled policy:
 
 ```bash
 uv run --locked --project tasks/nucleobench --extra official \
@@ -238,27 +206,7 @@ uv run --locked --project tasks/nucleobench --extra official \
   --set args.start-index=0
 ```
 
-Use the same overrides for dependency checks and execution. Confirm the complete
-resolved run before removing `--dry-run`, including the actual hardware label,
-provider, image, tool budgets, and output directory. This is one official start
-with one optimization seed, not the paper's aggregate over 100 starts.
-The batch is an upper limit on unique evaluations, while the 256 proposal
-occurrences remain fixed. Use `result.json.wall_time_result` for the strict 8h
-score; the official runner may complete its last round after the deadline.
-For an interrupted campaign, set `args.resume-from=<campaign-directory>`.
-Only the original budget's remaining runtime is used. Repair downtime is excluded,
-so resumed results are labelled cumulative-runtime runs, not uninterrupted
-official comparisons. Keep the original failure artifacts and record runtime changes.
-
-Each session submits 32 distinct, historically unmeasured sequences. Agreement
-between independent sessions is preserved as empirical `q0` mass; the BO pool,
-compiled policy, and selection rule remain unchanged. The earlier specialist
-roles remain selectable through the same `--harness-profile` option. Omit
-`--harness-unique-candidates` to permit within-session multiplicity.
-
-To let candidate researchers inspect the current baseline GP, add
-`--set args.harness-surrogate-query=true` to a Harness configuration. The
-`query_surrogate` tool accepts batches or candidate JSON files and returns
-predicted utility, latent uncertainty, raw UCB, and snapshot identity. It uses
-only measured history and does not spend oracle evaluations. Leave this
-option unset for the default research workflow without GP queries.
+Use `result.json.wall_time_result` for the strict wall-time score. For an
+interrupted campaign, pass `args.resume-from=<campaign-directory>` (deducts
+prior elapsed runtime and labels results as `cumulative_runtime`, not
+uninterrupted official runs).

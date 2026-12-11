@@ -52,21 +52,6 @@ and budget checks run before task artifacts are written, so a rejected resume
 leaves schemas, logs, feedback and checkpoints intact. The initial `config.json`
 stays frozen; `budget.json` and resume events record updated limits and usage.
 
-## Real Campaign Example
-
-The evaluator-backed LCB N4H4 campaign below uses real 300-second GPU training
-evaluations. All 100 requested LCB iterations completed; 99 outer candidates
-reached real training, and the best finite `val_bpb` improved from `0.986220`
-during warm-up to `0.981844`.
-
-![NanoGPT LCB trajectory](../../assets/examples/real_100_20260809/nanogpt_lcb_100.png)
-
-See the [campaign provenance and evidence boundary](../../assets/examples/real_100_20260809/README.md).
-The launcher completed with return code 0. Three failed warm-up evaluations and
-one invalid outer candidate at iteration 83 were excluded from GP fitting. This
-single completed campaign is not a controlled causal estimate of the LDM
-component.
-
 ## Environment
 
 For real LLM-backed runs, configure an OpenAI-compatible endpoint through the

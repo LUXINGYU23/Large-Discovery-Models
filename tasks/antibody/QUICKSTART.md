@@ -169,7 +169,7 @@ env -u LLM_BASE_URL -u LLM_API_KEY -u LLM_MODEL_NAME -u LLM_MODEL \
   pytest -q tests tasks/antibody/tests
 ```
 
-The validated clean-room suite reported `352 passed`.
+Confirm all tests pass without requiring external credentials or Absolut.
 
 ## 11. Clear Runtime Secrets
 

@@ -82,26 +82,25 @@ conda env update -n markush-dock \
 Use environment variables so credentials do not appear in YAML, dry-run
 output, or process arguments:
 
-The joblib model is not distributed in Git, and no public download URL is
-currently documented. Obtain a compatible artifact from a trusted project
-maintainer or train and validate one locally. Store it at the conventional
-ignored path below or set `G12D` to any external path:
+The `best_g12d_model.joblib` binary is an external artifact (not stored in Git).
+Obtain a compatible copy from a trusted source or train and validate one locally.
+Point `G12D` (or `args.nn-model-path`) to your local file:
 
 ```bash
 export CUDA_VISIBLE_DEVICES=''
-export G12D="$PWD/tasks/small_molecule/resources/models/best_g12d_model.joblib"
+export G12D=/trusted/path/best_g12d_model.joblib
 export LLM_BASE_URL=https://your-model-host.example/v1
 export LLM_API_KEY=your-api-key
 export LLM_MODEL_NAME=your-served-model
 ```
 
-For the published artifact, keep the tracked
-`best_g12d_model_metadata.json` beside the joblib file and verify SHA-256
-`a4c15c1124eced2e8dc80a18fdf94752da106168209d804002b0defbf63986ed`.
-For an external location, copy the metadata sidecar next to the model if you
-want the scorer and preflight to enforce that checksum. Joblib uses
-pickle-compatible deserialization and can execute code, so never load an
-artifact from an untrusted source.
+Keep the tracked `tasks/small_molecule/resources/models/best_g12d_model_metadata.json`
+sidecar beside the joblib file (or place the external file at the Git-ignored
+path `tasks/small_molecule/resources/models/best_g12d_model.joblib`) so
+`tasks/small_molecule/core/dependencies.py` and the scorer automatically verify
+SHA-256 `a4c15c1124eced2e8dc80a18fdf94752da106168209d804002b0defbf63986ed`.
+Joblib uses pickle-compatible deserialization and can execute code, so never
+load an artifact from an untrusted source.
 
 When credentials are supplied as a protected JSON file with `url`, `key`, and
 `model` fields, load them without copying the file into the checkout:
@@ -214,8 +213,7 @@ CUDA_VISIBLE_DEVICES='' uv run --locked --project tasks/small_molecule \
 ```
 
 Inspect `rounds.jsonl` for the selected molecule, `failed_evaluations`, Vina
-score, and activity score. The validated clean-room suite reported `479 passed,
-12 skipped`.
+score, and activity score, and confirm the test suite passes.
 
 ## 11. Clear Runtime Secrets
 
