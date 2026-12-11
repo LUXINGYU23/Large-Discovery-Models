@@ -111,17 +111,19 @@ mock test passes.
 The [`rl/`](../rl/README.md) subproject uses Python `>=3.12,<3.13`
 ([`rl/pyproject.toml`](../rl/pyproject.toml)) and shares the repository's
 single `ldm_tts/sandbox/` primitive layer, root `harnesses/pi/` (`0.5.0`)
-sidecar, and root `scripts/remote_run.py` runner. Install Node.js dependencies
-for both `harnesses/pi` and `rl/tools/pi_normalize` when running Pi replay or
-sidecar recovery tests:
+sidecar, and root `scripts/remote_run.py` runner. Running the full `rl/tests/`
+suite in a fresh snapshot requires installing/building Node.js dependencies for
+both `harnesses/pi` and `rl/tools/pi_normalize` inside that snapshot, plus
+`discovery_suite` on `PYTHONPATH` (injected via `extra_pythonpath` on `h20-rl`
+for full test collection such as `rl/tests/test_reward_qei.py`):
 
 ```bash
 # Run the full RL suite on the configured RL compute host (Python 3.12 + [s3] extra)
 ./rl/scripts/remote_run.sh --worktree . --slot my-rl --extra s3 -- bash -lc '
   set -euo pipefail
-  npm --prefix ../harnesses/pi ci
+  npm --prefix ../harnesses/pi ci --no-audit --no-fund
   npm --prefix ../harnesses/pi run build
-  npm --prefix tools/pi_normalize ci
+  npm --prefix tools/pi_normalize ci --no-audit --no-fund
   python -m pytest -q tests/
 '
 
@@ -142,17 +144,26 @@ smoke lanes.
 ### Remote Test Execution (`scripts/remote_run.sh` & `rl/scripts/remote_run.sh`)
 
 To execute tests on a remote SSH compute host or inside a Delta cloud sandbox
-without running heavy workloads locally, copy
-[`config/remote.example.yaml`](../config/remote.example.yaml) (and/or
-[`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml) for the
-`h20-rl` Python 3.12 target) to `~/.config/ldm/remote.yaml` (or pass
-`--remote-config FILE`) and run:
+without running heavy workloads locally, configure remote targets outside Git.
+Note that [`config/remote.example.yaml`](../config/remote.example.yaml) and
+[`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml) are **not
+interchangeable**: if you use a single shared `~/.config/ldm/remote.yaml`,
+merge both the root target (e.g. `h20` / `ssh-host`, Python 3.11) and the RL
+target (`h20-rl`, Python 3.12) while keeping `default` on the root target (e.g.
+`default: h20`), or keep them in separate files and pass `--remote-config FILE`
+/ set `LDM_REMOTE_CONFIG`. Full `rl/tests/` collection requires
+`discovery_suite` via `extra_pythonpath` and same-snapshot Node setup:
 
 ```bash
 ./scripts/remote_run.sh --worktree . --slot my-slot -- \
   python -m pytest -q --cov=ldm_tts --cov-branch --cov-fail-under=80 tests/
-./rl/scripts/remote_run.sh --worktree . --slot my-rl-slot --extra s3 -- \
+./rl/scripts/remote_run.sh --worktree . --slot my-rl-slot --extra s3 -- bash -lc '
+  set -euo pipefail
+  npm --prefix ../harnesses/pi ci --no-audit --no-fund
+  npm --prefix ../harnesses/pi run build
+  npm --prefix tools/pi_normalize ci --no-audit --no-fund
   python -m pytest -q tests/
+'
 ./scripts/remote_run.sh --worktree . --slot my-reasyn --project tasks/reasyn -- \
   python -m pytest -q tasks/reasyn/tests
 ./scripts/remote_run.sh --worktree . --slot my-delta --remote delta-cpu --no-venv -- \

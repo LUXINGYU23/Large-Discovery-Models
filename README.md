@@ -141,8 +141,10 @@ the same unified LDM substrate:
   (optional `[s3]` extra, zero vendor-specific hardcoding), SQLite or PostgreSQL
   index and queue, Harbor/Sandbox episode runners, Docker/Sandbox scorers, TTS
   Route B with parallel batch scoring (`_BatchEvaluator`) and `0.5.0` sidecar
-  recovery, pure-NumPy additive mixed-kernel GP, three conserved group reward
-  formulations, snapshot and four-table exports, and a generic controller image
+  recovery, pure-NumPy additive mixed-kernel GP, three group reward formulations
+  (`measured_attribution` with total-reward conservation checks, independent
+  `qei_single`, and marginal-gain `qei_marginal`), snapshot and four-table
+  exports, and a generic controller image
   definition ([`rl/docker/controller/Dockerfile`](rl/docker/controller/Dockerfile)).
 - **Zero-duplication shared layers**: `ldm_rl` installs the root package as an
   editable path dependency and reuses the single repository-wide

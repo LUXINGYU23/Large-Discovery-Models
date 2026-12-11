@@ -1,11 +1,13 @@
 # Cloud Sandbox And Unified Harness Runtime
 
-LDM supports running persistent Pi research sessions, compiled optimization
-policies, and RL production workflows across local and cloud execution modes
-behind one shared harness assembly layer (`ldm_tts.harness.HarnessRuntime`),
-one shared Pi sidecar (`harnesses/pi/`, protocol `0.5.0`), and **one single
-repository-wide sandbox primitive package (`ldm_tts/sandbox/`)** reused without
-duplication by both `ldm_tts` and `rl/` (`ldm_rl`).
+LDM-TTS supports running persistent Pi research sessions and compiled
+optimization policies across local and cloud execution modes behind one shared
+harness assembly layer (`ldm_tts.harness.HarnessRuntime`). Both `ldm_tts` and
+`rl/` (`ldm_rl`) share the repository's single Pi sidecar (`harnesses/pi/`,
+protocol `0.5.0`) and **single repository-wide sandbox primitive package
+(`ldm_tts/sandbox/`)** without duplication, while RL TTS Route B is assembled
+by `TeacherPi` from RL's `deploy.yaml` rather than `HarnessRuntime` or
+`LDM_HARNESS_RUNTIME_CONFIG`.
 
 **Local zero-regression guarantee**: when you omit all new runtime flags, do
 not declare top-level `sandbox:` in experiment YAML, and leave
@@ -279,9 +281,11 @@ are stateless, transient execution environments** (`shared_workspace: false`):
   to local filesystem storage + SQLite and provides optional extras (`--extra s3`
   for generic S3-compatible object storage in `rl/src/ldm_rl/storage/s3.py`
   supporting prefix isolation, `Content-MD5`, `addressing_style: virtual` for
-  virtual-hosted-style endpoints, and auto-reloading `credentials_file` without
-  vendor-specific hardcoding; `--extra postgres` for shared PostgreSQL
-  index/queue). See [RL storage backends](../rl/docs/config/backends.md) and
+  virtual-hosted-style endpoints, and `credentials_file` reloading when the
+  credentials JSON includes an `expiration` timestamp — static files without
+  `expiration` are loaded once per `S3Storage` client — without vendor-specific
+  hardcoding; `--extra postgres` for shared PostgreSQL index/queue). See
+  [RL storage backends](../rl/docs/config/backends.md) and
   [RL cloud runbook](../rl/docs/runbook/cloud.md).
 
 ---
@@ -311,13 +315,14 @@ once under `ldm_tts/sandbox/{base,delta,docker,fake,layout,ledger,transfer}.py`:
     inline decoding and `{path}/summary` + `log_file` fallback retrieval when
     CLI stdout is truncated.
 - **Transient-network resilience & atomic reads**:
-  - Idempotent operations (`create` with `--idempotency-key`,
-    `working-directory`, `write`, `read`, `stat`, `expose`, `kill`) retry
-    transient network errors up to 3 times with backoff.
+  - Idempotent operations retry transient failures with backoff: `create`
+    (with `--idempotency-key`), `working-directory`, `write`, `read`, `stat`,
+    and `expose` make up to 3 total attempts (2 retries), while `kill` makes up
+    to 4 total attempts (3 retries).
   - `exec` retries **only pre-connect DNS/TCP errors** (`dial tcp`, `lookup `,
-    `no such host`); once an `execution_id` exists, the command is never
-    re-submitted, and unrecoverable post-connect interruptions raise
-    `SandboxUnknownState`.
+    `no such host`, up to 3 total attempts / 2 retries); once an `execution_id`
+    exists, the command is never re-submitted, and unrecoverable post-connect
+    interruptions raise `SandboxUnknownState`.
   - `DeltaCliSandbox.read()` stages downloads into a temporary sibling file and
     replaces the target atomically, preserving any existing local file on error.
 - **Batched `TaskLayout.apply()`**:
@@ -338,12 +343,16 @@ once under `ldm_tts/sandbox/{base,delta,docker,fake,layout,ledger,transfer}.py`:
     provider_name=...)`, which normalizes RL defaults (`delta_cli` ->
     `ldmagent`/`permissions`; `docker` -> `root`/`bind_mount`; `egress: open`;
     `hide_platform_dirs: false`) consistently across initial probes, cached
-    `sandbox_env.json` resumes, episodes, scorers, and TTS Route B so
+    `sandbox_env.json` resumes, RL episodes, and RL TTS Route B so
     `pinInitialization` identity stays stable across restarts.
-  - RL TTS Route B (`rl/src/ldm_rl/tts/`) shares the root `harnesses/pi/`
-    (`0.5.0`) sidecar recovery protocol (`tool_backend.json` pending unsynced
-    sandbox tracking, `sync(resumeSandboxId)`, `release`, `put_resource`, and
-    per-leaf `HarnessInfraError` preservation) alongside parallel batch scoring
+    (`SandboxScorerRunner` invokes the shared `SandboxProvider` directly without
+    applying `TaskLayout` or `resolve_layout`.)
+  - RL TTS Route B (`rl/src/ldm_rl/tts/`, assembled by `TeacherPi` from RL's
+    `deploy.yaml` and not controlled by root `LDM_HARNESS_RUNTIME_CONFIG`)
+    shares the root `harnesses/pi/` (`0.5.0`) sidecar recovery protocol
+    (`tool_backend.json` pending unsynced sandbox tracking,
+    `sync(resumeSandboxId)`, `release`, `put_resource`, and per-leaf
+    `HarnessInfraError` preservation) alongside parallel batch scoring
     (`_BatchEvaluator`). See [RL architecture](../rl/docs/architecture.md) and
     [RL sandbox configuration](../rl/docs/config/sandbox.md).
 
@@ -469,19 +478,29 @@ either an SSH compute host (`driver: ssh`) or a Delta cloud sandbox
 (`driver: delta_sandbox`). It exports both `LDM_PILOT_EVALUATION_COMMIT` and
 `LDM_RL_COMMIT`, supports `--project`, `--workdir`, and repeatable `--extra`
 flags for `uv sync`, and automatically adds `<snapshot>/<project>/src` plus any
-configured target `extra_pythonpath` entries to `PYTHONPATH`. Copy
-[`config/remote.example.yaml`](../config/remote.example.yaml) (or
-[`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml)) to
-`~/.config/ldm/remote.yaml` (or pass `--remote-config FILE` / set
-`LDM_REMOTE_CONFIG`):
+configured target `extra_pythonpath` entries to `PYTHONPATH`. Note that
+[`config/remote.example.yaml`](../config/remote.example.yaml) and
+[`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml) are **not
+interchangeable**: if you share a single `~/.config/ldm/remote.yaml`, merge both
+the root target (e.g. `h20` / `ssh-host`, Python 3.11) and the RL target
+(`h20-rl`, Python 3.12) while keeping `default` on the root target (for example
+`default: h20`), or keep them in separate files and pass `--remote-config FILE`
+/ set `LDM_REMOTE_CONFIG`. Full `rl/tests/` collection also requires
+`discovery_suite` on `PYTHONPATH` (via `extra_pythonpath` on `h20-rl`) and
+installing/building the Node dependencies inside the same snapshot:
 
 ```bash
 # Run root tests on the default SSH target (Python 3.11)
 ./scripts/remote_run.sh --worktree . --slot my-check -- python -m pytest -q tests/
 
-# Run RL tests on the RL SSH target (Python 3.12, installing optional [s3] extra)
-./rl/scripts/remote_run.sh --worktree . --slot my-rl-check --extra s3 -- \
+# Run the full RL suite on h20-rl (Python 3.12 + [s3] extra; requires discovery_suite via extra_pythonpath)
+./rl/scripts/remote_run.sh --worktree . --slot my-rl-check --extra s3 -- bash -lc '
+  set -euo pipefail
+  npm --prefix ../harnesses/pi ci --no-audit --no-fund
+  npm --prefix ../harnesses/pi run build
+  npm --prefix tools/pi_normalize ci --no-audit --no-fund
   python -m pytest -q tests/
+'
 
 # Run a task subproject test suite with its own isolated venv
 ./scripts/remote_run.sh --worktree . --slot my-reasyn --project tasks/reasyn -- \
