@@ -168,6 +168,15 @@ def classify_leaf(
         for identifier in (turn_id, profile_id)
     ):
         associated_error = error_text
+    recovery = _json(turn_root / "history-recovery.json", {})
+    if (
+        not events
+        and not tool_backend
+        and not recovery
+        and not (turn_root / "attempts").exists()
+        and not provider_error.search(associated_error)
+    ):
+        return LeafResult(profile_id, turn_id, "infra_failure", "env_error", resumed, [])
     if (
         not any(success for success, _ in responses)
         or last.get("type") == "provider_transport_error"
@@ -178,7 +187,6 @@ def classify_leaf(
     ):
         return LeafResult(profile_id, turn_id, "infra_failure", "provider_error", resumed, [])
 
-    recovery = _json(turn_root / "history-recovery.json", {})
     failure = (recovery.get("failure") or {}).get("message", "")
     if re.search(r"wall[- ]time limit reached", failure, re.IGNORECASE):
         return LeafResult(profile_id, turn_id, "policy_failure", "timeout", resumed, [])

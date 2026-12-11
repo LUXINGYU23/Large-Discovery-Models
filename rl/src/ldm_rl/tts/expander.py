@@ -79,7 +79,7 @@ class TeacherTreeExpander:
         atomic_json_write(root / "gp" / f"r{t}.json", self.adapter.gp_snapshot())
         receipts = root / "receipts"
         receipts.mkdir(parents=True, exist_ok=True)
-        (receipts / f"r{t}.jsonl").touch(exist_ok=True)
+        (receipts / f"r{t + 1}.jsonl").touch(exist_ok=True)
         return {"inputs": visible, "remaining_evaluations": remaining, "instruction": view["instruction"]}
 
     def expand(self, request):
@@ -126,13 +126,17 @@ class TeacherTreeExpander:
         saved = json.loads(leaves_path.read_text())["leaves"] if leaves_path.exists() else None
         error: HarnessError | None = None
         if saved is None:
+            started = False
             try:
                 with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract,
                                          fork_sources=prepared["sources"]) as client:
+                    started = True
                     client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"),
                                     recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
-            except HarnessError as exc:
+            except HarnessInfraError as exc:
                 error = exc
+            except HarnessError as exc:
+                error = exc if started else HarnessInfraError(f"branch sidecar failed to start: {exc}")
         classified = None
         if saved is None:
             classified = [classify_leaf(root, turn.profile_id, turn.turn_id, error) for turn in turns]
@@ -195,5 +199,8 @@ class TeacherTreeExpander:
             atomic_json_write(leaves_path, {
                 "round": t, "main_node_id": f"main_{t + 1:04d}", "history_cursor": len(history), "leaves": leaves,
             })
+        receipts = self.runtime.run_dir / "receipts"
+        receipts.mkdir(parents=True, exist_ok=True)
+        (receipts / f"r{t + 1}.jsonl").touch(exist_ok=True)
         self.coordinator.commit(prepared, panel_leaves, proposal_keys)
         return ExpansionResult(proposals=tuple(proposals), schema_update={} if not proposals else None)
