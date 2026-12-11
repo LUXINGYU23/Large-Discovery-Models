@@ -310,7 +310,7 @@ class MixedVectorEncoder(BaseDBEncoder):
                 raw_disc = doc[f['key']]
                 if not isinstance(raw_disc, list) or len(raw_disc) != f['length']:
                     raise ValueError('invalid discrete field')
-                disc_vals = [_exact_int(v) for v in raw_disc]
+                disc_vals = [_strict_int(v) for v in raw_disc]
                 cats += disc_vals
                 normalized[f['key']] = disc_vals
             for f in p['continuous_fields']:
@@ -627,7 +627,7 @@ class BinaryStructureEncoder(BaseDBEncoder):
         h, w, blocks = p['height'], p['width'], p['block_grid']
         if set(doc) == {p['grid_key']}:
             grid = np.asarray(doc[p['grid_key']], dtype=object)
-            if grid.shape != (h, w) or any(isinstance(x, bool) or x not in (0, 1) for x in grid.flat):
+            if grid.shape != (h, w) or any(type(x) is not int or x not in (0, 1) for x in grid.flat):
                 raise ValueError('invalid grid')
             grid = grid.astype(float)
         elif set(doc) == {p['bands_key']}:
@@ -636,12 +636,12 @@ class BinaryStructureEncoder(BaseDBEncoder):
                 if not isinstance(band, list) or len(band) != 3:
                     raise ValueError('invalid band')
                 height, start, runs = band
-                height, start = _exact_int(height), _exact_int(start)
+                height, start = _strict_int(height), _strict_int(start)
                 if height <= 0 or start not in (0, 1) or not isinstance(runs, list):
                     raise ValueError('invalid band')
                 row, bit = [], start
                 for run in runs:
-                    run = _exact_int(run)
+                    run = _strict_int(run)
                     if run <= 0:
                         raise ValueError('invalid run')
                     row.extend([bit] * run)

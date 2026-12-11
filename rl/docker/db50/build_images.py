@@ -169,15 +169,15 @@ def atomic_json(path, value):
     os.replace(temp, path)
 
 
-def _case_timeout_sec(task):
-    case_yaml = ROOT / "rl/src/ldm_rl/cases/db50" / task / "case.yaml"
-    if not case_yaml.is_file():
+def _case_timeout_sec(task, case_yaml=None):
+    path = Path(case_yaml) if case_yaml is not None else (ROOT / "rl/src/ldm_rl/cases/db50" / task / "case.yaml")
+    if not path.is_file():
         return 1800
-    for line in case_yaml.read_text(encoding="utf-8").splitlines():
-        match = re.match(r"^\s*timeout_sec:\s*(\d+)\s*$", line)
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\s*timeout_sec:\s*(\d+)\s*(?:#.*)?$", line)
         if match:
             return int(match.group(1))
-    return 1800
+    raise RuntimeError(f"missing scorer.timeout_sec in {path}")
 
 
 def verify_scorer(image, tasks, cache, out):

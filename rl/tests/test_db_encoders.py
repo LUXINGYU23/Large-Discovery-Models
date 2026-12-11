@@ -272,6 +272,10 @@ def test_photonics_canonical_bands_are_scorer_compatible(tmp_path):
         height += rows
     assert height == 160
     assert enc.canonicalize(canonical) == enc.canonicalize(bands)
+    # Upstream D684 score.py strictly requires JSON ints (not floats like 40.0).
+    assert enc.canonicalize('{"bands":[[30.0,0,[60,40,60]],[50,0,[60,40,60]],[80,1,[160]]]}') is None
+    assert enc.canonicalize('{"bands":[[30,0.0,[60,40,60]],[50,0,[60,40,60]],[80,1,[160]]]}') is None
+    assert enc.canonicalize('{"bands":[[30,0,[60.0,40,60]],[50,0,[60,40,60]],[80,1,[160]]]}') is None
 
 
 def test_d218_three_filters(tmp_path):
@@ -398,3 +402,5 @@ def test_d830_slack_must_be_scalar(tmp_path):
         'discrete_fields': [{'key': 't', 'length': 1}]})
     assert enc.canonicalize({'slack_vm_pu': 1.0, 't': [0]}) is not None
     assert enc.canonicalize({'slack_vm_pu': [1.0], 't': [0]}) is None
+    assert enc.canonicalize('{"slack_vm_pu":1.0,"t":[0.0]}') is None
+    assert enc.canonicalize({'slack_vm_pu': 1.0, 't': [0.0]}) is None

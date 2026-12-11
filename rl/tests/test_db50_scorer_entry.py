@@ -341,6 +341,13 @@ def test_controller_probe_checks_all_configurations(tmp_path):
         controller_probe.verify_cases(cases, manifest, low_timeout_loader)
     assert build._case_timeout_sec("D792") == 600
     assert build._case_timeout_sec("D794") == 420
+    commented = tmp_path / "commented_case.yaml"
+    commented.write_text("scorer:\n  timeout_sec: 600  # measured D792 cap\n", encoding="utf-8")
+    assert build._case_timeout_sec("D792", case_yaml=commented) == 600
+    missing_timeout = tmp_path / "no_timeout_case.yaml"
+    missing_timeout.write_text("scorer:\n  threads: 1\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="missing scorer.timeout_sec"):
+        build._case_timeout_sec("D792", case_yaml=missing_timeout)
 
     (cases / "D304/case.yaml").unlink()
     with pytest.raises(ValueError, match="50 scorer tasks"):

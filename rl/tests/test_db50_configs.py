@@ -524,3 +524,31 @@ def test_task_instructions_require_single_candidate_files_and_sync_helpers(tmp_p
     assert rebuilt["counts"]["baseline_embedded"] == 46
     assert rebuilt["counts"]["baseline_embedded_exact_dict"] == 44
 
+    # Online sync into an empty directory fetches baseline.json via _hf_get (no undefined symbols).
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    try:
+        fresh_dir = tmp_path / "db50_online"
+        def fake_download_public(tid, out_dir, token, siblings=None):
+            pub = out_dir / tid / "public"
+            pub.mkdir(parents=True, exist_ok=True)
+            (pub / "task.md").write_text(f"# {tid}\n", encoding="utf-8")
+            (pub / "public_spec.json").write_text(
+                json.dumps({"baseline_candidate": {"v": tid}}), encoding="utf-8"
+            )
+            return ["public_spec.json"]
+        mp.setattr(sync_mod, "_load_hf_token", lambda: "tok")
+        mp.setattr(sync_mod, "_download_task_public", fake_download_public)
+        mp.setattr(
+            sync_mod,
+            "_hf_get",
+            lambda url, token: json.dumps({"v": url.split("/final/tasks/")[1].split("/")[0]}).encode("utf-8"),
+        )
+        mp.setattr(sync_mod, "sanitize_submission_instructions", lambda tid, pub_dir: False)
+        assert sync_mod.main(["--out-dir", str(fresh_dir), "--workers", "2"]) == 0
+        online_reg = yaml.safe_load((fresh_dir / "registry.yaml").read_text(encoding="utf-8"))
+        assert online_reg["counts"]["baseline_embedded"] == 50
+    finally:
+        mp.undo()
+

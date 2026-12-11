@@ -7,7 +7,6 @@ import json
 import subprocess
 from pathlib import Path
 
-
 MIN_TIMEOUTS = {"D791": 600, "D792": 600, "D794": 420, "D802": 420}
 
 

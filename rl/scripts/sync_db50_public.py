@@ -16,6 +16,7 @@ import json
 import os
 import re
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -895,6 +896,7 @@ _MD_ANCHOR_SENTENCE_RE = re.compile(
     r"|The published reference plan \(`incumbent_target_score`\) scores (?:[^.\n]|\.\d)+\."
     r"|The published target costs (?:[^.\n]|\.\d)+\(incumbent_target_score\)\."
     r"|The target is \*\*\d+\*\* time units\."
+    r"|Normalized progress is \([^)\n]+\)\s*/\s*(?:[^.\n]|\.\d)+\."
     r"|The published `?\([^)]+\)`? ConStellaration leaderboard reference achieves `incumbent_score = [^`]+`\."
     r"|The strictest published single-boundary ConStellaration leaderboard champion achieves `incumbent_score = [^`]+`\."
     r")",
@@ -1151,10 +1153,12 @@ def main(argv: list[str] | None = None) -> int:
                 _download_task_public(tid, args.out_dir, token, siblings)
                 rel = f"final/tasks/{tid}/tests/_verifier_refs/baseline.json"
                 if siblings is None or rel in siblings:
+                    url = f"https://huggingface.co/datasets/{HF_REPO}/resolve/{HF_COMMIT}/{rel}"
                     try:
-                        (downloaded_baselines_dir / f"{tid}.json").write_bytes(_hf_download(rel, token))
-                    except Exception:
-                        pass
+                        (downloaded_baselines_dir / f"{tid}.json").write_bytes(_hf_get(url, token))
+                    except urllib.error.HTTPError as exc:
+                        if exc.code != 404:
+                            raise
             with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
                 futs = {
                     pool.submit(_fetch_task_and_baseline, row["task_id"]): row["task_id"]

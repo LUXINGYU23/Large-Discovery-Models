@@ -224,19 +224,24 @@ def test_no_oracle_incumbent_anchors_in_public_specs_or_instructions():
 
             _walk(obj)
         md_text = (pub / "task.md").read_text(encoding="utf-8")
+        numeric_norm_re = re.compile(r"normalized\s+(?:progress|score|reward)\s+is\s*\([^)\n]+\)\s*/\s*\d", re.IGNORECASE)
         for lineno, line in enumerate(md_text.splitlines(), 1):
             low = line.lower()
-            if any(
-                w in low
-                for w in (
-                    "incumbent",
-                    "frozen record",
-                    "frozen_record",
-                    "reward = 1",
-                    "reward=(",
-                    "frontier target",
-                    "published human frontier",
+            if (
+                any(
+                    w in low
+                    for w in (
+                        "incumbent",
+                        "frozen record",
+                        "frozen_record",
+                        "reward = 1",
+                        "reward=(",
+                        "frontier target",
+                        "published human frontier",
+                    )
                 )
-            ) or any(re.search(r"(?<![0-9.])" + re.escape(tok) + r"(?![0-9])", line) for tok in tokens):
+                or numeric_norm_re.search(line)
+                or any(re.search(r"(?<![0-9.])" + re.escape(tok) + r"(?![0-9])", line) for tok in tokens)
+            ):
                 residuals.append(f"{tid}/task.md:{lineno}: {line[:80]}")
     assert not residuals, "Oracle incumbent anchor leaked into public view:\n" + "\n".join(residuals)
