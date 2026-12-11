@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import os
 import signal
@@ -758,3 +759,350 @@ def test_exec_summary_fallback_to_log_file_sync_exec_and_error_propagation(
     monkeypatch.setattr(provider, "read", fake_read_gone)
     with pytest.raises(SandboxGone):
         provider.exec("sid-gone", "true", timeout_sec=10, cancel=threading.Event())
+
+
+@pytest.mark.parametrize("use_cancel", [False, True])
+def test_exec_inline_base64_skips_read_and_falls_back_on_mismatch_or_large(
+    monkeypatch: pytest.MonkeyPatch,
+    use_cancel: bool,
+) -> None:
+    """Both sync and cancellable exec decode <=4KB base64 inline and fall back to read on invalid/large/timeout."""
+    provider = DeltaCliSandbox()
+    out_bytes = b'{"ok": true}\n'
+    err_bytes = b"warn\x00line"
+    out_b64 = base64.b64encode(out_bytes).decode("ascii")
+    err_b64 = base64.b64encode(err_bytes).decode("ascii")
+
+    def run_exec(summary: dict[str, Any], *, timed_out: bool = False) -> tuple[Any, list[str]]:
+        reads: list[str] = []
+
+        def fake_read(sid: str, remote_path: str, target: Path) -> None:
+            reads.append(remote_path)
+            if remote_path.endswith("/out"):
+                Path(target).write_bytes(b"from-read-out")
+            elif remote_path.endswith("/err"):
+                Path(target).write_bytes(b"from-read-err")
+            else:
+                raise AssertionError(f"unexpected read: {remote_path}")
+
+        monkeypatch.setattr(provider, "read", fake_read)
+        if use_cancel:
+            monkeypatch.setattr(provider, "_call", lambda args, **kw: _reply(data={"execution_id": "exec-b64"}))
+            frame = (
+                {"type": "complete", "finished": True, "exit_code": -1, "error": "timeout"}
+                if timed_out
+                else {"type": "complete", "finished": True, "exit_code": 0, "result_summary": summary}
+            )
+            monkeypatch.setattr(provider, "_stream_execution", lambda *a, **kw: (False, frame, "", 0))
+            res = provider.exec("sid-b64", "echo ok", timeout_sec=10, cancel=threading.Event())
+        else:
+            reply = (
+                _reply(11, error={"type": "timeout"}, data={"result_summary": summary})
+                if timed_out
+                else _reply(data={"result_summary": summary})
+            )
+            monkeypatch.setattr(provider, "_call", lambda args, **kw: reply)
+            res = provider.exec("sid-b64", "echo ok", timeout_sec=10)
+        return res, reads
+
+    # 1. Valid inline stdout + stderr (including NUL bytes) skips read() completely.
+    res_ok, reads_ok = run_exec(
+        {
+            "rc": 0,
+            "out": len(out_bytes),
+            "err": len(err_bytes),
+            "out_b64": out_b64,
+            "err_b64": err_b64,
+        }
+    )
+    assert (res_ok.exit_code, res_ok.stdout, res_ok.stderr, res_ok.timed_out) == (0, out_bytes, err_bytes, False)
+    assert reads_ok == []
+
+    # 2. >4KB output (empty *_b64) falls back to read().
+    res_large, reads_large = run_exec({"rc": 0, "out": 5000, "err": 0, "out_b64": "", "err_b64": ""})
+    assert res_large.stdout == b"from-read-out" and res_large.stderr == b""
+    assert len(reads_large) == 1 and reads_large[0].endswith("/out")
+
+    # 3. Corrupted base64 falls back to read().
+    res_bad_b64, reads_bad_b64 = run_exec({"rc": 0, "out": 5, "err": 0, "out_b64": "not!valid!b64", "err_b64": ""})
+    assert res_bad_b64.stdout == b"from-read-out"
+    assert len(reads_bad_b64) == 1 and reads_bad_b64[0].endswith("/out")
+
+    # 4. Decoded byte length mismatch against summary["out"] falls back to read().
+    res_len_mismatch, reads_len_mismatch = run_exec(
+        {"rc": 0, "out": len(out_bytes) + 1, "err": 0, "out_b64": out_b64, "err_b64": ""}
+    )
+    assert res_len_mismatch.stdout == b"from-read-out"
+    assert len(reads_len_mismatch) == 1 and reads_len_mismatch[0].endswith("/out")
+
+    # 5. Timed-out execution never trusts inline base64 and falls back to read().
+    res_to, reads_to = run_exec(
+        {"rc": 0, "out": len(out_bytes), "err": 0, "out_b64": out_b64, "err_b64": ""},
+        timed_out=True,
+    )
+    assert res_to.timed_out and res_to.exit_code is None
+    assert res_to.stdout == b"from-read-out" and res_to.stderr == b"from-read-err"
+    assert len(reads_to) == 2
+
+
+@pytest.mark.parametrize("use_cancel", [False, True])
+def test_exec_summary_file_fallback_still_decodes_inline_base64(
+    monkeypatch: pytest.MonkeyPatch,
+    use_cancel: bool,
+) -> None:
+    """When CLI response omits result_summary, reading {path}/summary still decodes inline base64 without /out read."""
+    provider = DeltaCliSandbox()
+    payload = b"inline-via-summary-file"
+    summary_json = json.dumps(
+        {
+            "rc": 3,
+            "out": len(payload),
+            "err": 0,
+            "out_b64": base64.b64encode(payload).decode("ascii"),
+            "err_b64": "",
+        }
+    )
+    read_paths: list[str] = []
+
+    def fake_read(sid: str, remote_path: str, target: Path) -> None:
+        read_paths.append(remote_path)
+        if remote_path.endswith("/summary"):
+            Path(target).write_text(summary_json + "\n", encoding="utf-8")
+            return
+        raise AssertionError(f"should not read /out or /err when summary has inline b64: {remote_path}")
+
+    monkeypatch.setattr(provider, "read", fake_read)
+    if use_cancel:
+        def fake_call(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+            if args[0] == "run-bg":
+                return _reply(data={"execution_id": "exec-fb-b64"})
+            if args[0] == "logs":
+                return _reply(data={"finished": True, "exit_code": 0})
+            raise AssertionError(f"unexpected call: {args}")
+
+        monkeypatch.setattr(provider, "_call", fake_call)
+        monkeypatch.setattr(provider, "_stream_execution", lambda *a, **kw: (False, None, "", 0))
+        res = provider.exec("sid-fb", "echo hi", timeout_sec=10, cancel=threading.Event())
+    else:
+        monkeypatch.setattr(provider, "_call", lambda *a, **kw: _reply(data={"exit_code": 0}))
+        res = provider.exec("sid-fb", "echo hi", timeout_sec=10)
+
+    assert (res.exit_code, res.stdout, res.stderr, res.timed_out) == (3, payload, b"", False)
+    assert len(read_paths) == 1 and read_paths[0].endswith("/summary")
+
+
+def test_exec_shell_wrapper_inlines_small_and_skips_over_4096_in_real_bash(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Execute the real generated shell wrapper in bash to verify 4096B threshold, binary data, and /summary file."""
+    provider = DeltaCliSandbox()
+
+    def run_wrapper(command: str) -> tuple[dict[str, Any], dict[str, Any], Path]:
+        captured: list[str] = []
+
+        def fake_call(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+            captured.append(str(args[args.index("--command") + 1]))
+            return _reply(data={"result_summary": {"rc": 0, "out": 0, "err": 0}})
+
+        monkeypatch.setattr(provider, "_call", fake_call)
+        provider.exec("sid-wrap", command, timeout_sec=10)
+        wrapper = captured[0].replace("/ldm/exec/", f"{tmp_path}/exec/")
+        proc = subprocess.run(["bash", "-c", wrapper], capture_output=True, text=True, check=True)
+        stdout_summary = json.loads(proc.stdout.strip())
+        exec_dirs = sorted((tmp_path / "exec").iterdir(), key=lambda p: p.stat().st_mtime)
+        exec_dir = exec_dirs[-1]
+        file_summary = json.loads((exec_dir / "summary").read_text(encoding="utf-8").strip())
+        return stdout_summary, file_summary, exec_dir
+
+    # Exact 4096 bytes stdout + binary stderr (with NUL) -> both inlined and written to /summary.
+    s_small, f_small, _ = run_wrapper(
+        "python3 -c 'import sys; sys.stdout.buffer.write(b\"A\" * 4096); sys.stderr.buffer.write(b\"x\\x00y\")'; exit 7"
+    )
+    assert s_small == f_small
+    assert s_small["rc"] == 7 and s_small["out"] == 4096 and s_small["err"] == 3
+    assert base64.b64decode(s_small["out_b64"]) == b"A" * 4096
+    assert base64.b64decode(s_small["err_b64"]) == b"x\x00y"
+
+    # 4097 bytes stdout -> NOT inlined (out_b64 == ""), raw file still intact at {path}/out.
+    s_big, f_big, big_dir = run_wrapper("python3 -c 'import sys; sys.stdout.buffer.write(b\"B\" * 4097)'")
+    assert s_big == f_big
+    assert s_big["rc"] == 0 and s_big["out"] == 4097 and s_big["out_b64"] == ""
+    assert (big_dir / "out").read_bytes() == b"B" * 4097
+
+
+def test_transient_network_retries_idempotent_ops_and_exec_safety(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Idempotent ops retry transient network errors; exec retries pre-connect only and turns post-connect into unknown."""
+    provider = DeltaCliSandbox()
+    sleeps: list[float] = []
+    monkeypatch.setattr("ldm_tts.sandbox.delta.time.sleep", sleeps.append)
+
+    net_dns = _reply(6, error={"type": "network", "message": "dial tcp: lookup api.delta: i/o timeout"})
+    net_no_host = _reply(6, error={"type": "network", "message": "no such host"})
+    net_post = _reply(6, error={"type": "network", "message": "read SSE stream: context deadline exceeded"})
+
+    calls: list[str] = []
+    sequence = iter(
+        [
+            # create retries network error
+            net_dns,
+            _reply(data={"sandbox_id": "s1"}),
+            # working_dir retries network error
+            net_dns,
+            _reply(data={"path": "/workspace"}),
+            # write retries network error
+            net_dns,
+            _reply(data={}),
+            # read retries network error, then empty unverified triggers stat which also retries network error
+            net_dns,
+            _reply(data={"size": 0, "digest_verified": False}),
+            net_dns,
+            _reply(data={"size": 0}),
+            # expose retries network error
+            net_dns,
+            _reply(data={"public_url": "http://pub"}),
+            # sync exec retries pre-connect DNS error
+            net_dns,
+            _reply(data={"result_summary": {"rc": 0, "out": 0, "err": 0}}),
+            # sync exec post-connect network error does NOT retry and raises SandboxUnknownState
+            net_post,
+            # sync exec exhausted pre-connect DNS error raises SandboxError (not UnknownState) after 3 tries
+            net_no_host,
+            net_no_host,
+            net_no_host,
+            # kill retries network error
+            net_post,
+            _reply(data={"status": "killed"}),
+        ]
+    )
+
+    def fake_call(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(str(args[0]))
+        return next(sequence)
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    src = tmp_path / "src.txt"
+    src.write_text("hi", encoding="utf-8")
+
+    try:
+        assert provider.create(SandboxSpec("img", 1, "1Gi")) == "s1"
+        assert provider.working_dir("s1") == "/workspace"
+        provider.write("s1", "/a", src)
+        dst = tmp_path / "empty.txt"
+        provider.read("s1", "/empty", dst)
+        assert dst.exists()
+        assert provider.expose("s1", 8900) == "http://pub"
+        assert provider.exec("s1", "true", timeout_sec=10).exit_code == 0
+        with pytest.raises(SandboxUnknownState):
+            provider.exec("s1", "true", timeout_sec=10)
+        with pytest.raises(SandboxError) as exc_pre:
+            provider.exec("s1", "true", timeout_sec=10)
+        assert not isinstance(exc_pre.value, SandboxUnknownState)
+        provider.kill("s1")
+    finally:
+        unregister(provider, "s1")
+
+    assert calls == [
+        "create",
+        "create",
+        "working-directory",
+        "working-directory",
+        "write",
+        "write",
+        "read",
+        "read",
+        "stat",
+        "stat",
+        "expose",
+        "expose",
+        "run",
+        "run",
+        "run",
+        "run",
+        "run",
+        "run",
+        "kill",
+        "kill",
+    ]
+    assert sleeps and all(d in (0.5, 1.0) for d in sleeps)
+
+
+def test_cancellable_exec_retry_rules_and_no_resubmit_after_execution_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_exec_cancellable retries pre-connect run-bg, never resubmits after post-connect or execution_id, retries logs."""
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr("ldm_tts.sandbox.delta.time.sleep", lambda _: None)
+
+    net_dns = _reply(6, error={"type": "network", "message": "dial tcp 10.0.0.1:443: i/o timeout"})
+    net_post = _reply(6, error={"type": "network", "message": "unexpected EOF reading response"})
+
+    # 1. Pre-connect DNS error on run-bg retries -> gets execution_id -> stream drops -> logs retries network -> ok!
+    calls: list[str] = []
+    out_b64 = base64.b64encode(b"ok").decode("ascii")
+    seq = iter(
+        [
+            net_dns,
+            _reply(data={"execution_id": "exec-once"}),
+            net_post,
+            _reply(
+                data={
+                    "finished": True,
+                    "exit_code": 0,
+                    "result_summary": {"rc": 0, "out": 2, "err": 0, "out_b64": out_b64, "err_b64": ""},
+                }
+            ),
+        ]
+    )
+
+    def fake_call(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(str(args[0]))
+        return next(seq)
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    monkeypatch.setattr(provider, "_stream_execution", lambda *a, **kw: (False, None, "", 1))
+    res = provider.exec("sid-c", "echo ok", timeout_sec=10, cancel=threading.Event())
+    assert (res.exit_code, res.stdout, res.timed_out) == (0, b"ok", False)
+    assert calls == ["run-bg", "run-bg", "logs", "logs"]
+
+    # 2. Post-connect network error on run-bg does NOT retry and raises SandboxUnknownState.
+    post_calls: list[str] = []
+
+    def fake_post(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        post_calls.append(str(args[0]))
+        return net_post
+
+    monkeypatch.setattr(provider, "_call", fake_post)
+    with pytest.raises(SandboxUnknownState):
+        provider.exec("sid-c", "echo once", timeout_sec=10, cancel=threading.Event())
+    assert post_calls == ["run-bg"]
+
+    # 3. Exhausted network errors on logs polling after getting execution_id raise SandboxUnknownState without resubmit.
+    poll_calls: list[str] = []
+    poll_seq = iter([_reply(data={"execution_id": "exec-poll-fail"}), net_post, net_post, net_post])
+
+    def fake_poll_fail(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        poll_calls.append(str(args[0]))
+        return next(poll_seq)
+
+    monkeypatch.setattr(provider, "_call", fake_poll_fail)
+    with pytest.raises(SandboxUnknownState):
+        provider.exec("sid-c", "echo once", timeout_sec=10, cancel=threading.Event())
+    assert poll_calls == ["run-bg", "logs", "logs", "logs"]
+
+    # 4. Cancel firing during pre-connect retry backoff aborts immediately without resubmitting.
+    cancel = threading.Event()
+    cancel_calls: list[str] = []
+
+    def fake_cancel_during_retry(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        cancel_calls.append(str(args[0]))
+        cancel.set()
+        return net_dns
+
+    monkeypatch.setattr(provider, "_call", fake_cancel_during_retry)
+    res_cancel = provider.exec("sid-c", "echo cancel", timeout_sec=10, cancel=cancel)
+    assert res_cancel.exit_code is None and not res_cancel.timed_out
+    assert cancel_calls == ["run-bg"]

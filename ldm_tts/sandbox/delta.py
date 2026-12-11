@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import json
 import os
@@ -12,7 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -160,6 +161,48 @@ class DeltaCliSandbox:
         return result.returncode, data
 
     @staticmethod
+    def _is_network_error(rc: int | None, result: dict[str, Any]) -> bool:
+        error = result.get("error") or {}
+        return rc == 6 or (isinstance(error, dict) and error.get("type") == "network")
+
+    @staticmethod
+    def _is_pre_connect_network_error(rc: int | None, result: dict[str, Any]) -> bool:
+        if not DeltaCliSandbox._is_network_error(rc, result):
+            return False
+        error = result.get("error") or {}
+        message = str(error.get("message") or "").lower() if isinstance(error, dict) else ""
+        return any(token in message for token in ("dial tcp", "lookup ", "no such host"))
+
+    def _call_retry(
+        self,
+        args: Sequence[object],
+        *,
+        timeout: float = 120,
+        attempts: int = 3,
+        retry_on: Callable[[int | None, dict[str, Any]], bool] | None = None,
+        cancel: threading.Event | None = None,
+        cancel_in_flight: bool = True,
+    ) -> tuple[int | None, dict[str, Any]]:
+        predicate = retry_on or self._is_network_error
+        for attempt in range(attempts):
+            if cancel is not None and cancel.is_set():
+                return None, {}
+            rc, result = self._call(
+                args,
+                timeout=timeout,
+                cancel=cancel if cancel_in_flight else None,
+            )
+            if rc is None or attempt == attempts - 1 or not predicate(rc, result):
+                return rc, result
+            delay = 0.5 * (attempt + 1)
+            if cancel is not None:
+                if cancel.wait(delay):
+                    return None, {}
+            else:
+                time.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    @staticmethod
     def _check(rc: int | None, result: dict[str, Any]) -> dict[str, Any]:
         if result.get("ok") and rc == 0:
             data = result.get("data")
@@ -262,11 +305,19 @@ class DeltaCliSandbox:
                         break
                     error = result.get("error") or {}
                     serialized = json.dumps(error).upper()
-                    retryable = bool((error.get("details") or {}).get("retryable")) or "NOT CACHED" in serialized
+                    retryable = (
+                        bool((error.get("details") or {}).get("retryable"))
+                        or "NOT CACHED" in serialized
+                        or self._is_network_error(rc, result)
+                    )
                     if "TIER_" in serialized or "SUBACCOUNT_" in serialized:
                         retryable = False
                     if not retryable or attempt == 2:
                         raise SandboxCreateError(str(error), retryable=retryable)
+                    time.sleep(0.5 * (attempt + 1))
+                    if pending_signal is not None or is_shutting_down():
+                        aborted_shutdown = pending_signal is None
+                        break
             finally:
                 # Restore original signal handlers BEFORE install_cleanup so _defer is never saved.
                 if is_main:
@@ -291,11 +342,14 @@ class DeltaCliSandbox:
         raise SandboxCreateError("sandbox create did not return a sandbox_id")
 
     def working_dir(self, sandbox_id: str) -> str:
-        rc, result = self._call(["working-directory", sandbox_id])
+        rc, result = self._call_retry(["working-directory", sandbox_id])
         return str(self._check(rc, result)["path"])
 
     def _cancel_execution(self, sandbox_id: str, execution_id: str) -> None:
-        rc, result = self._call(["cancel", sandbox_id, "--execution-id", execution_id], timeout=30)
+        rc, result = self._call_retry(
+            ["cancel", sandbox_id, "--execution-id", execution_id],
+            timeout=30,
+        )
         if rc == 0 and result.get("ok"):
             return
         if self._sandbox_missing(result):
@@ -413,11 +467,22 @@ class DeltaCliSandbox:
             if cancel.is_set():
                 self._cancel_execution(sandbox_id, execution_id)
                 return True, {}
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 with contextlib.suppress(SandboxError):
                     self._cancel_execution(sandbox_id, execution_id)
                 raise SandboxUnknownState("local CLI wait timed out")
-            rc, result = self._call(["logs", sandbox_id, "--execution-id", execution_id], timeout=30)
+            rc, result = self._call_retry(
+                ["logs", sandbox_id, "--execution-id", execution_id],
+                timeout=min(30.0, max(1.0, remaining)),
+                cancel=cancel,
+            )
+            if rc is None:
+                self._cancel_execution(sandbox_id, execution_id)
+                return True, {}
+            if self._is_network_error(rc, result):
+                error = result.get("error") or {}
+                raise SandboxUnknownState(str(error) or f"logs polling failed (exit {rc})")
             data = self._check(rc, result)
             if data.get("finished") is True or data.get("running") is False:
                 return False, data
@@ -448,6 +513,59 @@ class DeltaCliSandbox:
                     return summary
         return {}
 
+    def _resolve_summary(
+        self,
+        sandbox_id: str,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        timed_out: bool,
+        fallback_stdout: str = "",
+    ) -> dict[str, Any]:
+        summary = payload.get("result_summary") or {}
+        if isinstance(summary, str):
+            try:
+                summary = json.loads(summary)
+            except ValueError:
+                summary = {}
+        if not isinstance(summary, dict) or "rc" not in summary:
+            summary = {}
+            for candidate_out in (
+                payload.get("stdout"),
+                payload.get("stdout_tail"),
+                fallback_stdout,
+            ):
+                if isinstance(candidate_out, str) and candidate_out:
+                    extracted = _extract_trailing_summary(candidate_out)
+                    if "rc" in extracted:
+                        summary = extracted
+                        break
+        if not timed_out and "rc" not in summary:
+            summary = self._read_fallback_summary(sandbox_id, path, payload.get("log_file"))
+        if not timed_out and "rc" not in summary:
+            raise SandboxUnknownState("missing command result summary")
+        return summary
+
+    @staticmethod
+    def _decode_inline_output(summary: dict[str, Any], name: str) -> bytes | None:
+        inline = summary.get(f"{name}_b64")
+        expected = summary.get(name)
+        if (
+            not isinstance(inline, str)
+            or not inline
+            or isinstance(expected, bool)
+            or not isinstance(expected, int)
+            or expected <= 0
+        ):
+            return None
+        try:
+            decoded = base64.b64decode(inline, validate=True)
+        except ValueError:
+            return None
+        if len(decoded) != expected:
+            return None
+        return decoded
+
     def _read_exec_outputs(
         self,
         sandbox_id: str,
@@ -457,10 +575,18 @@ class DeltaCliSandbox:
         timed_out: bool,
     ) -> tuple[bytes, bytes]:
         outputs: list[bytes] = []
-        with tempfile.TemporaryDirectory() as temp:
+        temp_dir: tempfile.TemporaryDirectory[str] | None = None
+        try:
             for name in ("out", "err"):
+                if not timed_out:
+                    decoded = self._decode_inline_output(summary, name)
+                    if decoded is not None:
+                        outputs.append(decoded)
+                        continue
                 if timed_out or summary.get(name, 0):
-                    target = Path(temp) / name
+                    if temp_dir is None:
+                        temp_dir = tempfile.TemporaryDirectory()
+                    target = Path(temp_dir.name) / name
                     try:
                         self.read(sandbox_id, f"{path}/{name}", target)
                         outputs.append(target.read_bytes())
@@ -470,6 +596,9 @@ class DeltaCliSandbox:
                         outputs.append(b"")
                 else:
                     outputs.append(b"")
+        finally:
+            if temp_dir is not None:
+                temp_dir.cleanup()
         return outputs[0], outputs[1]
 
     def _exec_cancellable(
@@ -492,7 +621,20 @@ class DeltaCliSandbox:
             "--timeout",
             max(1, int(timeout_sec)),
         ]
-        rc, result = self._call(submit_args, timeout=min(120.0, timeout_sec + 60))
+        rc, result = self._call_retry(
+            submit_args,
+            timeout=min(120.0, timeout_sec + 60),
+            retry_on=self._is_pre_connect_network_error,
+            cancel=cancel,
+            cancel_in_flight=False,
+        )
+        if rc is None:
+            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+        submit_error = result.get("error") or {}
+        if rc == 13 or submit_error.get("type") == "unknown_execution_state":
+            raise SandboxUnknownState(str(submit_error))
+        if self._is_network_error(rc, result) and not self._is_pre_connect_network_error(rc, result):
+            raise SandboxUnknownState(str(submit_error))
         submit_data = self._check(rc, result)
         execution_id = submit_data.get("execution_id")
         if not isinstance(execution_id, str) or not execution_id:
@@ -534,22 +676,13 @@ class DeltaCliSandbox:
         if not timed_out and exit_code not in (0, None):
             raise SandboxError(str(complete.get("error") or f"remote wrapper exited {exit_code}"))
 
-        summary = complete.get("result_summary") or {}
-        if isinstance(summary, str):
-            summary = json.loads(summary)
-        if not isinstance(summary, dict) or "rc" not in summary:
-            candidate_out = streamed_stdout
-            if isinstance(complete.get("stdout"), str) and complete["stdout"]:
-                candidate_out = complete["stdout"]
-            elif isinstance(complete.get("stdout_tail"), str) and complete["stdout_tail"]:
-                candidate_out = complete["stdout_tail"]
-            summary = _extract_trailing_summary(candidate_out)
-
-        if not timed_out and "rc" not in summary:
-            summary = self._read_fallback_summary(sandbox_id, path, complete.get("log_file"))
-        if not timed_out and "rc" not in summary:
-            raise SandboxUnknownState("missing command result summary")
-
+        summary = self._resolve_summary(
+            sandbox_id,
+            path,
+            complete,
+            timed_out=timed_out,
+            fallback_stdout=streamed_stdout,
+        )
         stdout_bytes, stderr_bytes = self._read_exec_outputs(
             sandbox_id,
             path,
@@ -579,8 +712,13 @@ class DeltaCliSandbox:
         q = shlex.quote(path)
         shell = (
             f"mkdir -p {q}; ( {command}\n) >{q}/out 2>{q}/err; rc=$?; "
-            f'printf \'{{"rc":%d,"out":%d,"err":%d}}\\n\' "$rc" '
-            f'"$(stat -c %s {q}/out)" "$(stat -c %s {q}/err)" >{q}/summary; '
+            f"os=$(stat -c %s {q}/out); es=$(stat -c %s {q}/err); ob=''; eb=''; "
+            f"if command -v base64 >/dev/null 2>&1; then "
+            f'[ "$os" -gt 0 ] && [ "$os" -le 4096 ] && ob=$(base64 {q}/out | tr -d \'\\n\'); '
+            f'[ "$es" -gt 0 ] && [ "$es" -le 4096 ] && eb=$(base64 {q}/err | tr -d \'\\n\'); '
+            f"fi; "
+            f'printf \'{{"rc":%d,"out":%d,"err":%d,"out_b64":"%s","err_b64":"%s"}}\\n\' '
+            f'"$rc" "$os" "$es" "$ob" "$eb" >{q}/summary; '
             f"cat {q}/summary"
         )
         if cancel is not None:
@@ -605,29 +743,26 @@ class DeltaCliSandbox:
         ]
         if timeout_sec > 60:
             args += ["--wait", "--cancel-on-timeout"]
-        rc, result = self._call(args, timeout=timeout_sec + 60)
+        rc, result = self._call_retry(
+            args,
+            timeout=timeout_sec + 60,
+            retry_on=self._is_pre_connect_network_error,
+        )
         error = result.get("error") or {}
         data = result.get("data") or {}
         if rc == 13 or error.get("type") == "unknown_execution_state":
             raise SandboxUnknownState(str(error))
+        if self._is_network_error(rc, result) and not self._is_pre_connect_network_error(rc, result):
+            raise SandboxUnknownState(str(error))
         timed_out = rc == 11 or error.get("type") == "timeout" or (rc == 8 and data.get("exit_code") == -1)
         if not timed_out:
             self._check(rc, result)
-        summary = data.get("result_summary") or {}
-        if isinstance(summary, str):
-            summary = json.loads(summary)
-        if not isinstance(summary, dict) or "rc" not in summary:
-            candidate_out = ""
-            if isinstance(data.get("stdout"), str) and data["stdout"]:
-                candidate_out = data["stdout"]
-            elif isinstance(data.get("stdout_tail"), str) and data["stdout_tail"]:
-                candidate_out = data["stdout_tail"]
-            if candidate_out:
-                summary = _extract_trailing_summary(candidate_out)
-        if not timed_out and "rc" not in summary:
-            summary = self._read_fallback_summary(sandbox_id, path, data.get("log_file"))
-        if not timed_out and "rc" not in summary:
-            raise SandboxUnknownState("missing command result summary")
+        summary = self._resolve_summary(
+            sandbox_id,
+            path,
+            data,
+            timed_out=timed_out,
+        )
         stdout_bytes, stderr_bytes = self._read_exec_outputs(
             sandbox_id,
             path,
@@ -644,14 +779,13 @@ class DeltaCliSandbox:
 
     def write(self, sandbox_id: str, path: str, source: Path) -> None:
         source = Path(source)
-        for attempt in range(3):
-            rc, result = self._call(["write", sandbox_id, "--path", path, "--source", source])
-            if rc == 12 and attempt < 2:
-                continue
-            if rc == 12:
-                raise SandboxTransferError(str(result.get("error")))
-            self._check(rc, result)
-            return
+        rc, result = self._call_retry(
+            ["write", sandbox_id, "--path", path, "--source", source],
+            retry_on=lambda code, res: code == 12 or self._is_network_error(code, res),
+        )
+        if rc == 12:
+            raise SandboxTransferError(str(result.get("error")))
+        self._check(rc, result)
 
     def read(self, sandbox_id: str, path: str, target: Path) -> None:
         target = Path(target)
@@ -660,25 +794,24 @@ class DeltaCliSandbox:
         os.close(fd)
         tmp_path = Path(tmp_name)
         try:
-            for attempt in range(3):
-                rc, result = self._call(["read", sandbox_id, "--path", path, "--output", tmp_path])
-                if rc == 12 and attempt < 2:
-                    continue
-                if rc == 12:
-                    raise SandboxTransferError(str(result.get("error")))
-                data = self._check(rc, result)
-                if data.get("size") == 0 and not data.get("digest_verified"):
-                    stat_rc, stat_result = self._call(["stat", sandbox_id, "--path", path])
-                    stat_error = stat_result.get("error") or {}
-                    if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
-                        raise SandboxUnknownState(str(stat_error))
-                    if self._sandbox_missing(stat_result):
-                        raise SandboxGone(str(stat_error))
-                    if stat_rc == 5 and stat_error.get("type") == "not_found":
-                        raise SandboxTransferError(f"remote path not found: {path}")
-                    self._check(stat_rc, stat_result)
-                os.replace(tmp_path, target)
-                return
+            rc, result = self._call_retry(
+                ["read", sandbox_id, "--path", path, "--output", tmp_path],
+                retry_on=lambda code, res: code == 12 or self._is_network_error(code, res),
+            )
+            if rc == 12:
+                raise SandboxTransferError(str(result.get("error")))
+            data = self._check(rc, result)
+            if data.get("size") == 0 and not data.get("digest_verified"):
+                stat_rc, stat_result = self._call_retry(["stat", sandbox_id, "--path", path])
+                stat_error = stat_result.get("error") or {}
+                if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
+                    raise SandboxUnknownState(str(stat_error))
+                if self._sandbox_missing(stat_result):
+                    raise SandboxGone(str(stat_error))
+                if stat_rc == 5 and stat_error.get("type") == "not_found":
+                    raise SandboxTransferError(f"remote path not found: {path}")
+                self._check(stat_rc, stat_result)
+            os.replace(tmp_path, target)
         finally:
             tmp_path.unlink(missing_ok=True)
 
@@ -693,7 +826,7 @@ class DeltaCliSandbox:
         get_tree(self, sandbox_id, source, target)
 
     def expose(self, sandbox_id: str, port: int) -> str:
-        rc, result = self._call(["expose", sandbox_id, "--port", port])
+        rc, result = self._call_retry(["expose", sandbox_id, "--port", port])
         return str(self._check(rc, result)["public_url"])
 
     def kill(self, sandbox_id: str) -> None:
@@ -713,6 +846,7 @@ class DeltaCliSandbox:
             except SandboxError:
                 if attempt == 3:
                     raise
+                time.sleep(0.5 * (attempt + 1))
         unregister(self, sandbox_id)
 
 
