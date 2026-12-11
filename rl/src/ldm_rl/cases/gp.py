@@ -254,6 +254,11 @@ class ModularGPSurrogate:
         groups = [list(g) for g in continuous_groups]
         if kernel_kind == "grouped_ard_matern52" and sorted(i for g in groups for i in g) != sorted(cont):
             raise ValueError("continuous groups must partition continuous dimensions")
+        if kernel_kind == "additive_tanimoto_matern52" and groups:
+            if any(not group for group in groups) or sorted(i for group in groups for i in group) != sorted(cont):
+                raise ValueError("continuous groups must partition continuous dimensions")
+            components = [(kind, dims_) for kind, dims_ in components if kind != "cont"]
+            components.extend(("cont", group) for group in groups)
         nscale = sum(len(d) if kind == "ard" else len(groups) if kind == "grouped"
                      else 0 if kind == "tan" else 1 for kind, d in components)
         nweight = len(components) if len(components) > 1 else 0

@@ -106,3 +106,25 @@ def test_ei_predictions_report_ei_for_unselected_candidates():
         expected = improvement * 0.5 * (1 + math.erf(z / math.sqrt(2)))
         expected += std * math.exp(-z * z / 2) / math.sqrt(2 * math.pi)
         assert prediction.acquisition_score == pytest.approx(expected)
+
+
+def test_additive_molecular_groups_are_distinct_and_serializable():
+    x = np.array([[0, 0, 0., 1., 10.], [1, 0, 1., 0., 20.],
+                  [0, 1, 2., 1., 30.], [1, 1, 0., 2., 40.]])
+    obs = [BOObservation.scalar(str(i), y, row) for i, (row, y) in enumerate(zip(x, [0., 1., 2., -1.]))]
+    gp = ModularGPSurrogate(obs, kernel_kind='additive_tanimoto_matern52', tanimoto_dims=(0, 1),
+                            continuous_dims=(2, 3, 4), continuous_groups=((2, 3), (4,)))
+    components = gp.snapshot_fields()['kernel']['components']
+    assert [c['type'] for c in components] == ['tanimoto', 'matern52', 'matern52']
+    assert [c['dims'] for c in components] == [[0, 1], [2, 3], [4]]
+    z = (x - gp.x_mean) / gp.x_std
+    cross = kernel_matrix(z, gp.Xz, gp.kernel)
+    projected = np.linalg.solve(gp.L, cross.T)
+    expected_mean = gp.y_mean + cross @ gp.alpha * gp.y_std
+    expected_cov = (kernel_matrix(z, z, gp.kernel) - projected.T @ projected) * gp.y_std ** 2
+    actual_mean, actual_cov = gp_joint({'available': True, **gp.snapshot_fields()}, x)
+    np.testing.assert_allclose(actual_mean, expected_mean, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(actual_cov, expected_cov, rtol=0, atol=1e-12)
+    with pytest.raises(ValueError, match='partition'):
+        ModularGPSurrogate(obs, kernel_kind='additive_tanimoto_matern52', tanimoto_dims=(0, 1),
+                           continuous_dims=(2, 3, 4), continuous_groups=((2, 3), (3, 4)))

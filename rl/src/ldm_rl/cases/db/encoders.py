@@ -48,7 +48,7 @@ def _json(raw):
 def _number(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise ValueError("expected finite number")
-    return float(value)
+    return 0.0 if value == 0 else float(value)
 
 
 def _integer(value):
@@ -56,6 +56,18 @@ def _integer(value):
     if number != int(number):
         raise ValueError("expected integer")
     return int(number)
+
+
+def _float_fields(value):
+    """Normalize real-valued candidate fields without changing their shape."""
+    if isinstance(value, dict):
+        return {key: _float_fields(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_float_fields(item) for item in value]
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = _number(value)
+        return 0.0 if number == 0 else number
+    return value
 
 
 def _vector(value, length, shape=None):
@@ -185,7 +197,7 @@ class ContinuousVectorEncoder(BaseDBEncoder):
                 _require_keys(unit, p['scalar_keys'] + [p['filters_key']])
                 core.extend(_number(unit[k]) for k in p['scalar_keys'])
                 filters = unit[p['filters_key']]
-                if not isinstance(filters, list) or len(filters) > p['max_filters']:
+                if not isinstance(filters, list) or len(filters) > max(3, p.get('max_filters', 3)):
                     raise ValueError('invalid filters')
                 # Fixed summary preserves filter count and numeric parameter magnitude.
                 def numbers(item):
@@ -205,10 +217,13 @@ class ContinuousVectorEncoder(BaseDBEncoder):
                 raise ValueError('invalid field periods')
             normalized = {p['nfp_key']: nfp}
             values = [nfp]
-            for key in (p['r_key'], p['z_key']):
-                matrix = np.asarray(doc[key], dtype=object)
-                if matrix.ndim != 2 or matrix.shape[1] % 2 != 1:
-                    raise ValueError('invalid Fourier matrix')
+            matrices = [np.asarray(doc[key], dtype=object) for key in (p['r_key'], p['z_key'])]
+            if (any(matrix.ndim != 2 for matrix in matrices) or matrices[0].shape != matrices[1].shape):
+                raise ValueError('Fourier matrices must have the same two-dimensional shape')
+            m, width = matrices[0].shape
+            if not 2 <= m <= p['m_max'] or width % 2 != 1 or not 1 <= width // 2 <= p['n_max']:
+                raise ValueError('Fourier shape outside allowed range')
+            for key, matrix in zip((p['r_key'], p['z_key']), matrices, strict=True):
                 m, width = matrix.shape
                 n = width // 2
                 result = np.zeros((p['m_max'], 2 * p['n_max'] + 1))
@@ -220,10 +235,10 @@ class ContinuousVectorEncoder(BaseDBEncoder):
                             result[i, col] = v
                         elif v != 0:
                             raise ValueError('nonzero Fourier coefficient outside canonical box')
-                normalized[key] = result.tolist()
+                normalized[key] = _float_fields(result.tolist())
                 values.extend(result.ravel())
             return normalized, values
-        return doc, values
+        return _float_fields(doc), values
 
 
 class MixedVectorEncoder(BaseDBEncoder):
@@ -266,6 +281,8 @@ class MixedVectorEncoder(BaseDBEncoder):
             values = cats + [0] * (p['max_layers'] - len(cats))
             values += thickness + [0.] * (p['max_layers'] - len(thickness))
             values += [len(layers), sum(thickness)] + totals
+            doc = {p['key']: [{'material': layer['material'], 'thickness_nm': value}
+                              for layer, value in zip(layers, thickness, strict=True)]}
         elif mode == 'd830_acopf':
             _require_keys(doc, [f['key'] for f in p['continuous_fields'] + p['discrete_fields']])
             cats, cont = [], []
@@ -273,26 +290,41 @@ class MixedVectorEncoder(BaseDBEncoder):
                 cats += [_integer(v) for v in _vector(doc[f['key']], f['length'])]
             for f in p['continuous_fields']:
                 obj = doc[f['key']]
-                cont += [_number(obj)] if f['length'] == 1 and not isinstance(obj, list) else _vector(obj, f['length'])
+                cont += [_number(obj)] if f['length'] == 1 else _vector(obj, f['length'])
+            doc = {**doc, **{f['key']: _float_fields(doc[f['key']]) for f in p['continuous_fields']}}
             values = cats + cont
         elif mode == 'd903_starts':
             _require_keys(doc, [p['key']])
             starts = doc[p['key']]
             _require_keys(starts, self.keys)
-            values = [_integer(starts[k]) for k in self.keys]
+            if any(isinstance(starts[k], bool) or not isinstance(starts[k], int) for k in self.keys):
+                raise ValueError('start days must be JSON integers')
+            values = [starts[k] for k in self.keys]
             values += [min(values), max(values), float(np.mean(values)), float(np.std(values))]
         else:
             _require_keys(doc, [p['admissions_key'], p['staff_key']])
-            admissions = np.asarray(doc[p['admissions_key']], dtype=object)
+            admissions = doc[p['admissions_key']]
             staff = np.asarray(doc[p['staff_key']], dtype=object)
-            if admissions.shape != (p['n_patients'], 3) or staff.shape != (p['n_staff'], p['n_shifts']):
+            if (not isinstance(admissions, list) or len(admissions) != p['n_patients']
+                    or staff.shape != (p['n_staff'], p['n_shifts'])):
                 raise ValueError('invalid hospital shape')
-            cats = [_integer(x) for x in admissions.flat]
+            cats, admission_days = [], []
+            for row in admissions:
+                if row is None:
+                    cats.extend([-1, -1, -1])
+                elif isinstance(row, list) and len(row) == 3:
+                    codes = [_integer(x) for x in row]
+                    if any(x < 0 for x in codes):
+                        raise ValueError('negative hospital code')
+                    cats.extend(codes)
+                    admission_days.append(codes[0])
+                else:
+                    raise ValueError('invalid admission')
             staff_ids = [_integer(x) for x in staff.flat if x is not None]
-            if any(x < 0 for x in cats + staff_ids):
+            if any(x < 0 for x in staff_ids):
                 raise ValueError('negative hospital code')
             # Fixed 14 admission-day bins, 13 staff assignment bins and 8 load summaries.
-            days = np.bincount(np.clip(np.array(cats[::3]), 0, 13), minlength=14)
+            days = np.bincount(np.clip(np.array(admission_days, dtype=int), 0, 13), minlength=14)
             assignments = np.bincount(np.clip(np.array(staff_ids, dtype=int), 0, 12), minlength=13)
             row_load = np.array([sum(v is not None for v in row) for row in staff], dtype=float)
             loads = [float(np.mean(row_load)), float(np.std(row_load)), float(np.min(row_load)),
@@ -319,12 +351,17 @@ class MolecularSMILESEncoder(BaseDBEncoder):
             raise ValueError(f'unknown molecular mode {mode!r}')
         extra = 12 if mode == 'binary_mixture' else 0
         extra += len(params.get('process_keys', []))
-        self._dims(tan=params.get('fp_bits', 512), cont=12 + extra)
+        bits = params.get('fp_bits', 512)
+        desc_dims = 24 if mode == 'binary_mixture' else 12
+        process_dims = len(params.get('process_keys', []))
+        groups = (tuple(range(bits, bits + desc_dims)),
+                  tuple(range(bits + desc_dims, bits + desc_dims + process_dims))) if process_dims else ()
+        self._dims(tan=bits, cont=12 + extra, groups=groups)
 
     def _molecule(self, smiles):
+        if not isinstance(smiles, str) or any(char.isspace() for char in smiles):
+            raise ValueError('SMILES must be a string without whitespace')
         Chem, DataStructs, Descriptors, Lipinski, QED, rd, generator = _chem()
-        if not isinstance(smiles, str):
-            raise ValueError('SMILES must be a string')
         mol = Chem.MolFromSmiles(smiles)
         if mol is None or not mol.GetNumAtoms():
             raise ValueError('invalid SMILES')
@@ -411,6 +448,9 @@ class RNASequenceEncoder(BaseDBEncoder):
         p = self.params
         _require_keys(doc, [p['seq_key']])
         seq = doc[p['seq_key']]
+        if isinstance(seq, str) and p['mode'] == 'synonymous_codon':
+            seq = seq.strip().upper()
+            doc = {p['seq_key']: seq}
         if not isinstance(seq, str) or len(seq) != p['length'] or not set(seq) <= set(_RNA):
             raise ValueError('invalid RNA sequence')
         gc = (seq.count('G') + seq.count('C')) / len(seq)
@@ -472,7 +512,8 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
         super().__init__(case, params, version)
         p, mode = params, params['mode']
         if mode == 'unsigned_ids':
-            self.vocab = list(range(p['universe_size']))
+            start = p.get('id_start', 0)
+            self.vocab = list(range(start, start + p['universe_size']))
         elif mode in ('unsigned_names', 'signed_regulation'):
             vocab = _read(self.root, p['vocab_file'])[p['vocab_key']]
             self.vocab = [x['id'] if isinstance(x, dict) else x for x in vocab]
@@ -505,8 +546,8 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
                 arr[self.index[item]] = 1.
             values += arr
         if mode == 'signed_regulation':
-            if sum(counts) > p['max_total']:
-                raise ValueError('too many interventions')
+            if not 1 <= sum(counts) <= p['max_total']:
+                raise ValueError('invalid number of interventions')
             values += counts + [sum(counts)]
         elif not p.get('min_count', 0) <= counts[0] <= p.get('max_count', len(self.vocab)):
             raise ValueError('invalid subset size')
@@ -575,7 +616,14 @@ class BinaryStructureEncoder(BaseDBEncoder):
         energy = [float(fft[i, j]) for i in range(3) for j in range(5) if (i, j) not in ((0, 0), (0, 1))]
         stats = [float(grid.mean()), float(np.abs(np.diff(grid, axis=0)).sum()),
                  float(np.abs(np.diff(grid, axis=1)).sum())] + energy
-        normalized = {p['grid_key']: grid.astype(int).tolist()}
+        bands = []
+        for row in grid.astype(int).tolist():
+            runs = [len(list(group)) for _, group in itertools.groupby(row)]
+            if bands and bands[-1][1:] == [row[0], runs]:
+                bands[-1][0] += 1
+            else:
+                bands.append([1, row[0], runs])
+        normalized = {p['bands_key']: bands}
         return normalized, density.tolist() + stats
 
 
@@ -592,8 +640,9 @@ class PermutationEncoder(BaseDBEncoder):
         p = self.params
         _require_keys(doc, [p['key']])
         order = doc[p['key']]
-        if not isinstance(order, list) or any(isinstance(x, bool) or not isinstance(x, int) for x in order):
+        if not isinstance(order, list):
             raise ValueError('invalid permutation')
+        order = [_integer(x) for x in order]
         if sorted(order) != list(range(1, p['length'] + 1)):
             raise ValueError('invalid permutation')
         ranks = [0.] * p['length']
@@ -602,7 +651,7 @@ class PermutationEncoder(BaseDBEncoder):
         cumulative = np.cumsum(self.workloads[np.asarray(order) - 1])
         positions = np.linspace(1, p['length'], p['n_buckets'], dtype=int) - 1
         curve = cumulative[positions] / cumulative[-1] if cumulative[-1] else np.zeros(p['n_buckets'])
-        return doc, ranks + curve.tolist()
+        return {p['key']: order}, ranks + curve.tolist()
 
 
 def make_encoder(case):
