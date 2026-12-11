@@ -36,7 +36,7 @@ bo:
       - damping
       - stiffness
       filters_key: filters
-      max_filters: 3
+      max_filters: 2
   gp:
     kernel: ard_matern52
     feature_scale_floor: 0.2

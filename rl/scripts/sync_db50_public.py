@@ -121,7 +121,7 @@ TASKS_50: list[dict[str, Any]] = [
         "encoder_params": {
             "mode": "unsigned_ids",
             "key": "sites",
-            "universe_size": 80,
+            "universe_size": 79,
             "min_count": 61,
             "max_count": 61,
         },
@@ -134,8 +134,8 @@ TASKS_50: list[dict[str, Any]] = [
         "encoder_params": {
             "mode": "d903_starts",
             "key": "starts",
-            "keys_source_file": "calendar.json",
-            "keys_source_path": ["Interventions"],
+            "keys_source_file": "public_spec.json",
+            "keys_source_path": ["baseline_candidate", "starts"],
         },
     },
     {
@@ -224,7 +224,7 @@ TASKS_50: list[dict[str, Any]] = [
             "outer_keys": ["ISS1", "ISS2", "ISS3"],
             "scalar_keys": ["damping", "stiffness"],
             "filters_key": "filters",
-            "max_filters": 3,
+            "max_filters": 2,
         },
     },
     {
@@ -634,6 +634,29 @@ def _list_payload_files(task_id: str, token: str, siblings: list[str] | None = N
     return sorted(files)
 
 
+def _copy_task_public_from_cache(task_id: str, out_dir: Path, cache_dir: Path) -> list[str]:
+    task_root = cache_dir / "final/tasks" / task_id
+    inst_src = task_root / "instruction.md"
+    payload_root = task_root / "environment/payload"
+    if not inst_src.is_file() or not payload_root.is_dir():
+        raise FileNotFoundError(f"incomplete local HF cache for {task_id} under {cache_dir}")
+    pub = out_dir / task_id / "public"
+    pub.mkdir(parents=True, exist_ok=True)
+    (pub / "task.md").write_bytes(inst_src.read_bytes())
+    payload_files: list[str] = []
+    for src in sorted(payload_root.rglob("*")):
+        if not src.is_file():
+            continue
+        rel_path = src.relative_to(payload_root)
+        if rel_path.name in FORBIDDEN_NAMES or any(part in FORBIDDEN_PARTS for part in rel_path.parts):
+            raise RuntimeError(f"forbidden file {rel_path.as_posix()!r} found in {task_id} cache payload")
+        dest = pub / rel_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+        payload_files.append(rel_path.as_posix())
+    return payload_files
+
+
 def _download_task_public(task_id: str, out_dir: Path, token: str, siblings: list[str] | None = None) -> list[str]:
     pub = out_dir / task_id / "public"
     pub.mkdir(parents=True, exist_ok=True)
@@ -781,6 +804,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     default_out = Path(__file__).resolve().parents[1] / "src/ldm_rl/cases/db50"
     parser.add_argument("--out-dir", type=Path, default=default_out)
+    parser.add_argument("--hf-cache-dir", type=Path, default=None)
     parser.add_argument("--siblings-json", type=Path, default=None)
     parser.add_argument("--baselines-dir", type=Path, default=None)
     parser.add_argument("--skip-download", action="store_true")
@@ -789,17 +813,21 @@ def main(argv: list[str] | None = None) -> int:
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     if not args.skip_download:
-        token = _load_hf_token()
-        siblings = None
-        if args.siblings_json and args.siblings_json.is_file():
-            siblings = json.loads(args.siblings_json.read_text(encoding="utf-8"))["siblings"]
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
-            futs = {
-                pool.submit(_download_task_public, row["task_id"], args.out_dir, token, siblings): row["task_id"]
-                for row in TASKS_50
-            }
-            for fut in concurrent.futures.as_completed(futs):
-                fut.result()
+        if args.hf_cache_dir is not None:
+            for row in TASKS_50:
+                _copy_task_public_from_cache(row["task_id"], args.out_dir, args.hf_cache_dir)
+        else:
+            token = _load_hf_token()
+            siblings = None
+            if args.siblings_json and args.siblings_json.is_file():
+                siblings = json.loads(args.siblings_json.read_text(encoding="utf-8"))["siblings"]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
+                futs = {
+                    pool.submit(_download_task_public, row["task_id"], args.out_dir, token, siblings): row["task_id"]
+                    for row in TASKS_50
+                }
+                for fut in concurrent.futures.as_completed(futs):
+                    fut.result()
 
     registry_tasks: list[dict[str, Any]] = []
     total_rewrites = 0

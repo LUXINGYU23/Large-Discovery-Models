@@ -238,6 +238,16 @@ def test_registry_and_all_50_case_yamls_load():
             if file_key in params:
                 assert (case.root / "public" / params[file_key]).is_file(), f"{tid} missing {params[file_key]}"
 
+    # Spot-check frozen §7.4 ADDENDUM 1 parameter keys across representative tasks.
+    assert CaseConfig.load("d901").bo["encoder"]["params"] == {
+        "mode": "unsigned_ids", "key": "sites", "universe_size": 79, "min_count": 61, "max_count": 61,
+    }
+    assert CaseConfig.load("d903").bo["encoder"]["params"] == {
+        "mode": "d903_starts", "key": "starts",
+        "keys_source_file": "public_spec.json", "keys_source_path": ["baseline_candidate", "starts"],
+    }
+    assert CaseConfig.load("d218").bo["encoder"]["params"]["max_filters"] == 2
+
 
 def test_resolve_case_config_path_existing_and_errors():
     assert resolve_case_config_path("d609").name == "case.yaml"

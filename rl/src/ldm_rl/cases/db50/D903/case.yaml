@@ -29,9 +29,10 @@ bo:
     params:
       mode: d903_starts
       key: starts
-      keys_source_file: calendar.json
+      keys_source_file: public_spec.json
       keys_source_path:
-      - Interventions
+      - baseline_candidate
+      - starts
   gp:
     kernel: matern52
     feature_scale_floor: 0.2
