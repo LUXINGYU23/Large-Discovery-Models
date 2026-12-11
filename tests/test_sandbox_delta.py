@@ -1335,3 +1335,40 @@ def test_read_file_not_found_falls_back_to_log_file_and_sandbox_gone_propagates(
                 provider.exec("sid-nf", "echo hi", timeout_sec=10, cancel=threading.Event())
             else:
                 provider.exec("sid-nf", "echo hi", timeout_sec=10)
+
+
+def test_working_dir_timeout_checks_status_and_raises_gone_for_killed_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When delta-cli working-directory hangs on a just-killed sandbox, status check converts timeout to SandboxGone."""
+    provider = DeltaCliSandbox()
+    calls: list[list[object]] = []
+
+    def fake_call_killed(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(list(args))
+        if args[0] == "working-directory":
+            assert kw.get("timeout") == 15
+            raise SandboxUnknownState("local CLI wait timed out")
+        if args[0] == "status":
+            return _reply(data={"sandbox_id": "sid-killed", "status": "killed"})
+        raise AssertionError(f"unexpected _call: {args}")
+
+    monkeypatch.setattr(provider, "_call", fake_call_killed)
+    with pytest.raises(SandboxGone, match="killed"):
+        provider.working_dir("sid-killed")
+    assert [c[0] for c in calls] == ["working-directory", "status"]
+
+    calls.clear()
+
+    def fake_call_running(args: list[object], **kw: Any) -> tuple[int, dict[str, Any]]:
+        calls.append(list(args))
+        if args[0] == "working-directory":
+            raise SandboxUnknownState("local CLI wait timed out")
+        if args[0] == "status":
+            return _reply(data={"sandbox_id": "sid-live", "status": "running"})
+        raise AssertionError(f"unexpected _call: {args}")
+
+    monkeypatch.setattr(provider, "_call", fake_call_running)
+    with pytest.raises(SandboxUnknownState, match="local CLI wait timed out"):
+        provider.working_dir("sid-live")
+    assert [c[0] for c in calls] == ["working-directory", "status"]

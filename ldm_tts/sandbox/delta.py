@@ -372,8 +372,29 @@ class DeltaCliSandbox:
             raise SandboxCreateError("process is shutting down", retryable=False)
         raise SandboxCreateError("sandbox create did not return a sandbox_id")
 
+    _TERMINAL_SANDBOX_STATUSES = frozenset(
+        {"killed", "stopped", "terminated", "deleted", "expired", "failed", "completed", "exited"}
+    )
+
+    def _raise_if_sandbox_gone(self, sandbox_id: str) -> None:
+        try:
+            rc, result = self._call_retry(["status", sandbox_id], timeout=30)
+        except SandboxError:
+            return
+        if self._sandbox_missing(result) or rc == 5:
+            raise SandboxGone(str(result.get("error") or f"sandbox {sandbox_id} not found"))
+        if rc == 0 and result.get("ok"):
+            data = result.get("data")
+            status = str(data.get("status") or "").strip().lower() if isinstance(data, dict) else ""
+            if status in self._TERMINAL_SANDBOX_STATUSES:
+                raise SandboxGone(f"sandbox {sandbox_id} is {status}")
+
     def working_dir(self, sandbox_id: str) -> str:
-        rc, result = self._call_retry(["working-directory", sandbox_id])
+        try:
+            rc, result = self._call_retry(["working-directory", sandbox_id], timeout=15)
+        except SandboxUnknownState:
+            self._raise_if_sandbox_gone(sandbox_id)
+            raise
         return str(self._check(rc, result)["path"])
 
     def _cancel_execution(self, sandbox_id: str, execution_id: str) -> None:
