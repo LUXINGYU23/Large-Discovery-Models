@@ -34,6 +34,8 @@ def _make_args(**overrides) -> SimpleNamespace:
     defaults = {
         "slot": "dc-0",
         "project": ".",
+        "workdir": None,
+        "extras": [],
         "threads": 4,
         "timeout": 180,
         "no_venv": False,
@@ -284,6 +286,7 @@ def test_ssh_driver_connection_and_script_construction(tmp_path):
     ) in script_root
     assert 'export PYTHONPATH="$snapshot"' in script_root
     assert "export LDM_PILOT_EVALUATION_COMMIT=0123456789abcdef" in script_root
+    assert "export LDM_RL_COMMIT=0123456789abcdef" in script_root
     assert 'cd "$snapshot"' in script_root
     assert "CUDA_VISIBLE_DEVICES=''" in script_root
     assert "timeout 600 nice -n 10 python -m pytest -q" in script_root
@@ -291,7 +294,6 @@ def test_ssh_driver_connection_and_script_construction(tmp_path):
     assert script_root.index("echo HEAD=0123456789abcdef") < script_root.index("snapshot=$(mktemp -d")
     assert script_root.index("echo HEAD=0123456789abcdef") < script_root.index("tar -xf -")
     assert "echo REMOTE_RC=$rc" in script_root
-    assert "LDM_RL_COMMIT" not in script_root
     assert "$snapshot/rl" not in script_root
     assert "venv-py312" not in script_root
 
@@ -539,8 +541,8 @@ def test_delta_create_argv_and_remote_script():
     )
     assert "tar -xf /workspace/u1/sb1/snapshot.tar -C /workspace/u1/sb1/repo" in script_default
     assert "export LDM_PILOT_EVALUATION_COMMIT=abc12345" in script_default
+    assert "export LDM_RL_COMMIT=abc12345" in script_default
     assert "export PYTHONPATH=/workspace/u1/sb1/repo" in script_default
-    assert "LDM_RL_COMMIT" not in script_default
     assert "OMP_NUM_THREADS=2" in script_default
     assert "export FOO=bar" in script_default
     assert "unset UNSET_ME" in script_default
@@ -1162,6 +1164,10 @@ def test_control_cli_validation_and_dispatch(monkeypatch, capsys):
         ["--kill-on-finish"],
         ["--project", "../outside"],
         ["--project", "/abs/path"],
+        ["--workdir", "../outside"],
+        ["--workdir", "/abs/path"],
+        ["--extra", "--bad"],
+        ["--extra", "bad space"],
     ):
         with pytest.raises(SystemExit):
             remote_run.main(bad_args)
@@ -1316,3 +1322,234 @@ def test_attach_interrupt_never_kills(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         remote_run.attach_delta("delta", "sb", "ex", kill_on_finish=True)
     assert not calls
+
+
+def test_ssh_workdir_extras_src_pythonpath_and_extra_pythonpath(tmp_path):
+    script = remote_run.build_ssh_script(
+        target={
+            "work_root": "/work/ldm",
+            "uv_bin": "uv",
+            "python": "3.12",
+            "venv_name": "venv-dc-py312",
+            "extra_pythonpath": ["/opt/ds/cache", "/opt/extra"],
+        },
+        sha="abcdef0123456789",
+        slot="dc-12-rl",
+        threads=4,
+        timeout=600,
+        no_venv=False,
+        command=["python", "-m", "pytest", "-q", "tests/"],
+        project="rl",
+        workdir="rl",
+        extras=["s3", "postgres", "s3"],
+    )
+    assert "export UV_PROJECT_ENVIRONMENT=/work/ldm/cache/venv-dc-py312--rl" in script
+    assert (
+        'uv sync --inexact --project "$snapshot"/rl --python 3.12 '
+        "--group dev --extra s3 --extra postgres --no-install-project"
+    ) in script
+    assert 'export PYTHONPATH="$snapshot":/opt/ds/cache:/opt/extra' in script
+    assert 'if [ -d "$snapshot"/rl/src ]; then export PYTHONPATH="$snapshot"/rl/src:"$PYTHONPATH"; fi' in script
+    assert "export LDM_PILOT_EVALUATION_COMMIT=abcdef0123456789" in script
+    assert "export LDM_RL_COMMIT=abcdef0123456789" in script
+    assert 'cd "$snapshot"/rl' in script
+
+    # String extra_pythonpath (including colon-separated paths) is supported.
+    script_str = remote_run.build_ssh_script(
+        target={"work_root": "/work/ldm", "extra_pythonpath": "/opt/a:/opt/b"},
+        sha="0123456789abcdef",
+        slot="dc-12",
+        threads=2,
+        timeout=60,
+        no_venv=True,
+        command=["true"],
+    )
+    assert 'export PYTHONPATH="$snapshot":/opt/a:/opt/b' in script_str
+
+    # Validate error paths.
+    with pytest.raises(ValueError, match="--workdir"):
+        remote_run.build_ssh_script(
+            target={"work_root": "/work/ldm"},
+            sha="0123456789abcdef",
+            slot="dc-12",
+            threads=2,
+            timeout=60,
+            no_venv=True,
+            command=["true"],
+            workdir="../escape",
+        )
+    with pytest.raises(ValueError, match="--extra"):
+        remote_run.build_ssh_script(
+            target={"work_root": "/work/ldm"},
+            sha="0123456789abcdef",
+            slot="dc-12",
+            threads=2,
+            timeout=60,
+            no_venv=True,
+            command=["true"],
+            extras=["bad/extra"],
+        )
+    for bad_pp in (123, [""], ["ok", "bad\nline"]):
+        with pytest.raises(ValueError, match="extra_pythonpath"):
+            remote_run.build_ssh_script(
+                target={"work_root": "/work/ldm", "extra_pythonpath": bad_pp},
+                sha="0123456789abcdef",
+                slot="dc-12",
+                threads=2,
+                timeout=60,
+                no_venv=True,
+                command=["true"],
+            )
+
+    # Execute generated SSH script locally against an in-memory tar with rl/src to verify runtime env & cwd.
+    work_root = tmp_path / "work"
+    run_script = remote_run.build_ssh_script(
+        target={"work_root": str(work_root), "extra_pythonpath": ["/opt/ds"]},
+        sha="1122334455667788",
+        slot="dc12",
+        threads=2,
+        timeout=30,
+        no_venv=True,
+        command=["bash", "-c", 'printf "PWD=%s\\nPP=%s\\nRL=%s\\n" "$PWD" "$PYTHONPATH" "$LDM_RL_COMMIT"'],
+        project="rl",
+        workdir="rl",
+    )
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tf:
+        info = tarfile.TarInfo("rl/src/placeholder.py")
+        data = b"x = 1\n"
+        info.size = len(data)
+        tf.addfile(info, io.BytesIO(data))
+    proc = subprocess.run(["bash", "-c", run_script], input=buf.getvalue(), capture_output=True, check=False)
+    out = proc.stdout.decode("utf-8", errors="replace")
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+    lines = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    assert lines["RL"] == "1122334455667788"
+    assert lines["PWD"].endswith("/rl")
+    snap_root = lines["PWD"][:-3]
+    assert lines["PP"] == f"{snap_root}/rl/src:{snap_root}:/opt/ds"
+
+
+def test_delta_workdir_override_project_src_and_extra_pythonpath(monkeypatch, tmp_path):
+    script = remote_run.build_delta_remote_script(
+        wd="/workspace/u1/sb1",
+        sha="fedcba9876543210",
+        threads=2,
+        no_venv=True,
+        command=["python3", "-m", "pytest", "-q"],
+        target={
+            "workdir_subdir": ".",
+            "extra_pythonpath": ["/opt/ds/a", "/opt/ds/b"],
+        },
+        project="rl",
+        workdir="rl",
+    )
+    assert "export LDM_PILOT_EVALUATION_COMMIT=fedcba9876543210" in script
+    assert "export LDM_RL_COMMIT=fedcba9876543210" in script
+    assert "export PYTHONPATH=/workspace/u1/sb1/repo:/opt/ds/a:/opt/ds/b" in script
+    assert (
+        'if [ -d /workspace/u1/sb1/repo/rl/src ]; then '
+        'export PYTHONPATH=/workspace/u1/sb1/repo/rl/src:"$PYTHONPATH"; fi'
+    ) in script
+    assert "cd /workspace/u1/sb1/repo/rl\npython3 -m pytest -q" in script
+
+    # Invalid explicit --workdir rejects with --workdir error before remote calls.
+    with pytest.raises(ValueError, match="--workdir"):
+        remote_run.build_delta_remote_script(
+            "/work", "abc", 1, True, ["true"], {"workdir_subdir": "."}, workdir="../bad"
+        )
+
+    # run_delta_sandbox_target forwards args.project and args.workdir into run-bg script.
+    calls, _ = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc(
+            {"ok": True, "data": {"finished": True, "exit_code": 0, "stdout_tail": "", "stderr_tail": ""}}
+        ),
+    )
+    rc = remote_run.run_delta_sandbox_target(
+        target={"driver": "delta_sandbox", "image_name": "cpu-img", "extra_pythonpath": "/opt/ds"},
+        worktree=tmp_path,
+        sha="1122334455667788",
+        args=_make_args(no_venv=True, project="rl", workdir="rl"),
+        command=["python3", "-c", "pass"],
+    )
+    assert rc == 0
+    run_bg_cmd = next(c for c in calls if c[1:3] == ["sandbox", "run-bg"])
+    remote_cmd = run_bg_cmd[run_bg_cmd.index("--command") + 1]
+    assert "export LDM_RL_COMMIT=1122334455667788" in remote_cmd
+    assert "export PYTHONPATH=/workspace/u1/sb-123/repo:/opt/ds" in remote_cmd
+    assert "/workspace/u1/sb-123/repo/rl/src" in remote_cmd
+    assert "cd /workspace/u1/sb-123/repo/rl\n" in remote_cmd
+
+
+def test_rl_remote_run_sh_thin_delegation(tmp_path):
+    wrapper_src = REPO_ROOT / "rl" / "scripts" / "remote_run.sh"
+    assert wrapper_src.is_file()
+
+    # Stage a mirror with a fake root scripts/remote_run.sh that echoes its argv as JSON.
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "scripts").mkdir(parents=True)
+    (fake_repo / "rl" / "scripts").mkdir(parents=True)
+    fake_root = fake_repo / "scripts" / "remote_run.sh"
+    fake_root.write_text(
+        "#!/usr/bin/env python3\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    fake_root.chmod(0o755)
+    wrapper = fake_repo / "rl" / "scripts" / "remote_run.sh"
+    wrapper.write_text(wrapper_src.read_text(encoding="utf-8"), encoding="utf-8")
+    wrapper.chmod(0o755)
+
+    clean_env = {k: v for k, v in os.environ.items() if k != "LDM_REMOTE"}
+
+    # Defaults fill --remote h20-rl --project rl --workdir rl and forward --extra and command.
+    proc = subprocess.run(
+        [str(wrapper), "--slot", "dc-12", "--extra", "s3", "--", "pytest", "--remote", "ignored"],
+        capture_output=True,
+        text=True,
+        env=clean_env,
+        check=True,
+    )
+    assert json.loads(proc.stdout) == [
+        "--remote",
+        "h20-rl",
+        "--project",
+        "rl",
+        "--workdir",
+        "rl",
+        "--slot",
+        "dc-12",
+        "--extra",
+        "s3",
+        "--",
+        "pytest",
+        "--remote",
+        "ignored",
+    ]
+
+    # Explicit --remote/--project/--workdir are not duplicated.
+    proc2 = subprocess.run(
+        [str(wrapper), "--remote=delta-cpu", "--project", "rl", "--workdir=.", "--", "true"],
+        capture_output=True,
+        text=True,
+        env=clean_env,
+        check=True,
+    )
+    assert json.loads(proc2.stdout) == [
+        "--remote=delta-cpu",
+        "--project",
+        "rl",
+        "--workdir=.",
+        "--",
+        "true",
+    ]
+
+    # LDM_REMOTE env var suppresses implicit --remote h20-rl while still defaulting --project/--workdir.
+    proc3 = subprocess.run(
+        [str(wrapper), "--", "true"],
+        capture_output=True,
+        text=True,
+        env={**clean_env, "LDM_REMOTE": "delta-cpu"},
+        check=True,
+    )
+    assert json.loads(proc3.stdout) == ["--project", "rl", "--workdir", "rl", "--", "true"]

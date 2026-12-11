@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 SUPPORTED_DRIVERS = ("ssh", "delta_sandbox")
@@ -20,6 +21,7 @@ DEFAULT_CONFIG_PATH = Path("~/.config/ldm/remote.yaml")
 _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _SLOT_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
 _VENV_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
+_EXTRA_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 _PROXY_ENV_KEYS = (
     "http_proxy",
     "https_proxy",
@@ -141,25 +143,73 @@ def resolve_target(
     return target_name, dict(target)
 
 
-def normalize_project_path(project: str | None) -> str:
-    """Validate and normalize a repository-relative project path."""
-    if project is None:
+def _normalize_repo_rel_path(value: str | None, *, flag: str) -> str:
+    """Validate and normalize a repository-relative path."""
+    if value is None:
         return "."
-    if not isinstance(project, str):
-        raise ValueError(f"invalid project path: {project!r}")
-    raw = project.strip()
+    if not isinstance(value, str):
+        raise ValueError(f"invalid {flag} path: {value!r}")
+    raw = value.strip()
     if not raw or raw == ".":
         return "."
     if "\x00" in raw or "\\" in raw or raw.startswith("/") or Path(raw).is_absolute():
         raise ValueError(
-            f"invalid --project path {project!r}: must be a relative path inside the repository"
+            f"invalid {flag} path {value!r}: must be a relative path inside the repository"
         )
     parts = [part for part in raw.split("/") if part and part != "."]
     if any(part == ".." for part in parts):
         raise ValueError(
-            f'invalid --project path {project!r}: must not contain ".." segments'
+            f'invalid {flag} path {value!r}: must not contain ".." segments'
         )
     return "/".join(parts) if parts else "."
+
+
+def normalize_project_path(project: str | None) -> str:
+    """Validate and normalize a repository-relative project path."""
+    return _normalize_repo_rel_path(project, flag="--project")
+
+
+def normalize_workdir_path(workdir: str | None) -> str:
+    """Validate and normalize a repository-relative working directory path."""
+    return _normalize_repo_rel_path(workdir, flag="--workdir")
+
+
+def normalize_extras(extras: Iterable[str] | None) -> list[str]:
+    """Validate and deduplicate optional uv extra names."""
+    if extras is None:
+        return []
+    result: list[str] = []
+    seen: set[str] = set()
+    for raw in extras:
+        if not isinstance(raw, str):
+            raise ValueError(f"invalid --extra name: {raw!r}")
+        name = raw.strip()
+        if not name or not _EXTRA_NAME_RE.fullmatch(name):
+            raise ValueError(
+                f"invalid --extra name {raw!r}: use letters, digits, '.', '_', or '-'"
+            )
+        if name not in seen:
+            seen.add(name)
+            result.append(name)
+    return result
+
+
+def normalize_extra_pythonpath(raw: object) -> list[str]:
+    """Validate optional extra_pythonpath target config (string or list of strings)."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        if "\x00" in raw or "\n" in raw or "\r" in raw:
+            raise ValueError(f"invalid extra_pythonpath entry: {raw!r}")
+        return [part for part in (seg.strip() for seg in raw.split(":")) if part]
+    if isinstance(raw, (list, tuple)) and all(isinstance(item, str) for item in raw):
+        entries: list[str] = []
+        for item in raw:
+            if "\x00" in item or "\n" in item or "\r" in item or not item.strip():
+                raise ValueError(f"invalid extra_pythonpath entry: {item!r}")
+            entries.append(item.strip())
+        return entries
+    raise ValueError("target extra_pythonpath must be a string or list of non-empty strings")
 
 
 def validate_venv_name(venv_name: object) -> str:
@@ -243,6 +293,8 @@ def build_ssh_script(
     no_venv: bool,
     command: list[str],
     project: str = ".",
+    workdir: str | None = None,
+    extras: Sequence[str] = (),
 ) -> str:
     """Build the bash script executed on an SSH target."""
     work_root_raw = target.get("work_root")
@@ -250,6 +302,9 @@ def build_ssh_script(
         raise ValueError("ssh target requires a non-empty work_root")
     work_root = work_root_raw.rstrip("/") or "/"
     project_rel = normalize_project_path(project)
+    workdir_rel = normalize_workdir_path(workdir)
+    uv_extras = normalize_extras(extras)
+    extra_pp = normalize_extra_pythonpath(target.get("extra_pythonpath"))
 
     raw_venv_name = target.get("venv_name")
     venv_name = validate_venv_name(
@@ -289,6 +344,7 @@ def build_ssh_script(
     q_npm = shlex.quote(f"{work_root}/cache/npm")
 
     group_flags = "".join(f" --group {shlex.quote(group)}" for group in uv_groups)
+    extra_flags = "".join(f" --extra {shlex.quote(extra)}" for extra in uv_extras)
     venv = (
         ""
         if no_venv
@@ -297,7 +353,7 @@ export UV_SYSTEM_CERTS=1 UV_CONCURRENT_DOWNLOADS=1 UV_HTTP_RETRIES=8
 export UV_PROJECT_ENVIRONMENT={q_venv}
 (
   flock -x 8
-  {shlex.quote(uv_bin)} sync --inexact --project {project_expr} --python {shlex.quote(python_bin)}{group_flags} --no-install-project
+  {shlex.quote(uv_bin)} sync --inexact --project {project_expr} --python {shlex.quote(python_bin)}{group_flags}{extra_flags} --no-install-project
 ) 8>{q_lock}
 export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
 """
@@ -307,6 +363,16 @@ export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
         "" if cuda_visible is None else f" CUDA_VISIBLE_DEVICES={shlex.quote(str(cuda_visible))}"
     )
     exec_prefix = f"timeout {timeout}" if nice is None else f"timeout {timeout} nice -n {int(nice)}"
+
+    pp_tail = "".join(f":{shlex.quote(entry)}" for entry in extra_pp)
+    pythonpath_lines = [f'export PYTHONPATH="$snapshot"{pp_tail}']
+    for rel in reversed(list(dict.fromkeys(p for p in (project_rel, workdir_rel) if p != "."))):
+        src_expr = f'"$snapshot"/{shlex.quote(f"{rel}/src")}'
+        pythonpath_lines.append(
+            f'if [ -d {src_expr} ]; then export PYTHONPATH={src_expr}:"$PYTHONPATH"; fi'
+        )
+    pythonpath_block = "\n".join(pythonpath_lines)
+    cd_expr = '"$snapshot"' if workdir_rel == "." else f'"$snapshot"/{shlex.quote(workdir_rel)}'
 
     return f"""set -eu
 finish() {{
@@ -333,11 +399,12 @@ tar -xf - -C "$snapshot"
 )
 {venv}
 export npm_config_cache={q_npm}
-export PYTHONPATH="$snapshot"
+{pythonpath_block}
 export LDM_PILOT_EVALUATION_COMMIT={shlex.quote(sha)}
+export LDM_RL_COMMIT={shlex.quote(sha)}
 export OMP_NUM_THREADS={threads} MKL_NUM_THREADS={threads} OPENBLAS_NUM_THREADS={threads}
 export NUMEXPR_NUM_THREADS={threads} TORCH_NUM_THREADS={threads}{cuda_export} TMPDIR="$runtmp"
-cd "$snapshot"
+cd {cd_expr}
 set +e
 {exec_prefix} {shlex.join(command)}
 rc=$?
@@ -365,6 +432,8 @@ def run_ssh_target(
         no_venv=args.no_venv,
         command=command,
         project=getattr(args, "project", "."),
+        workdir=getattr(args, "workdir", None),
+        extras=getattr(args, "extras", ()),
     )
 
     for relay in relays:
@@ -523,25 +592,37 @@ def build_delta_remote_script(
     command: list[str],
     target: dict,
     sandbox_id: str | None = None,
+    *,
+    project: str = ".",
+    workdir: str | None = None,
 ) -> str:
     """Build the command script executed inside a Delta sandbox."""
     repo_dir = f"{wd}/repo"
     archive_path = f"{wd}/snapshot.tar"
-    raw_subdir = target.get("workdir_subdir", ".")
-    subdir = normalize_project_path(raw_subdir)
+    project_rel = normalize_project_path(project)
+    if workdir is not None:
+        subdir = normalize_workdir_path(workdir)
+    else:
+        subdir = normalize_project_path(target.get("workdir_subdir", "."))
+    extra_pp = normalize_extra_pythonpath(target.get("extra_pythonpath"))
     run_dir = repo_dir if subdir == "." else f"{repo_dir}/{subdir}"
+    base_pythonpath = ":".join([repo_dir, *extra_pp])
 
     lines = [
         "set -eu",
         f"mkdir -p {shlex.quote(repo_dir)} && tar -xf {shlex.quote(archive_path)} -C {shlex.quote(repo_dir)}",
         f"export LDM_PILOT_EVALUATION_COMMIT={shlex.quote(sha)}",
-        f"export PYTHONPATH={shlex.quote(repo_dir)}",
-        (
-            f"export OMP_NUM_THREADS={threads} MKL_NUM_THREADS={threads} "
-            f"OPENBLAS_NUM_THREADS={threads} NUMEXPR_NUM_THREADS={threads} "
-            f"TORCH_NUM_THREADS={threads}"
-        ),
+        f"export LDM_RL_COMMIT={shlex.quote(sha)}",
+        f"export PYTHONPATH={shlex.quote(base_pythonpath)}",
     ]
+    for rel in reversed(list(dict.fromkeys(p for p in (project_rel, subdir) if p != "."))):
+        q_src = shlex.quote(f"{repo_dir}/{rel}/src")
+        lines.append(f'if [ -d {q_src} ]; then export PYTHONPATH={q_src}:"$PYTHONPATH"; fi')
+    lines.append(
+        f"export OMP_NUM_THREADS={threads} MKL_NUM_THREADS={threads} "
+        f"OPENBLAS_NUM_THREADS={threads} NUMEXPR_NUM_THREADS={threads} "
+        f"TORCH_NUM_THREADS={threads}"
+    )
     id_env = target.get("sandbox_id_env", "OPENSANDBOX_ID")
     if id_env is not None and id_env != "" and (
         not isinstance(id_env, str) or not _ENV_KEY_RE.fullmatch(id_env)
@@ -789,8 +870,17 @@ def run_delta_sandbox_target(
     create_cmd = build_delta_create_argv(target, idempotency_key=idempotency_key)
     cli_bin = create_cmd[0]
     cli_env = _build_delta_cli_env(target)
-    # Validate environment names and workdir_subdir before creating remote resources.
-    build_delta_remote_script("/workspace", sha, args.threads, args.no_venv, command, target)
+    # Validate environment names, workdir, project, and extra_pythonpath before creating remote resources.
+    build_delta_remote_script(
+        "/workspace",
+        sha,
+        args.threads,
+        args.no_venv,
+        command,
+        target,
+        project=getattr(args, "project", "."),
+        workdir=getattr(args, "workdir", None),
+    )
 
     fd, tmp_name = tempfile.mkstemp(prefix=f"ldm-{sha[:8]}-", suffix=".tar")
     os.close(fd)
@@ -895,7 +985,15 @@ def run_delta_sandbox_target(
                 return proc.returncode if proc.returncode != 0 else 1
 
             remote_script = build_delta_remote_script(
-                wd, sha, args.threads, args.no_venv, command, target, sandbox_id
+                wd,
+                sha,
+                args.threads,
+                args.no_venv,
+                command,
+                target,
+                sandbox_id,
+                project=getattr(args, "project", "."),
+                workdir=getattr(args, "workdir", None),
             )
             run_cmd = [
                 cli_bin,
@@ -1004,6 +1102,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=".",
         help='repository-relative uv project path (default: ".")',
     )
+    parser.add_argument(
+        "--workdir",
+        default=None,
+        help='repository-relative working directory inside snapshot (default: "." for ssh, or target workdir_subdir for delta_sandbox)',
+    )
+    parser.add_argument(
+        "--extra",
+        dest="extras",
+        action="append",
+        default=[],
+        help="optional uv extra to install during uv sync (repeatable)",
+    )
     parser.add_argument("--no-venv", action="store_true", help="skip Python environment setup")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--timeout", type=int, default=5400)
@@ -1041,6 +1151,9 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--attach and --stop do not accept a command")
     try:
         args.project = normalize_project_path(args.project)
+        if args.workdir is not None:
+            args.workdir = normalize_workdir_path(args.workdir)
+        args.extras = normalize_extras(args.extras)
     except ValueError as exc:
         parser.error(str(exc))
 
