@@ -23,7 +23,14 @@ prepare = load("prepare_task_payloads")
 
 
 def test_manifest():
-    manifest = json.loads((DB50 / "scorer_manifest.json").read_text())
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            assert key not in result, f"duplicate key: {key}"
+            result[key] = value
+        return result
+
+    manifest = json.loads((DB50 / "scorer_manifest.json").read_text(), object_pairs_hook=unique)
     tasks = manifest["tasks"]
     assert len(tasks) == 50
     assert {v["pack"].split("_")[0] for v in tasks.values()} == {f"s{i}" for i in range(1, 8)}
@@ -85,6 +92,18 @@ def test_bad_json_is_invalid(tmp_path, adapter):
     candidate = tmp_path / "candidate.json"
     candidate.write_text('{"x":1,"x":2}')
     assert grade.score_one({"adapter": adapter}, candidate, tmp_path)["status"] == "invalid"
+
+
+@pytest.mark.parametrize("adapter", ["score_grade_dict", "score_grade_path", "score_evaluate_dict", "batch_score_stdin"])
+def test_upstream_infeasible_result(monkeypatch, tmp_path, adapter):
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text('{}')
+    result = {"valid": False, "objective": None, "error": "private"}
+    fake = SimpleNamespace(grade=lambda _: result, evaluate=lambda _: result)
+    monkeypatch.setattr(grade.importlib, "import_module", lambda _: fake)
+    monkeypatch.setattr(grade.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=json.dumps([result])))
+    receipt = grade.score_one({"adapter": adapter, "valid_key": "valid", "objective_key": "objective"}, candidate, tmp_path)
+    assert receipt == {"status": "invalid", "metrics": {}, "details": {}}
 
 
 @pytest.mark.parametrize("prefix", ["/opt/bench", "/grade"])

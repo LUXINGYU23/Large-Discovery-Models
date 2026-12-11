@@ -63,13 +63,17 @@ def stage_scorer(context, cache, tasks, selector):
                 shutil.copytree(source / name, dest / name)
             else:
                 shutil.copy2(source / name, dest / name)
+                if selector == "s5":
+                    digest = hashlib.sha256((dest / name).read_bytes()).hexdigest()
+                    if digest != "b306dcb7e76caec54e376542916aae14a32abd6c2f6fa8b871ec10ffe80b41ac":
+                        raise RuntimeError("SU2 archive differs from the pinned upstream checksum")
 
 
 def image_name(selector, tag):
     if selector == "agent":
         return f"ldmrl-db50-agent:{tag}"
     if selector == "controller":
-        return f"ldmrl-controller:{tag}"
+        return f"ldmrl-controller:{'v2' if tag == 'v1' else tag}"
     return f"ldmrl-scorer-{NAMES[selector]}:{tag}"
 
 
@@ -109,9 +113,9 @@ def assert_no_proxy(image):
 def verify_basic(selector, image):
     assert_no_proxy(image)
     if selector == "agent":
-        program = "test ! -e /opt/bench && test ! -e /opt/db_tasks && test $(pi --version) = 0.85.1 && python -c 'import numpy, scipy, pandas, sklearn, rdkit, networkx'"
+        program = "test ! -e /opt/bench && test ! -e /opt/db_tasks && test ! -e /root/.delta-infra && test -z \"$(find /opt /workspace -name _verifier_refs -print -quit)\" && test $(pi --version) = 0.85.1 && python -c 'import numpy, scipy, pandas, sklearn, rdkit, networkx'"
     else:
-        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && python3 -c 'from rdkit import Chem; assert Chem.MolToSmiles(Chem.MolFromSmiles(\"CCO\")) == \"CCO\"'"
+        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && test ! -e /root/.delta-infra && python3 -c 'import importlib.util; assert importlib.util.find_spec(\"discovery_suite\") is None; from rdkit import Chem; assert Chem.MolToSmiles(Chem.MolFromSmiles(\"CCO\")) == \"CCO\"'"
     run(["docker", "run", "--rm", "--network=none", image, "sh", "-ec", program])
 
 
@@ -228,7 +232,8 @@ def main():
         image = docker_build(selector, args.tag, args.hf_cache_dir, tasks, args.delta_cli)
         if not args.skip_verify:
             if selector in NAMES:
-                output = (args.export_dir or Path.cwd()) / f"oracle_probe_{selector}.json"
+                pack = next(iter(tasks.values()))["pack"]
+                output = (args.export_dir or Path.cwd()) / f"oracle_probe_{pack}.json"
                 verify_scorer(image, tasks, args.hf_cache_dir, output)
             else:
                 verify_basic(selector, image)
