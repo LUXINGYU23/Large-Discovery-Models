@@ -170,3 +170,74 @@ def test_compaction_does_not_hide_next_tool_result(tmp_path):
     ])
     row = _calls(turn, "node", True, run={}, data_root=tmp_path, gateway={})[0]
     assert len(row["tool_results"]) == 1 and not row["tool_results_missing"]
+
+
+def test_missing_http_200_response_marks_leaf_infra_failure_and_drops_pool(tmp_path):
+    for api in (None, "openai-responses"):
+        run, out = tmp_path / f"run_{api or 'legacy'}", tmp_path / f"out_{api or 'legacy'}"
+        make_run(run)
+        if api is not None:
+            meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+            meta.update({"api": api, "provider": "openai", "model": "gpt-5.4",
+                         "reasoning_visibility": "summary", "context_window": 200000})
+            write_json(run / "run.json", meta)
+        missing = (run / "harness/branches/round_0001/sessions/p0/turns/leaf_round_0001_p0"
+                   / "provider/leaf_round_0001_p0-provider-1.response.bin")
+        missing.unlink()
+        export_tts_tree(run, out, compaction_as_action=False)
+        nodes, calls, leaves, rounds = (read_jsonl(out / f"{name}.jsonl")
+                                        for name in ("nodes", "calls", "leaves", "rounds"))
+        node = next(n for n in nodes if n["node_id"] == "leaf_0001_p0")
+        leaf = next(lf for lf in leaves if lf["leaf_id"] == "leaf_0001_p0")
+        assert node["status"] == "infra_failure" and node["failure"] == "normalize_error"
+        assert leaf["status"] == "infra_failure" and leaf["failure"] == "normalize_error"
+        assert leaf["n_calls"] == 0 and leaf["admission"] == []
+        assert not any(c["node_id"] == "leaf_0001_p0" for c in calls)
+        pool_sources = {src["leaf_id"] for item in rounds[0]["pool"] for src in item["sources"]}
+        assert "leaf_0001_p0" not in pool_sources
+
+
+def test_failed_main_node_propagates_along_parent_links(tmp_path):
+    # Failing main_0001 invalidates all descendants in both legacy and API modes.
+    for api in (None, "openai-responses"):
+        run, out = tmp_path / f"m1_{api or 'legacy'}", tmp_path / f"out_m1_{api or 'legacy'}"
+        make_run(run)
+        if api is not None:
+            meta = json.loads((run / "run.json").read_text(encoding="utf-8"))
+            meta.update({"api": api, "provider": "openai", "model": "gpt-5.4",
+                         "reasoning_visibility": "summary", "context_window": 200000})
+            write_json(run / "run.json", meta)
+        m1_turn = run / "harness/main/sessions/main_research/turns/main_round_0001"
+        write_jsonl(m1_turn / "provider_index.jsonl", [
+            add_call(m1_turn, "main_round_0001", 1, "tool"),
+            add_call(m1_turn, "main_round_0001", 2, "tool-result"),
+        ])
+        (m1_turn / "provider/main_round_0001-provider-2.response.bin").unlink()
+        export_tts_tree(run, out, compaction_as_action=False)
+        nodes, calls, leaves, rounds = (read_jsonl(out / f"{name}.jsonl")
+                                        for name in ("nodes", "calls", "leaves", "rounds"))
+        assert all(n["status"] == "infra_failure" and n["failure"] == "normalize_error" for n in nodes)
+        assert all(lf["status"] == "infra_failure" and lf["failure"] == "normalize_error"
+                   and lf["n_calls"] == 0 and lf["admission"] == [] for lf in leaves)
+        assert calls == []
+        assert all(r["pool"] == [] for r in rounds)
+
+    # Failing main_0002 invalidates main_0003 and its descendants, but preserves leaf_0003_p2 forked from intact main_0001.
+    run2, out2 = tmp_path / "m2_selective", tmp_path / "out_m2_selective"
+    make_run(run2)
+    (run2 / "harness/main/sessions/main_research/turns/main_round_0002"
+     / "provider/main_round_0002-provider-1.response.bin").unlink()
+    export_tts_tree(run2, out2, compaction_as_action=False)
+    nodes2, calls2, leaves2, rounds2 = (read_jsonl(out2 / f"{name}.jsonl")
+                                        for name in ("nodes", "calls", "leaves", "rounds"))
+    by_leaf = {lf["leaf_id"]: lf for lf in leaves2}
+    by_node = {n["node_id"]: n for n in nodes2}
+    assert by_node["main_0001"]["status"] == "ok"
+    assert by_node["main_0002"]["status"] == "infra_failure"
+    assert by_node["main_0003"]["status"] == "infra_failure"
+    assert by_leaf["leaf_0001_p0"]["status"] == "ok" and by_leaf["leaf_0001_p0"]["n_calls"] == 2
+    assert by_leaf["leaf_0003_p0"]["status"] == "infra_failure" and by_leaf["leaf_0003_p0"]["admission"] == []
+    assert by_leaf["leaf_0003_p1"]["status"] == "infra_failure" and by_leaf["leaf_0003_p1"]["admission"] == []
+    assert by_leaf["leaf_0003_p2"]["status"] == "ok" and by_leaf["leaf_0003_p2"]["n_calls"] == 2
+    assert {src["leaf_id"] for item in rounds2[2]["pool"] for src in item["sources"]} == {"leaf_0003_p2"}
+    assert not any(c["node_id"] in {"main_0002", "main_0003", "leaf_0003_p0", "leaf_0003_p1"} for c in calls2)

@@ -161,3 +161,53 @@ def test_expired_lease_reuses_record_after_worker_killed(tmp_path):
     assert len(requests.read_text().splitlines()) == 1
     assert queue.list("run")[0].state == "done"
     assert json.loads(record.read_text())["status"] == "ok"
+
+
+def test_legacy_db50_group_plan_can_replan_against_db87(tmp_path):
+    import pytest
+
+    from ldm_rl.cases.config import load_case, resolve_case_config_path
+    from ldm_rl.providers.config import ModelSpec, ProviderConfig
+    from ldm_rl.scheduler.paths import plan_path, resolve_path
+    from ldm_rl.scheduler.planning import save_group
+    from ldm_rl.storage import LocalStorage
+
+    d304_path = resolve_case_config_path("d304")
+    d305_path = resolve_case_config_path("d305")
+    d304 = load_case(d304_path)
+    d305 = load_case(d305_path)
+    profile = tmp_path / "profile.yaml"
+    profile.write_text("version: v1\n", encoding="utf-8")
+
+    index = SqliteIndex(tmp_path / "index/db.sqlite")
+    queue = SqliteQueue(index)
+    model = ModelSpec(id="m1", context_window=32000, max_output_tokens=1024, thinking="off",
+                      reasoning_visibility="none", capabilities={}, pi={})
+    provider = ProviderConfig(id="p", api="openai-completions", base_url="http://127.0.0.1:9/v1", auth_scheme="bearer",
+                              key_file=None, limits={"max_inflight": 2}, retry={}, output_cap_field=None,
+                              models={"m1": model})
+    ctx = SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path / "store"), index=index,
+                          providers={"p": provider}, gateway_url="http://127.0.0.1:9")
+    legacy_case = "@rl/src/ldm_rl/cases/db50/D304/case.yaml"
+    saved_task = Task("episode:run/d304/r1/g/p0-a0", "episode", "run", "p", {
+        "spec": {"run_id": "run", "snapshot": "d304/r1", "endpoint": {"provider": "p", "model": "m1", "gateway_url": "http://127.0.0.1:9"},
+                 "seed": 0, "group_id": "g", "path_idx": 0},
+        "case": legacy_case, "profile": plan_path(profile), "m": 1,
+    })
+    group_file = tmp_path / "groups/run/d304/r1/g/group.json"
+    group_file.parent.mkdir(parents=True)
+    group_file.write_text(json.dumps({
+        "m": 1, "failure_reward": 0.0, "tasks": [asdict(saved_task)],
+        "close_payload": {"case": legacy_case, "snapshot": "d304/r1", "group_id": "g", "m": 1,
+                          "failure_reward": 0.0, "reward_types": ["measured"], "n_mc": 8, "seed": 0, "scorer_parallel": 1},
+    }), encoding="utf-8")
+
+    assert load_case(resolve_path(legacy_case)).case_id == "d304"
+    tasks = save_group(ctx, queue, case_path=d304_path, case=d304, run_id="run", snapshot="d304/r1", group_id="g",
+                       model_ref="p/m1", m=1, seed=0, profile=profile, failure_reward=0.0, reward_types=["measured"],
+                       n_mc=8, scorer_parallel=1)
+    assert len(tasks) == 1 and tasks[0].payload["case"] == legacy_case
+    with pytest.raises(ValueError, match="differs from the existing plan"):
+        save_group(ctx, queue, case_path=d305_path, case=d305, run_id="run", snapshot="d304/r1", group_id="g",
+                   model_ref="p/m1", m=1, seed=0, profile=profile, failure_reward=0.0, reward_types=["measured"],
+                   n_mc=8, scorer_parallel=1)

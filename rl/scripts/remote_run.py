@@ -393,6 +393,20 @@ def build_delta_remote_script(wd, sha, threads, no_venv, command, target, sandbo
     lines = [
         'set -eu',
         f'mkdir -p {shlex.quote(repo_dir)} && tar -xf {shlex.quote(archive_path)} -C {shlex.quote(repo_dir)}',
+    ]
+    for rel in (
+        'rl/tools/pi_normalize/node_modules',
+        'harnesses/pi/node_modules',
+        'harnesses/pi/dist',
+    ):
+        dst = f'{repo_dir}/{rel}'
+        src = f'/opt/ldm-rl/{rel}'
+        parent = dst.rsplit('/', 1)[0]
+        lines.append(
+            f'if [ -d {shlex.quote(parent)} ] && [ ! -e {shlex.quote(dst)} ] && [ -d {shlex.quote(src)} ]; '
+            f'then ln -s {shlex.quote(src)} {shlex.quote(dst)}; fi'
+        )
+    lines.extend([
         f'export LDM_RL_COMMIT={shlex.quote(sha)}',
         f'export PYTHONPATH={shlex.quote(f"{repo_dir}/rl/src:{repo_dir}")}',
         (
@@ -400,7 +414,7 @@ def build_delta_remote_script(wd, sha, threads, no_venv, command, target, sandbo
             f'OPENBLAS_NUM_THREADS={threads} NUMEXPR_NUM_THREADS={threads} '
             f'TORCH_NUM_THREADS={threads}'
         ),
-    ]
+    ])
     id_env = target.get('sandbox_id_env', 'OPENSANDBOX_ID')
     if id_env is not None and id_env != '' and (
         not isinstance(id_env, str) or not _ENV_KEY_RE.fullmatch(id_env)

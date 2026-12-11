@@ -31,11 +31,28 @@ class CaseConfig:
         return load_case(path, m=m)
 
 
+def _legacy_case_path(path: Path) -> Path | None:
+    """Map legacy cases/db50/<id>/case.yaml paths onto their renamed cases/db87/ target."""
+    parts = path.parts
+    for idx in range(len(parts) - 1):
+        if parts[idx] == "cases" and parts[idx + 1] == "db50":
+            tail = parts[idx + 2 :]
+            candidates = [Path(*parts[: idx + 1], "db87", *tail)]
+            if tail:
+                candidates.append(Path(*parts[: idx + 1], "db87", tail[0].upper(), *tail[1:]))
+            for migrated in candidates:
+                if migrated.is_file():
+                    return migrated
+    return None
+
+
 def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = None) -> Path:
     """Resolve a bundled case ID (or existing case.yaml path) to its YAML file."""
     raw = Path(case_id)
     if raw.is_file():
         return raw
+    if (migrated := _legacy_case_path(raw)) is not None:
+        return migrated
     root = CASES_DIR if cases_dir is None else Path(cases_dir)
     name = str(case_id).strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):

@@ -2,6 +2,7 @@
 
 import math
 import os
+import re
 import shlex
 import subprocess
 import uuid
@@ -93,8 +94,27 @@ class LocalDockerScorer:
             raise TimeoutError("scorer timed out") from exc
 
 
+_MEM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ki|k|mi|m|gi|g|ti|t)?\s*$", re.I)
+_MEM_MIB = {"ki": 1 / 1024, "k": 1 / 1024, "mi": 1.0, "m": 1.0, "gi": 1024.0, "g": 1024.0, "ti": 1024.0 * 1024.0, "t": 1024.0 * 1024.0}
+
+
+def _max_memory(profile_memory: Any, required_gb: Any) -> str:
+    raw = str(profile_memory)
+    if not required_gb:
+        return raw
+    req_gb = math.ceil(float(required_gb))
+    if req_gb <= 0:
+        return raw
+    match = _MEM_RE.match(raw)
+    if not match:
+        return f"{req_gb}Gi"
+    current_mib = float(match.group(1)) * _MEM_MIB[(match.group(2) or "gi").lower()]
+    return f"{req_gb}Gi" if req_gb * 1024 > current_mib else raw
+
+
 class SandboxScorerRunner:
     name = "sandbox"
+    supports_resources = True
 
     def __init__(self, provider: SandboxProvider, profile: dict, provider_name: str,
                  deploy: dict, *, max_retries: int = 2):
@@ -108,11 +128,14 @@ class SandboxScorerRunner:
         return {"runner": self.name, "image": map_image(image, self.provider_name, self.deploy)}
 
     def run(self, image: str, mounts: list[Mount], command: list[str],
-            seconds: float, env: dict[str, str]) -> int:
+            seconds: float, env: dict[str, str], *,
+            resources: dict[str, Any] | None = None) -> int:
         profile = self.profile
+        cpu = max(int(profile["cpu"]), int(resources["threads"])) if resources and resources.get("threads") else profile["cpu"]
+        memory = _max_memory(profile["memory"], resources.get("memory_gb") if resources else None)
         spec = SandboxSpec(
             image=map_image(image, self.provider_name, self.deploy),
-            cpu=profile["cpu"], memory=profile["memory"], gpu=profile.get("gpu", 0),
+            cpu=cpu, memory=memory, gpu=profile.get("gpu", 0),
             gpu_mem=profile.get("gpu_mem"), gpu_type=profile.get("gpu_type"),
             max_life_min=max(int(profile.get("max_life_min", 60)), math.ceil((seconds + 300) / 60)),
             ready_timeout_sec=int(profile.get("ready_timeout_sec", 600)),
@@ -148,7 +171,31 @@ class SandboxScorerRunner:
                 except OSError as exc:
                     raise SandboxTransferError(str(exc)) from exc
                 assignments = " ".join(shlex.quote(f"{key}={value}") for key, value in env.items())
-                cmd = " ".join(part for part in ("env", assignments, shlex.join(command)) if part)
+                base_cmd = " ".join(part for part in ("env", assignments, shlex.join(command)) if part)
+                if resources is not None:
+                    prep: list[str] = []
+                    ro_parents = list(dict.fromkeys(
+                        parent
+                        for lp, remote, ro in mounts
+                        if ro and not Path(lp).is_dir() and (parent := str(PurePosixPath(remote).parent)) != "/"
+                    ))
+                    if ro_parents:
+                        prep.append("chmod a+rx " + " ".join(shlex.quote(p) for p in ro_parents))
+                    if ro_paths := [remote for _, remote, ro in mounts if ro]:
+                        prep.append("chmod -R a+rX " + " ".join(shlex.quote(p) for p in ro_paths))
+                    if rw_paths := [remote for _, remote, ro in mounts if not ro]:
+                        prep.append("chmod 0777 " + " ".join(shlex.quote(p) for p in rw_paths))
+                    prep_cmd = (" && ".join(prep) + " && ") if prep else ""
+                    drop_env = " ".join(part for part in ("env HOME=/tmp", assignments, shlex.join(command)) if part)
+                    cmd = (
+                        'if [ "$(id -u)" = 0 ]; then '
+                        f"{prep_cmd}"
+                        f"if command -v setpriv >/dev/null 2>&1; then exec setpriv --reuid=65534 --regid=65534 --clear-groups {drop_env}; "
+                        f'else exec python3 -c "import os,sys; os.setgroups([]); os.setgid(65534); os.setuid(65534); os.execvp(sys.argv[1], sys.argv[1:])" {drop_env}; fi; '
+                        f"else exec {base_cmd}; fi"
+                    )
+                else:
+                    cmd = base_cmd
                 result = self.provider.exec(sid, cmd, timeout_sec=seconds)
                 if result.timed_out:
                     raise TimeoutError("scorer timed out")

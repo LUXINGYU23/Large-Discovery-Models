@@ -293,3 +293,55 @@ def test_adapter_passes_environment_and_records_descriptor(monkeypatch):
                                         "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0})
     assert public == {"status": "succeeded", "reason": None, "metrics": {"objective": 1.0}}
     assert private["scorer"] == {"runner": "custom", "image": case.images["scorer"]}
+
+
+def test_sandbox_scorer_applies_db87_resources_and_drops_root(monkeypatch, tmp_path):
+    provider = FakeSandboxProvider(result=ExecResult(0, b"", b"", False, 0))
+    orig_exec = provider.exec
+
+    def record_exec(sid, command, *, timeout_sec):
+        provider.commands.append((sid, command, timeout_sec))
+        return provider.result if not command.startswith("mkdir -p ") else ExecResult(0, b"", b"", False, 0)
+
+    monkeypatch.setattr(provider, "exec", record_exec)
+    monkeypatch.setattr(scorer_module, "put_tree", lambda *args: None)
+    monkeypatch.setattr(scorer_module, "get_tree", lambda *args: None)
+    cand = tmp_path / "candidate.json"
+    cand.write_text('{"x": 1}', encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    r = runner(provider)
+    assert r.supports_resources is True
+    rc = r.run(
+        "logical",
+        [(cand, "/input/candidate.json", True), (out, "/output", False)],
+        ["python3", "/opt/bench/ldm_grade.py", "--task", "D815", "/input/candidate.json", "/output/report.json"],
+        900,
+        {"OMP_NUM_THREADS": "4"},
+        resources={"threads": 4, "memory_gb": 16, "shm_mb": 1024, "tmpfs_exec": True},
+    )
+    assert rc == 0
+    assert provider.specs[0].cpu == 4
+    assert provider.specs[0].memory == "16Gi"
+    exec_cmd = provider.commands[-1][1]
+    assert 'if [ "$(id -u)" = 0 ]; then' in exec_cmd
+    assert "chmod a+rx /input" in exec_cmd
+    assert "chmod -R a+rX /input/candidate.json" in exec_cmd
+    assert "chmod 0777 /output" in exec_cmd
+    assert "--reuid=65534 --regid=65534 --clear-groups" in exec_cmd
+    assert "env HOME=/tmp OMP_NUM_THREADS=4 python3 /opt/bench/ldm_grade.py" in exec_cmd
+
+    # Smaller case limits do not shrink the configured profile floor.
+    rc2 = r.run(
+        "logical",
+        [(cand, "/input/candidate.json", True), (out, "/output", False)],
+        ["python3", "/opt/bench/ldm_grade.py"],
+        60,
+        {"OMP_NUM_THREADS": "1"},
+        resources={"threads": 1, "memory_gb": 2},
+    )
+    assert rc2 == 0
+    assert provider.specs[1].cpu == 2
+    assert provider.specs[1].memory == "4Gi"
+    assert orig_exec is not None

@@ -8,7 +8,7 @@ from dataclasses import asdict
 from ldm_rl._util import atomic_write, read_json, read_jsonl
 from ldm_rl.index import Task
 
-from .paths import plan_path
+from .paths import canonical_case_path, plan_path
 
 RETRYABLE = {"env_error", "provider_error", "throttled"}
 def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model_ref, m, seed, profile, failure_reward, reward_types, n_mc, scorer_parallel, capture_store_path=None):
@@ -16,7 +16,7 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
     from ldm_rl.providers import resolve
     provider, model = resolve(ctx.providers, model_ref)
     (folder := ctx.data_root / "groups" / run_id / snapshot / group_id).mkdir(parents=True, exist_ok=True)
-    path, prefix, cpath, ppath = folder / "group.json", folder.relative_to(ctx.data_root).as_posix(), plan_path(case_path), plan_path(profile)
+    path, prefix, cpath, ppath = folder / "group.json", folder.relative_to(ctx.data_root).as_posix(), canonical_case_path(plan_path(case_path)), plan_path(profile)
     with (folder / ".plan.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         not path.exists() and ctx.storage.exists(prefix + "/group.json") and ctx.storage.get_tree(prefix, folder)
@@ -25,7 +25,7 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
         if plan and "tasks" in plan:
             tasks = [Task(**item) for item in plan["tasks"]]
             prev, ep = tasks[0].payload, tasks[0].payload["spec"]["endpoint"]
-            if (ep["provider"], ep["model"], prev["spec"]["seed"], prev["case"], prev["profile"]) != (provider.id, model.id, seed, cpath, ppath):
+            if (ep["provider"], ep["model"], prev["spec"]["seed"], canonical_case_path(prev["case"]), prev["profile"]) != (provider.id, model.id, seed, cpath, ppath):
                 raise ValueError("group model, seed, case or profile differs from the existing plan")
         else:
             tasks = [Task(f"episode:{run_id}/{snapshot}/{group_id}/p{i}-a0", "episode", run_id, provider.id, {"spec": asdict(EpisodeSpec(run_id, snapshot, ModelEndpoint(provider.id, model.id, ctx.gateway_url, api_key=ro or "unused", capture_store_path=capture_store_path), seed + i, group_id, i, rollout_id=ro)), "case": cpath, "profile": ppath, "m": m})

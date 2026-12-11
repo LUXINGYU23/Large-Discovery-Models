@@ -47,3 +47,13 @@ def test_load_case_checks_both_pool_limits(tmp_path):
     write_case(path, pool_size=15)
     with pytest.raises(ValueError, match="at least 16"):
         load_case(path, m=1)
+
+
+def test_legacy_db50_case_paths_map_to_db87():
+    from ldm_rl.cases.config import CASES_DIR, resolve_case_config_path
+
+    expected = CASES_DIR / "db87" / "D304" / "case.yaml"
+    assert resolve_case_config_path(CASES_DIR / "db50" / "D304" / "case.yaml") == expected
+    assert resolve_case_config_path(CASES_DIR / "db50" / "d304" / "case.yaml") == expected
+    case = load_case(CASES_DIR / "db50" / "D304" / "case.yaml")
+    assert case.case_id == "d304" and case.root == expected.parent.resolve()

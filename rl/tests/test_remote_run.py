@@ -267,6 +267,8 @@ def test_delta_create_argv_and_remote_script():
         target={"workdir_subdir": "rl", "setup_cmd": "pip install -e rl", "env": {"FOO": "bar"}},
     )
     assert "tar -xf /workspace/u1/sb1/snapshot.tar -C /workspace/u1/sb1/repo" in script_with_setup
+    assert "ln -s /opt/ldm-rl/rl/tools/pi_normalize/node_modules /workspace/u1/sb1/repo/rl/tools/pi_normalize/node_modules" in script_with_setup
+    assert "ln -s /opt/ldm-rl/harnesses/pi/dist /workspace/u1/sb1/repo/harnesses/pi/dist" in script_with_setup
     assert "export LDM_RL_COMMIT=abc12345" in script_with_setup
     assert "export PYTHONPATH=/workspace/u1/sb1/repo/rl/src:/workspace/u1/sb1/repo" in script_with_setup
     assert "OMP_NUM_THREADS=2" in script_with_setup

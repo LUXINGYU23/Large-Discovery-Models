@@ -52,16 +52,17 @@ def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
 def _plan_campaign(args, path, case):
     from ldm_rl.index import Task
     from ldm_rl.providers import resolve
-    from ldm_rl.scheduler.paths import plan_path
+    from ldm_rl.scheduler.paths import canonical_case_path, plan_path
     provider, _ = resolve(args.ctx.providers, args.teacher)
     (run_dir := args.data_root / "campaigns" / case.case_id / args.run_id).mkdir(parents=True, exist_ok=True)
-    task = Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id, {"case": plan_path(path), "run_dir": str(run_dir), "teacher": args.teacher, "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})
+    task = Task(f"campaign:{case.case_id}/{args.run_id}", "campaign", args.run_id, provider.id, {"case": canonical_case_path(plan_path(path)), "run_dir": str(run_dir), "teacher": args.teacher, "seed": args.seed, "leaves": case.campaign.get("leaves", 1), "rounds": case.campaign["rounds"]})
     key, plan_file = f"campaigns/{case.case_id}/{args.run_id}/task.json", run_dir / "task.json"
     with (run_dir / ".plan.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         not plan_file.exists() and args.ctx.storage.exists(key) and plan_file.write_bytes(args.ctx.storage.read_bytes(key))
         if plan_file.exists():
-            if _read(plan_file)["payload"] != task.payload:
+            prev_payload = _read(plan_file)["payload"]
+            if {**prev_payload, "case": canonical_case_path(prev_payload["case"])} != task.payload:
                 raise ValueError(f"campaign configuration differs from existing plan: {task.task_id}")
         else:
             atomic_write(plan_file, plan := json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n")
