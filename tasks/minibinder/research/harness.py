@@ -111,6 +111,38 @@ def validate_action(value, phase):
     return value
 
 
+def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeout, repairs=2):
+    """Repair rejected branches in their own session; replay committed successes.
+
+    Turn IDs and payloads are deterministic so a restart reuses completed repairs.
+    No host sequence generation or acceptance relaxation is involved.
+    """
+    results = {r.profile_id:r for r in client.run_turn(tuple(turns),
+        submission_validator=validator, provider_authorizer=authorizer,
+        recovery_timeout_seconds=recovery_timeout)}
+    for attempt in range(1, repairs+1):
+        retry = []
+        for turn in turns:
+            result = results[turn.profile_id]
+            if result.submission_status == 'accepted':
+                continue
+            payload = json.loads(turn.message)
+            payload['repair'] = dict(attempt=attempt,
+                errors=[asdict(e) for e in result.validation_errors],
+                instructions='Repair your saved candidates.json; do not restart the research or change other branches. '
+                    'Keep exactly required_count distinct legal sequences. All metadata strings must be nonempty. '
+                    'artifact_refs must be an array of strings, or []. Validate the saved JSON before resubmission.')
+            retry.append(replace(turn, turn_id=turn.turn_id+f'_repair_{attempt}',
+                round_index=turn.round_index+attempt, history_from_seq=turn.history_to_seq,
+                history_digest=canonical_sha256([]), message=json.dumps(payload)))
+        if not retry:
+            break
+        results.update({r.profile_id:r for r in client.run_turn(tuple(retry),
+            submission_validator=validator, provider_authorizer=authorizer,
+            recovery_timeout_seconds=recovery_timeout)})
+    return tuple(results[t.profile_id] for t in turns)
+
+
 class PiResearcher:
     def __init__(self, args):
         self.args = args
@@ -275,8 +307,8 @@ class PiResearcher:
                 source.history_cursor, len(context['history']), canonical_sha256(context['history'][source.history_cursor:]),
                 json.dumps(payload)))
         with self.client(branch_root, profiles, contract, prepared['sources'], public_context=context) as client:
-            results = client.run_turn(tuple(turns), submission_validator=validate,
-                provider_authorizer=self.authorize, recovery_timeout_seconds=2*self.profile['turn_seconds'])
+            results = run_candidate_turns(client, turns, validator=validate,
+                authorizer=self.authorize, recovery_timeout=2*self.profile['turn_seconds'])
         if any(r.submission_status != 'accepted' for r in results) or set(accepted) != set(ROLES):
             raise ValueError('research branches incomplete; resume to repair, no random replacement pool')
         items = [r for role in ROLES for r in accepted[role]]

@@ -219,6 +219,31 @@ def test_main_brief_uses_stable_action_contract(tmp_path):
     assert result.submission=={'brief':'four branches'}
 
 
+def test_candidate_repairs_only_rejected_branch_with_replayable_ids():
+    from dataclasses import dataclass
+    from ldm_tts.harness import HarnessTurn, HarnessSubmissionError, canonical_sha256
+    from tasks.minibinder.research.harness import run_candidate_turns
+    @dataclass
+    class Result:
+        profile_id:str
+        submission_status:str
+        validation_errors:tuple=()
+    class Client:
+        def __init__(self):self.calls=[]
+        def run_turn(self,turns,**kwargs):
+            self.calls.append(turns)
+            return tuple(Result(t.profile_id,'accepted' if t.profile_id=='good' or '_repair_1' in t.turn_id
+                else 'rejected',(HarnessSubmissionError('/artifact_path','duplicate','replace indices 2 and 5'),)) for t in turns)
+    turns=[HarnessTurn(role,role+'_expansion_1',1,0,2,canonical_sha256([1,2]),'{}') for role in ('good','bad')]
+    client=Client()
+    result=run_candidate_turns(client,turns,validator=None,authorizer=None,recovery_timeout=1)
+    assert all(r.submission_status=='accepted' for r in result)
+    assert [t.profile_id for t in client.calls[1]]==['bad']
+    retry=client.calls[1][0]
+    assert retry.turn_id=='bad_expansion_1_repair_1'
+    assert (retry.history_from_seq,retry.history_to_seq,retry.history_digest)==(2,2,canonical_sha256([]))
+
+
 def test_main_decisions_and_coordinator_briefs_share_cursor(tmp_path):
     from tasks.minibinder.research.harness import MainSessionClient
     from ldm_tts.harness import HarnessTurn

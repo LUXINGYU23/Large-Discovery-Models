@@ -11,6 +11,16 @@ FIELDS = {'sequence', 'parent_sequence', 'hypothesis_id', 'modification', 'evide
 def validate_candidates(items, *, count, blocked=()):
     if not isinstance(items, list) or len(items) != count:
         raise ValueError(f'submit exactly {count} candidates')
+    collision_seen, collisions = set(blocked), []
+    for i, item in enumerate(items):
+        if isinstance(item, dict) and isinstance(item.get('sequence'), str):
+            sequence = canonical_sequence(item['sequence'])
+            if sequence in collision_seen:
+                collisions.append(dict(index=i, row=i+1, sequence=sequence))
+            collision_seen.add(sequence)
+    if collisions:
+        raise ValueError(f'duplicate or previously assayed sequences; replace all listed rows '
+                         f'(index is zero-based, row is one-based): {collisions}')
     seen, result = set(blocked), []
     for i, item in enumerate(items):
         if not isinstance(item, dict) or set(item) != FIELDS:
