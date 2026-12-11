@@ -46,8 +46,13 @@ gateway['access_token_file'] = str(token)
 (root / 'deploy.yaml').write_text(yaml.safe_dump(config))
 PY
 case_id=$(python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["case_id"])' "$case_path")
+backend=$(python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1])).get("backend", "discovery_suite"))' "$case_path")
 fake_case=d085
-[[ $case_id != d609 ]] || fake_case=d609
+if [[ $case_id == d609 ]]; then
+  fake_case=d609
+elif [[ $backend == discovery_bench ]]; then
+  fake_case=$root/case/case.yaml
+fi
 python -m ldm_rl.testing.fake_campaign --case "$fake_case" --port-file "$root/port" --data-root "$root/data" > "$root/fake.log" 2>&1 &
 fake_pid=$!
 cleanup() {
