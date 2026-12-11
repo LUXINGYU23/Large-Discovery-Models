@@ -8,6 +8,7 @@ from ldm_tts.optimization.records import BOObservation, SurrogateVector
 from ldm_rl.cases.gp import ModularGPSelector, ModularGPSurrogate, kernel_matrix
 from ldm_rl.reward.gp_joint import gp_joint
 from ldm_rl.reward.qei import qei
+from ldm_rl.reward.rewards import reward_marginal, reward_single
 
 
 @pytest.mark.parametrize('spec', [
@@ -40,8 +41,10 @@ def test_categorical_large_matches_small_chunks():
     ('matern52', (), (), (0, 1, 2), ()),
     ('ard_matern52', (), (), (0, 1, 2), ()),
     ('tanimoto', (), (0, 1, 2), (), ()),
+    ('categorical', (0, 1, 2), (), (), ()),
     ('additive_tanimoto_matern52', (), (0, 1), (2,), ()),
     ('additive_cat_matern52', (0, 1), (), (2,), ()),
+    ('additive_tanimoto_cat_matern52', (0,), (1,), (2,), ()),
     ('grouped_ard_matern52', (), (), (0, 1, 2), ((0, 2), (1,))),
 ])
 def test_gp_snapshot_matches_direct_posterior(kind, cat, tan, cont, groups):
@@ -58,9 +61,16 @@ def test_gp_snapshot_matches_direct_posterior(kind, cat, tan, cont, groups):
     mean = gp.y_mean + cross @ gp.alpha * gp.y_std
     cov = (kernel_matrix(z, z, gp.kernel) - projected.T @ projected) * gp.y_std ** 2
     actual_mean, actual_cov = gp_joint({'available': True, **gp.snapshot_fields()}, x)
-    np.testing.assert_allclose(actual_mean, mean, atol=1e-12)
-    np.testing.assert_allclose(actual_cov, cov, atol=1e-12)
+    np.testing.assert_allclose(actual_mean, mean, atol=1e-12, rtol=0)
+    np.testing.assert_allclose(actual_cov, cov, atol=1e-12, rtol=0)
     assert math.isfinite(qei(actual_mean, actual_cov, 0., np.ones((10, len(x)))))
+    snapshot = {'snapshot_id': 'test', 'incumbent': {'I_t': 0.},
+                'gp': {'available': True, **gp.snapshot_fields()}}
+    episodes = [{'episode_id': str(i), 'status': 'ok',
+                 'admission': [{'canonical_id': str(i), 'reason': None}],
+                 'features_by_canonical_id': {str(i): x[i].tolist()}} for i in range(2)]
+    assert math.isfinite(reward_single(snapshot, episodes[0], n_mc=32, seed=4).value)
+    assert all(math.isfinite(r.value) for r in reward_marginal(snapshot, episodes, n_mc=32, seed=4))
     if groups:
         scales = gp.kernel['components'][0]['lengthscales']
         assert scales[0] == scales[2]
