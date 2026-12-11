@@ -1736,6 +1736,190 @@ def test_normalized_readonly_aliases_never_wipe_web_evidence_or_ldm_resources(tm
         provider.close()
 
 
+def test_short_file_rpcs_omit_cancel_and_use_sync_timeout_while_exec_forwards_cancel(
+    tmp_path: Path,
+) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    _make_workspace(artifact_root, "research_01", with_inputs=False)
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        host(
+            _req(
+                "research_01",
+                "open",
+                {"workspace": "sessions/research_01/workspace"},
+                turn_id="turn_01",
+            )
+        )
+
+        orig_exec = provider.exec
+        recorded: list[dict[str, Any]] = []
+
+        def spy_exec(
+            sid: str,
+            cmd: str,
+            *,
+            timeout_sec: float,
+            **kwargs: Any,
+        ) -> ExecResult:
+            recorded.append(
+                {
+                    "timeout_sec": timeout_sec,
+                    "has_cancel_kwarg": "cancel" in kwargs,
+                    "cancel": kwargs.get("cancel"),
+                }
+            )
+            return orig_exec(sid, cmd, timeout_sec=timeout_sec, **kwargs)
+
+        provider.exec = spy_exec
+
+        short_calls: list[tuple[str, dict[str, Any]]] = [
+            ("mkdir", {"path": "/workspace/fast_dir"}),
+            ("write_file", {"path": "/workspace/fast_dir/note.txt", "dataBase64": _b64("hello")}),
+            ("read_file", {"path": "/workspace/fast_dir/note.txt"}),
+            ("access", {"path": "/workspace/fast_dir/note.txt"}),
+            ("stat", {"path": "/workspace/fast_dir/note.txt"}),
+        ]
+        for op, args in short_calls:
+            recorded.clear()
+            host(_req("research_01", op, args, turn_id="turn_01"))
+            assert len(recorded) == 1, f"expected single exec call for {op}"
+            assert recorded[0]["timeout_sec"] <= 60
+            assert recorded[0]["has_cancel_kwarg"] is False
+            assert recorded[0]["cancel"] is None
+
+        recorded.clear()
+        bash_cancel = threading.Event()
+        exec_res = host(
+            _req(
+                "research_01",
+                "exec",
+                {"command": "printf ok", "cwd": "/workspace", "timeoutSec": 15},
+                turn_id="turn_01",
+                cancel=bash_cancel,
+            )
+        )
+        assert exec_res["exitCode"] == 0
+        assert base64.b64decode(exec_res["outputBase64"]) == b"ok"
+        assert len(recorded) == 1
+        assert recorded[0]["timeout_sec"] == 15.0
+        assert recorded[0]["has_cancel_kwarg"] is True
+        assert recorded[0]["cancel"] is bash_cancel
+    finally:
+        host.close()
+        provider.close()
+
+
+def test_short_file_rpcs_short_circuit_when_request_already_cancelled(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    _make_workspace(artifact_root, "research_01", with_inputs=False)
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="agent-img", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions"},
+        artifact_root=artifact_root,
+    )
+    try:
+        sid = host(
+            _req(
+                "research_01",
+                "open",
+                {"workspace": "sessions/research_01/workspace"},
+                turn_id="turn_01",
+            )
+        )["sandboxId"]
+        host(
+            _req(
+                "research_01",
+                "write_file",
+                {"path": "/workspace/existing.txt", "dataBase64": _b64("seed")},
+                turn_id="turn_01",
+            )
+        )
+
+        exec_calls = 0
+        write_calls = 0
+        orig_exec = provider.exec
+        orig_write = provider.write
+
+        def counting_exec(
+            sandbox_id: str,
+            cmd: str,
+            *,
+            timeout_sec: float,
+            cancel: threading.Event | None = None,
+        ) -> ExecResult:
+            nonlocal exec_calls
+            exec_calls += 1
+            return orig_exec(sandbox_id, cmd, timeout_sec=timeout_sec, cancel=cancel)
+
+        def counting_write(sandbox_id: str, path: str, source: Path) -> None:
+            nonlocal write_calls
+            write_calls += 1
+            orig_write(sandbox_id, path, source)
+
+        provider.exec = counting_exec
+        provider.write = counting_write
+
+        cancelled = threading.Event()
+        cancelled.set()
+        for op, args in (
+            ("mkdir", {"path": "/workspace/cancelled_dir"}),
+            ("write_file", {"path": "/workspace/cancelled.txt", "dataBase64": _b64("nope")}),
+            ("read_file", {"path": "/workspace/existing.txt"}),
+            ("access", {"path": "/workspace/existing.txt"}),
+            ("stat", {"path": "/workspace/existing.txt"}),
+        ):
+            with pytest.raises(HarnessToolError) as exc:
+                host(_req("research_01", op, args, turn_id="turn_01", cancel=cancelled))
+            assert exc.value.code == "ECANCELED"
+            assert exc.value.syscall == op
+
+        assert exec_calls == 0
+        assert write_calls == 0
+
+        # If cancelled while staging write_file payload, _run_agent_python still aborts before exec.
+        cancel_during_stage = threading.Event()
+
+        def cancelling_write(sandbox_id: str, path: str, source: Path) -> None:
+            nonlocal write_calls
+            write_calls += 1
+            orig_write(sandbox_id, path, source)
+            cancel_during_stage.set()
+
+        provider.write = cancelling_write
+        with pytest.raises(HarnessToolError) as exc_mid:
+            host(
+                _req(
+                    "research_01",
+                    "write_file",
+                    {"path": "/workspace/mid_cancel.txt", "dataBase64": _b64("staged")},
+                    turn_id="turn_01",
+                    cancel=cancel_during_stage,
+                )
+            )
+        assert exc_mid.value.code == "ECANCELED"
+        assert exc_mid.value.syscall == "write_file"
+        assert write_calls == 1
+        assert exec_calls == 0
+
+        rpc_log = artifact_root / "sessions/research_01/turns/turn_01/tool_rpc.jsonl"
+        rows = [json.loads(line) for line in rpc_log.read_text(encoding="utf-8").splitlines()]
+        cancelled_rows = [row for row in rows if row["error"] and row["error"]["code"] == "ECANCELED"]
+        assert len(cancelled_rows) == 6
+        assert all(row["sandbox_id"] == sid for row in cancelled_rows)
+    finally:
+        host.close()
+        provider.close()
+
+
 def _docker_smoke_image() -> str:
     image = os.environ.get("LDM_SANDBOX_DOCKER_IMAGE", "").strip()
     if not image:
