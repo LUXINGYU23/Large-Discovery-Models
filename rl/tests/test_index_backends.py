@@ -114,3 +114,35 @@ def test_closed_group_rebuild_preserves_derived_fields(index, tmp_path):
     rebuild_index(store, index, run)
     assert index.query("groups", {"run_id": run}) == before
     index.delete("groups", {"run_id": run})
+
+
+def test_rebuild_queue_maps_measured_reward_type_to_measured_attribution(tmp_path):
+    store = LocalStorage(tmp_path / "data")
+    index = SqliteIndex(tmp_path / "index.sqlite")
+    queue = SqliteQueue(index)
+    base = "groups/run/case/source/r0/g0"
+    store.write_bytes(base + "/close.json", json.dumps({"status": "complete"}).encode())
+    store.write_bytes(
+        base + "/rewards.jsonl",
+        (json.dumps({"type": "measured_attribution", "value": 1.0}) + "\n").encode(),
+    )
+
+    done_task = Task("close:run/case/source/r0/g0", "close", "run", None, {"reward_types": ["measured"]})
+    rebuild_queue(store, queue, "run", [done_task])
+    done = queue.list("run", state="done")
+    assert len(done) == 1 and done[0].task_id == done_task.task_id
+    assert done[0].result == {"status": "complete", "failure": None}
+    assert queue.list("run", state="pending") == []
+
+    # Missing another required reward type keeps the close task pending.
+    queue2 = SqliteQueue(SqliteIndex(tmp_path / "index2.sqlite"))
+    partial_task = Task(
+        "close:run/case/source/r0/g0",
+        "close",
+        "run",
+        None,
+        {"reward_types": ["measured", "qei_single"]},
+    )
+    rebuild_queue(store, queue2, "run", [partial_task])
+    assert len(queue2.list("run", state="pending")) == 1
+    assert queue2.list("run", state="done") == []

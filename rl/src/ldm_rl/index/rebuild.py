@@ -108,7 +108,8 @@ def rebuild_queue(storage, queue, run_id, tasks):
             reward_key = f"groups/{suffix}/rewards.jsonl"
             if close and close.get("status") == "complete" and storage.exists(reward_key):
                 rows = [json.loads(line) for line in storage.read_bytes(reward_key).decode().splitlines() if line.strip()]
-                required = set(payload.get("reward_types", []))
+                required = {"measured_attribution" if item == "measured" else item
+                            for item in payload.get("reward_types", [])}
                 if required <= {row["type"] for row in rows}:
                     result = {"status": "complete", "failure": None}
         elif task.kind == "campaign":
