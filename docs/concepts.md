@@ -1,7 +1,7 @@
 # LDM Discovery Concepts
 
-This context defines the task-neutral language used to describe Large Discovery
-Model search across scientific domains.
+This document defines the task-neutral language and core optimization loop used
+to describe Large Discovery Model search across scientific domains.
 
 ## Language
 
@@ -69,3 +69,32 @@ _Avoid_: Script invocation, temporary run
 The rule that scores or samples reservoir candidates using observations and,
 when configured, surrogate predictions.
 _Avoid_: Evaluator, objective
+
+## Optimization Loop And Policy
+
+Conceptually, LDM tilts a structured generative prior $p_{\theta,\alpha}(x \mid \mathcal{C}_t)$
+with a surrogate-backed acquisition function $a_t(x)$:
+
+```math
+\pi_t(x) \propto
+p_{\theta,\alpha}(x \mid \mathcal{C}_t)
+\exp\!\left\{\eta\,a_t(x)\right\}.
+```
+
+In code, `ldm_tts.campaign.run_campaign` drives `LDMEngine` through a
+task-neutral lifecycle declared by `LDMTaskSpec`:
+
+```text
+reservoir expansion -> candidate admission & deduplication
+  -> surrogate / acquisition selection -> external evaluation
+  -> authoritative observation -> durable campaign checkpoint
+```
+
+The engine owns budgets, receipts, events (`events.jsonl`), checkpoints
+(`checkpoint.json`), resume, and summaries (`summary.json`), while task adapters
+supply `ReservoirExpander`, `CandidateDomainAdapter`, `SurrogateEncoder`, and
+`CandidateEvaluator`. Proposal-search topology (`ldm_tts.optimization.search`:
+`single_turn`, `best_of_n`, `tree_search`, `beam_search`, `mcts`) controls
+within-round proposal traversal and stays orthogonal to outer budgeted
+acquisition rounds (`ldm_tts.optimization.acquisition`: `mean`, `ei`, `lcb`,
+`ucb`, and two-objective `ehvi`).
