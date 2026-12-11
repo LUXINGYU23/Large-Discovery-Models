@@ -1,9 +1,0 @@
-{
-  "output_dir": "assets/examples/real_100_20260812_interim",
-  "antibody_evaluations": 57,
-  "molecule_evaluations": 24,
-  "nanogpt_finite_evaluations": 4,
-  "nanogpt_warmup_successes": 4,
-  "nanogpt_completed_model_iterations": 0,
-  "nanogpt_expected_model_iterations": 100
-}

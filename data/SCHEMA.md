@@ -282,6 +282,12 @@ Rendering modes:
 - `--render json`: serialize the entire `ldm-2.0` record. This is useful for
   debugging or highly structured experiments.
 
+Use `python data/build_ldm2.py` to convert/render historical traces and
+`python data/augment.py` to add expert reasoning. See [`README.md`](README.md),
+[`../docs/data-collection.md`](../docs/data-collection.md), and
+[`../finetune/README.md`](../finetune/README.md) for the end-to-end collection,
+validation, and fine-tuning workflow.
+
 ## 9. Extending to Similar Tasks
 
 | New task | representation | Meaning of expansion |
