@@ -183,6 +183,9 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     config=captured['config']
     assert config.profiles[0].skill_dirs and config.profiles[0].skill_dir_sha256
     assert config.submission_contract.tool_name=='submit_research_action'
+    instructions=(researcher.root/'tree/main/main-research.md').read_text(encoding='utf-8')
+    assert 'finish with submit_research_action, not submit_research' in instructions
+    assert '/workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md' in instructions
     names=set(config.tool_extensions[0].tool_names)
     assert names=={'get_public_observations','get_gp_recommendation','get_research_status'}
     assert all('oracle' not in str(source) and source != tmp_path for source,_,_ in captured['mounts'])

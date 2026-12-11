@@ -154,6 +154,16 @@ class PiResearcher:
             root = self.root/'tree/main'
             template = self.profiles(root, ('main_research',))[0]
             profiles = main_research_profile(root, template)
+            # Coordinator briefs and runtime decisions have different terminal
+            # tools even though they share one persistent main session.
+            instructions = root/'main-research.md'
+            instructions.write_text(
+                'Read /workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md.\n'
+                'Maintain the shared research hypotheses from public experimental evidence.\n'
+                'This is a decision turn: finish with submit_research_action, not submit_research.\n'
+                'Choose only an action allowed in the current phase and explain it.\n'
+                'Do not replace the GP experimental shortlist; request new research if needed.\n', encoding='utf-8')
+            profiles = (replace(profiles[0], agents_sha256=file_sha256(instructions)),)
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
                 0, len(context['history']), canonical_sha256(context['history']),
                 json.dumps({**context, 'task':self.task,
@@ -191,7 +201,7 @@ class PiResearcher:
         coordinator = ResearchCoordinator(root, load_research_strategy(DEFAULT_RESEARCH_STRATEGY),
                                          profiles, main_client, provider_authorizer=self.authorize)
         prepared = coordinator.prepare(context['expansion_index'], context['history'], (),
-            message={**context, 'task':self.task, 'history_access':'authorized history in this message'})
+            message={**context, 'task':self.task, 'history_access':'get_public_observations'})
         branch_root = prepared['root']
         profiles = self.profiles(branch_root, ROLES)
         contract = HarnessSubmissionContract('research_candidates', 'submit_candidates', {
@@ -220,8 +230,10 @@ class PiResearcher:
         turns = []
         for role in ROLES:
             source = prepared['sources'][role]
+            guidance = dict(prepared['branch_instructions'][role])
+            guidance['shared_evidence'] = dict(guidance['shared_evidence'], tool='get_public_observations')
             payload = {**context, 'task':self.task, 'role':role, 'required_count':count,
-                'guidance':prepared['branch_instructions'][role],
+                'guidance':guidance,
                 'candidate_fields':['sequence','parent_sequence','hypothesis_id','modification','evidence','artifact_refs'],
                 'instructions':'Read the research skill. Write {"candidates": [...]} to candidates.json; '
                     'each candidate has all candidate_fields, parent_sequence can be null. '
