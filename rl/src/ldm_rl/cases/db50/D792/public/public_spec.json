@@ -1,0 +1,48 @@
+{
+  "task_id": "D792",
+  "name": "DOCKSTRING Promiscuous PPAR alpha/delta/gamma Pan-Agonist De Novo Design (AutoDock Vina)",
+  "discipline": "drug-discovery",
+  "direction": "minimize",
+  "objective_formula": "max(PPARA, PPARD, PPARG) + 10.0 * (1.0 - QED)",
+  "units": "kcal/mol (DOCKSTRING promiscuous_ppar objective)",
+  "baseline_candidate": {
+    "smiles": "CS(=O)(=O)[C@@H]1CSCCN1C(=O)[C@H]1CC(=O)N(c2ccc(Cl)cc2)C1"
+  },
+  "baseline_score": -4.678584,
+  "incumbent_score": -11.648137,
+  "hard_constraints": {
+    "allowed_elements": [
+      "C",
+      "H",
+      "N",
+      "O",
+      "F",
+      "P",
+      "S",
+      "Cl",
+      "Br",
+      "I"
+    ],
+    "single_fragment": true,
+    "net_formal_charge": 0,
+    "no_charged_atoms": true,
+    "no_radicals": true,
+    "no_explicit_isotopes": true,
+    "heavy_atoms_range": [
+      6,
+      50
+    ],
+    "molecular_weight_range": [
+      100.0,
+      600.0
+    ],
+    "max_rotatable_bonds": 12,
+    "max_smiles_length": 256
+  },
+  "output_format": {
+    "file": "/workspace/candidate.json",
+    "schema": {
+      "smiles": "<RDKit-valid SMILES string>"
+    }
+  }
+}

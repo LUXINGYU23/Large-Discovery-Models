@@ -1,0 +1,17 @@
+{
+  "task_id": "D305",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "name": "Eterna100-V2 RNA inverse folding: Hoglafractal (400 nt, ViennaRNA 2.x)",
+  "discipline": "Neuroscience & medicine",
+  "direction": "minimize",
+  "units": "Normalized Ensemble Defect (NED, 0-1)",
+  "baseline_score": 0.1980303616270877,
+  "incumbent_score": 0.05648117917984563,
+  "incumbent_label": "Eterna100-V2-Human-Hoglafractal",
+  "starter_baseline_candidate": {
+    "sequence": "GAGCGAAGUGCAUACCUCUCCGAAAAAGGAGAUGCACCCGCGAAACGUGAAAAACGUGCGGGGUUAGUGGAAACACACCAGGGAAACCGCAAAUUCCAAAAAAGGAAGCGGCGAACGGUGAAAAACCUCGGGUCCGAAAGGCCACACGGAAAGGUAAGCAGAAGAAUGCACCCAUAGGAAAACUUGAGCGAAAGCUAAACCCAAAAACUAUCGAAAAAGAAGGAGGAAAAUUCGGGAAACCAUUAGUAAAAAGAGCUGAAAAAAGCGGAAAAACCUAACGACAGCAAAGCUGUCGGGAAAAAUACUAAAAAAAAGGGUUAAAAACGUGAAAACCCAAACGUGACAAAGGAGACUCAAAAGGCGAAAGCGGGGAACCUGACAGAAACUGUCAAUGAGCUGC"
+  }
+}

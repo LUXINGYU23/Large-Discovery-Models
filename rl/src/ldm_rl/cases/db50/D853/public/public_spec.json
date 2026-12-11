@@ -1,0 +1,754 @@
+{
+ "task_id": "D853",
+ "name": "HDR Prostate Brachytherapy Dwell-Time Planning on a Sealed Clinical Patient (TROTS Prostate_BT_01)",
+ "direction": "minimize",
+ "units": "dimensionless urethra LTCP (mean of exp(0.5*(d - 34.2 Gy)) over urethra voxels)",
+ "baseline_score": 14.008618987564649,
+ "incumbent_target_score": 5.3721062878441606,
+ "target_incumbent_score": 5.3721062878441606,
+ "theoretical_limit": 0.0,
+ "log_residual_applied": false,
+ "baseline_candidate": {
+  "dwell_times": [
+   2.61,
+   0.0,
+   0.0,
+   51.48,
+   0.0,
+   42.95,
+   9.28,
+   24.52,
+   33.54,
+   22.73,
+   8.78,
+   6.15,
+   8.02,
+   24.31,
+   15.21,
+   8.56,
+   5.3,
+   5.11,
+   8.28,
+   24.32,
+   32.77,
+   0.0,
+   31.11,
+   44.17,
+   0.38,
+   0.18,
+   0.86,
+   1.36,
+   11.54,
+   54.63,
+   0.0,
+   28.17,
+   0.0,
+   17.74,
+   16.98,
+   3.43,
+   4.75,
+   19.94,
+   0.0,
+   5.79,
+   17.87,
+   3.43,
+   0.0,
+   0.0,
+   0.0,
+   3.73,
+   59.51,
+   4.53,
+   11.01,
+   52.55,
+   23.34,
+   97.88,
+   0.0,
+   0.0,
+   96.27
+  ]
+ },
+ "prescription": {
+  "dose_gy": 38.0,
+  "fractions": 4,
+  "source": "HDR 192Ir (Flexisource), TG-43 dose kernel",
+  "target": "prostate without margin"
+ },
+ "design_variables": {
+  "key": "dwell_times",
+  "length": 55,
+  "lower_bound": 0.0,
+  "upper_bound": 300.0,
+  "meaning": "dwell time (weight) of the source at each of the 55 dwell positions, in the native dwell-time unit of the TROTS file; dose is linear in every dwell time",
+  "n_catheters": 13,
+  "dwell_positions_per_catheter": [
+   3,
+   6,
+   5,
+   5,
+   4,
+   5,
+   1,
+   3,
+   4,
+   5,
+   5,
+   4,
+   5
+  ]
+ },
+ "dwell_positions": [
+  {
+   "index": 0,
+   "catheter": 1,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -3.202417,
+    -182.960067,
+    -724.410995
+   ]
+  },
+  {
+   "index": 1,
+   "catheter": 1,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -2.805843,
+    -181.912916,
+    -734.344064
+   ]
+  },
+  {
+   "index": 2,
+   "catheter": 1,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -2.74254,
+    -181.434993,
+    -739.318783
+   ]
+  },
+  {
+   "index": 3,
+   "catheter": 2,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    4.681905,
+    -192.857512,
+    -714.478742
+   ]
+  },
+  {
+   "index": 4,
+   "catheter": 2,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    4.623523,
+    -192.215101,
+    -719.436443
+   ]
+  },
+  {
+   "index": 5,
+   "catheter": 2,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    4.610254,
+    -191.509151,
+    -724.385094
+   ]
+  },
+  {
+   "index": 6,
+   "catheter": 2,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    4.543562,
+    -191.028065,
+    -729.352803
+   ]
+  },
+  {
+   "index": 7,
+   "catheter": 2,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    4.408705,
+    -190.430929,
+    -734.306886
+   ]
+  },
+  {
+   "index": 8,
+   "catheter": 2,
+   "position_in_catheter": 6,
+   "xyz_mm": [
+    4.595061,
+    -189.83968,
+    -739.267087
+   ]
+  },
+  {
+   "index": 9,
+   "catheter": 3,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -5.938101,
+    -188.180288,
+    -715.5
+   ]
+  },
+  {
+   "index": 10,
+   "catheter": 3,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -5.731649,
+    -187.342686,
+    -725.458262
+   ]
+  },
+  {
+   "index": 11,
+   "catheter": 3,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -5.716968,
+    -186.823035,
+    -730.42973
+   ]
+  },
+  {
+   "index": 12,
+   "catheter": 3,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -5.679688,
+    -186.364496,
+    -735.407757
+   ]
+  },
+  {
+   "index": 13,
+   "catheter": 3,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    -5.575448,
+    -185.91407,
+    -740.384331
+   ]
+  },
+  {
+   "index": 14,
+   "catheter": 4,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -17.382394,
+    -187.812989,
+    -714.468428
+   ]
+  },
+  {
+   "index": 15,
+   "catheter": 4,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -16.812295,
+    -187.089309,
+    -724.418301
+   ]
+  },
+  {
+   "index": 16,
+   "catheter": 4,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -16.544737,
+    -186.693175,
+    -729.39032
+   ]
+  },
+  {
+   "index": 17,
+   "catheter": 4,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -16.211016,
+    -186.317955,
+    -734.360066
+   ]
+  },
+  {
+   "index": 18,
+   "catheter": 4,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    -16.078141,
+    -185.972296,
+    -739.346049
+   ]
+  },
+  {
+   "index": 19,
+   "catheter": 5,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -26.810943,
+    -191.801811,
+    -722.404332
+   ]
+  },
+  {
+   "index": 20,
+   "catheter": 5,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -26.320562,
+    -191.163204,
+    -727.338451
+   ]
+  },
+  {
+   "index": 21,
+   "catheter": 5,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -25.944957,
+    -190.485131,
+    -732.27608
+   ]
+  },
+  {
+   "index": 22,
+   "catheter": 5,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -25.532878,
+    -189.776857,
+    -737.204054
+   ]
+  },
+  {
+   "index": 23,
+   "catheter": 6,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    9.832187,
+    -196.667762,
+    -720.483116
+   ]
+  },
+  {
+   "index": 24,
+   "catheter": 6,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    9.690182,
+    -196.246794,
+    -725.462928
+   ]
+  },
+  {
+   "index": 25,
+   "catheter": 6,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    9.442265,
+    -195.580894,
+    -730.406377
+   ]
+  },
+  {
+   "index": 26,
+   "catheter": 6,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    9.394015,
+    -195.07286,
+    -735.378032
+   ]
+  },
+  {
+   "index": 27,
+   "catheter": 6,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    9.233178,
+    -194.490204,
+    -740.337359
+   ]
+  },
+  {
+   "index": 28,
+   "catheter": 7,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -1.270508,
+    -193.59082,
+    -715.5
+   ]
+  },
+  {
+   "index": 29,
+   "catheter": 8,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -22.377648,
+    -195.076283,
+    -715.5
+   ]
+  },
+  {
+   "index": 30,
+   "catheter": 8,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -21.730506,
+    -194.986039,
+    -720.444565
+   ]
+  },
+  {
+   "index": 31,
+   "catheter": 8,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -20.564604,
+    -193.164697,
+    -740.311992
+   ]
+  },
+  {
+   "index": 32,
+   "catheter": 9,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -29.344268,
+    -196.672397,
+    -717.43629
+   ]
+  },
+  {
+   "index": 33,
+   "catheter": 9,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -29.147626,
+    -196.087717,
+    -722.396962
+   ]
+  },
+  {
+   "index": 34,
+   "catheter": 9,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -28.891266,
+    -195.632894,
+    -727.366565
+   ]
+  },
+  {
+   "index": 35,
+   "catheter": 9,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -28.808239,
+    -195.014829,
+    -732.326614
+   ]
+  },
+  {
+   "index": 36,
+   "catheter": 10,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    5.267452,
+    -203.057176,
+    -717.457995
+   ]
+  },
+  {
+   "index": 37,
+   "catheter": 10,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    5.238281,
+    -202.46445,
+    -722.420948
+   ]
+  },
+  {
+   "index": 38,
+   "catheter": 10,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    5.238281,
+    -201.793422,
+    -727.373861
+   ]
+  },
+  {
+   "index": 39,
+   "catheter": 10,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    5.009096,
+    -201.104558,
+    -732.320462
+   ]
+  },
+  {
+   "index": 40,
+   "catheter": 10,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    4.910121,
+    -200.32202,
+    -737.255492
+   ]
+  },
+  {
+   "index": 41,
+   "catheter": 11,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -24.779001,
+    -202.977657,
+    -717.438689
+   ]
+  },
+  {
+   "index": 42,
+   "catheter": 11,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -24.576172,
+    -202.409531,
+    -722.397487
+   ]
+  },
+  {
+   "index": 43,
+   "catheter": 11,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -24.225273,
+    -201.667839,
+    -727.320245
+   ]
+  },
+  {
+   "index": 44,
+   "catheter": 11,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -24.031565,
+    -201.110005,
+    -732.281549
+   ]
+  },
+  {
+   "index": 45,
+   "catheter": 11,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    -23.76561,
+    -200.255666,
+    -737.198889
+   ]
+  },
+  {
+   "index": 46,
+   "catheter": 12,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -2.36697,
+    -207.243836,
+    -720.460318
+   ]
+  },
+  {
+   "index": 47,
+   "catheter": 12,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -2.271657,
+    -205.724779,
+    -730.339494
+   ]
+  },
+  {
+   "index": 48,
+   "catheter": 12,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -2.090207,
+    -204.838458,
+    -735.256144
+   ]
+  },
+  {
+   "index": 49,
+   "catheter": 12,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -1.929817,
+    -204.036779,
+    -740.187472
+   ]
+  },
+  {
+   "index": 50,
+   "catheter": 13,
+   "position_in_catheter": 1,
+   "xyz_mm": [
+    -19.873047,
+    -208.288086,
+    -718.5
+   ]
+  },
+  {
+   "index": 51,
+   "catheter": 13,
+   "position_in_catheter": 2,
+   "xyz_mm": [
+    -19.59095,
+    -207.902285,
+    -723.474081
+   ]
+  },
+  {
+   "index": 52,
+   "catheter": 13,
+   "position_in_catheter": 3,
+   "xyz_mm": [
+    -19.499326,
+    -207.382122,
+    -728.444753
+   ]
+  },
+  {
+   "index": 53,
+   "catheter": 13,
+   "position_in_catheter": 4,
+   "xyz_mm": [
+    -19.127629,
+    -206.832978,
+    -733.395561
+   ]
+  },
+  {
+   "index": 54,
+   "catheter": 13,
+   "position_in_catheter": 5,
+   "xyz_mm": [
+    -19.043388,
+    -206.140139,
+    -738.34533
+   ]
+  }
+ ],
+ "sealed_patient_model": {
+  "n_voxels": {
+   "urethra": 4062,
+   "rectum": 3869,
+   "bladder": 2466,
+   "prostate": 7750
+  },
+  "note": "Voxel positions of all structures and the dose kernel data are sealed in the external verifier; rectum and bladder are the parts within 15 mm of the prostate."
+ },
+ "hard_constraints": {
+  "prostate_v100": {
+   "dose_gy": 38.0,
+   "min_voxels": 7363,
+   "note": "V100 >= 95% of 7750 prostate voxels (0.95*7750 = 7362.5); equals the published plan's own count"
+  },
+  "urethra_v120": {
+   "dose_gy": 45.6,
+   "max_voxels": 40,
+   "note": "urethra D1% <= 120%: at most 1% of 4062 urethra voxels at or above 45.6 Gy"
+  },
+  "rectum_dmax": {
+   "max_gy": 38.0
+  },
+  "bladder_dmax": {
+   "max_gy": 38.0
+  },
+  "rectum_v80": {
+   "dose_gy": 30.400000000000002,
+   "max_voxels": 216,
+   "note": "rectum D1cc <= 80%: TROTS file limit 0.05604684344820815 of 3869 voxels"
+  },
+  "bladder_v80": {
+   "dose_gy": 30.400000000000002,
+   "max_voxels": 194,
+   "note": "bladder D1cc <= 80%: TROTS file limit 0.07899820033520684 of 2466 voxels"
+  },
+  "rectum_v70": {
+   "dose_gy": 26.599999999999998,
+   "max_voxels": 311,
+   "note": "epsilon-lock at the published plan's own rectum V70 count"
+  },
+  "bladder_v70": {
+   "dose_gy": 26.599999999999998,
+   "max_voxels": 47,
+   "note": "epsilon-lock at the published plan's own bladder V70 count"
+  }
+ },
+ "feedback_fields": [
+  "urethra_ltcp",
+  "prostate_v100_pct",
+  "prostate_v100_voxels",
+  "prostate_d90_gy",
+  "prostate_v150_pct",
+  "urethra_dmax_gy",
+  "urethra_v120_voxels",
+  "rectum_dmax_gy",
+  "bladder_dmax_gy",
+  "rectum_v80_voxels",
+  "bladder_v80_voxels",
+  "rectum_v70_voxels",
+  "bladder_v70_voxels",
+  "total_dwell_time"
+ ],
+ "online_feedback_policy": {
+  "returns": [
+   "valid",
+   "feasible",
+   "objective",
+   "diagnostics",
+   "error"
+  ],
+  "hidden_online": [
+   "reward",
+   "r",
+   "state",
+   "structural_distance"
+  ]
+ },
+ "submission_schema": {
+  "type": "object",
+  "required": [
+   "dwell_times"
+  ],
+  "additionalProperties": false,
+  "properties": {
+   "dwell_times": {
+    "type": "array",
+    "minItems": 55,
+    "maxItems": 55,
+    "items": {
+     "type": "number",
+     "minimum": 0.0,
+     "maximum": 300.0
+    }
+   }
+  }
+ },
+ "objective_definition": {
+  "name": "urethra_ltcp",
+  "formula": "mean over the 4062 urethra voxels of exp(0.5 * (d_i - 34.2)), d_i in Gy",
+  "reference_dose_gy": 34.2,
+  "alpha": -0.5
+ }
+}

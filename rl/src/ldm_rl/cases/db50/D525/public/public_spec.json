@@ -1,0 +1,18 @@
+{
+  "target": ".....((((.(((.((....))((....)).))).(((.((....))((....)).))).(((.((....))((....)).))).(((.((....))((....)).))).)))).....",
+  "baseline": "CAUAAGUACAGGCGGCGAAAGCGGGAAACCAGCCAGGGACGGAAACGGCAAGAGCACCCAGCCAGCAAAAGCGAUAAUUCAGGCACCCAGCUACGGCGAGAAAUCAGGGAGUACACAGC",
+  "baseline_score": 0.08188388211,
+  "budget": {
+    "rounds": 20,
+    "batch": 8
+  },
+  "objective": "maximize prescribed secondary structure equilibrium probability; diagnostics include per-position probability of disagreement with the target secondary structure",
+  "legal_pairs": [
+    "AU",
+    "UA",
+    "GC",
+    "CG",
+    "GU",
+    "UG"
+  ]
+}

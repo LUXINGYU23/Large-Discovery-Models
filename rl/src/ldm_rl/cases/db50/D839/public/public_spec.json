@@ -1,0 +1,147 @@
+{
+  "task_id": "D839",
+  "problem": "40D Nonlinear Hysteretic 8-Story Steel Building Frame Seismic Retrofit + Viscous Damper & BRB Co-Design",
+  "physics_model": "UC Berkeley OpenSeesPy C++ nonlinear dynamic time-history FEM (Steel02 Menegotto-Pinto fiber forceBeamColumn elements, P-Delta geometric nonlinearity, Newmark-beta integration, alpha=0.50 nonlinear fluid viscous dampers, Steel02 buckling-restrained braces) across 3 hidden multi-hazard earthquakes",
+  "building_geometry": {
+    "stories": 8,
+    "bays": 2,
+    "bay_width_m": 6.5,
+    "story_heights_m": [
+      4.2,
+      3.6,
+      3.6,
+      3.6,
+      3.6,
+      3.6,
+      3.6,
+      3.6
+    ],
+    "floor_seismic_mass_tons": 140.0,
+    "steel_grade": "ASTM A992 (E = 200 GPa, Fy = 345 MPa)",
+    "hidden_earthquakes": "3 distinct multi-hazard accelerograms (near-fault velocity pulse, soft-soil long-period basin, high-frequency subduction rock) stored strictly inside the verifier."
+  },
+  "cost_model_musd": {
+    "budget_cap_musd": 0.62,
+    "steel_unit_cost": "$5,500/metric-ton erected structural steel",
+    "viscous_damper_cost": "$0.075M * C_k + $0.012M fixed mount if C_k > 0.05",
+    "brb_cost": "$0.045M * Fy_k + $0.008M fixed gusset if Fy_k > 0.05"
+  },
+  "decision_variables": {
+    "col_ext_scale": {
+      "length": 8,
+      "bounds": [
+        0.65,
+        1.85
+      ],
+      "notes": "Exterior column section capacity scale per story 0..7"
+    },
+    "col_int_scale": {
+      "length": 8,
+      "bounds": [
+        0.65,
+        1.85
+      ],
+      "notes": "Interior column section capacity scale per story 0..7"
+    },
+    "beam_scale": {
+      "length": 8,
+      "bounds": [
+        0.65,
+        1.85
+      ],
+      "notes": "Floor girder section capacity scale per story 0..7"
+    },
+    "viscous_damper_c": {
+      "length": 8,
+      "bounds": [
+        0.0,
+        2.2
+      ],
+      "notes": "Bay-1 diagonal nonlinear viscous damper coefficient [MN*(s/m)^0.5]"
+    },
+    "brb_fy_mn": {
+      "length": 8,
+      "bounds": [
+        0.0,
+        1.6
+      ],
+      "notes": "Bay-2 diagonal Buckling-Restrained Brace yield capacity [MN]"
+    }
+  },
+  "hard_constraints": {
+    "total_cost_max_musd": 0.62,
+    "max_peak_floor_accel_g": 1.05,
+    "max_residual_plastic_drift_pct": 0.3,
+    "no_collapse_full_convergence_3_eqs": true
+  },
+  "objective": {
+    "direction": "minimize",
+    "formula": "Worst-case peak inter-story drift ratio max_{eq, story} |u_{k+1} - u_k|/H_k [%]",
+    "units": "worst_case_peak_interstory_drift_pct"
+  },
+  "baseline_candidate": {
+    "col_ext_scale": [
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8
+    ],
+    "col_int_scale": [
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8,
+      1.8
+    ],
+    "beam_scale": [
+      1.5,
+      1.5,
+      1.5,
+      1.5,
+      1.5,
+      1.5,
+      1.5,
+      1.5
+    ],
+    "viscous_damper_c": [
+      0.6,
+      0.6,
+      0.5,
+      0.4,
+      0.3,
+      0.2,
+      0.0,
+      0.0
+    ],
+    "brb_fy_mn": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "baseline_score": 2.320768,
+  "baseline_diagnostics": {
+    "max_idr_pct": 2.3208,
+    "idr_by_eq": [
+      2.321,
+      2.124,
+      0.483
+    ],
+    "max_pfa_g": 0.615,
+    "max_res_idr_pct": 0.2999,
+    "cost_musd": 0.513,
+    "viol": 0.0
+  }
+}

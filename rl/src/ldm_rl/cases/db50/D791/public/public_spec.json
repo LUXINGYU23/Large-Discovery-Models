@@ -1,0 +1,48 @@
+{
+  "task_id": "D791",
+  "name": "DOCKSTRING Selective JAK2 vs. LCK Kinase Inhibitor De Novo Design (AutoDock Vina)",
+  "discipline": "drug-discovery",
+  "direction": "minimize",
+  "objective_formula": "JAK2 - min(LCK - (-8.1), 0.0) + 10.0 * (1.0 - QED)",
+  "units": "kcal/mol (DOCKSTRING selective_jak2 objective)",
+  "baseline_candidate": {
+    "smiles": "CC[C@@H](C)CC(=O)N(CC)[C@H](C)CNC(=O)c1cccnc1C1CC1"
+  },
+  "baseline_score": -4.66301,
+  "incumbent_score": -11.182718,
+  "hard_constraints": {
+    "allowed_elements": [
+      "C",
+      "H",
+      "N",
+      "O",
+      "F",
+      "P",
+      "S",
+      "Cl",
+      "Br",
+      "I"
+    ],
+    "single_fragment": true,
+    "net_formal_charge": 0,
+    "no_charged_atoms": true,
+    "no_radicals": true,
+    "no_explicit_isotopes": true,
+    "heavy_atoms_range": [
+      6,
+      50
+    ],
+    "molecular_weight_range": [
+      100.0,
+      600.0
+    ],
+    "max_rotatable_bonds": 12,
+    "max_smiles_length": 256
+  },
+  "output_format": {
+    "file": "/workspace/candidate.json",
+    "schema": {
+      "smiles": "<RDKit-valid SMILES string>"
+    }
+  }
+}

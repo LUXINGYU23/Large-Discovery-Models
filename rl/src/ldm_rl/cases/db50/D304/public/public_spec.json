@@ -1,0 +1,14 @@
+{
+  "task_id": "D304",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "name": "ESA GTOP Cassini2 interplanetary Saturn rendezvous trajectory (MGA-1DSM)",
+  "discipline": "Astrophysics & space science",
+  "direction": "minimize",
+  "units": "Total delta-V (km/s)",
+  "baseline_score": 35.85619183374929,
+  "incumbent_score": 8.385155493172606,
+  "incumbent_label": "ESA-ACT-GTOP-Cassini2-8.385"
+}

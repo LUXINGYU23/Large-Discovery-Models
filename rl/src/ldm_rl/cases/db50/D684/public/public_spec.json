@@ -1,0 +1,72 @@
+{
+  "task_id": "D684",
+  "name": "Official invrs-gym Integrated Silicon Photonics Broadband TE0-to-TE1 Mode Converter (Ceviche FDFD + imageruler 80 nm)",
+  "challenge": "invrs_gym.challenges.ceviche_mode_converter",
+  "leaderboard_url": "https://github.com/invrs-io/leaderboard/tree/main/challenges/ceviche_mode_converter",
+  "direction": "maximize",
+  "objective_formula": "-log10(max(1 - eval_metric, 1e-15))",
+  "units": "-log10(1 - eval_metric) [decades of spec-margin defect suppression]",
+  "grid_shape": [
+    160,
+    160
+  ],
+  "grid_spacing_nm": 10.0,
+  "periodic": [
+    false,
+    false
+  ],
+  "wavelengths_nm": [
+    1265.0,
+    1270.0,
+    1275.0,
+    1285.0,
+    1290.0,
+    1295.0
+  ],
+  "input_waveguide_cols": [
+    60,
+    100
+  ],
+  "output_waveguide_cols": [
+    60,
+    100
+  ],
+  "min_width_px": 8,
+  "min_spacing_px": 8,
+  "min_feature_size_nm": 80.0,
+  "baseline_score": -0.9029963626,
+  "baseline_raw_eval_metric": -6.9982755602,
+  "frontier_target_score": 0.8344184293,
+  "frontier_target_raw_eval_metric": 0.8535863489,
+  "starter_baseline": {
+    "bands": [
+      [
+        40,
+        0,
+        [
+          60,
+          40,
+          60
+        ]
+      ],
+      [
+        80,
+        0,
+        [
+          40,
+          60,
+          60
+        ]
+      ],
+      [
+        40,
+        0,
+        [
+          60,
+          40,
+          60
+        ]
+      ]
+    ]
+  }
+}

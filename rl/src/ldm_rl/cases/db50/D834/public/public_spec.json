@@ -1,0 +1,137 @@
+{
+  "task_id": "D834",
+  "problem": "32D Multi-Point Natural-Laminar-Flow (NLF) HALE UAV Airfoil CST Shape Optimization",
+  "physics_model": "Coupled viscous-inviscid 2D airfoil boundary-layer and e^N laminar-to-turbulent transition solver (MIT XFoil Fortran) at Re = 1.5e6, Mach = 0.25, Ncrit = 9.0",
+  "geometry_parameterization": {
+    "method": "Class-Shape Transformation (CST) with N1 = 0.5, N2 = 1.0, 16-mode Bernstein polynomials per surface, trailing-edge gap 0.002*c",
+    "x_grid": "81 cosine-spaced stations x_k = 0.5*(1 - cos(pi*k/80)) for k = 0..80",
+    "equations": {
+      "C(x)": "sqrt(x) * (1 - x)",
+      "y_upper(x)": "C(x) * sum_{i=0..15} cst_upper[i] * comb(15, i) * x^i * (1-x)^(15-i) + 0.001 * x",
+      "y_lower(x)": "C(x) * sum_{i=0..15} cst_lower[i] * comb(15, i) * x^i * (1-x)^(15-i) - 0.001 * x"
+    }
+  },
+  "decision_variables": {
+    "cst_upper": {
+      "length": 16,
+      "bounds_index_0": [
+        0.08,
+        0.55
+      ],
+      "bounds_index_1_to_15": [
+        -0.2,
+        0.6
+      ]
+    },
+    "cst_lower": {
+      "length": 16,
+      "bounds_index_0": [
+        -0.4,
+        -0.04
+      ],
+      "bounds_index_1_to_15": [
+        -0.45,
+        0.35
+      ]
+    }
+  },
+  "flight_envelope": {
+    "Re": 1500000.0,
+    "Mach": 0.25,
+    "Ncrit": 9.0,
+    "weighted_drag_points": [
+      {
+        "regime": "cruise",
+        "CL": 0.55,
+        "weight": 0.4
+      },
+      {
+        "regime": "loiter",
+        "CL": 0.85,
+        "weight": 0.25
+      },
+      {
+        "regime": "climb",
+        "CL": 1.15,
+        "weight": 0.2
+      },
+      {
+        "regime": "dash",
+        "CL": 0.2,
+        "weight": 0.15
+      }
+    ],
+    "high_lift_stall_check": {
+      "CL": 1.45,
+      "max_CD": 0.032
+    }
+  },
+  "hard_constraints": {
+    "min_interior_thickness_ratio": 0.001,
+    "t_max_min": 0.135,
+    "t_at_x030_min": 0.125,
+    "t_at_x065_min": 0.062,
+    "max_abs_Cm_across_4_flight_pts": 0.065,
+    "stall_CL145_CD_max": 0.032,
+    "all_5_CL_points_must_converge": true
+  },
+  "objective": {
+    "direction": "minimize",
+    "formula": "1e4 * (0.40*CD(0.55) + 0.25*CD(0.85) + 0.20*CD(1.15) + 0.15*CD(0.20)) [drag counts]",
+    "units": "weighted_drag_counts"
+  },
+  "baseline_candidate": {
+    "cst_upper": [
+      0.20736384985252165,
+      0.22443997889484896,
+      0.217350307300373,
+      0.25128993503472297,
+      0.20163443542432324,
+      0.24998263836138282,
+      0.2583879674035001,
+      0.1832297510243684,
+      0.2204616871366632,
+      0.29270322038609636,
+      0.17861630792898897,
+      0.1642606244725948,
+      0.39592537864235966,
+      0.025373850741475093,
+      0.379982870900629,
+      0.12460259601339033
+    ],
+    "cst_lower": [
+      -0.19736671526430724,
+      -0.14047517222316974,
+      -0.1881381457805136,
+      -0.09700538775550685,
+      -0.17349950909433495,
+      -0.10769834422536141,
+      -0.12409211855064864,
+      -0.12076135441273884,
+      -0.10789422259218508,
+      -0.14717889650037808,
+      -0.07716234424237306,
+      -0.0528194321134436,
+      -0.2542325345212084,
+      0.0913170179496903,
+      -0.2460123993290149,
+      0.008017431255136242
+    ]
+  },
+  "baseline_score": 76.44,
+  "baseline_diagnostics": {
+    "drag_counts": 76.44,
+    "cd_cruise": 60.6,
+    "cd_loiter": 77.0,
+    "cd_climb": 117.8,
+    "cd_dash": 62.6,
+    "cd_stall_145": 202.0,
+    "max_abs_cm": 0.0538,
+    "t_max": 0.14,
+    "t_30": 0.14,
+    "t_65": 0.0958,
+    "xtr_cruise_top": 0.436,
+    "xtr_cruise_bot": 0.852,
+    "viol": 0.0
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "task_id": "D682",
+  "title": "Landreman-Paul (PRL 2022) Precise Quasiaxisymmetric Stellarator 3D Modular Coil Optimization (SIMSOPT)",
+  "submission_file": "/workspace/candidate.json",
+  "submission_schema": {
+    "type": "object",
+    "required": [
+      "coils_fourier"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "coils_fourier": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "description": "4 independent modular coils per half field period, each with 15 CurveXYZFourier(order=2) coefficients [xc(0), xs(1), xc(1), xs(2), xc(2), yc(0), ys(1), yc(1), ys(2), yc(2), zc(0), zs(1), zc(1), zs(2), zc(2)] in meters.",
+        "items": {
+          "type": "array",
+          "minItems": 15,
+          "maxItems": 15,
+          "items": {
+            "type": "number",
+            "minimum": -2.0,
+            "maximum": 2.0
+          }
+        }
+      }
+    }
+  },
+  "coil_parameterization": {
+    "ncoils_per_half_period": 4,
+    "total_coils_via_symmetries": 16,
+    "nfp": 2,
+    "stellarator_symmetry": true,
+    "fourier_order": 2,
+    "dof_order": [
+      "xc(0)",
+      "xs(1)",
+      "xc(1)",
+      "xs(2)",
+      "xc(2)",
+      "yc(0)",
+      "ys(1)",
+      "yc(1)",
+      "ys(2)",
+      "yc(2)",
+      "zc(0)",
+      "zs(1)",
+      "zc(1)",
+      "zs(2)",
+      "zc(2)"
+    ],
+    "curve_equation": "r_coord(t) = c0 + s1*sin(2*pi*t) + c1*cos(2*pi*t) + s2*sin(4*pi*t) + c2*cos(4*pi*t), t in [0, 1)",
+    "series_coil_current_A": 100000.0
+  },
+  "objective": {
+    "direction": "maximize",
+    "units": "-log10(RMS(B.n / |B|))",
+    "formula_description": "score = -log10(sqrt(int_S (B.n / |B|)^2 dS / int_S dS)), evaluated via SIMSOPT C++ Biot-Savart on the published Landreman & Paul (PRL 2022) precise quasiaxisymmetric (QA, nfp=2, A=6) vacuum plasma boundary (48x48 half-period surface quadrature, 128 quadrature points per coil).",
+    "baseline_reference": "Equally spaced planar circular modular coils (R0 = 1.0 m, R1 = 0.65 m)",
+    "baseline_score": 0.62833485,
+    "published_sota_reference": "Wechsung, Landreman, Giuliani, Cerfon & Stadler (PNAS 2022, DOI: 10.1073/pnas.2202084119) QA[20] Stage-II coil problem solved to strict converged 12-start log(SquaredFlux) adjoint optimality in identical 60D CurveXYZFourier(order=2) space",
+    "published_sota_score": 2.87513155
+  },
+  "hard_constraints": {
+    "total_base_coil_length_m": "<= 20.0 (sum over the 4 unique base coils, QA[20] budget)",
+    "max_curvature_inv_m": "<= 5.0 (maximum pointwise Frenet curvature across all 4 base coils)",
+    "max_mean_squared_curvature_inv_m2": "<= 5.0 (max over the 4 base coils of (1/L) * int kappa^2 dl)",
+    "min_coil_coil_distance_m": ">= 0.10 (shortest Euclidean distance between any pair of the 16 coils)",
+    "min_coil_surface_distance_m": ">= 0.20 (shortest Euclidean distance between any coil and the plasma boundary)",
+    "coil_coil_linking_number": "== 0 (no interlocked coils)",
+    "plasma_axis_linking": "Each of the 4 base modular coils must link the toroidal magnetic axis once (|Lk| in [0.85, 1.15])",
+    "mean_field_strength_T": ">= 0.15 (mean |B| on plasma boundary at I = 1e5 A)"
+  },
+  "reference_baseline_candidate": {
+    "coils_fourier": [
+      [
+        0.9807852804032304,
+        0.0,
+        0.6375104322620998,
+        0.0,
+        0.0,
+        0.19509032201612825,
+        0.0,
+        0.12680870931048335,
+        0.0,
+        0.0,
+        0.0,
+        -0.65,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.8314696123025452,
+        0.0,
+        0.5404552479966545,
+        0.0,
+        0.0,
+        0.5555702330196022,
+        0.0,
+        0.3611206514627414,
+        0.0,
+        0.0,
+        0.0,
+        -0.65,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.5555702330196023,
+        0.0,
+        0.3611206514627415,
+        0.0,
+        0.0,
+        0.8314696123025452,
+        0.0,
+        0.5404552479966545,
+        0.0,
+        0.0,
+        0.0,
+        -0.65,
+        0.0,
+        0.0,
+        0.0
+      ],
+      [
+        0.19509032201612833,
+        0.0,
+        0.1268087093104834,
+        0.0,
+        0.0,
+        0.9807852804032304,
+        0.0,
+        0.6375104322620998,
+        0.0,
+        0.0,
+        0.0,
+        -0.65,
+        0.0,
+        0.0,
+        0.0
+      ]
+    ]
+  }
+}
