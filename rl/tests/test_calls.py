@@ -153,3 +153,90 @@ def test_chat_stream_tool_results_reasoning_and_truncation(tmp_path):
     row = build_call_row(call_id="c", node_id="n", seq=1, request_path=request, response_path=response,
                          next_request_path=following)
     assert row["kind"] == "normal" and row["tool_results"] == [{"call_id": "call_1", "output": "ok"}]
+
+
+def test_google_multiturn_name_fallback_ignores_previous_turn_results(tmp_path):
+    wire = Path(__file__).parent / "fixtures" / "wire" / "google-generative-ai" / "01-text-tool.bin"
+    turn1_history = [
+        {"role": "user", "parts": [{"text": "Start"}]},
+        {"role": "model", "parts": [{"functionCall": {"name": "bash", "args": {"command": "echo OLD"}}}]},
+        {"role": "user", "parts": [{"functionResponse": {"name": "bash", "response": {"output": "OLD"}}}]},
+    ]
+    req2 = tmp_path / "2.request.json"
+    req2.write_text(json.dumps({
+        "systemInstruction": {"parts": [{"text": "sys"}]},
+        "tools": [{}],
+        "contents": turn1_history,
+    }))
+    req3 = tmp_path / "3.request.json"
+    req3.write_text(json.dumps({
+        "systemInstruction": {"parts": [{"text": "sys"}]},
+        "tools": [{}],
+        "contents": [
+            *turn1_history,
+            {"role": "model", "parts": [{"text": "hello"}, {"functionCall": {"name": "bash", "args": {"command": "echo hi"}}}]},
+            {"role": "user", "parts": [{"functionResponse": {"name": "bash", "response": {"output": "hi"}}}]},
+        ],
+    }))
+    row = build_call_row(
+        call_id="c2", node_id="n1", seq=2,
+        request_path=req2, response_path=wire, next_request_path=req3,
+        api="google-generative-ai", provider="google", model="request-alias",
+    )
+    assert row["tool_results_missing"] is False
+    assert len(row["tool_results"]) == 1
+    assert row["tool_results"][0]["output"] == {"output": "hi"}
+
+    # Missing turn-2 functionResponse must NOT fall back to turn-1's "OLD" result.
+    req3_missing = tmp_path / "3-missing.request.json"
+    req3_missing.write_text(json.dumps({
+        "systemInstruction": {"parts": [{"text": "sys"}]},
+        "tools": [{}],
+        "contents": [
+            *turn1_history,
+            {"role": "model", "parts": [{"functionCall": {"name": "bash", "args": {"command": "echo hi"}}}]},
+        ],
+    }))
+    missing_row = build_call_row(
+        call_id="c2-miss", node_id="n1", seq=2,
+        request_path=req2, response_path=wire, next_request_path=req3_missing,
+        api="google-generative-ai", provider="google", model="request-alias",
+    )
+    assert missing_row["tool_results"] == []
+    assert missing_row["tool_results_missing"] is True
+
+
+@pytest.mark.parametrize(
+    ("api", "fixture_rel", "expected_served"),
+    [
+        ("google-generative-ai", "google-generative-ai/01-text-tool.bin", "fake"),
+        ("anthropic-messages", "anthropic-messages/01-text-tool.bin", "fake"),
+        ("openai-completions", "openai-completions/01-tool.bin", "deepseek-flash"),
+        ("openai-responses", "openai-responses/01-text.bin", "deepseek-flash"),
+    ],
+)
+def test_served_model_extracted_from_raw_response_payload(tmp_path, api, fixture_rel, expected_served):
+    wire = Path(__file__).parent / "fixtures" / "wire" / fixture_rel
+    req = tmp_path / "req.json"
+    req.write_text("{}")
+    row = build_call_row(
+        call_id="c1", node_id="n1", seq=1,
+        request_path=req, response_path=wire,
+        api=api, provider="p", model="request-alias",
+    )
+    assert row["model"] == "request-alias"
+    assert row["served_model"] == expected_served
+
+
+def test_served_model_falls_back_to_request_alias_when_response_omits_model(tmp_path):
+    req = tmp_path / "req.json"
+    res = tmp_path / "res.bin"
+    req.write_text("{}")
+    res.write_text('data: {"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n')
+    row = build_call_row(
+        call_id="c-fallback", node_id="n1", seq=1,
+        request_path=req, response_path=res,
+        api="google-generative-ai", provider="google", model="request-alias",
+    )
+    assert row["model"] == "request-alias"
+    assert row["served_model"] == "request-alias"

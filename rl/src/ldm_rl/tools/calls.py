@@ -241,6 +241,50 @@ def _parse_chat(events):
             "error": error}
 
 
+def _model_from_event(event: object) -> str | None:
+    if not isinstance(event, dict):
+        return None
+    for candidate in (
+        event.get("modelVersion"),
+        event.get("model"),
+        event["response"].get("model") if isinstance(event.get("response"), dict) else None,
+        event["message"].get("model") if isinstance(event.get("message"), dict) else None,
+    ):
+        if isinstance(candidate, str) and candidate:
+            return candidate
+    return None
+
+
+def _extract_served_model(raw: bytes) -> str | None:
+    if not raw:
+        return None
+    try:
+        if raw.startswith(b"\x1f\x8b"):
+            raw = gzip.decompress(raw)
+        payload = raw.decode("utf-8")
+    except (OSError, EOFError, UnicodeDecodeError):
+        return None
+    stripped = payload.lstrip()
+    if stripped.startswith("{"):
+        try:
+            return _model_from_event(json.loads(stripped))
+        except ValueError:
+            return None
+    found: str | None = None
+    for block in payload.replace("\r\n", "\n").split("\n\n"):
+        data = "\n".join(line[5:].lstrip(" ") for line in block.split("\n") if line.startswith("data:"))
+        if not data or data == "[DONE]":
+            continue
+        try:
+            event = json.loads(data)
+        except ValueError:
+            continue
+        model = _model_from_event(event)
+        if model:
+            found = model
+    return found
+
+
 def build_call_row(
     *, call_id: str, node_id: str, seq: int, request_path: Path, response_path: Path,
     compaction_as_action: bool = True, extra: dict | None = None, next_request_path: Path | None = None,
@@ -253,9 +297,10 @@ def build_call_row(
     Omitting api retains the legacy Responses/Chat behavior until callers migrate.
     """
     request = json.loads(request_path.read_bytes())
+    raw_response = response_path.read_bytes()
     kind = classify_kind(request, api)
     if api is None:
-        parsed = parse_response(response_path.read_bytes())
+        parsed = parse_response(raw_response)
         output = {key: parsed[key] for key in ("reasoning", "text", "tool_calls")}
         usage = parsed["usage"]
     else:
@@ -298,9 +343,24 @@ def build_call_row(
                    if item.get("type") == "function_call_output" and item.get("call_id") in ids]
     elif next_api == "google-generative-ai":
         # Google can omit IDs entirely. Pi then generates a fresh ID on every replay,
-        # so pair the next request's function responses by name and occurrence.
-        responses = [part["functionResponse"] for item in next_request.get("contents", [])
-                     for part in item.get("parts", []) if "functionResponse" in part]
+        # so pair only function responses added after this turn's model call.
+        prior_contents = request.get("contents") if isinstance(request.get("contents"), list) else []
+        next_contents = next_request.get("contents") if isinstance(next_request.get("contents"), list) else []
+        start = (
+            len(prior_contents)
+            if prior_contents and next_contents[:len(prior_contents)] == prior_contents
+            else 0
+        )
+        for idx in range(len(next_contents) - 1, start - 1, -1):
+            item = next_contents[idx]
+            if isinstance(item, dict) and item.get("role") == "model" and any(
+                isinstance(part, dict) and "functionCall" in part for part in item.get("parts", [])
+            ):
+                start = idx + 1
+                break
+        responses = [part["functionResponse"] for item in next_contents[start:]
+                     if isinstance(item, dict)
+                     for part in item.get("parts", []) if isinstance(part, dict) and "functionResponse" in part]
         pending = list(output["tool_calls"])
         matched = {}
         for i, result in enumerate(responses):
@@ -326,7 +386,8 @@ def build_call_row(
         **(extra or {}),
     }
     if api is not None:
-        row.update({"provider": provider, "api": api, "model": model, "served_model": message.get("model"),
+        served_model = _extract_served_model(raw_response) or message.get("model") or model
+        row.update({"provider": provider, "api": api, "model": model, "served_model": served_model,
                     "reasoning_visibility": reasoning_visibility,
                     "stop_reason": {"toolUse": "tool_use"}.get(message.get("stopReason"), message.get("stopReason")),
                     "attempts": (index_row or {}).get("attempts", 1),
