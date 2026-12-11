@@ -82,7 +82,7 @@ class Limiter:
                 self.refill()
                 if request.transport is None or request.transport.is_closing():
                     raise ConnectionError("client disconnected while queued")
-                charge = cost if self.tpm else 0
+                charge = min(cost, self.tpm) if self.tpm else 0
                 delay = max(0.0, self.cooldown - time.monotonic())
                 if self.rpm and self.requests < 1:
                     delay = max(delay, (1 - self.requests) * 60 / self.rpm)

@@ -254,3 +254,34 @@ def test_encoded_path_and_query(tmp_path):
                     assert paths == ['/v1/a%2Fb?x=a%20b&z=%2F']
                     assert rows(tmp_path / 'records/r1/index.jsonl')[0]['path'] == '/a%2Fb'
     asyncio.run(run())
+
+
+def test_tpm_bucket_caps_large_request_demand_without_deadlock(tmp_path):
+    async def run():
+        received = []
+
+        async def upstream(request):
+            received.append(await request.read())
+            return web.Response(body=b'ok')
+
+        app = web.Application()
+        app.router.add_post('/test', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none', limits={'tpm': 600})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(record='index'))
+                    large = json.dumps({'text': 'a' * 1800}).encode()
+
+                    async def send(body):
+                        async with client.post(base + '/r/r1/test', data=body) as resp:
+                            return resp.status, await resp.read()
+
+                    first = asyncio.create_task(send(large))
+                    second = asyncio.create_task(send(b'{}'))
+                    results = await asyncio.wait_for(asyncio.gather(first, second), timeout=10)
+                    assert results == [(200, b'ok'), (200, b'ok')]
+                    assert received == [large, b'{}']
+
+    asyncio.run(run())
