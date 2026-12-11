@@ -197,7 +197,7 @@ class ContinuousVectorEncoder(BaseDBEncoder):
                 _require_keys(unit, p['scalar_keys'] + [p['filters_key']])
                 core.extend(_number(unit[k]) for k in p['scalar_keys'])
                 filters = unit[p['filters_key']]
-                if not isinstance(filters, list) or len(filters) > max(3, p.get('max_filters', 3)):
+                if not isinstance(filters, list) or len(filters) > 3:
                     raise ValueError('invalid filters')
                 # Fixed summary preserves filter count and numeric parameter magnitude.
                 def numbers(item):
