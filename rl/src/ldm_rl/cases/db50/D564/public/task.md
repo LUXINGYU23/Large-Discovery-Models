@@ -20,7 +20,6 @@ Design a 24-stage, 32-minute NaCl elution program that maximizes IgG recovery fr
   },
   "collection": "仅收集出口 IgG/(IgG + BSA + Mb) 达到 0.99 的有信号时段。空窗产量为 0。时间、流速、进样量、纯度和收集规则均固定。",
   "feedback": "返回收率（质量守恒范围 0–1）、合格收集分钟数与收集物的平均 IgG 摩尔纯度。若收集量为零，平均纯度为空。",
-  "normalization": "公开作者八段程序对应奖励 0，文献的二十四段程序对应奖励 1；奖励可以超过 1。",
   "baseline_note": "以下起点也是文献中经过优化的八段对照。每个原始设定在这里重复三次，以 24 个等长阶段精确执行。",
   "starting_design": {
     "salt_M": [
@@ -77,7 +76,6 @@ Design a 24-stage, 32-minute NaCl elution program that maximizes IgG recovery fr
       0.15122729806245772,
       0.15122729806245772
     ]
-  },
-  "log_residual_scaling": "Per Discovery-Bench v2.0 near-ceiling scaling (H_raw = 0.969486 >= 0.85 on [0, 1]), oriented score is s = -log10(1 - recovery_raw), mapping baseline 0.937303 -> s_0 = 1.202756 (r = 0.0) and incumbent 0.969486 -> s_H = 1.515503 (r = 1.0), uncapped above 1.0."
+  }
 }
 ```

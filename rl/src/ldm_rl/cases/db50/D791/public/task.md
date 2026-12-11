@@ -28,9 +28,6 @@ All candidates must strictly satisfy every rule below (violations are marked `In
 - **Starter Baseline ($S_0$)**: Published median ZINC molecule from DOCKSTRING (`random_zinc/trial-0.json`):
   - SMILES: `CC[C@@H](C)CC(=O)N(CC)[C@H](C)CNC(=O)c1cccnc1C1CC1`
   - Verified performance: `JAK2 = -7.2 kcal/mol`, `LCK = -6.7 kcal/mol`, `QED = 0.746301`, **Objective = `-4.663010`** (normalized progress `0.0`).
-- **Published Method Frontier Target ($H$)**: Official DOCKSTRING 5,000-evaluation exact GP-BO (`bo_gp_exact_ei`) best published molecule (`experiments-from-paper`, `JAK2-not-LCK-v2_qed-pen-v3`):
-  - **Objective = `-11.182718`** (normalized progress `1.0`). Lower is better.
-
 ## Output Format
 Write `/workspace/candidate.json` as a strict JSON object with sole key `"smiles"` (public specification is also mirrored at `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

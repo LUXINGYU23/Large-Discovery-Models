@@ -69,6 +69,5 @@ Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"x"` containing 2
 }
 ```
 
-## Reference & public incumbent
+## Reference
 - Historical baseline — 5,000-sample + Nelder-Mead feasible trajectory (`B = 35.856192` km/s).
-- Published incumbent — Official ESA ACT GTOP published `Cassini2` record vector (`H = 8.385155` km/s; literature global record `8.38307` km/s).

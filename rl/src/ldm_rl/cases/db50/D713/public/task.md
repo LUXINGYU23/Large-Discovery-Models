@@ -36,7 +36,6 @@ Write a JSON object with exact key `knockouts`:
   ]
 }
 ```
-- **Published Human Frontier Target Score (`incumbent_target_score` $H$, corresponds to $r = 1.0$)**: `23.528198234154182 mmol/(gDW*h)` (published `NBQPSO-FBA` 5-knockout record in Bai et al. Table 6, `23.5282 mmol/(gDW*h)` at $\mu^* = 0.106211\,\text{h}^{-1}$; theoretical maximum acetate flux that still allows growth $\ge 0.10\,\text{h}^{-1}$: `25.6923 mmol/(gDW*h)`, printed as `25.69` in the header of the acetate block of Bai et al. Table 6).
 - **Online Verifier Feedback**: For `valid = 1` candidates, online feedback returns `valid`, `feasible`, `objective` (`mmol/(gDW*h)`), and whitelisted physical `diagnostics`:
   `["mutant_growth_rate_h_inv", "product_flux_at_max_growth_mmol_gDW_h", "min_guaranteed_product_flux_mmol_gDW_h", "carbon_yield_product_per_glucose", "num_knockouts"]`.
   The diagnostic `min_guaranteed_product_flux_mmol_gDW_h` is `null` if its own LP does not solve to optimality or the solver fails on it (it is never replaced by a placeholder number, and the candidate keeps its growth and objective).

@@ -4,9 +4,7 @@
   "direction": "minimize",
   "units": "min",
   "baseline_score": 144.54398882529867,
-  "published_frontier_score": 46.60301752094586,
   "baseline_score_directed": -144.54398882529867,
-  "incumbent_score_directed": -46.60301752094586,
   "baseline_candidate": {
     "crates_0C": [
       0.18,

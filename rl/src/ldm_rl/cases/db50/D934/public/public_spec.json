@@ -104,7 +104,6 @@
     ]
   },
   "baseline_score": 7840,
-  "incumbent_target_score": 6171,
   "objective_direction": "minimize",
   "objective_units": "time units",
   "batch_size": 32,

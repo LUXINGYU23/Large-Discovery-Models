@@ -8,6 +8,9 @@ import subprocess
 from pathlib import Path
 
 
+MIN_TIMEOUTS = {"D791": 600, "D792": 600, "D794": 420, "D802": 420}
+
+
 def verify_cases(case_root, manifest_path, load_case):
     if not case_root.exists():
         return
@@ -19,6 +22,10 @@ def verify_cases(case_root, manifest_path, load_case):
         case = load_case(path)
         if case.case_id.upper() != task:
             raise ValueError(f"DB50 case ID mismatch: {task}")
+        timeout = int(case.scorer.get("timeout_sec", 0))
+        min_timeout = MIN_TIMEOUTS.get(task, 180)
+        if timeout < min_timeout:
+            raise ValueError(f"DB50 {task} scorer.timeout_sec={timeout} < required {min_timeout}")
 
 
 def verify_delta():

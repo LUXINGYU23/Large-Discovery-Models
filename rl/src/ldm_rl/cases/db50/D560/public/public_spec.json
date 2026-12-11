@@ -20,7 +20,7 @@
     "Complete 24 hours with no hydraulic warnings. The baseline commands all pumps on. Fixed infrastructure, demands, tariffs, valves, initial state and pump curves are set by the evaluator."
   ],
   "prior": "Peak tariff applies 17:00 through 19:59. B2 and B2b cost about 0.97947 at peak vs 0.28569 otherwise. B1 costs 0.33767 vs 0.22648. Other pumps have constant per-kWh tariffs. Hydraulic coupling can make simultaneously turning off all pumps infeasible.",
-  "feedback": "Each design receives cost and physical feasibility feedback. Only feasible designs earn normalized reward. reward=(2997.08-cost)/(2997.08-1723.37), uncapped. Invalid designs consume a slot.",
+  "feedback": "Each design receives cost and physical feasibility feedback. Invalid designs consume a slot.",
   "budget": {
     "rounds": 2,
     "batch": 8

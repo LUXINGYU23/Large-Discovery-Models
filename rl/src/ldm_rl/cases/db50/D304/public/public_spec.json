@@ -8,7 +8,5 @@
   "discipline": "Astrophysics & space science",
   "direction": "minimize",
   "units": "Total delta-V (km/s)",
-  "baseline_score": 35.85619183374929,
-  "incumbent_score": 8.385155493172606,
-  "incumbent_label": "ESA-ACT-GTOP-Cassini2-8.385"
+  "baseline_score": 35.85619183374929
 }

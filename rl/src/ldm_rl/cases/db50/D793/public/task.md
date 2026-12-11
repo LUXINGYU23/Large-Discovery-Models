@@ -59,9 +59,6 @@ Each lens is evaluated in DeepLens by deterministic sequential RGB ray tracing (
 ```json
 [0.125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.04375, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0375, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.01875, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.03125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.01875, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.025, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.01875, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.01875, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.0125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.0125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45, -0.0125, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 2.7]
 ```
-- **Published Method Frontier Target ($H$)**: Official DeepLens curriculum-optimized 6P lens (`datasets/lenses/cellphone/cellphone80deg.json`, Yang et al., *Nature Communications* 2024):
-  - `mean_rms_spot_um = 7.09766 um` -> **Objective = `0.851115`** (normalized progress `1.0`). Lower is better.
-
 ## Output Format
 Write `/workspace/candidate.json` as a strict JSON object with sole key `"params"` containing 108 finite numbers (public specification is also mirrored at `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

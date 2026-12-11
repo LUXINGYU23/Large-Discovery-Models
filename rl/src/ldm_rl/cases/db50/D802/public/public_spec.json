@@ -153,7 +153,6 @@
     ]
   },
   "baseline_score": 94.799297,
-  "incumbent_score": 129.132502,
   "output_format": {
     "file": "/workspace/candidate.json",
     "schema": {

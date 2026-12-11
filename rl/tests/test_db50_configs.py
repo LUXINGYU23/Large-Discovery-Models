@@ -513,3 +513,14 @@ def test_task_instructions_require_single_candidate_files_and_sync_helpers(tmp_p
     embedded, mode = sync_mod.detect_baseline_embedding(pub, resolved)
     assert embedded is True and mode == "exact_dict"
 
+    # --skip-download without --hf-cache-dir preserves prior baseline_embedded counts on a copied DB50 tree.
+    import shutil
+
+    copy_dir = tmp_path / "db50_copy"
+    shutil.copytree(DB50_DIR, copy_dir)
+    rc = sync_mod.main(["--skip-download", "--out-dir", str(copy_dir)])
+    assert rc == 0
+    rebuilt = yaml.safe_load((copy_dir / "registry.yaml").read_text(encoding="utf-8"))
+    assert rebuilt["counts"]["baseline_embedded"] == 46
+    assert rebuilt["counts"]["baseline_embedded_exact_dict"] == 44
+

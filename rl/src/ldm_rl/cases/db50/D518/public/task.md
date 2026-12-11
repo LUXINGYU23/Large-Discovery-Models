@@ -17,10 +17,8 @@ Submit your candidate to `/workspace/candidate.json`; the external Harbor verifi
 ## Submission contract
 Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"hicks_henne"` containing a list of 38 finite JSON numbers.
 
-## Reference & published SOTA
+## Reference
 - Baseline (`reward = 0.0`): Undeformed NACA 0012 airfoil at $M=0.80, \alpha=1.25^\circ$ (`hicks_henne = [0.0]*38`, `B = 215.01` drag counts, $C_L \approx 0.3285$).
-- Published SOTA (`reward = 1.0`): SU2 v8.6.0 continuous-adjoint SLSQP constrained optimal airfoil (`H = 30.77` drag counts, $C_L \approx 0.3348$).
-
 > **Determinism note**: The external verifier enforces `OMP_NUM_THREADS=1` for all SU2 calls (`SU2_DEF`, `SU2_GEO`, `SU2_CFD`) so agent evaluations and independent verification are bit-for-bit identical.
 
 ## Constructive Starter Baseline ($x_{S_0}$, $r = 0$)

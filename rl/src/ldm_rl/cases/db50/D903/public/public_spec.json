@@ -113,7 +113,6 @@
     }
   },
   "baseline_score": 2322.963396226415,
-  "incumbent_target_score": 2264.1243218102654,
   "direction": "minimize",
   "calendar": "calendar.json",
   "schema": {

@@ -9,8 +9,6 @@
   "direction": "maximize",
   "units": "Annual Energy Production (MWh/year)",
   "baseline_score": 737883.0985079054,
-  "incumbent_score": 882383.3040320876,
-  "incumbent_label": "IEA37-CS1-Participant12-opt36",
   "geometry_constraints": {
     "n_turbines": 36,
     "boundary_radius_m": 2000.0,

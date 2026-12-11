@@ -9,8 +9,6 @@
   "direction": "minimize",
   "units": "Drag counts (10^4 * C_D)",
   "baseline_score": 457.0522457,
-  "incumbent_score": 108.1365321,
-  "incumbent_label": "SU2-v8.6-ContinuousAdjoint-ADODG-Case1",
   "n_dv": 38,
   "dv_bound": 0.05,
   "min_area": 0.0816,

@@ -47,8 +47,6 @@ Matching the Wechsung et al. (*PNAS* 2022) `QA[20]` engineering protocol:
 ## Reference Anchors & Uncapped Reward Normalization
 - **Normalized Progress Coordinate**: `reward = (score - S0) / (H - S0)` (strictly **uncapped** above `1.0` for feasible designs; any infeasible design receives `valid = 0`).
 - **Constructible Starting Baseline ($x_{S_0}$, `reward = 0.0`)**: Equally spaced planar circular modular coils ($R_0 = 1.0\text{ m}$, $R_1 = 0.65\text{ m}$), achieving **`S0 = 0.62833485`** (`RMS(B.n/|B|) = 0.235323`, total length `16.336 m`, max curvature `1.538 m^-1`, coil-coil `0.1366 m`, coil-surface `0.2625 m`).
-- **Published Same-Protocol Frontier Target ($H$, `reward = 1.0`)**: Wechsung et al. (*PNAS* 2022) `QA[20]` adjoint-optimized 4-coil modular set in this exact 60D Fourier space, achieving **`H = 2.87513155`** (`RMS(B.n/|B|) = 0.001333`, **~176x lower normal field error** than the circular baseline). The objective is strictly unbounded above (`RMS -> 0 => score -> +inf`) on a strongly non-convex 60D Biot-Savart landscape; no stronger feasible 60D solution is known to the benchmark authors.
-
 ## Complete Starting Baseline Payload (`x_S0`, `reward = 0.0`)
 ```json
 {

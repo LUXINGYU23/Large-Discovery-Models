@@ -9,8 +9,6 @@
   "direction": "maximize",
   "units": "Scharber PCE_PCBM (%) minus Synthetic Accessibility Score",
   "baseline_score": -0.8423579159181207,
-  "incumbent_score": 7.623352271178593,
-  "incumbent_label": "Tartarus-HCE-OPV-PCBM-Donor-NeurIPS2023",
   "starter_baseline_candidate": {
     "smiles": "c1sc(C2=Cc3sc4c(oc5cccnc45)c3[SiH2]2)c2[SiH2]C=Cc12"
   }

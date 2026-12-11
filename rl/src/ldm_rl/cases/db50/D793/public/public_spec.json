@@ -466,8 +466,6 @@
   },
   "baseline_rms_um": 133.493,
   "baseline_score": 2.125458,
-  "incumbent_rms_um": 7.09766,
-  "incumbent_score": 0.851115,
   "output_format": {
     "file": "/workspace/candidate.json",
     "schema": {

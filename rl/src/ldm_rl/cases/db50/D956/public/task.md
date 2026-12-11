@@ -29,5 +29,4 @@ Read `/workspace/inputs/public/public_spec.json` and `/workspace/inputs/public/c
 ## Anchors & Scoring
 
 - **Published Starter Baseline ($S_0$, reward = `0.0`)**: Commercial Clontech `pEGFP-N1` wild-type eGFP mRNA (`CAI = 0.9589`) → **`253.40 kcal/mol`** (`LinearFold-V MFE = -253.40 kcal/mol`).
-- **Published Incumbent Target ($H$, reward = `1.0`)**: Published **LinearDesign** balanced eGFP mRNA design (Zhang et al., *Nature* 2023, DOI `10.1038/s41586-023-06127-z`, $\lambda = 2.0$, `CAI = 0.8765`, sequence withheld) → **`426.20 kcal/mol`**.
 - **Reward**: `0.0` if $\text{obj} \le S_0 + 10^{-4}$, else $(\text{obj} - S_0)/(H - S_0)$ (uncapped above `1.0`).

@@ -7,8 +7,6 @@
   "direction": "maximize",
   "units": "mmol/(gDW*h)",
   "baseline_score": 22.727003023207306,
-  "incumbent_target_score": 23.528198234154182,
-  "target_incumbent_score": 23.528198234154182,
   "theoretical_limit": 25.692320226736104,
   "log_residual_applied": false,
   "baseline_candidate": {

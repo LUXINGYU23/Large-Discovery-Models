@@ -9,8 +9,6 @@
   "direction": "maximize",
   "units": "minimum damping ratio over all oscillatory modes and seven operating conditions (-)",
   "baseline_score": 0.04676395209370294,
-  "incumbent_score": 0.1406338691893168,
-  "incumbent_label": "Published coordinated PSS design targeting 15% damping (peer-reviewed literature), re-scored",
   "candidate_schema": {
     "units": {
       "G1": {

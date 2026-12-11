@@ -14,4 +14,3 @@ For multiround play, the runner may supply each previously submitted sequence, i
 
 ## Reference Anchors ($S_0$ and Target Scalar $H$)
 - **Starter Baseline ($S_0$, $r = 0$)**: `0.081884` (starter sequence provided above / in `public_spec.json`).
-- **Dated Same-Protocol Incumbent Target ($H$, $r = 1$)**: `0.285473` (target scalar disclosed; incumbent sequence $x_H$ strictly withheld in verifier-only storage; uncapped above `1.0`).

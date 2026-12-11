@@ -9,8 +9,6 @@ Read `/workspace/inputs/public/public_spec.json` for domain bounds (`x/a in [-18
 
 ## Reference Anchors
 - **Starting Coarse-Grid Array Layout ($x_{S_0}, r = 0.0$)**: `CWR = 2.626971`.
-- **Published Human Frontier ($H, r = 1.0$)**: `CWR = 2.987145`.
-
 ## Submission Contract
 Write `/workspace/candidate.json` as:
 ```json

@@ -9,8 +9,6 @@
   "direction": "maximize",
   "units": "Scharber PCE_PCDTBT (%) minus Synthetic Accessibility Score",
   "baseline_score": 13.169008826850735,
-  "incumbent_score": 29.458107601837185,
-  "incumbent_label": "Tartarus-HCE-OPV-PCDTBT-Acceptor-NeurIPS2023",
   "starter_baseline_candidate": {
     "smiles": "c1sc(-c2cnc(s2)-c2sc(-c3ccccc3)c3nccnc23)c2cc[se]c12"
   }

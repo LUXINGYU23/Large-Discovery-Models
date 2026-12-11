@@ -9,8 +9,6 @@
   "direction": "minimize",
   "units": "QuickVina2 binding affinity score (kcal/mol; lower is stronger)",
   "baseline_score": -4.8,
-  "incumbent_score": -8.3,
-  "incumbent_label": "Tartarus-6Y2F-Docking-NeurIPS2023",
   "box_center": [
     11.026168696851615,
     -0.6082891440804464,

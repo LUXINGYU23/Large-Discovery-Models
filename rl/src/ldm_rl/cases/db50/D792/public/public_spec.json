@@ -9,7 +9,6 @@
     "smiles": "CS(=O)(=O)[C@@H]1CSCCN1C(=O)[C@H]1CC(=O)N(c2ccc(Cl)cc2)C1"
   },
   "baseline_score": -4.678584,
-  "incumbent_score": -11.648137,
   "hard_constraints": {
     "allowed_elements": [
       "C",

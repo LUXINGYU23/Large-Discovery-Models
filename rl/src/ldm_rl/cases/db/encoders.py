@@ -36,26 +36,46 @@ def _constant(value):
 
 
 def _json(raw):
-    doc = (json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
-           if isinstance(raw, (str, bytes, bytearray)) else raw)
+    if isinstance(raw, (str, bytes, bytearray)):
+        doc = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant, parse_float=Decimal)
+    else:
+        doc = raw
+        if isinstance(doc, dict):
+            json.dumps(doc, allow_nan=False)
     if not isinstance(doc, dict):
         raise ValueError("candidate must be an object")
-    # Also rejects non-finite numbers in dict input and non-JSON values.
-    json.dumps(doc, allow_nan=False)
     return doc
 
 
 def _number(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         raise ValueError("expected finite number")
-    return 0.0 if value == 0 else float(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("expected finite number")
+    return 0.0 if number == 0 else number
 
 
-def _integer(value):
-    number = _number(value)
-    if number != int(number):
+def _exact_int(value):
+    if isinstance(value, bool):
         raise ValueError("expected integer")
-    return int(number)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, Decimal):
+        if not value.is_finite() or value != value.to_integral_value():
+            raise ValueError("expected exact integer")
+        return int(value)
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError("expected exact integer")
+        return int(value)
+    raise ValueError("expected integer")
+
+
+def _strict_int(value):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("expected JSON integer")
+    return value
 
 
 def _float_fields(value):
@@ -64,7 +84,7 @@ def _float_fields(value):
         return {key: _float_fields(item) for key, item in value.items()}
     if isinstance(value, list):
         return [_float_fields(item) for item in value]
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
+    if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
         number = _number(value)
         return 0.0 if number == 0 else number
     return value
@@ -205,14 +225,14 @@ class ContinuousVectorEncoder(BaseDBEncoder):
                         return sum((numbers(v) for v in item.values()), [])
                     if isinstance(item, list):
                         return sum((numbers(v) for v in item), [])
-                    if isinstance(item, (int, float)) and not isinstance(item, bool):
+                    if isinstance(item, (int, float, Decimal)) and not isinstance(item, bool):
                         return [_number(item)]
                     return []
                 summaries.append(float(len(filters)) + sum(abs(v) for v in numbers(filters)))
             values = core + summaries
         else:
             _require_keys(doc, [p['nfp_key'], p['r_key'], p['z_key']])
-            nfp = _integer(doc[p['nfp_key']])
+            nfp = _strict_int(doc[p['nfp_key']])
             if nfp not in p['allowed_nfp']:
                 raise ValueError('invalid field periods')
             normalized = {p['nfp_key']: nfp}
@@ -285,52 +305,76 @@ class MixedVectorEncoder(BaseDBEncoder):
                               for layer, value in zip(layers, thickness, strict=True)]}
         elif mode == 'd830_acopf':
             _require_keys(doc, [f['key'] for f in p['continuous_fields'] + p['discrete_fields']])
-            cats, cont = [], []
+            cats, cont, normalized = [], [], {}
             for f in p['discrete_fields']:
-                cats += [_integer(v) for v in _vector(doc[f['key']], f['length'])]
+                raw_disc = doc[f['key']]
+                if not isinstance(raw_disc, list) or len(raw_disc) != f['length']:
+                    raise ValueError('invalid discrete field')
+                disc_vals = [_exact_int(v) for v in raw_disc]
+                cats += disc_vals
+                normalized[f['key']] = disc_vals
             for f in p['continuous_fields']:
                 obj = doc[f['key']]
                 cont += [_number(obj)] if f['length'] == 1 else _vector(obj, f['length'])
-            doc = {**doc, **{f['key']: _float_fields(doc[f['key']]) for f in p['continuous_fields']}}
+                normalized[f['key']] = _float_fields(obj)
+            doc = normalized
             values = cats + cont
         elif mode == 'd903_starts':
             _require_keys(doc, [p['key']])
             starts = doc[p['key']]
             _require_keys(starts, self.keys)
-            if any(isinstance(starts[k], bool) or not isinstance(starts[k], int) for k in self.keys):
-                raise ValueError('start days must be JSON integers')
-            values = [starts[k] for k in self.keys]
+            norm_starts = {k: _exact_int(starts[k]) for k in self.keys}
+            values = [norm_starts[k] for k in self.keys]
             values += [min(values), max(values), float(np.mean(values)), float(np.std(values))]
+            doc = {p['key']: norm_starts}
         else:
             _require_keys(doc, [p['admissions_key'], p['staff_key']])
             admissions = doc[p['admissions_key']]
-            staff = np.asarray(doc[p['staff_key']], dtype=object)
+            raw_staff = doc[p['staff_key']]
+            staff = np.asarray(raw_staff, dtype=object)
             if (not isinstance(admissions, list) or len(admissions) != p['n_patients']
+                    or not isinstance(raw_staff, list)
                     or staff.shape != (p['n_staff'], p['n_shifts'])):
                 raise ValueError('invalid hospital shape')
-            cats, admission_days = [], []
+            cats, admission_days, norm_admissions = [], [], []
             for row in admissions:
                 if row is None:
                     cats.extend([-1, -1, -1])
+                    norm_admissions.append(None)
                 elif isinstance(row, list) and len(row) == 3:
-                    codes = [_integer(x) for x in row]
+                    codes = [_exact_int(x) for x in row]
                     if any(x < 0 for x in codes):
                         raise ValueError('negative hospital code')
                     cats.extend(codes)
                     admission_days.append(codes[0])
+                    norm_admissions.append(codes)
                 else:
                     raise ValueError('invalid admission')
-            staff_ids = [_integer(x) for x in staff.flat if x is not None]
-            if any(x < 0 for x in staff_ids):
-                raise ValueError('negative hospital code')
+            norm_staff = []
+            staff_ids = []
+            for row in raw_staff:
+                if not isinstance(row, list) or len(row) != p['n_shifts']:
+                    raise ValueError('invalid staff row')
+                norm_row = []
+                for x in row:
+                    if x is None:
+                        norm_row.append(None)
+                    else:
+                        code = _exact_int(x)
+                        if code < 0:
+                            raise ValueError('negative hospital code')
+                        staff_ids.append(code)
+                        norm_row.append(code)
+                norm_staff.append(norm_row)
             # Fixed 14 admission-day bins, 13 staff assignment bins and 8 load summaries.
             days = np.bincount(np.clip(np.array(admission_days, dtype=int), 0, 13), minlength=14)
             assignments = np.bincount(np.clip(np.array(staff_ids, dtype=int), 0, 12), minlength=13)
-            row_load = np.array([sum(v is not None for v in row) for row in staff], dtype=float)
+            row_load = np.array([sum(v is not None for v in row) for row in norm_staff], dtype=float)
             loads = [float(np.mean(row_load)), float(np.std(row_load)), float(np.min(row_load)),
                      float(np.max(row_load)), float(np.mean(assignments)), float(np.std(assignments)),
                      float(np.min(assignments)), float(np.max(assignments))]
             values = cats + days.tolist() + assignments.tolist() + loads
+            doc = {p['admissions_key']: norm_admissions, p['staff_key']: norm_staff}
         return doc, values
 
 
@@ -532,10 +576,12 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
         values, normalized, seen, counts = [], {}, set(), []
         for key in keys:
             items = doc[key]
-            if not isinstance(items, list) or len(items) != len(set(items)):
+            if not isinstance(items, list):
                 raise ValueError('invalid subset')
-            if mode == 'unsigned_ids' and any(isinstance(x, bool) or not isinstance(x, int) for x in items):
-                raise ValueError('invalid subset id')
+            if mode == 'unsigned_ids':
+                items = [_exact_int(x) for x in items]
+            if len(items) != len(set(items)):
+                raise ValueError('invalid subset')
             if any(x not in self.index for x in items) or seen.intersection(items):
                 raise ValueError('unknown or repeated subset item')
             seen.update(items)
@@ -590,12 +636,12 @@ class BinaryStructureEncoder(BaseDBEncoder):
                 if not isinstance(band, list) or len(band) != 3:
                     raise ValueError('invalid band')
                 height, start, runs = band
-                height, start = _integer(height), _integer(start)
+                height, start = _exact_int(height), _exact_int(start)
                 if height <= 0 or start not in (0, 1) or not isinstance(runs, list):
                     raise ValueError('invalid band')
                 row, bit = [], start
                 for run in runs:
-                    run = _integer(run)
+                    run = _exact_int(run)
                     if run <= 0:
                         raise ValueError('invalid run')
                     row.extend([bit] * run)
@@ -642,7 +688,7 @@ class PermutationEncoder(BaseDBEncoder):
         order = doc[p['key']]
         if not isinstance(order, list):
             raise ValueError('invalid permutation')
-        order = [_integer(x) for x in order]
+        order = [_exact_int(x) for x in order]
         if sorted(order) != list(range(1, p['length'] + 1)):
             raise ValueError('invalid permutation')
         ranks = [0.] * p['length']

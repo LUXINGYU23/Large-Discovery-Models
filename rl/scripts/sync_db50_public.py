@@ -15,6 +15,7 @@ import concurrent.futures
 import json
 import os
 import re
+import tempfile
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -868,6 +869,135 @@ def sanitize_submission_instructions(task_id: str, pub_dir: Path) -> bool:
     return changed
 
 
+ANCHOR_JSON_KEY_RE = re.compile(
+    r"(incumbent|published_sota|frontier_target|published_frontier|frozen_record|"
+    r"best_known|oracle_|log_residual_scaling|normalization)",
+    re.IGNORECASE,
+)
+_REWARD_FORMULA_RE = re.compile(
+    r"\s*Only feasible designs earn normalized reward\.\s*reward=\([^)]+\)/\([^)]+\),\s*uncapped\.",
+    re.IGNORECASE,
+)
+_MD_ANCHOR_BULLET_RE = re.compile(
+    r"^\s*[-*]\s+(?:\*\*)?(?:"
+    r"Published\s+(?:incumbent|SOTA|Incumbent\s+Target|Human\s+Frontier|Same-Protocol\s+Frontier|"
+    r"Method\s+Frontier|reference\s*\(`reward\s*=\s*1\.0`\))"
+    r"|Official\s+`invrs-io/leaderboard`\s+Published\s+Frontier"
+    r"|Dated\s+Same-Protocol\s+Incumbent\s+Target"
+    r"|Converged\s+gradient/adjoint\s+frontier"
+    r"|Reward\s+`1\.0`\s+corresponds\s+to"
+    r")",
+    re.IGNORECASE,
+)
+_MD_ANCHOR_SENTENCE_RE = re.compile(
+    r"(?:"
+    r"The published target \(`incumbent_target_score`\) is (?:[^.\n]|\.\d)+\."
+    r"|The published reference plan \(`incumbent_target_score`\) scores (?:[^.\n]|\.\d)+\."
+    r"|The published target costs (?:[^.\n]|\.\d)+\(incumbent_target_score\)\."
+    r"|The target is \*\*\d+\*\* time units\."
+    r"|The published `?\([^)]+\)`? ConStellaration leaderboard reference achieves `incumbent_score = [^`]+`\."
+    r"|The strictest published single-boundary ConStellaration leaderboard champion achieves `incumbent_score = [^`]+`\."
+    r")",
+)
+_D049_INCUMBENT_PARA_RE = re.compile(
+    r"For each grid, the verifier reports the net power and its increase over the frozen incumbent in reference_metrics\.json\.[^\n]*"
+)
+
+
+def _scrub_json_obj(obj: Any) -> tuple[Any, bool]:
+    changed = False
+    if isinstance(obj, dict):
+        cleaned: dict[str, Any] = {}
+        for key, value in obj.items():
+            if ANCHOR_JSON_KEY_RE.search(str(key)):
+                changed = True
+                continue
+            new_val, sub_changed = _scrub_json_obj(value)
+            changed = changed or sub_changed
+            cleaned[key] = new_val
+        return cleaned, changed
+    if isinstance(obj, list):
+        cleaned_list = []
+        for item in obj:
+            new_item, sub_changed = _scrub_json_obj(item)
+            changed = changed or sub_changed
+            cleaned_list.append(new_item)
+        return cleaned_list, changed
+    if isinstance(obj, str):
+        new_str = _REWARD_FORMULA_RE.sub("", obj)
+        if new_str != obj:
+            return new_str, True
+    return obj, False
+
+
+def scrub_oracle_anchors(task_id: str, pub_dir: Path) -> bool:
+    """Strip disclosed incumbent/SOTA/frontier target anchors from public JSON and task.md."""
+    changed = False
+    for path in sorted(pub_dir.rglob("*.json")):
+        raw = path.read_text(encoding="utf-8-sig")
+        obj = json.loads(raw)
+        cleaned, doc_changed = _scrub_json_obj(obj)
+        if doc_changed:
+            path.write_text(json.dumps(cleaned, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            changed = True
+
+    task_md = pub_dir / "task.md"
+    if not task_md.is_file():
+        return changed
+    raw_md = task_md.read_text(encoding="utf-8")
+    text = raw_md
+    text = re.sub(r"^##\s+Reference\s*&\s*(?:public\s+incumbent|published\s+SOTA)\s*$", "## Reference", text, flags=re.M)
+    text = re.sub(
+        r"^##\s+Disclosed Starter Baseline[^\n]*Published Frontier Target[^\n]*$",
+        "## Disclosed Starter Baseline",
+        text,
+        flags=re.M,
+    )
+    text = _REWARD_FORMULA_RE.sub("", text)
+    text = _D049_INCUMBENT_PARA_RE.sub(
+        "The blind external evaluator reports the physical guaranteed net cooling gain across both grids under identical design constraints.",
+        text,
+    )
+    text = _MD_ANCHOR_SENTENCE_RE.sub("", text)
+    text = re.sub(r"(?<=\S)  +", " ", text)
+
+    lines = text.splitlines()
+    out_lines: list[str] = []
+    skip_indent: int | None = None
+    for line in lines:
+        stripped = line.lstrip(" ")
+        indent = len(line) - len(stripped)
+        if skip_indent is not None:
+            if stripped == "" or indent > skip_indent:
+                continue
+            skip_indent = None
+        if _MD_ANCHOR_BULLET_RE.match(line):
+            skip_indent = indent
+            continue
+        if stripped.startswith("$$r(C_D) = \\frac{"):
+            continue
+        if re.match(r'^"(?:normalization|log_residual_scaling)"\s*:', stripped):
+            # If removing this line leaves a dangling comma before a closing brace, clean on pass below.
+            continue
+        out_lines.append(line)
+
+    # Clean dangling commas inside embedded JSON blocks where the final key was removed.
+    cleaned_lines: list[str] = []
+    for idx, line in enumerate(out_lines):
+        next_nonempty = next((ln.strip() for ln in out_lines[idx + 1:] if ln.strip()), "")
+        if next_nonempty.startswith("}") and line.rstrip().endswith(","):
+            cleaned_lines.append(line.rstrip()[:-1])
+        else:
+            cleaned_lines.append(line)
+
+    updated_md = "\n".join(cleaned_lines) + ("\n" if raw_md.endswith("\n") else "")
+    updated_md = re.sub(r"\n{3,}", "\n\n", updated_md)
+    if updated_md != raw_md:
+        task_md.write_text(updated_md, encoding="utf-8")
+        changed = True
+    return changed
+
+
 def resolve_baseline_path(
     task_id: str,
     *,
@@ -995,6 +1125,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    existing_baselines: dict[str, tuple[bool, str]] = {}
+    existing_registry = args.out_dir / "registry.yaml"
+    if existing_registry.is_file():
+        prior = yaml.safe_load(existing_registry.read_text(encoding="utf-8")) or {}
+        for row in prior.get("tasks") or []:
+            mode = row.get("baseline_embed_mode")
+            if isinstance(row, dict) and row.get("task_id") and mode not in (None, "unknown"):
+                existing_baselines[str(row["task_id"])] = (bool(row.get("baseline_embedded")), str(mode))
+
+    downloaded_baselines_dir: Path | None = None
+    tmp_baselines_ctx: tempfile.TemporaryDirectory[str] | None = None
     if not args.skip_download:
         if args.hf_cache_dir is not None:
             for row in TASKS_50:
@@ -1004,9 +1145,19 @@ def main(argv: list[str] | None = None) -> int:
             siblings = None
             if args.siblings_json and args.siblings_json.is_file():
                 siblings = json.loads(args.siblings_json.read_text(encoding="utf-8"))["siblings"]
+            tmp_baselines_ctx = tempfile.TemporaryDirectory(prefix="db50-baselines-")
+            downloaded_baselines_dir = Path(tmp_baselines_ctx.name)
+            def _fetch_task_and_baseline(tid: str) -> None:
+                _download_task_public(tid, args.out_dir, token, siblings)
+                rel = f"final/tasks/{tid}/tests/_verifier_refs/baseline.json"
+                if siblings is None or rel in siblings:
+                    try:
+                        (downloaded_baselines_dir / f"{tid}.json").write_bytes(_hf_download(rel, token))
+                    except Exception:
+                        pass
             with concurrent.futures.ThreadPoolExecutor(max_workers=args.workers) as pool:
                 futs = {
-                    pool.submit(_download_task_public, row["task_id"], args.out_dir, token, siblings): row["task_id"]
+                    pool.submit(_fetch_task_and_baseline, row["task_id"]): row["task_id"]
                     for row in TASKS_50
                 }
                 for fut in concurrent.futures.as_completed(futs):
@@ -1015,57 +1166,69 @@ def main(argv: list[str] | None = None) -> int:
     registry_tasks: list[dict[str, Any]] = []
     total_rewrites = 0
     total_sanitized = 0
-    for task in TASKS_50:
-        tid = task["task_id"]
-        task_dir = args.out_dir / tid
-        pub_dir = task_dir / "public"
-        if not (pub_dir / "task.md").is_file():
-            raise FileNotFoundError(f"missing {pub_dir / 'task.md'}")
+    total_scrubbed = 0
+    try:
+        for task in TASKS_50:
+            tid = task["task_id"]
+            task_dir = args.out_dir / tid
+            pub_dir = task_dir / "public"
+            if not (pub_dir / "task.md").is_file():
+                raise FileNotFoundError(f"missing {pub_dir / 'task.md'}")
 
-        rewritten = rewrite_public_paths(pub_dir)
-        total_rewrites += len(rewritten)
-        if sanitize_submission_instructions(tid, pub_dir):
-            total_sanitized += 1
+            rewritten = rewrite_public_paths(pub_dir)
+            total_rewrites += len(rewritten)
+            if sanitize_submission_instructions(tid, pub_dir):
+                total_sanitized += 1
+            if scrub_oracle_anchors(tid, pub_dir):
+                total_scrubbed += 1
 
-        public_files = sorted(
-            p.relative_to(pub_dir).as_posix()
-            for p in pub_dir.rglob("*")
-            if p.is_file() and p.relative_to(pub_dir).as_posix() != "task.md"
-        )
-        for rel in public_files:
-            rel_path = Path(rel)
-            if rel_path.name in FORBIDDEN_NAMES or any(part in FORBIDDEN_PARTS for part in rel_path.parts):
-                raise RuntimeError(f"forbidden file {rel!r} present in {pub_dir}")
+            public_files = sorted(
+                p.relative_to(pub_dir).as_posix()
+                for p in pub_dir.rglob("*")
+                if p.is_file() and p.relative_to(pub_dir).as_posix() != "task.md"
+            )
+            for rel in public_files:
+                rel_path = Path(rel)
+                if rel_path.name in FORBIDDEN_NAMES or any(part in FORBIDDEN_PARTS for part in rel_path.parts):
+                    raise RuntimeError(f"forbidden file {rel!r} present in {pub_dir}")
 
-        case_doc = build_case_yaml(task, public_files)
-        (task_dir / "case.yaml").write_text(
-            yaml.safe_dump(case_doc, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
+            case_doc = build_case_yaml(task, public_files)
+            (task_dir / "case.yaml").write_text(
+                yaml.safe_dump(case_doc, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
 
-        baseline_path = resolve_baseline_path(
-            tid, baselines_dir=args.baselines_dir, hf_cache_dir=args.hf_cache_dir
-        )
-        embedded, embed_mode = detect_baseline_embedding(pub_dir, baseline_path)
-        registry_tasks.append({
-            "task_id": tid,
-            "case_id": tid.lower(),
-            "case_path": f"{tid}/case.yaml",
-            "source": task["source"],
-            "split": task["split"],
-            "discipline": task["discipline"],
-            "direction": task["direction"],
-            "scorer_pack": task["scorer_pack"],
-            "scorer_image": SCORER_IMAGES[task["scorer_pack"]],
-            "bo_family": task["bo_family"],
-            "encoder": task["encoder_name"],
-            "kernel": task["kernel"],
-            "selector": task["selector"],
-            "baseline_embedded": embedded,
-            "baseline_embed_mode": embed_mode,
-            "upstream_agent_python": "3.12" if tid in _UPSTREAM_PY312_AGENTS else "3.11",
-            "hf_commit": HF_COMMIT,
-        })
+            baseline_path = resolve_baseline_path(
+                tid,
+                baselines_dir=args.baselines_dir or downloaded_baselines_dir,
+                hf_cache_dir=args.hf_cache_dir,
+            )
+            if baseline_path is None and tid in existing_baselines:
+                embedded, embed_mode = existing_baselines[tid]
+            else:
+                embedded, embed_mode = detect_baseline_embedding(pub_dir, baseline_path)
+            registry_tasks.append({
+                "task_id": tid,
+                "case_id": tid.lower(),
+                "case_path": f"{tid}/case.yaml",
+                "source": task["source"],
+                "split": task["split"],
+                "discipline": task["discipline"],
+                "direction": task["direction"],
+                "scorer_pack": task["scorer_pack"],
+                "scorer_image": SCORER_IMAGES[task["scorer_pack"]],
+                "bo_family": task["bo_family"],
+                "encoder": task["encoder_name"],
+                "kernel": task["kernel"],
+                "selector": task["selector"],
+                "baseline_embedded": embedded,
+                "baseline_embed_mode": embed_mode,
+                "upstream_agent_python": "3.12" if tid in _UPSTREAM_PY312_AGENTS else "3.11",
+                "hf_commit": HF_COMMIT,
+            })
+    finally:
+        if tmp_baselines_ctx is not None:
+            tmp_baselines_ctx.cleanup()
 
     registry = {
         "schema_version": 1,

@@ -20,10 +20,8 @@ Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"sequence"` conta
 - Exact length 400, strictly RNA nucleotides `A, C, G, U`.
 - Exact MFE secondary structure match: `RNA.fold_compound(sequence).mfe()[0] == target_structure` (13 of 15 published SOTA algorithm trials in Koodli et al. 2021 failed this constraint).
 
-## Reference & public incumbent
+## Reference
 - Historical baseline — Published `NEMO` (Portela 2018, *Nucleic Acids Res.*) valid exact-MFE solution (`B = 0.198030` NED); published `DesiRNA` achieves `0.17210` NED.
-- Published incumbent — Published Eterna citizen-scientist solution from `eternagame/eterna100-benchmarking` (`H = 0.056481` NED — 3.5× lower thermodynamic defect than NEMO).
-
 ## Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
 The verified feasible starting design below anchors `r = 0` under the Discovery-Bench v2.0 Baseline-seeded DMTA protocol (also mirrored under `starter_baseline_candidate` in `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

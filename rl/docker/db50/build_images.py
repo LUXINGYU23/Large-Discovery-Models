@@ -169,6 +169,17 @@ def atomic_json(path, value):
     os.replace(temp, path)
 
 
+def _case_timeout_sec(task):
+    case_yaml = ROOT / "rl/src/ldm_rl/cases/db50" / task / "case.yaml"
+    if not case_yaml.is_file():
+        return 1800
+    for line in case_yaml.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\s*timeout_sec:\s*(\d+)\s*$", line)
+        if match:
+            return int(match.group(1))
+    return 1800
+
+
 def verify_scorer(image, tasks, cache, out):
     assert_no_proxy(image)
     rows = []
@@ -185,6 +196,7 @@ def verify_scorer(image, tasks, cache, out):
             refs = cache / "final/tasks" / task / "tests/_verifier_refs"
             if not all((refs / (name + ".json")).is_file() for name in ("baseline", "incumbent")):
                 raise RuntimeError(f"missing oracle refs for {task}")
+            case_timeout = _case_timeout_sec(task)
             measured = {}
             for kind in ("baseline", "incumbent", "invalid"):
                 report = output / "report.json"
@@ -192,8 +204,10 @@ def verify_scorer(image, tasks, cache, out):
                 candidate = "/invalid.json" if kind == "invalid" else f"/refs/{kind}.json"
                 command = ["--user", "65534:65534", "--network=none", "--read-only", "--tmpfs", "/tmp:rw,size=2g", "--cpus=1", "-v", f"{refs}:/refs:ro", "-v", f"{invalid}:/invalid.json:ro", "-v", f"{output}:/output:rw", image, "python3", "/opt/bench/ldm_grade.py", "--task", task, candidate, "/output/report.json"]
                 started = time.monotonic()
-                docker_run(command, timeout=1800)
+                docker_run(command, timeout=case_timeout)
                 elapsed = time.monotonic() - started
+                if elapsed >= case_timeout:
+                    raise RuntimeError(f"{task} {kind}: elapsed {elapsed:.1f}s >= configured timeout_sec {case_timeout}")
                 receipt = json.loads(report.read_text(encoding="utf-8"))
                 expected = "invalid" if kind == "invalid" else "succeeded"
                 if receipt.get("status") != expected:

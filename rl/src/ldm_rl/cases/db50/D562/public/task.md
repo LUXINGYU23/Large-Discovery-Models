@@ -67,7 +67,6 @@ Design a five-segment reversed-phase HPLC methanol gradient that separates a 12-
     "times_min": "four finite real values",
     "methanol_pct": "four finite real values"
   },
-  "normalization": "For valid designs, reward=(CF-76113)/(153123-76113); no cap on normalized score. Invalid candidates receive null normalized reward.",
   "chemical_abbreviations": {
     "VL": "vanillin",
     "SYA": "syringic acid",

@@ -27,9 +27,6 @@ All candidates must strictly satisfy every rule below (violations are marked `In
 - **Starter Baseline ($S_0$)**: Published median ZINC molecule from DOCKSTRING (`random_zinc/PPAR-all_qed-pen-v3/trial-0.json`):
   - SMILES: `CS(=O)(=O)[C@@H]1CSCCN1C(=O)[C@H]1CC(=O)N(c2ccc(Cl)cc2)C1`
   - Verified performance: `PPARA = -7.5`, `PPARD = -7.7`, `PPARG = -7.0` kcal/mol, `QED = 0.767858`, **Objective = `-4.678584`** (normalized progress `0.0`).
-- **Published Method Frontier Target ($H$)**: Official DOCKSTRING 5,000-evaluation exact GP-BO (`bo_gp_exact_ei`) strongest published pan-agonist (`experiments-from-paper`, `PPAR-all_qed-pen-v3/trial-2.json`):
-  - **Objective = `-11.648137`** (normalized progress `1.0`). Lower is better.
-
 ## Output Format
 Write `/workspace/candidate.json` as a strict JSON object with sole key `"smiles"` (public specification is also mirrored at `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

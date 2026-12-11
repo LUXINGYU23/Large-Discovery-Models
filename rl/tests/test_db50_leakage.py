@@ -172,3 +172,71 @@ def test_incumbent_checker_catches_leak_in_hf_cache_layout(tmp_path):
     (pub / "public_spec.json").write_text(json.dumps({"leaked": incumbent}), encoding="utf-8")
     with pytest.raises(AssertionError, match="contains incumbent candidate"):
         _check_incumbents_against_public(db50, [{"task_id": "D304"}], hf_cache=cache, analysis_root=None)
+
+
+def test_no_oracle_incumbent_anchors_in_public_specs_or_instructions():
+    """Public specs and task.md must not disclose Oracle incumbent target scores or normalization anchors."""
+    manifest_path = Path(__file__).parents[1] / "docker/db50/scorer_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))["tasks"]
+    anchor_key_re = re.compile(
+        r"(incumbent|published_sota|frontier_target|published_frontier|frozen_record|"
+        r"best_known|oracle_|log_residual_scaling|normalization)",
+        re.IGNORECASE,
+    )
+
+    def _inc_tokens(val):
+        if val is None or val == 0:
+            return []
+        tokens = set()
+        raw = str(val)
+        if len(raw.lstrip("-")) >= 4:
+            tokens.add(raw)
+        for fmt in (f"{val:.6f}", f"{val:.4f}", f"{val:.3f}"):
+            trimmed = fmt.rstrip("0").rstrip(".")
+            if len(trimmed.lstrip("-")) >= 4 and abs(val) >= 0.01:
+                tokens.add(trimmed)
+            if len(fmt.lstrip("-")) >= 5 and "." in fmt:
+                tokens.add(fmt)
+        return sorted(tokens, key=len, reverse=True)
+
+    residuals = []
+    for tid, cfg in sorted(manifest.items()):
+        pub = DB50_DIR / tid / "public"
+        tokens = _inc_tokens(cfg["oracle_anchors"]["incumbent_objective"])
+        for json_path in sorted(pub.rglob("*.json")):
+            obj = json.loads(json_path.read_text(encoding="utf-8-sig"))
+
+            def _walk(node, path=""):
+                if isinstance(node, dict):
+                    for key, value in node.items():
+                        if anchor_key_re.search(str(key)):
+                            residuals.append(f"{tid}/{json_path.name}:{path}.{key}")
+                        else:
+                            _walk(value, f"{path}.{key}")
+                elif isinstance(node, list):
+                    for item in node:
+                        _walk(item, path)
+                elif isinstance(node, str):
+                    if any(re.search(r"(?<![0-9.])" + re.escape(tok) + r"(?![0-9])", node) for tok in tokens):
+                        residuals.append(f"{tid}/{json_path.name}:{path} value leaked anchor")
+                    if "incumbent" in node.lower() or "reward=" in node.lower():
+                        residuals.append(f"{tid}/{json_path.name}:{path} wording leaked anchor")
+
+            _walk(obj)
+        md_text = (pub / "task.md").read_text(encoding="utf-8")
+        for lineno, line in enumerate(md_text.splitlines(), 1):
+            low = line.lower()
+            if any(
+                w in low
+                for w in (
+                    "incumbent",
+                    "frozen record",
+                    "frozen_record",
+                    "reward = 1",
+                    "reward=(",
+                    "frontier target",
+                    "published human frontier",
+                )
+            ) or any(re.search(r"(?<![0-9.])" + re.escape(tok) + r"(?![0-9])", line) for tok in tokens):
+                residuals.append(f"{tid}/task.md:{lineno}: {line[:80]}")
+    assert not residuals, "Oracle incumbent anchor leaked into public view:\n" + "\n".join(residuals)

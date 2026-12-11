@@ -42,7 +42,5 @@ Write a JSON object with **exact** keys:
   "down_regulations": []
 }
   ```
-- **Published Human Frontier Target Scalar $H$ (`K = 5, F = 1.3`, `r = 1.0`)**:
-  - `min_guaranteed_etoh_flux` $= 15.719051\,\text{mmol gDW}^{-1}\,\text{h}^{-1}$
 - **Whitelisted Verifier Diagnostics Returned Each Round**:
   `["min_guaranteed_etoh_flux", "mutant_max_growth_hr", "wt_growth_hr", "mutant_growth_fraction", "n_interventions", "n_knockouts", "n_up_regulations", "n_down_regulations"]`

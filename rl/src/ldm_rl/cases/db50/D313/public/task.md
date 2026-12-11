@@ -19,10 +19,8 @@ Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"turbines"` conta
 ## Exact geometric parameters
 - `n_turbines = 36`, `boundary_radius_m = 2000.0`, `min_spacing_m = 260.0`, `turb_diam_m = 130.0`, `rated_pwr_w = 3350000.0`.
 
-## Reference & public incumbent
+## Reference
 - Historical baseline — official IEA37 initial seed layout `iea37-ex36.yaml` (`B = 737883.10` MWh/yr).
-- Published incumbent — Baker et al. (*AIAA SciTech* 2019) competition winner `iea37-par12-opt36.yaml` (`H = 882383.30` MWh/yr).
-
 ## Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
 The verified feasible starting design below anchors `r = 0` under the Discovery-Bench v2.0 Baseline-seeded DMTA protocol (also mirrored under `starter_baseline_candidate` in `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

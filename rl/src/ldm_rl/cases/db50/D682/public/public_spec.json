@@ -58,9 +58,7 @@
     "units": "-log10(RMS(B.n / |B|))",
     "formula_description": "score = -log10(sqrt(int_S (B.n / |B|)^2 dS / int_S dS)), evaluated via SIMSOPT C++ Biot-Savart on the published Landreman & Paul (PRL 2022) precise quasiaxisymmetric (QA, nfp=2, A=6) vacuum plasma boundary (48x48 half-period surface quadrature, 128 quadrature points per coil).",
     "baseline_reference": "Equally spaced planar circular modular coils (R0 = 1.0 m, R1 = 0.65 m)",
-    "baseline_score": 0.62833485,
-    "published_sota_reference": "Wechsung, Landreman, Giuliani, Cerfon & Stadler (PNAS 2022, DOI: 10.1073/pnas.2202084119) QA[20] Stage-II coil problem solved to strict converged 12-start log(SquaredFlux) adjoint optimality in identical 60D CurveXYZFourier(order=2) space",
-    "published_sota_score": 2.87513155
+    "baseline_score": 0.62833485
   },
   "hard_constraints": {
     "total_base_coil_length_m": "<= 20.0 (sum over the 4 unique base coils, QA[20] budget)",

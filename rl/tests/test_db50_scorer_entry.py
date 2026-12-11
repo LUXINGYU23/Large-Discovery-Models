@@ -322,7 +322,7 @@ def test_controller_probe_checks_all_configurations(tmp_path):
 
     def load_case(path):
         calls.append(path)
-        return SimpleNamespace(case_id=path.parent.name.lower())
+        return SimpleNamespace(case_id=path.parent.name.lower(), scorer={"timeout_sec": 600})
 
     controller_probe.verify_cases(cases, manifest, load_case)
     assert not calls
@@ -332,6 +332,16 @@ def test_controller_probe_checks_all_configurations(tmp_path):
         (folder / "case.yaml").write_text("case")
     controller_probe.verify_cases(cases, manifest, load_case)
     assert len(calls) == 50
+
+    def low_timeout_loader(path):
+        timeout = 180 if path.parent.name == "D792" else 600
+        return SimpleNamespace(case_id=path.parent.name.lower(), scorer={"timeout_sec": timeout})
+
+    with pytest.raises(ValueError, match="D792 scorer.timeout_sec=180 < required 600"):
+        controller_probe.verify_cases(cases, manifest, low_timeout_loader)
+    assert build._case_timeout_sec("D792") == 600
+    assert build._case_timeout_sec("D794") == 420
+
     (cases / "D304/case.yaml").unlink()
     with pytest.raises(ValueError, match="50 scorer tasks"):
         controller_probe.verify_cases(cases, manifest, load_case)

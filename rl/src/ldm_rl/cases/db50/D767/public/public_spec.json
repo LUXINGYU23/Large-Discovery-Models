@@ -4,9 +4,7 @@
   "direction": "maximize",
   "units": "mmol/(gDW*h)",
   "baseline_score": 6.178519748599528,
-  "published_frontier_score": 15.719050831862141,
   "baseline_score_directed": 6.178519748599528,
-  "incumbent_score_directed": 15.719050831862141,
   "baseline_candidate": {
     "knockouts": [
       "TPI",

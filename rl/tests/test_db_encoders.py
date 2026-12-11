@@ -321,13 +321,30 @@ def test_numeric_canonicalization_and_integer_rules(tmp_path):
     enc = make(tmp_path, 'MixedVectorEncoder', {'mode': 'd903_starts', 'key': 'starts',
         'keys_source_file': 'public_spec.json', 'keys_source_path': ['baseline_candidate', 'starts']},
         {'public_spec.json': {'baseline_candidate': {'starts': {'a': 1}}}})
-    assert enc.canonicalize('{"starts":{"a":1}}') is not None
+    assert enc.canonicalize('{"starts":{"a":1}}') == enc.canonicalize('{"starts":{"a":1.0}}')
+    assert json.loads(enc.canonicalize('{"starts":{"a":1.0}}')[0]) == {'starts': {'a': 1}}
     assert enc.canonicalize('{"starts":{"a":1.00000000000000001}}') is None
-    assert enc.canonicalize({'starts': {'a': 1.0}}) is None
+    assert enc.canonicalize({'starts': {'a': True}}) is None
+
+    enc = make(tmp_path, 'DiscreteSubsetEncoder', {'mode': 'unsigned_ids', 'key': 'sites',
+        'universe_size': 79, 'id_start': 1, 'min_count': 1, 'max_count': 3})
+    assert enc.canonicalize('{"sites":[1,2]}') == enc.canonicalize('{"sites":[1.0,2.0]}')
+    assert json.loads(enc.canonicalize('{"sites":[2.0,1.0]}')[0]) == {'sites': [1, 2]}
+    assert enc.canonicalize('{"sites":[1,1.0]}') is None
+    assert enc.canonicalize('{"sites":[1.00000000000000001]}') is None
+
+    enc = make(tmp_path, 'MixedVectorEncoder', {'mode': 'd916_hospital', 'admissions_key': 'admissions',
+        'n_patients': 2, 'staff_key': 'staff', 'n_staff': 1, 'n_shifts': 5})
+    assert enc.canonicalize('{"admissions":[null,[7,2,0]],"staff":[[0,1,null,2,3]]}') == (
+        enc.canonicalize('{"admissions":[null,[7.0,2.0,0.0]],"staff":[[0.0,1.0,null,2.0,3.0]]}')
+    )
+    assert enc.canonicalize('{"admissions":[null,[7.00000000000000001,2,0]],"staff":[[0,1,null,2,3]]}') is None
+
     enc = make(tmp_path, 'PermutationEncoder', {'key': 'order', 'length': 3,
         'workloads_file': 'jobs.json', 'n_buckets': 2}, {'jobs.json': [[1, 1, 1, 1]] * 3})
-    assert enc.canonicalize({'order': [1, 2, 3]}) == enc.canonicalize({'order': [1.0, 2.0, 3.0]})
-    assert json.loads(enc.canonicalize({'order': [1.0, 2, 3]})[0]) == {'order': [1, 2, 3]}
+    assert enc.canonicalize('{"order":[1,2,3]}') == enc.canonicalize('{"order":[1.0,2.0,3.0]}')
+    assert json.loads(enc.canonicalize('{"order":[1.0,2,3]}')[0]) == {'order': [1, 2, 3]}
+    assert enc.canonicalize('{"order":[1.00000000000000001,2,3]}') is None
     assert enc.canonicalize({'order': [1.1, 2, 3]}) is None
     assert enc.canonicalize({'order': [True, 2, 3]}) is None
 
@@ -338,6 +355,8 @@ def test_fourier_raw_shapes_must_match_and_be_in_range(tmp_path):
     base = {'n_field_periods': 3, 'r_cos': [[0] * 9 for _ in range(5)],
             'z_sin': [[0] * 9 for _ in range(5)]}
     assert enc.canonicalize(base) is not None
+    assert enc.canonicalize(json.dumps({**base, 'n_field_periods': 3.0})) is None
+    assert enc.canonicalize({**base, 'n_field_periods': 3.0}) is None
     assert enc.canonicalize({**base, 'r_cos': [[0] * 11 for _ in range(5)]}) is None
     assert enc.canonicalize({**base, 'r_cos': [[0] * 9 for _ in range(8)],
                              'z_sin': [[0] * 9 for _ in range(8)]}) is None

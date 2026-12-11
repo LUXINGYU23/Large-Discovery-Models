@@ -7,8 +7,7 @@
     "direction": "maximize",
     "units": "dimensionless_CWR",
     "formula": "CWR = P_total / (N * a * P_I_unit)",
-    "baseline_S0": 2.62697091,
-    "published_frontier_H": 2.98714544
+    "baseline_S0": 2.62697091
   },
   "hydrodynamic_parameters": {
     "num_buoys_N": 7,

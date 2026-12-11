@@ -29,15 +29,13 @@ Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"sequence"` conta
 
 ## Exact template & folding constraints (length 74)
 - `sequence_template`: `NNNNNNNNNNAGGAUAUNNNNNNNNNNNNNNNNNNAGAAGGNNNNACAUGAGGAUCACCCAUGUNNNNNNNNNN`
-- `ms2_constraint`:    `.............................................(((((x((xxxx)))))))..........`
+- `ms2_constraint`: `.............................................(((((x((xxxx)))))))..........`
 - `ligand_constraint`: `.........(xxxxxx(..................)xxxxx)................................`
-- `both_constraint`:   `.........(xxxxxx(..................)xxxxx)...(((((x((xxxx)))))))..........`
-- `forbidden_motifs`:  `['GGGG', 'CCCC', 'AAAAA']`
+- `both_constraint`: `.........(xxxxxx(..................)xxxxx)...(((((x((xxxx)))))))..........`
+- `forbidden_motifs`: `['GGGG', 'CCCC', 'AAAAA']`
 
-## Reference & published SOTA
+## Reference
 - Baseline (`reward = 0.0`): Published median **`RiboLogic`** automated design for `Exclusion 6` (`B = 2.422962`; best of 97 published RiboLogic designs achieves `31.729`).
-- Published SOTA (`reward = 1.0`): Published Eterna citizen-scientist champion design by **`ElNando888`** (`H = 51.090443`, wet-lab experimental AR = 5.17× in EternaBench).
-
 ## Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
 The verified feasible starting design below anchors `r = 0` under the Discovery-Bench v2.0 Baseline-seeded DMTA protocol (also mirrored under `starter_baseline_candidate` in `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

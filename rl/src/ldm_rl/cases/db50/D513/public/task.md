@@ -20,10 +20,8 @@ Submit your candidate to `/workspace/candidate.json`; the external Harbor verifi
 ## Submission contract
 Write UTF-8 JSON to `/workspace/candidate.json` with sole key `"smiles"` containing a valid SMILES string.
 
-## Reference & published SOTA
+## Reference
 - Baseline (`reward = 0.0`): Published median positive-PCE acceptor from `hce.csv` (`B = 13.1690`).
-- Published SOTA (`reward = 1.0`): Published top closed-shell acceptor from `hce.csv` (`H = 29.4581`).
-
 ## Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
 The verified feasible starting design below anchors `r = 0` under the Discovery-Bench v2.0 Baseline-seeded DMTA protocol (also mirrored under `starter_baseline_candidate` in `/workspace/inputs/public/public_spec.json` when mounted):
 ```json

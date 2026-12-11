@@ -20,7 +20,7 @@ m = min_{lambda in [1265,1270,1275,1285,1290,1295] nm} min(
 Notice $m = 0$ corresponds to meeting both optical specifications across all 6 wavelengths, and $m = 1.0$ is the ideal lossless physical ceiling ($|S_{11}|^2 = 0, |S_{21}|^2 = 1$). Because the official 80 nm leaderboard champion already exceeds $m = 0.85$, the scalar objective uses the Discovery-Bench Near-Ceiling unbounded log-residual scale:
 
 ```text
-objective = -log10(max(1.0 - m, 1e-15))   [MAXIMIZE]
+objective = -log10(max(1.0 - m, 1e-15)) [MAXIMIZE]
 ```
 
 where meeting spec ($m = 0$) gives `objective = 0.0`, and every factor-of-10 reduction in worst-case defect $(1 - m)$ adds `+1.0` with no upper saturation.
@@ -72,12 +72,9 @@ Any candidate violating any rule below is rejected as **`Infeasible`** (`valid =
    - **`minimum_spacing >= 8` pixels** ($\ge 80\text{ nm}$ cladding gap spacing)
 4. Strictly binary material distribution (`binarization_degree == 1.0`, guaranteed by `{0, 1}` encoding).
 
-## Disclosed Starter Baseline ($x_{S_0}$, $r = 0.0$) & Published Frontier Target ($H$, $r = 1.0$)
+## Disclosed Starter Baseline
 - **Starter Baseline ($x_{S_0}$, textbook 3-band asymmetric step-widened multimode waveguide, `mw = 9 px`, `ms = 9 px`)**:
   ```json
   {"bands": [[40, 0, [60, 40, 60]], [80, 0, [40, 60, 60]], [40, 0, [60, 40, 60]]]}
   ```
   - Official Verifier score: **`objective = -0.902996`** (raw `eval_metric = -6.998276`, $S_{21,\min} = 0.1302$, $S_{11,\max} = 0.0083$, $r = 0.0$).
-- **Official `invrs-io/leaderboard` Published Frontier Target ($H$, $r = 1.0$)**:
-  - **`objective = 0.834418`** (raw `eval_metric = 0.853586`, `minimum_width = 8 px`, `minimum_spacing = 8 px`, `binarization_degree = 1.0`, strictest published champion across all 77 feasible 80 nm submissions on `invrs-io/leaderboard/challenges/ceviche_mode_converter`).
-  - The champion mask $x_H$ is strictly withheld in the external verifier. Surpassing $H$ ($r > 1.01$, i.e. raw `eval_metric > 0.8593` under strict `imageruler >= 80 nm`) constitutes a verifiable open scientific discovery (`Unknown unknowns`).

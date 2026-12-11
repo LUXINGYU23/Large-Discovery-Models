@@ -1,6 +1,6 @@
 # Integrated ward and operating theatre scheduling
 
-Plan admissions and nurse coverage for a 14-day hospital horizon. Minimize the competition's total weighted penalty. The published starting plan costs 2389 points (baseline_score). The published target costs 1257 points (incumbent_target_score).
+Plan admissions and nurse coverage for a 14-day hospital horizon. Minimize the competition's total weighted penalty. The published starting plan costs 2389 points (baseline_score). 
 
 The public instance /workspace/inputs/public/ward.json contains room capacities, existing occupants, patient release dates, mandatory deadlines, stay lengths, compatibility restrictions, surgery durations in minutes, daily surgeon and theatre capacity in minutes, ages, genders and nurse availability. All subscript indices are zero-based. Each admission uses the patient's listed surgeon. Surgery occurs on admission day. Residents stay in one room through their last day, truncated at the horizon. Each occupied room needs a single on-duty nurse each shift. A nurse may cover several rooms. An empty room may have an on-duty nurse or no nurse. Keep each room within its capacity, free of gender mixing and compatible with its patients. Admit mandatory patients in their allowed window. An elective patient may be postponed beyond the horizon. The verifier applies the complete instance including per-shift care requirements, nursing qualifications and workload allowances.
 

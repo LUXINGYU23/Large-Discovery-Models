@@ -11,7 +11,7 @@ Because graphite solid-state diffusivity and intercalation exchange-current dens
 Write a JSON object with **exact** keys:
 ```json
 {
-  "crates_0C":  [c0_1, c0_2, c0_3, c0_4, c0_5, c0_6, c0_7, c0_8],
+  "crates_0C": [c0_1, c0_2, c0_3, c0_4, c0_5, c0_6, c0_7, c0_8],
   "crates_10C": [c10_1, c10_2, c10_3, c10_4, c10_5, c10_6, c10_7, c10_8],
   "crates_25C": [c25_1, c25_2, c25_3, c25_4, c25_5, c25_6, c25_7, c25_8]
 }
@@ -70,7 +70,5 @@ A candidate is `valid = 1` (`feasible = true`) if and only if the coupled DFN-Th
   ]
 }
   ```
-- **Published Human Frontier Target Scalar $H$ (`r = 1.0`)**:
-  - `mean_t80_min` $= 46.603018\,\text{min}$ ($H = -46.603018$)
 - **Whitelisted Verifier Diagnostics Returned Each Round**:
   `["t80_0C_min", "t80_10C_min", "t80_25C_min", "mean_t80_min", "min_eta_sep_0C_mV", "min_eta_sep_10C_mV", "min_eta_sep_25C_mV", "max_T_0C_C", "max_T_10C_C", "max_T_25C_C"]`

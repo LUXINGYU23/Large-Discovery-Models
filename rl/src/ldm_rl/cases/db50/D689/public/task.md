@@ -20,9 +20,7 @@ Minimize the total viscous + wave **drag coefficient in drag counts** ($10^4 C_D
 ## Reference Benchmarks & Normalized Progress Coordinate
 - **Direction**: **Minimize** drag counts ($10^4 C_D$).
 - **Starter baseline $x_{S_0}$ ($r = 0.0$)**: Minimal feasible trailing-edge-adjusted RAE 2822 satisfying `CMz <= 0.092` and `Area >= 0.0778446` (`CD = 214.5758` counts, `CMz = 0.09120`, `Area = 0.0780528`). Unmodified RAE 2822 (`dv = 0`) has `CD = 208.53` counts but slightly violates the ADODG pitching moment limit (`CMz = 0.09668 > 0.092`).
-- **Converged gradient/adjoint frontier $H$ ($r = 1.0$)**: **`122.6022` drag counts** (`CMz = 0.09088`, `Area = 0.0779158`), matching the AIAA ADODG Case 2 community SA-RANS viscous RAE 2822 drag minimization band (~105–125 counts across mesh families; Carrier et al. AIAA 2014; He et al. *AIAA Journal* 2019).
 - **Progress coordinate (unbounded above 1.0)**:
-  $$r(C_D) = \frac{214.575842 - 10^4 C_D}{214.575842 - 122.602212}$$
 
 ## Complete Feasible Starter Candidate $x_{S_0}$ (`CD = 214.5758` counts, $r = 0.0$)
 ```json

@@ -25,7 +25,6 @@
   "objective_direction": "minimize",
   "objective_units": "Drag counts (10^4 * C_D)",
   "baseline_score": 214.575842,
-  "incumbent_score": 122.602212,
   "baseline_candidate": {
     "dv": [
       0.0,

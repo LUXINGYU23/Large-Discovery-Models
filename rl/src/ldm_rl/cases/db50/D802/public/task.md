@@ -37,4 +37,4 @@ The hidden external verifier runs **VMEC++** (`vmecpp==0.5.4`), **Boozer** trans
 ## Baseline & Reference
 
 `/workspace/inputs/public/public_spec.json` provides a strictly feasible published NeurIPS 2025 ConStellaration baseline (`scadena-pf`, `feasibility = 0.000000`) achieving `baseline_score = 94.799297` ($L_{\nabla B} = 8.45909, A = 9.97797$).
-The strictest published single-boundary ConStellaration leaderboard champion achieves `incumbent_score = 129.132502`.
+

@@ -1,6 +1,6 @@
 # Schedule an electricity network's maintenance
 
-Assign a start day to each of 108 interventions within a 53-day horizon. Minimize RTE's forecast outage-risk index. The engineering starting plan scores 2322.963396226415 risk units. The published reference plan (`incumbent_target_score`) scores 2264.1243218102654. Lower risk is better.
+Assign a start day to each of 108 interventions within a 53-day horizon. Minimize RTE's forecast outage-risk index. The engineering starting plan scores 2322.963396226415 risk units. Lower risk is better.
 
 The benchmark builder constructed the starting plan by minimizing average risk across scenarios subject to the full maintenance calendar. Its dates, in candidate format, are
 

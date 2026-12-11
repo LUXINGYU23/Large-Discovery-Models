@@ -36,8 +36,6 @@
   "min_feature_size_nm": 80.0,
   "baseline_score": -0.9029963626,
   "baseline_raw_eval_metric": -6.9982755602,
-  "frontier_target_score": 0.8344184293,
-  "frontier_target_raw_eval_metric": 0.8535863489,
   "starter_baseline": {
     "bands": [
       [

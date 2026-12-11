@@ -41,4 +41,3 @@ Bounds for every unit: `K ∈ [0, 20]` pu, `T1, T2, T3, T4 ∈ [0.01, 1.0]` s. 8
 ## Reward
 `reward = max(0, (zeta_min − B) / (C − B))`, not capped above 1.
 - Baseline (`reward = 0.0`): a published coordinated gain-tuning design for this system that targets 5 % damping, re-scored by this evaluator: `B = 0.046764`.
-- Published reference (`reward = 1.0`): the strongest coordinated design published in the same study (targeting 15 % damping), re-scored by this evaluator: `C = 0.140634`.

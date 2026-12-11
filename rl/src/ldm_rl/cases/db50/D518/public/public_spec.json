@@ -9,8 +9,6 @@
   "direction": "minimize",
   "units": "Drag counts (10^4 * C_D)",
   "baseline_score": 215.0117235,
-  "incumbent_score": 30.77048711,
-  "incumbent_label": "SU2-v8.6-ContinuousAdjoint-LiftingNACA0012",
   "n_dv": 38,
   "dv_bound": 0.05,
   "min_area": 0.0816,

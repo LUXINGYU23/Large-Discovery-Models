@@ -9,8 +9,6 @@
   "direction": "maximize",
   "units": "Effective thermodynamic MS2 activation ratio (AR_eff, dimensionless)",
   "baseline_score": 2.4229622841428764,
-  "incumbent_score": 51.090442922668714,
-  "incumbent_label": "EternaBench-Human-ElNando888-Exclusion6",
   "sequence_template": "NNNNNNNNNNAGGAUAUNNNNNNNNNNNNNNNNNNAGAAGGNNNNACAUGAGGAUCACCCAUGUNNNNNNNNNN",
   "ms2_constraint": ".............................................(((((x((xxxx)))))))..........",
   "ligand_constraint": ".........(xxxxxx(..................)xxxxx)................................",
