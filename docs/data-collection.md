@@ -1,8 +1,8 @@
 # Unified LDM Data Collection
 
 This guide describes collecting supervised fine-tuning (SFT) data across the
-three direct-proposal tasks that emit `ldm-2.0` intermediate representation
-(IR): `nanogpt`, `small_molecule`, and `antibody`.
+tasks that emit `ldm-2.0` intermediate representation (IR) via
+`DataCollectionSink`: `nanogpt`, `small_molecule`, `antibody`, and `alphabench`.
 
 The training boundary is the **accepted teacher proposal event** prior to BO
 selection or evaluation:
@@ -81,8 +81,9 @@ Every IR record follows:
 | `nanogpt` | `nanogpt` | `training_program` | `parameter_edits` | `propose`, `expand_design_space` | `tasks/nanogpt/core/workflow.py` (`OperationSearchEngine._generate_one`) |
 | `small_molecule` | `smallmol` | `molecule` | `complete_design` | `propose` | `tasks/small_molecule/core/engine_adapters.py` |
 | `antibody` | `protein` | `antibody_sequence` | `complete_design` | `propose` | `tasks/antibody/core/ldm_light/ldm_acq.py` (`run_one`) |
+| `alphabench` | `alphabench` | `financial factor expressions` / `optimization policies for financial factor search` | `complete_design` | `propose` | `tasks/alphabench/core/collection.py` (`AcceptedActions.export`) |
 
-Enable collection on any of the three tasks with `LDM_DATA_COLLECTION_ENABLED=1`:
+Enable collection on any of these tasks with `LDM_DATA_COLLECTION_ENABLED=1`:
 
 ```bash
 LDM_DATA_COLLECTION_ENABLED=1 \

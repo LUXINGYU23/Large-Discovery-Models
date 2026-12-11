@@ -66,3 +66,4 @@ TTS/
 /tasks/alphabench/environments/assay/source
 
 .deepseek-api-key.dpapi
+/tasks/small_molecule/resources/models/*.joblib

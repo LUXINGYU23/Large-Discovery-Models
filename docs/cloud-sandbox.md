@@ -151,16 +151,16 @@ policy_executor:
 
 ## 3. Sidecar Preparation, Clean Task Images, And Security Policy
 
-- **Bare `process` sidecar (zero Docker, Node.js `>=22.15`)**:
+- **Bare `process` sidecar (zero Docker; `package.json` requires Node.js `>=22.15`, verified on `22.22`; lockfile packages declare `>=22.19` for Pi coding agent and `>=23.6` for local Gondolin)**:
   ```bash
   npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build
   ```
   Produces `dist/main.js`, `dist/policy-mcp.js`, and `dist/sidecar-resolve.js`
   (auto-injected by `ProcessSidecarTransport` for external `.mjs` MCP scripts
   such as AlphaBench's `t3-mcp.mjs`).
-- **Docker sidecar (lockfile-pinned)**:
+- **Docker sidecar (lockfile-pinned; tag matches `sidecar.image` in `config/sandbox/docker.example.yaml`)**:
   ```bash
-  docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:pinned harnesses/pi
+  docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:latest harnesses/pi
   ```
   Protocol `0.5.0` is required whenever `tool_backend` is `"remote"`; local
   `gondolin` stays backward-compatible with `0.4.0` and `0.3.0`.

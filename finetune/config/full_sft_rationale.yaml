@@ -6,9 +6,8 @@ trust_remote_code: true
 stage: sft
 do_train: true
 finetuning_type: full
-# Point to a DeepSpeed ZeRO-3 offload config from your external LLaMA-Factory
-# checkout, or override via CLI: deepspeed=/path/to/ds_z3_offload_config.json
-deepspeed: /path/to/LLaMA-Factory/examples/deepspeed/ds_z3_offload_config.json
+# Bundled DeepSpeed ZeRO-3 CPU-offload config (override via CLI if using a custom JSON)
+deepspeed: config/ds_z3_offload_config.json
 
 ### dataset
 dataset: ldm_rationale_train

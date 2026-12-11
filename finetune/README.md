@@ -157,18 +157,16 @@ The provided [`config/full_sft_rationale.yaml`](config/full_sft_rationale.yaml)
 fine-tunes `Qwen/Qwen3.5-9B`. For another LLaMA-Factory-supported model, update
 both `model_name_or_path` and `template`.
 
-Before launching, update `deepspeed:` in `config/full_sft_rationale.yaml` to
-point to your DeepSpeed ZeRO-3 offload JSON config (for example,
-`/path/to/LLaMA-Factory/examples/deepspeed/ds_z3_offload_config.json`), or pass
-it as a CLI override. Run from `finetune/` so the config's relative
-`dataset_dir` and `output_dir` paths (`../data/generated/full_sft/...`) resolve
-correctly:
+[`config/full_sft_rationale.yaml`](config/full_sft_rationale.yaml) references
+the bundled [`config/ds_z3_offload_config.json`](config/ds_z3_offload_config.json)
+(override via `deepspeed=/path/to/custom.json` if needed). Run from `finetune/`
+so the config's relative `deepspeed`, `dataset_dir`, and `output_dir` paths
+resolve cleanly:
 
 ```bash
 cd finetune
 FORCE_TORCHRUN=1 CUDA_VISIBLE_DEVICES=0,1,2,3 \
-  llamafactory-cli train config/full_sft_rationale.yaml \
-  deepspeed=/path/to/LLaMA-Factory/examples/deepspeed/ds_z3_offload_config.json
+  llamafactory-cli train config/full_sft_rationale.yaml
 ```
 
 The default checkpoint path is under the ignored prepared-data workspace:

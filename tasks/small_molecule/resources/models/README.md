@@ -42,18 +42,26 @@ complete split definitions, per-assay counts, model ranking, and provenance.
 
 ## Supplying the Model Artifact
 
-Supply either a trusted downloaded `best_g12d_model.joblib` or a locally
-trained QSAR model (see
-[`tasks/small_molecule/core/activity_modeling/train_g12c_qsar.py`](../../core/activity_modeling/train_g12c_qsar.py))
-via the `G12D` environment variable:
+For published KRAS G12D benchmark runs, obtain the reference
+`best_g12d_model.joblib` binary from your release or project artifact mirror
+(matching SHA-256 `a4c15c1124eced2e8dc80a18fdf94752da106168209d804002b0defbf63986ed`
+in [`best_g12d_model_metadata.json`](best_g12d_model_metadata.json)) and point
+`G12D` at it:
 
 ```bash
 export G12D=/path/to/best_g12d_model.joblib
 ```
 
-You can also pass the path explicitly as `args.nn-model-path` in a task
-configuration YAML or with `--set args.nn-model-path=/path/to/best_g12d_model.joblib`
-on the runner command.
+You can also place the downloaded file at the Git-ignored path
+`tasks/small_molecule/resources/models/best_g12d_model.joblib`, or pass it
+explicitly via `args.nn-model-path` / `--set args.nn-model-path=...`.
+
+> **Custom / alternative targets:** Do **not** substitute the output of
+> `tasks/small_molecule/core/activity_modeling/train_g12c_qsar.py` as a KRAS
+> G12D benchmark model — that script filters assays for **KRAS G12C** and writes
+> `best_model.joblib`. Supplying any custom or differently targeted `.joblib`
+> artifact changes the objective and must be reported separately from published
+> KRAS G12D results.
 
 ## Integrity and Trust
 

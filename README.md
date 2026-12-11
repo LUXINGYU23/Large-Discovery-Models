@@ -79,13 +79,17 @@ tasks use direct-proposal / task-local adapters:
 
 The root package (`pyproject.toml`, Python `>=3.10,<3.13`) stays
 dependency-light (`numpy`, `pyyaml`). Each task keeps its heavy scientific stack
-in its own locked `uv` project, and the Pi sidecar requires Node.js `>=22.15`:
+in its own locked `uv` project. The Pi sidecar declares `engines.node >= 22.15`
+(verified on Node `22.22` for process/remote-sandbox modes; lockfile packages
+declare `>=22.19` for `@mariozechner/pi-coding-agent` and `>=23.6` for local
+`@earendil-works/gondolin`, so use Node `>=22.19` or `>=23.6` when enabling
+local Gondolin or strict npm engine checks):
 
 ```bash
 uv sync --locked --group dev
 uv sync --locked --project tasks/nanogpt   # repeat for any task you run
 
-# Required for Pi Harness tasks (sidecar protocol 0.5.0, Node >= 22.15)
+# Required for Pi Harness tasks (sidecar protocol 0.5.0)
 npm --prefix harnesses/pi ci && npm --prefix harnesses/pi run build
 ```
 
@@ -105,10 +109,15 @@ uv run --locked --project tasks/nanogpt \
 
 Override config fields with `--set args.<key>=<value>`, and run
 `scripts/check_task_dependencies.py <config.yaml>` before any real run. For
-model-backed runs, export OpenAI-compatible credentials in the process
-environment (`LLM_BASE_URL` ending in `/v1`, `LLM_API_KEY`, `LLM_MODEL_NAME`;
-keep YAML provider fields `null`). Direct tasks use Chat Completions; the Pi
-sidecar (`0.5.0`) defaults to OpenAI Responses. See
+model-backed runs, keep YAML provider fields `null` and inject credentials via
+environment variables or protected credential files outside Git. Classic
+direct-proposal tasks (`nanogpt`, `small_molecule`, `antibody`, etc.) use
+OpenAI-compatible Chat Completions (`LLM_BASE_URL` ending in `/v1`,
+`LLM_API_KEY`, `LLM_MODEL_NAME`; `nanogpt` also accepts `TTS_LLM_*`), whereas
+several Harness/benchmark tasks default to OpenAI Responses (`reasyn`,
+`atomworld`, Pi sidecar `0.5.0`) or provider-specific credentials
+(`DEEPSEEK_API_KEY` / credential files in `alphabench`, `providers.yaml` in
+`rl/`). Check each task's `README.md` / `QUICKSTART.md`, plus
 [Agent execution](docs/agent-execution.md) and
 [Research Harness integration](docs/research-harness.md).
 

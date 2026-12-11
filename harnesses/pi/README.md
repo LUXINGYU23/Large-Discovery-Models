@@ -39,7 +39,11 @@ The control host selects the sidecar transport and tool backend through
 Docker + `/dev/kvm` + Gondolin):
 
 1. **Bare Node.js process transport** (`sidecar.transport: process`, default for
-   `remote_sandbox`; requires Node.js `>=22.15`, zero Docker/KVM):
+   `remote_sandbox`, zero Docker/KVM; `package.json` requires Node.js `>=22.15`
+   and remote/process modes are verified on Node `22.22`, while lockfile
+   dependencies declare `>=22.19` for `@mariozechner/pi-coding-agent` and
+   `>=23.6` for local `@earendil-works/gondolin` — use Node `>=22.19` or
+   `>=23.6` if using local Gondolin or `npm --engine-strict`):
 
    ```bash
    npm --prefix harnesses/pi ci
@@ -54,10 +58,12 @@ Docker + `/dev/kvm` + Gondolin):
    `harnesses/pi/node_modules`.
 
 2. **Pinned Docker sidecar image** (`Dockerfile.pinned`, shared with `rl/`,
-   recommended for reproducible `sidecar.transport: docker` builds):
+   recommended for reproducible `sidecar.transport: docker` builds; tag to match
+   `sidecar.image` in your runtime YAML, e.g. `ldm-pi-harness:latest` in
+   `config/sandbox/docker.example.yaml`):
 
    ```bash
-   docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:pinned harnesses/pi
+   docker build -f harnesses/pi/Dockerfile.pinned -t ldm-pi-harness:latest harnesses/pi
    ```
 
    `Dockerfile.pinned` builds strictly from `package.json` and

@@ -1,5 +1,7 @@
 # LlamaFactory LoRA SFT config for the LDM proposal-distillation dataset.
-# Run:  llamafactory-cli train data/ldm_lora_sft.yaml
+# Pass your generated dataset_dir (containing dataset_info.json) and dataset name:
+#   llamafactory-cli train data/ldm_lora_sft.yaml \
+#     dataset_dir=data/generated/my_campaign dataset=<registered_name>
 #
 # IMPORTANT: cutoff_len must be large. nanogpt instructions embed the full parent
 # train.py (~26KB, often >10k tokens). If truncated, the trailing "## Your move"
@@ -22,9 +24,11 @@ lora_target: all
 
 ### dataset
 # `ldm_bo_sft` is the REGISTERED NAME from dataset_info.json, not a filename.
+# Point dataset_dir to the generated directory containing dataset_info.json
+# (for example data/generated/my_campaign), or override via CLI.
 # To mix tiers/tasks:  dataset: ldm_bo_sft,ldm_sft_nanogpt_gen
 dataset: ldm_bo_sft
-dataset_dir: ./data
+dataset_dir: ./data/generated/my_campaign
 template: qwen                # <-- must match your base model's chat template
 cutoff_len: 16384             # see note above; 8192 is the floor
 max_samples: 100000

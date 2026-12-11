@@ -69,9 +69,10 @@ CUDA_VISIBLE_DEVICES='' uv run --locked --project tasks/antibody \
 
 ## 4. Environment, Secrets, And Real-Run Gate
 
-All real tasks accept OpenAI-compatible provider variables (`LLM_BASE_URL` must
-be the API root ending in `/v1`, not `/chat/completions`; nanoGPT also accepts
-`TTS_LLM_URL`, `TTS_LLM_MODEL`, `TTS_LLM_API_KEY`):
+Classic direct-proposal tasks (`nanogpt`, `small_molecule`, `antibody`, etc.)
+accept OpenAI-compatible Chat Completions provider variables (`LLM_BASE_URL`
+must be the API root ending in `/v1`, not `/chat/completions`; `nanogpt` also
+accepts `TTS_LLM_URL`, `TTS_LLM_MODEL`, `TTS_LLM_API_KEY`):
 
 ```bash
 export LLM_BASE_URL=https://your-model-host.example/v1
@@ -81,8 +82,12 @@ export LLM_API_KEY=your-secret
 
 When loading a protected JSON credential file (`url`, `model`, `key`), read it
 into the environment outside Git without ever printing the key, and confirm
-committed YAML configs keep provider fields `null`. Direct tasks use Chat
-Completions; the Pi sidecar (`0.5.0`) defaults to OpenAI Responses.
+committed YAML configs keep provider fields `null`. Note that endpoint and
+credential conventions vary by task: `reasyn`, `atomworld`, and the Pi sidecar
+(`0.5.0`) default to OpenAI Responses, while `alphabench` accepts
+`DEEPSEEK_API_KEY` or a credential file (`tasks/alphabench/core/workflow.py`)
+and `rl/` reads `providers.yaml`. Always check the target task's `README.md` /
+`QUICKSTART.md`.
 
 Before launching any real run for an exact config and override set:
 
@@ -106,7 +111,7 @@ Before launching any real run for an exact config and override set:
 | --- | --- | --- |
 | Pi Harness tasks (`nucleobench`, `iron_mind`, `synthonbench`, `reasyn`, `atomworld`, `alphabench`) | `campaign.json`, `events.jsonl`, `checkpoint.json`, `summary.json`, `result.json`, `harness_provenance.json`, `harness/`, `policy_harness/` | Terminal status `completed`, exact expected evaluation count, valid `harness_provenance.json` pool manifests, finite objectives, no unrecorded missing usage. |
 | `antibody` | `results.csv`, `llm_acq_decisions.jsonl`, `config.json` | Exact row count matching budget; first `n_init` decisions without acquisition; later decisions `used=true`; finite monotone non-increasing `BestValue` (`fallback-random=true` recommended). |
-| `small_molecule` | `history.json`, `rounds.jsonl`, `summary.json`, `vina_cache/` | `history_size` and `round_count` equal budget; contiguous round indices; finite Vina/activity scores; monotone non-decreasing hypervolume. |
+| `small_molecule` | `history.json`, `rounds.jsonl`, `summary.json`, `vina_cache/` | `history_size` equals `budget` (initializations + optimization evaluations; `round_count` counts optimization rounds excluding initialization); contiguous round indices; finite Vina/activity scores; monotone non-decreasing hypervolume. |
 | `nanogpt` | `model_based_buffer.jsonl`, `model_based.log`, `summary.json`, state dirs | Launcher exit 0 and status `completed`; contiguous outer iterations; expected `surrogate_mode`; failed evaluations recorded explicitly and excluded from GP fitting. |
 
 See each task's `QUICKSTART.md` for full real-campaign launch flags and

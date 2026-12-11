@@ -65,10 +65,11 @@ python scripts/run_ldm_tts.py <config.yaml>
 
 `ldm_ir.jsonl` is the authoritative source. Preserve it unchanged; rendered
 files written during collection are convenience artifacts that can be rebuilt.
-The structured NanoGPT operation runtime, small-molecule direct proposer, and
-antibody direct-sequence paths all support this sink contract. See the detailed
-task mapping for boundaries that remain intentionally excluded, such as antibody
-policy/DSL updates and random fallbacks.
+The structured NanoGPT operation runtime, small-molecule direct proposer,
+antibody direct-sequence paths, and AlphaBench `AcceptedActions` exporter all
+support this sink contract. See the detailed task mapping for boundaries that
+remain intentionally excluded, such as antibody policy/DSL updates and random
+fallbacks.
 
 Persistent research-Harness runs retain native session JSONL and redacted
 provider transport under their run artifact directory. Those multi-turn traces
@@ -121,6 +122,17 @@ See the [data-collection guide](../docs/data-collection.md) for task hooks and
 detailed quality rules, [`SCHEMA.md`](SCHEMA.md) for the IR fields, and
 [`../finetune/README.md`](../finetune/README.md) for preparing grouped full-SFT
 shards and launching standalone LLaMA-Factory training.
+
+When using the baseline LoRA recipe [`ldm_lora_sft.yaml`](ldm_lora_sft.yaml),
+override `dataset_dir` and `dataset` to point at the generated campaign
+directory that contains your `dataset_info.json` and rendered JSONL (no sample
+registry is committed under `data/`):
+
+```bash
+llamafactory-cli train data/ldm_lora_sft.yaml \
+  dataset_dir=data/generated/my_campaign \
+  dataset=<registered_name_from_dataset_info>
+```
 
 ## Invariants
 
