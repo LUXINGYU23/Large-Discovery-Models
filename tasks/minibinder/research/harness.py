@@ -15,7 +15,7 @@ from ldm_tts.harness.pi import PiHarnessConfig
 from ldm_tts.harness.pi_guest import PiGuestRuntime
 from ldm_tts.harness.container import pi_sidecar_command
 from ldm_tts.harness.research_runtime import (ResearchCoordinator, main_research_profile,
-    research_contract, read_candidate_file)
+    read_candidate_file)
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
 from ldm_tts.hub.profiles import credential
 from tasks.minibinder.core.real_agent import CallBudget
@@ -35,9 +35,10 @@ class MainSessionClient:
     ResearchCoordinator numbers expansion snapshots, whereas runtime numbers
     actions. Neither counter is a persistent Pi session cursor on its own.
     """
-    def __init__(self, client, path, history):
+    def __init__(self, client, path, history, *, research_protocol=False):
         self.client, self.path, self.history = client, path, history
         self.config = client.config
+        self.research_protocol = research_protocol
 
     def __enter__(self):
         self.client.__enter__()
@@ -50,6 +51,22 @@ class MainSessionClient:
         if len(turns) != 1 or turns[0].profile_id != 'main_research':
             raise ValueError('main session adapter expects one coordinator turn')
         turn = turns[0]
+        brief = self.research_protocol and turn.turn_id.startswith('main_round_')
+        if brief:
+            payload = json.loads(turn.message)
+            payload['instructions'] = ('Read the research skill. Reconcile public evidence, preserve alternatives '
+                'in research.md and finish with submit_research_action using action=research_brief, '
+                'reason explaining the research allocation, and brief (at most 4096 characters).')
+            turn = replace(turn, message=json.dumps(payload, sort_keys=True))
+            def validate_brief(request):
+                value = request.submission
+                if (value.get('action') == 'research_brief' and isinstance(value.get('brief'), str)
+                        and value['brief'].strip() and len(value['brief']) <= 4096
+                        and isinstance(value.get('reason'), str) and value['reason'].strip()):
+                    return HarnessSubmissionValidation('accept')
+                return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/', 'invalid_brief',
+                    'Submit action=research_brief with a nonempty reason and brief, at most 4096 characters.'),))
+            kwargs['submission_validator'] = validate_brief
         state = json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else dict(
             cursor=0, prefix_digest=canonical_sha256([]), turns={})
         identity = canonical_sha256(dict(message=turn.message, history=self.history))
@@ -70,14 +87,19 @@ class MainSessionClient:
         if results[0].submission_status == 'accepted' and saved['history_to_seq'] >= state['cursor']:
             state.update(cursor=saved['history_to_seq'], prefix_digest=canonical_sha256(self.history))
             atomic_json_write(self.path, state)
+        if brief and results[0].submission_status == 'accepted':
+            results = tuple(replace(r, submission={'brief':r.submission['brief']}) for r in results)
         return results
 
 
 def action_contract(phase):
+    # The schema is invariant across phases: persistent Harness identities hash
+    # the contract. Phase-specific legality is enforced by host validators.
     return HarnessSubmissionContract('research_action', 'submit_research_action', {
         'type': 'object', 'additionalProperties': False, 'required': ['action', 'reason'],
-        'properties': {'action': {'type': 'string', 'enum': list(ACTIONS[phase])},
-                       'reason': {'type': 'string', 'minLength': 1, 'maxLength': 4096}}},
+        'properties': {'action': {'type': 'string', 'enum': sorted({x for values in ACTIONS.values() for x in values}|{'research_brief'})},
+                       'reason': {'type': 'string', 'minLength': 1, 'maxLength': 4096},
+                       'brief': {'type': 'string', 'minLength': 1, 'maxLength':4096}}},
         max_validation_attempts=3)
 
 
@@ -116,6 +138,19 @@ class PiResearcher:
         return tuple(HarnessProfile(role, Path('/artifacts/AGENTS.md'), (Path('/task_skills/minibinder-research'),),
             file_sha256(path), (directory_sha256(SKILLS/'minibinder-research'),)) for role in roles)
 
+    def main_profiles(self, root):
+        template = self.profiles(root, ('main_research',))[0]
+        profiles = main_research_profile(root, template)
+        instructions = root/'main-research.md'
+        instructions.write_text(
+            'Read /workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md.\n'
+            'Maintain shared hypotheses from public experimental evidence.\n'
+            'Always finish with submit_research_action, not submit_research.\n'
+            'In a research brief turn submit action=research_brief with reason and brief.\n'
+            'In a decision turn submit action and reason only, using the actions allowed for the current phase.\n'
+            'Do not replace GP experimental lists; request new research if needed.\n', encoding='utf-8')
+        return (replace(profiles[0], agents_sha256=file_sha256(instructions)),)
+
     def client(self, root, profiles, contract, sources=None, public_context=None):
         p = self.profile
         atomic_json_write(root/'public-context.json', public_context or {})
@@ -139,7 +174,7 @@ class PiResearcher:
         client = HarnessClient(command, api_key=credential(p), config=config,
                                response_timeout_seconds=p['turn_seconds']+60)
         if len(profiles) == 1 and profiles[0].profile_id == 'main_research':
-            return MainSessionClient(client, self.root/'main-cursor.json', (public_context or {}).get('history', []))
+            return MainSessionClient(client, self.root/'main-cursor.json', (public_context or {}).get('history', []), research_protocol=True)
         return client
 
     def authorize(self, request):
@@ -152,21 +187,11 @@ class PiResearcher:
         self.budget.start_research()
         try:
             root = self.root/'tree/main'
-            template = self.profiles(root, ('main_research',))[0]
-            profiles = main_research_profile(root, template)
-            # Coordinator briefs and runtime decisions have different terminal
-            # tools even though they share one persistent main session.
-            instructions = root/'main-research.md'
-            instructions.write_text(
-                'Read /workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md.\n'
-                'Maintain the shared research hypotheses from public experimental evidence.\n'
-                'This is a decision turn: finish with submit_research_action, not submit_research.\n'
-                'Choose only an action allowed in the current phase and explain it.\n'
-                'Do not replace the GP experimental shortlist; request new research if needed.\n', encoding='utf-8')
-            profiles = (replace(profiles[0], agents_sha256=file_sha256(instructions)),)
+            profiles = self.main_profiles(root)
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
                 0, len(context['history']), canonical_sha256(context['history']),
                 json.dumps({**context, 'task':self.task,
+                    'allowed_actions':list(ACTIONS[context['phase']]),
                     'instructions':'Read the research skill. Review public evidence and GP advice; '
                         'finish with submit_research_action. Explain your choice, including any departure from the advisory.'}))
             def validate(request):
@@ -196,8 +221,7 @@ class PiResearcher:
         profiles = self.profiles(root, ROLES)
         def main_client():
             main_root = root/'main'
-            templates = self.profiles(main_root, ('main_research',))
-            return self.client(main_root, main_research_profile(main_root, templates[0]), research_contract(), public_context=context)
+            return self.client(main_root, self.main_profiles(main_root), action_contract('plan'), public_context=context)
         coordinator = ResearchCoordinator(root, load_research_strategy(DEFAULT_RESEARCH_STRATEGY),
                                          profiles, main_client, provider_authorizer=self.authorize)
         prepared = coordinator.prepare(context['expansion_index'], context['history'], (),

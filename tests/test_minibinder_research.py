@@ -191,6 +191,31 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     assert all('oracle' not in str(source) and source != tmp_path for source,_,_ in captured['mounts'])
     assert 'mock' not in captured['turns'][0].message.lower()
     assert 'prodigy' not in captured['turns'][0].message.lower()
+    first=config.profiles
+    assert researcher.main_profiles(researcher.root/'tree/main')==first
+    assert len({h.action_contract(phase).sha256 for phase in h.ACTIONS})==1
+
+
+def test_main_brief_uses_stable_action_contract(tmp_path):
+    from dataclasses import dataclass
+    from tasks.minibinder.research.harness import MainSessionClient
+    from ldm_tts.harness import HarnessTurn, canonical_sha256
+    @dataclass
+    class Result:
+        submission_status:str='accepted'
+        submission:object=None
+    class Client:
+        config=None
+        def run_turn(self,turns,**kw):
+            payload=json.loads(turns[0].message)
+            assert 'submit_research_action' in payload['instructions']
+            value={'action':'research_brief','reason':'allocate diverse hypotheses','brief':'four branches'}
+            assert kw['submission_validator'](SimpleNamespace(submission=value)).decision=='accept'
+            return (Result(submission=value),)
+    adapter=MainSessionClient(Client(),tmp_path/'cursor.json',[],research_protocol=True)
+    turn=HarnessTurn('main_research','main_round_0001',1,0,0,canonical_sha256([]),'{}')
+    result,=adapter.run_turn((turn,))
+    assert result.submission=={'brief':'four branches'}
 
 
 def test_main_decisions_and_coordinator_briefs_share_cursor(tmp_path):

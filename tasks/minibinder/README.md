@@ -131,6 +131,8 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 宿主日志和报告保留真实后端来源，不把模拟结果对用户报告成真实湿实验。
 
 主会话用 `submit_research_action` 选择考虑计算、执行、跳过、重新扩池或接受 GP 湿实验名单。
+同一提交协议也承载 `research_brief`，由适配层交给 ResearchCoordinator；协议和主会话指令哈希
+跨阶段保持固定，宿主按阶段校验允许的动作，避免持久会话初始化身份发生变化。
 这是分阶段工具协议：提交动作即结束当前 turn，宿主持久化动作后执行，完成后用新证据续接同一主会话。
 `get_public_observations`、`get_gp_recommendation`、`get_research_status` 均为只读工具。
 分支用 `submit_candidates` 提交 `candidates.json`；每条含 sequence、parent_sequence、

@@ -1,7 +1,7 @@
 # Minibinder Research Loop 接入与离线验收
 
 本次接入主 Agent 决策、四分支研究扩池和 GP 整批离散搜索，保留原脚本 BO 与 Pure Agent。
-**尚未启动真实 DeepSeek 会话或云端结构评分实验。** 本报告的六轮验收使用确定性研究者 fixture
+本报告的离线验收先于真实 DeepSeek 启动。**下述六轮成绩均为本地验收，不能当作云端实验结果。** 六轮验收使用确定性研究者 fixture
 和本地 mock 反馈，验证工程链路；公开快照诊断使用已有观测，验证选点方法。不能据此宣称 LLM 设计能力提升。
 
 ## 实现与信息边界
@@ -73,3 +73,10 @@ Agent 的 skill、角色指令和公开信息只描述正常实验：上清是�
 版本库保留[验收汇总](../assets/minibinder-research-loop/acceptance.json)；完整本地轨迹位于
 `output/research-loop-acceptance/`，公开快照诊断位于 `output/research-loop-diagnostic/`。
 后两者不纳入 Git；没有修改云端数据库、Hub 服务或已有 DeepSeek 会话。
+
+## 真实 Harness 启动修复（2026-12-11）
+
+用户授权提交并启动后，首个 DeepSeek 主会话已完成第一次决策，但切换研究简报时因 Harness
+初始化身份变化退出，尚未提交评估请求。根因为同一持久主会话切换了提交协议与指令哈希。
+现统一为固定 `submit_research_action` 协议，简报使用 `research_brief` 动作，逐阶段合法性仍由宿主检查。
+新增协议恒定与简报适配测试，12 项 research 定向测试通过。失败记录保留，修复后使用独立运行目录。
