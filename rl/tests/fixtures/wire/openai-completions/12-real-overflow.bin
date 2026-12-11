@@ -1,0 +1,1 @@
+{"error":{"message":"This model's maximum context length is 1048576 tokens. However, you requested 1300095 tokens (1300031 in the messages, 64 in the completion). Please reduce the length of the messages or completion. (request_id: 4251db41-34b8-4194-97de-1893e50187a5)","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}

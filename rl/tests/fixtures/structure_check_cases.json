@@ -1,0 +1,13 @@
+[
+  {"name":"outside absolute", "layout":[{"path":"a.json","content":"{}"}], "candidates":["/tmp/a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"unsafe_artifact_path"}},
+  {"name":"parent component", "layout":[], "candidates":["../a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"unsafe_artifact_path"}},
+  {"name":"wrong suffix", "layout":[{"path":"a.txt","content":"{}"}], "candidates":["a.txt"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"invalid_artifact_suffix"}},
+  {"name":"missing", "layout":[], "candidates":["missing.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"artifact_not_found"}},
+  {"name":"directory", "layout":[{"path":"dir.json","directory":true}], "candidates":["dir.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"artifact_not_file"}},
+  {"name":"too large", "layout":[{"path":"a.json","content":"12345"}], "candidates":["a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"artifact_too_large"}},
+  {"name":"too many", "layout":[{"path":"a.json","content":"{}"}], "candidates":["a.json","a.json","a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"invalid_candidate_count"}},
+  {"name":"empty", "layout":[], "candidates":[], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"invalid_candidate_count"}},
+  {"name":"duplicates", "layout":[{"path":"a.json","content":"{}"}], "candidates":["a.json","a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"files":["a.json","a.json"]}},
+  {"name":"normal order", "layout":[{"path":"nested/a.json","content":"a"},{"path":"b.json","content":"bb"}], "candidates":["b.json","nested/a.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"files":["b.json","nested/a.json"]}},
+  {"name":"symlink outside", "layout":[{"path":"link.json","symlink":"outside"}], "candidates":["link.json"], "contract":{"n":2,"suffixes":[".json"],"max_bytes":4}, "expected":{"error":"artifact_symlink_escape"}}
+]
