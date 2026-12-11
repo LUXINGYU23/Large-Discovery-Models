@@ -100,8 +100,11 @@ class _Evaluator:
 
     def _evaluate_one(self, candidate, round_index: int) -> EvaluationResult:
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
-        with self._lock:
-            saved = self._saved_receipt(path, candidate.canonical_key)
+        try:
+            with self._lock:
+                saved = self._saved_receipt(path, candidate.canonical_key)
+        except OSError as exc:
+            raise EvaluationPaused(f"failed to read receipt {path}: {exc}") from exc
         if saved is not None:
             public = self._public_from_receipt(saved)
         else:
@@ -110,10 +113,14 @@ class _Evaluator:
             except ScorerInfraError as exc:
                 raise EvaluationPaused(str(exc)) from exc
             line = json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n"
-            with self._lock:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as out:
-                    out.write(line)
+            try:
+                with self._lock:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with path.open("a", encoding="utf-8") as out:
+                        out.write(line)
+                        out.flush()
+            except OSError as exc:
+                raise EvaluationPaused(f"failed to write receipt {path}: {exc}") from exc
         status = public["status"]
         if public["reason"] == "timeout":
             status = "timed_out"
