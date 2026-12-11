@@ -1,7 +1,9 @@
 """Build a Harbor task from a public snapshot and a versioned agent profile."""
 
 import json
+import os
 import shutil
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import quote
@@ -33,48 +35,63 @@ def make_task(snapshot_dir, case, profile, out_dir, *, allowed_hosts=()):
     if task_dir.exists():
         return task_dir
 
-    env_dir = task_dir / "environment"
-    env_dir.mkdir(parents=True)
-    shutil.copytree(snapshot_dir / "visible", env_dir / "inputs")
-    (env_dir / "docker-compose.yaml").write_text(
-        "services:\n  main:\n    volumes:\n      - ./inputs:/workspace/inputs:ro\n"
-    )
-    shutil.copyfile(profile / config["agents_md"], env_dir / "AGENTS.md")
-    for index, name in enumerate(config["skills"]):
-        shutil.copytree(profile / "skills" / name, env_dir / "ldm-resources" / "skills" / str(index) / name)
-    agent_dir = env_dir / "ldm-agent"
-    shutil.copytree(profile / "ext", agent_dir, ignore=shutil.ignore_patterns("*.test.ts"))
-    shutil.copyfile(profile / config["runtime_md"], agent_dir / "runtime.md")
-    settings = json.loads((profile / "settings.json").read_text())
-    settings["compaction"] = config["compaction"]
-    (agent_dir / "settings.json").write_text(json.dumps(settings) + "\n")
-    candidate = case["candidate"]
-    (agent_dir / "contract.json").write_text(json.dumps({
-        "n": candidate["submit_max"], "suffixes": candidate["suffixes"], "max_bytes": candidate["max_bytes"]
-    }, indent=2) + "\n")
-    instruction_text = (snapshot_dir / "visible/task.md").read_text()
-    fields = {
-        "t": state["round"], "R": state["rounds_total"], "B": state["remaining_evaluations"],
-        "direction": state["direction"], "metric": state["metric"], "n": candidate["submit_max"],
-    }
-    if shared_profile:
-        instruction = render_first_message(instruction_text, **fields)
-    else:
-        instruction = (profile / config["first_message"]).read_text().format(instruction=instruction_text, **fields)
-    (task_dir / "instruction.md").write_text(instruction)
-    (env_dir / "Dockerfile").write_text((_TEMPLATES / "Dockerfile").read_text().format(
-        agent_image=case["images"]["agent"], nudge_max=config["nudge"]["max"]
-    ))
-    (task_dir / "task.toml").write_text(
-        'schema_version = "1.4"\n\n[metadata]\n'
-        f'snapshot_id = {json.dumps(snapshot_id)}\n'
-        f'case_version = {json.dumps(str(case["version"]))}\n'
-        f'profile_version = {json.dumps(config["version"])}\n\n'
-        '[environment]\nworkdir = "/workspace"\nnetwork_mode = "allowlist"\n'
-        f'allowed_hosts = {json.dumps(list(allowed_hosts))}\n'
-        'cpus = 4\nmemory_mb = 8192\ngpus = 0\n\n[agent]\n'
-        f'timeout_sec = {config["limits"]["wall_time_sec"]}\n\n[verifier]\ntimeout_sec = 60\n'
-    )
-    (task_dir / "tests").mkdir()
-    shutil.copyfile(_TEMPLATES / "test.sh", task_dir / "tests/test.sh")
+    task_dir.parent.mkdir(parents=True, exist_ok=True)
+    stage_dir = Path(tempfile.mkdtemp(prefix=f".{task_dir.name}.tmp-", dir=task_dir.parent))
+    try:
+        stage_dir.chmod(0o755)
+        env_dir = stage_dir / "environment"
+        env_dir.mkdir(parents=True)
+        shutil.copytree(snapshot_dir / "visible", env_dir / "inputs")
+        (env_dir / "docker-compose.yaml").write_text(
+            "services:\n  main:\n    volumes:\n      - ./inputs:/workspace/inputs:ro\n"
+        )
+        shutil.copyfile(profile / config["agents_md"], env_dir / "AGENTS.md")
+        (env_dir / "ldm-resources").mkdir(parents=True, exist_ok=True)
+        for index, name in enumerate(config["skills"]):
+            shutil.copytree(profile / "skills" / name, env_dir / "ldm-resources" / "skills" / str(index) / name)
+        agent_dir = env_dir / "ldm-agent"
+        shutil.copytree(profile / "ext", agent_dir, ignore=shutil.ignore_patterns("*.test.ts"))
+        shutil.copyfile(profile / config["runtime_md"], agent_dir / "runtime.md")
+        settings = json.loads((profile / "settings.json").read_text())
+        settings["compaction"] = config["compaction"]
+        (agent_dir / "settings.json").write_text(json.dumps(settings) + "\n")
+        candidate = case["candidate"]
+        (agent_dir / "contract.json").write_text(json.dumps({
+            "n": candidate["submit_max"], "suffixes": candidate["suffixes"], "max_bytes": candidate["max_bytes"]
+        }, indent=2) + "\n")
+        instruction_text = (snapshot_dir / "visible/task.md").read_text()
+        fields = {
+            "t": state["round"], "R": state["rounds_total"], "B": state["remaining_evaluations"],
+            "direction": state["direction"], "metric": state["metric"], "n": candidate["submit_max"],
+        }
+        if shared_profile:
+            instruction = render_first_message(instruction_text, **fields)
+        else:
+            instruction = (profile / config["first_message"]).read_text().format(instruction=instruction_text, **fields)
+        (stage_dir / "instruction.md").write_text(instruction)
+        (env_dir / "Dockerfile").write_text((_TEMPLATES / "Dockerfile").read_text().format(
+            agent_image=case["images"]["agent"], nudge_max=config["nudge"]["max"]
+        ))
+        (stage_dir / "task.toml").write_text(
+            'schema_version = "1.4"\n\n[metadata]\n'
+            f'snapshot_id = {json.dumps(snapshot_id)}\n'
+            f'case_version = {json.dumps(str(case["version"]))}\n'
+            f'profile_version = {json.dumps(config["version"])}\n\n'
+            '[environment]\nworkdir = "/workspace"\nnetwork_mode = "allowlist"\n'
+            f'allowed_hosts = {json.dumps(list(allowed_hosts))}\n'
+            'cpus = 4\nmemory_mb = 8192\ngpus = 0\n\n[agent]\n'
+            f'timeout_sec = {config["limits"]["wall_time_sec"]}\n\n[verifier]\ntimeout_sec = 60\n'
+        )
+        (stage_dir / "tests").mkdir()
+        shutil.copyfile(_TEMPLATES / "test.sh", stage_dir / "tests/test.sh")
+        try:
+            os.rename(stage_dir, task_dir)
+        except OSError:
+            if task_dir.exists():
+                shutil.rmtree(stage_dir, ignore_errors=True)
+                return task_dir
+            raise
+    except BaseException:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
     return task_dir

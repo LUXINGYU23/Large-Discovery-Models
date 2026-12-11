@@ -213,15 +213,27 @@ def run_episode(spec, case, profile, ctx) -> EpisodeRecord:
     submission_file = out / "raw/agent/submission/submission.json"
     submission, admission = None, []
     if status == "ok":
-        submitted = json.loads(submission_file.read_text())
-        submission = [item["relative_path"] for item in submitted]
-        files = [submission_file.parent / item["file"] for item in submitted]
-        history = json.loads((snapshot / "visible/history.json").read_text())["observations"]
-        admission = CaseAdapter(case).admit(files, history)
-        (out / "submission").mkdir(exist_ok=True)
-        (out / "submission/admission.jsonl").write_text(
-            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in admission)
-        )
+        try:
+            submitted = json.loads(submission_file.read_text())
+            submission = [item["relative_path"] for item in submitted]
+            files = [submission_file.parent / item["file"] for item in submitted]
+            history = json.loads((snapshot / "visible/history.json").read_text())["observations"]
+            admission = CaseAdapter(case).admit(files, history)
+            (out / "submission").mkdir(exist_ok=True)
+            (out / "submission/admission.jsonl").write_text(
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in admission)
+            )
+        except OSError as exc:
+            status = "infra_failure"
+            failure = "env_error"
+            submission = None
+            admission = []
+            admit_error = f"{type(exc).__name__}: {exc}"
+            failure_detail = (
+                {"error": admit_error}
+                if failure_detail is None
+                else {**failure_detail, "admit_error": admit_error}
+            )
 
     token_usage = {key: sum(row["usage"].get(key, 0) for row in rows)
                    for key in ("input_tokens", "output_tokens", "cached_tokens", "cache_write_tokens", "total_tokens")}

@@ -32,14 +32,18 @@ def pi_print_command(
         for i, name in enumerate(skills)
     )
     skill_part = f" {skill_args}" if skill_args else ""
-    return (
+    pi_exec = (
         "PI_CODING_AGENT_DIR=/tmp/harbor-pi-agent pi --print --mode json "
         f"--session-dir {shlex.quote(str(session_dir))} "
         f"--provider harbor-endpoint --model {shlex.quote(model_id)} "
         "--tools read,bash,edit,write,submit_candidates "
         "--no-extensions -e /opt/ldm-agent/submit_candidates.ts "
         f"--no-skills{skill_part} --no-prompt-templates "
-        f'--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking {shlex.quote(thinking)} '
-        '2>&1 | grep -v \'"type":"message_update"\' '
-        f"| stdbuf -oL tee {shlex.quote(str(output_path))}"
+        f'--append-system-prompt "$(cat /opt/ldm-agent/runtime.md)" --thinking {shlex.quote(thinking)}'
+    )
+    return (
+        f"(rc=$({{ {{ {pi_exec} 3>&- 4>&- 2>&1; printf '%s' \"$?\" >&3; }} "
+        '| { grep -v \'"type":"message_update"\' 3>&- || [ "$?" -eq 1 ]; } '
+        f"| stdbuf -oL tee {shlex.quote(str(output_path))} 3>&- >&4; }} 3>&1); "
+        'exit "${rc:-1}") 4>&1'
     )

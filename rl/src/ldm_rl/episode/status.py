@@ -24,6 +24,19 @@ def _successful(proxy, entry):
     return successful_response(entry.get("status"), entry.get("error"), proxy / f"{entry['seq']}.response.bin")
 
 
+def _has_accepted_attempt(attempts_dir: Path) -> bool:
+    if not attempts_dir.is_dir():
+        return False
+    for validation in attempts_dir.glob("*/validation.json"):
+        try:
+            data = json.loads(validation.read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get("decision") == "accept":
+            return True
+    return False
+
+
 def classify(episode_dir: Path, *, call_results: dict | None = None,
              wall_sec: float | None = None, throttle_ratio: float = 0.2,
              context_window: int = 0) -> tuple[str, str | None]:
@@ -31,15 +44,27 @@ def classify(episode_dir: Path, *, call_results: dict | None = None,
     submission_dir = episode_dir / "raw/agent/submission"
     submission = submission_dir / "submission.json"
     if submission.is_file():
-        files = json.loads(submission.read_text())
-        if all((submission_dir / item["file"]).is_file() for item in files):
-            return "ok", None
+        try:
+            files = json.loads(submission.read_text())
+            if isinstance(files, list) and files and all(
+                isinstance(item, dict) and isinstance(item.get("file"), str)
+                and (submission_dir / item["file"]).is_file()
+                for item in files
+            ):
+                return "ok", None
+        except (OSError, ValueError):
+            pass
+        return "infra_failure", "env_error"
+    if _has_accepted_attempt(submission_dir / "attempts"):
+        return "infra_failure", "env_error"
 
     exec_path = episode_dir / "raw/exec.json"
+    exit_code = None
     if exec_path.is_file():
         data = json.loads(exec_path.read_text())
         exception_type = data.get("exception_type") or ""
         finished = bool(data.get("finished"))
+        exit_code = data.get("exit_code")
     else:
         results = list((episode_dir / "harbor").glob("*/*/result.json"))
         if len(results) != 1:
@@ -92,6 +117,8 @@ def classify(episode_dir: Path, *, call_results: dict | None = None,
         return "policy_failure", "timeout"
     if outcomes[-1] == "context_overflow":
         return "policy_failure", "context_overflow"
+    if exit_code not in (None, 0):
+        return "infra_failure", "env_error"
     attempts = submission_dir / "attempts"
     if attempts.is_dir() and any(attempts.iterdir()):
         return "policy_failure", "rejected"

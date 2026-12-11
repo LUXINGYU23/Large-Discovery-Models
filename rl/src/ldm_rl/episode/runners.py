@@ -43,6 +43,7 @@ class EpisodeExecution:
     finished: bool
     pi_version: str | None
     wall_sec: float
+    exit_code: int | None = None
     failure_detail: dict | None = None
     environment: dict | None = None
 
@@ -239,7 +240,10 @@ class SandboxEpisodeRunner:
         exception_type = None
         finished = False
         pi_version = None
+        exit_code = None
         failure_detail = None
+        uncleaned_sandbox_id = None
+        cleanup_error = None
         try:
             sid = sb_provider.create(sb_spec)
             with tempfile.TemporaryDirectory() as stage_root:
@@ -353,16 +357,17 @@ class SandboxEpisodeRunner:
                     raise SandboxUnknownState("sandbox execution returned exit_code=None without timeout")
             except SandboxUnknownState:
                 try:
-                    get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
+                    get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent", cleanup=False)
                 except Exception:
                     pass
                 raise
             if exec_result.timed_out:
-                get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
+                get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent", cleanup=False)
                 exception_type = "AgentTimeoutError"
                 finished = False
             else:
-                get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent")
+                get_tree(sb_provider, sid, "/logs/agent", out / "raw/agent", cleanup=False)
+                exit_code = exec_result.exit_code
                 exception_type = None
                 finished = True
         except (SandboxError, FileNotFoundError, OSError) as exc:
@@ -374,6 +379,8 @@ class SandboxEpisodeRunner:
                 try:
                     sb_provider.kill(sid)
                 except (SandboxError, OSError) as exc:
+                    uncleaned_sandbox_id = sid
+                    cleanup_error = f"{type(exc).__name__}: {exc}"
                     logger.warning("failed to kill sandbox %s: %s", sid, exc)
 
         wall_sec = time.monotonic() - started
@@ -383,12 +390,16 @@ class SandboxEpisodeRunner:
             "sandbox_id": sid,
             "layout": applied_layout,
         }
+        if uncleaned_sandbox_id is not None:
+            environment["uncleaned_sandbox_id"] = uncleaned_sandbox_id
+            environment["cleanup_error"] = cleanup_error
         execution = EpisodeExecution(
             runner="sandbox",
             exception_type=exception_type,
             finished=finished,
             pi_version=pi_version,
             wall_sec=wall_sec,
+            exit_code=exit_code,
             failure_detail=failure_detail,
             environment=environment,
         )
