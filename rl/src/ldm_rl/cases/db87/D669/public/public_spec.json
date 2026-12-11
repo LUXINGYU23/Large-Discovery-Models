@@ -1,0 +1,47 @@
+{
+  "task_id": "D669",
+  "version": "3.0.0",
+  "title": "Blue TADF OLED Emitter De Novo First-Principles TD-DFT + Breit-Pauli SOC Design",
+  "objective": {
+    "name": "log10_k_TADF",
+    "direction": "maximize",
+    "units": "log10(k_TADF_300K / s^-1)",
+    "formula": "k_TADF = (k_F * k_RISC)/(k_F + k_ISC + k_RISC), k_RISC = Marcus(SOC_S1_T1, dE_S1_T1) + exp(-max(0,T2-T1)/kBT)*Marcus(SOC_S1_T2, dE_S1_T2)",
+    "quantum_level": "GFN2-xTB 6.8.0 (ALPB toluene --opt) -> PySCF 2.8.0 RI-PBE0/6-31G* + Minnesota SMD(toluene) + TDA-DFT(1S,2T) + 1e Breit-Pauli SOC"
+  },
+  "submission_format": {
+    "smiles": "<neutral organic SMILES string>"
+  },
+  "starter_baseline": {
+    "name": "2CzPN (4,5-di(9H-carbazol-9-yl)phthalonitrile)",
+    "smiles": "N#Cc1cc(-n2c3ccccc3c3ccccc32)c(-n2c3ccccc3c3ccccc32)cc1C#N",
+    "doi": "10.1038/nature11687",
+    "verified_score_log10_k_TADF": 1.725991
+  },
+  "guardrails": {
+    "allowed_elements": [
+      "H",
+      "B",
+      "C",
+      "N",
+      "O",
+      "F",
+      "S",
+      "Cl"
+    ],
+    "mw_min_Da": 220.0,
+    "mw_max_Da": 680.0,
+    "max_heavy_atoms": 48,
+    "min_aromatic_rings": 3,
+    "max_rotatable_bonds": 8,
+    "max_sa_score": 4.0,
+    "min_fL": 0.005,
+    "min_S1_eV": 2.55,
+    "max_S1_eV": 3.2,
+    "min_dE_ST_eV": 0.0,
+    "max_dE_ST_eV": 0.4,
+    "max_bond_stretch_ratio": 1.25,
+    "min_bond_ratio": 0.78,
+    "min_nonbonded_heavy_dist_A": 1.75
+  }
+}

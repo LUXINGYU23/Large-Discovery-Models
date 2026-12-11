@@ -1,0 +1,37 @@
+{
+  "task_id": "D811",
+  "version": "1.0.0",
+  "title": "IEEE 118-Bus Congested (PGLib-OPF v21.07 API) Nonlinear AC Optimal Transmission Switching (AC-OTS)",
+  "objective": {
+    "name": "ac_opf_generation_cost_usd_per_hr",
+    "direction": "minimize",
+    "units": "USD/hr",
+    "description": "Exact nonlinear AC-OPF total generation cost ($/hr) evaluated by PowerModels.jl (ACPPowerModel) + Ipopt after switching off the submitted 1-indexed transmission branches."
+  },
+  "submission_format": {
+    "path": "/workspace/candidate.json",
+    "schema": {
+      "open_lines": "list of unique 1-indexed integers in [1, 186] (length 0..90)"
+    },
+    "example": {
+      "open_lines": [
+        12,
+        24
+      ]
+    }
+  },
+  "starter_baseline": {
+    "name": "All 186 branches closed (nominal congested AC-OPF)",
+    "candidate": {
+      "open_lines": []
+    },
+    "verified_cost_usd_per_hr": 242236.788758
+  },
+  "network_file": "/workspace/inputs/public/pglib_opf_case118_ieee__api.m",
+  "guardrails": {
+    "n_branches": 186,
+    "max_open_lines": 90,
+    "strict_ac_opf_feasibility": "Exact nonlinear AC power flow (Vmin/Vmax, thermal MVA rateA, ±30 deg phase-angle bounds, tap transformers, bus shunts, generator P/Q bounds) solved to LOCALLY_SOLVED / ALMOST_LOCALLY_SOLVED.",
+    "no_nonzero_load_island": "Every bus with nonzero active or reactive demand (|Pd|+|Qd| > 0) must remain connected to at least one closed branch."
+  }
+}

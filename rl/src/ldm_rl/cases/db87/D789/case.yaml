@@ -1,0 +1,160 @@
+case_id: d789
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: maximize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-fusion-jax:v2
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D789
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 8
+  memory_gb: 8
+  pids_limit: 1024
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d789-v1
+    params:
+      mode: flat_list
+      key: fourier_coeffs
+      length: 95
+      bounds:
+      - -10.0
+      - 10.0
+      bounds_strict: true
+      scale_invariant_unit_max: true
+      groups:
+      - - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+        - 19
+        - 20
+        - 21
+        - 22
+        - 23
+        - 38
+        - 39
+        - 40
+        - 41
+        - 42
+        - 57
+      - - 7
+        - 8
+        - 9
+        - 10
+        - 11
+        - 12
+        - 24
+        - 25
+        - 26
+        - 27
+        - 28
+        - 29
+        - 43
+        - 44
+        - 45
+        - 46
+        - 47
+        - 48
+        - 58
+        - 59
+        - 60
+        - 61
+        - 62
+        - 63
+        - 64
+        - 65
+        - 66
+        - 67
+        - 76
+        - 77
+        - 78
+        - 79
+        - 80
+        - 81
+        - 82
+        - 83
+        - 84
+      - - 13
+        - 14
+        - 15
+        - 16
+        - 17
+        - 18
+        - 30
+        - 31
+        - 32
+        - 33
+        - 34
+        - 35
+        - 36
+        - 37
+        - 49
+        - 50
+        - 51
+        - 52
+        - 53
+        - 54
+        - 55
+        - 56
+        - 68
+        - 69
+        - 70
+        - 71
+        - 72
+        - 73
+        - 74
+        - 75
+        - 85
+        - 86
+        - 87
+        - 88
+        - 89
+        - 90
+        - 91
+        - 92
+        - 93
+        - 94
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ts_batch
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

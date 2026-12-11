@@ -1,0 +1,148 @@
+{
+  "task_id": "D821",
+  "objective_name": "sram_merit",
+  "objective_direction": "maximize",
+  "objective_units": "log10(SNM / (Power * sqrt(Area) * Delay))",
+  "continuous_bounds_m": {
+    "pu_width": [
+      7.2e-08,
+      1.08e-07
+    ],
+    "pd_width": [
+      1.64e-07,
+      2.46e-07
+    ],
+    "pg_width": [
+      1.08e-07,
+      1.62e-07
+    ],
+    "cell_length": [
+      5e-08,
+      6e-08
+    ],
+    "sa_p_width": [
+      4.32e-07,
+      6.48e-07
+    ],
+    "sa_n_width": [
+      2.16e-07,
+      3.24e-07
+    ],
+    "sa_length": [
+      5e-08,
+      6e-08
+    ],
+    "wld_nand_p_width": [
+      2.16e-07,
+      3.24e-07
+    ],
+    "wld_inv_p_width": [
+      2.16e-07,
+      3.24e-07
+    ],
+    "wld_nand_n_width": [
+      1.44e-07,
+      2.16e-07
+    ],
+    "wld_inv_n_width": [
+      7.2e-08,
+      1.08e-07
+    ],
+    "wld_length": [
+      5e-08,
+      6e-08
+    ],
+    "prc_p_width": [
+      2.16e-07,
+      3.24e-07
+    ],
+    "prc_length": [
+      5e-08,
+      6e-08
+    ]
+  },
+  "categorical_choices": {
+    "pu_model": [
+      "PMOS_VTL",
+      "PMOS_VTG",
+      "PMOS_VTH"
+    ],
+    "pd_model": [
+      "NMOS_VTL",
+      "NMOS_VTG",
+      "NMOS_VTH"
+    ],
+    "pg_model": [
+      "NMOS_VTL",
+      "NMOS_VTG",
+      "NMOS_VTH"
+    ],
+    "sa_p_model": [
+      "PMOS_VTL",
+      "PMOS_VTG",
+      "PMOS_VTH"
+    ],
+    "sa_n_model": [
+      "NMOS_VTL",
+      "NMOS_VTG",
+      "NMOS_VTH"
+    ],
+    "wld_nand_p_model": [
+      "PMOS_VTL",
+      "PMOS_VTG",
+      "PMOS_VTH"
+    ],
+    "wld_inv_p_model": [
+      "PMOS_VTL",
+      "PMOS_VTG",
+      "PMOS_VTH"
+    ],
+    "wld_nand_n_model": [
+      "NMOS_VTL",
+      "NMOS_VTG",
+      "NMOS_VTH"
+    ],
+    "wld_inv_n_model": [
+      "NMOS_VTL",
+      "NMOS_VTG",
+      "NMOS_VTH"
+    ],
+    "prc_p_model": [
+      "PMOS_VTL",
+      "PMOS_VTG",
+      "PMOS_VTH"
+    ]
+  },
+  "constraints": {
+    "read_delay_max_s": 7.3424388e-10,
+    "write_delay_max_s": 1e-10,
+    "min_snm_min_V": 0.1
+  },
+  "baseline_candidate": {
+    "pu_width": 9e-08,
+    "pd_width": 2.05e-07,
+    "pg_width": 1.35e-07,
+    "cell_length": 5e-08,
+    "pu_model": "PMOS_VTG",
+    "pd_model": "NMOS_VTG",
+    "pg_model": "NMOS_VTG",
+    "sa_p_width": 5.4e-07,
+    "sa_n_width": 2.7e-07,
+    "sa_length": 5e-08,
+    "sa_p_model": "PMOS_VTG",
+    "sa_n_model": "NMOS_VTG",
+    "wld_nand_p_width": 2.7e-07,
+    "wld_inv_p_width": 2.7e-07,
+    "wld_nand_n_width": 1.8e-07,
+    "wld_inv_n_width": 9e-08,
+    "wld_length": 5e-08,
+    "wld_nand_p_model": "PMOS_VTG",
+    "wld_inv_p_model": "PMOS_VTG",
+    "wld_nand_n_model": "NMOS_VTG",
+    "wld_inv_n_model": "NMOS_VTG",
+    "prc_p_width": 2.7e-07,
+    "prc_length": 5e-08,
+    "prc_p_model": "PMOS_VTG"
+  },
+  "baseline_obj": 17.114095534962203
+}

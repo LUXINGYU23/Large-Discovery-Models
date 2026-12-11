@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ldm_tts.contracts import Candidate, CandidateRejection
 
-from ldm_rl.cases.scorer import ScorerInfraError
+from ldm_rl.cases.scorer import LocalDockerScorer, ScorerInfraError
 
 _THREAD_ENV_KEYS = (
     "OMP_NUM_THREADS",
@@ -52,13 +52,29 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 ]
                 threads = str(case.scorer.get("threads", 1))
                 env = {key: threads for key in _THREAD_ENV_KEYS}
-                rc = scorer.run(
-                    case.images["scorer"],
-                    [(cand_path, "/input/candidate.json", True), (out_dir, "/output", False)],
-                    argv,
-                    case.scorer["timeout_sec"],
-                    env,
-                )
+                mounts = [(cand_path, "/input/candidate.json", True), (out_dir, "/output", False)]
+                if isinstance(scorer, LocalDockerScorer) or getattr(scorer, "supports_resources", False):
+                    resources = {
+                        key: case.scorer[key]
+                        for key in ("threads", "memory_gb", "tmpfs_mb", "shm_mb", "pids_limit", "tmpfs_exec")
+                        if key in case.scorer
+                    }
+                    rc = scorer.run(
+                        case.images["scorer"],
+                        mounts,
+                        argv,
+                        case.scorer["timeout_sec"],
+                        env,
+                        resources=resources,
+                    )
+                else:
+                    rc = scorer.run(
+                        case.images["scorer"],
+                        mounts,
+                        argv,
+                        case.scorer["timeout_sec"],
+                        env,
+                    )
                 report_path = out_dir / "report.json"
                 if rc != 0 and not report_path.is_file():
                     raise ValueError(f"scorer exited {rc}")

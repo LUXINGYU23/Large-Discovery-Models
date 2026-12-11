@@ -1,0 +1,273 @@
+case_id: d864
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-geo-cfor:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D864
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d864-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      bound_tol: 1.0e-12
+      param_names:
+      - tr_lit2soil
+      - f_auto
+      - f_foliar
+      - f_root
+      - t_foliar
+      - t_wood
+      - t_root
+      - t_lit
+      - t_soil
+      - temp_factor
+      - canopy_eff
+      - Bday
+      - f_lab
+      - labile_rel
+      - Fday
+      - leaf_fall
+      - LCMA
+      - i_labile
+      - i_foliar
+      - i_root
+      - i_wood
+      - i_lit
+      - i_som
+      - uWUE
+      - PAW_Qmax
+      - wilting
+      - i_PAW
+      - cf_foliar
+      - cf_ligneous
+      - cf_DOM
+      - resilience
+      - t_labile
+      - moisture
+      - h2o_xfer
+      - PUW_Qmax
+      - i_PUW
+      - boese_r
+      bounds:
+        tr_lit2soil:
+        - 1.0e-05
+        - 0.01
+        f_auto:
+        - 0.2
+        - 0.8
+        f_foliar:
+        - 0.01
+        - 0.5
+        f_root:
+        - 0.01
+        - 1.0
+        t_foliar:
+        - 1.001
+        - 8.0
+        t_wood:
+        - 2.5e-05
+        - 0.001
+        t_root:
+        - 0.0001
+        - 0.01
+        t_lit:
+        - 0.0001
+        - 0.01
+        t_soil:
+        - 1.0e-07
+        - 0.001
+        temp_factor:
+        - 0.018
+        - 0.08
+        canopy_eff:
+        - 5.0
+        - 50.0
+        Bday:
+        - 365.25
+        - 1461.0
+        f_lab:
+        - 0.01
+        - 0.5
+        labile_rel:
+        - 30.4375
+        - 100.0
+        Fday:
+        - 365.25
+        - 1461.0
+        leaf_fall:
+        - 30.4375
+        - 150.0
+        LCMA:
+        - 5.0
+        - 200.0
+        i_labile:
+        - 1.0
+        - 2000.0
+        i_foliar:
+        - 1.0
+        - 2000.0
+        i_root:
+        - 1.0
+        - 2000.0
+        i_wood:
+        - 1.0
+        - 100000.0
+        i_lit:
+        - 1.0
+        - 2000.0
+        i_som:
+        - 1.0
+        - 200000.0
+        uWUE:
+        - 0.5
+        - 30.0
+        PAW_Qmax:
+        - 1.0
+        - 100000.0
+        wilting:
+        - 1.0
+        - 10000.0
+        i_PAW:
+        - 1.0
+        - 10000.0
+        cf_foliar:
+        - 0.01
+        - 1.0
+        cf_ligneous:
+        - 0.01
+        - 1.0
+        cf_DOM:
+        - 0.01
+        - 1.0
+        resilience:
+        - 0.01
+        - 1.0
+        t_labile:
+        - 1.001
+        - 8.0
+        moisture:
+        - 0.01
+        - 1.0
+        h2o_xfer:
+        - 0.01
+        - 1.0
+        PUW_Qmax:
+        - 1.0
+        - 100000.0
+        i_PUW:
+        - 1.0
+        - 10000.0
+        boese_r:
+        - 0.01
+        - 0.3
+      groups:
+      - - 0
+        - 5
+        - 6
+        - 7
+        - 8
+        - 9
+      - - 1
+        - 2
+        - 3
+        - 12
+      - - 4
+        - 11
+        - 13
+        - 14
+        - 15
+        - 31
+      - - 10
+        - 16
+      - - 17
+        - 18
+        - 19
+        - 20
+        - 21
+        - 22
+      - - 23
+        - 24
+        - 25
+        - 26
+        - 32
+        - 33
+        - 34
+        - 35
+        - 36
+      - - 27
+        - 28
+        - 29
+        - 30
+      log_keys:
+      - tr_lit2soil
+      - f_foliar
+      - f_root
+      - t_root
+      - t_lit
+      - t_soil
+      - f_lab
+      - i_labile
+      - i_foliar
+      - i_root
+      - i_wood
+      - i_lit
+      - i_som
+      - uWUE
+      - PAW_Qmax
+      - wilting
+      - i_PAW
+      - cf_foliar
+      - cf_ligneous
+      - cf_DOM
+      - resilience
+      - moisture
+      - h2o_xfer
+      - PUW_Qmax
+      - i_PUW
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ts_batch
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

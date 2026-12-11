@@ -1,0 +1,280 @@
+{
+  "task_id": "D856",
+  "name": "Cu-Mg 5-Phase CALPHAD Multiphase Thermodynamic Assessment (22D, pycalphad 0.12.0 + ESPEI)",
+  "discipline": "Alloy thermodynamics & computational materials science / CALPHAD phase equilibria",
+  "objective_name": "total_log_likelihood",
+  "objective_direction": "maximize",
+  "objective_units": "log-likelihood",
+  "baseline_objective": -5147.637517,
+  "baseline_candidate": {
+    "params": {
+      "VV0000": 13.2,
+      "VV0001": -32539.5,
+      "VV0002": -2.74381,
+      "VV0003": 8236.3,
+      "VV0004": 4.89196,
+      "VV0005": -14675.0,
+      "VV0006": -24441.2,
+      "VV0007": 20149.6,
+      "VV0008": -15.501,
+      "VV0009": 46500.0,
+      "VV0010": 15.72,
+      "VV0011": -39591.3,
+      "VV0012": -34.719,
+      "VV0013": 104160.0,
+      "VV0014": -6.999,
+      "VV0015": 21000.0,
+      "VV0016": 17772.0,
+      "VV0017": 21240.0,
+      "VV0018": 5.10644,
+      "VV0019": -8720.53,
+      "VV0020": 11.4282,
+      "VV0021": -34437.6
+    }
+  },
+  "dim": 22,
+  "phases": [
+    {
+      "name": "LIQUID",
+      "sublattice_model": "(Cu, Mg)_1"
+    },
+    {
+      "name": "FCC_A1",
+      "sublattice_model": "(Cu, Mg)_1"
+    },
+    {
+      "name": "HCP_A3",
+      "sublattice_model": "(Cu, Mg)_1"
+    },
+    {
+      "name": "CUMG2",
+      "sublattice_model": "(Cu)_1 (Mg)_2"
+    },
+    {
+      "name": "LAVES_C15",
+      "sublattice_model": "(Cu, Mg)_2 (Cu, Mg)_1"
+    }
+  ],
+  "parameters": [
+    {
+      "name": "VV0000",
+      "term": "G(CUMG2,CU:MG;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": 13.2,
+      "bounds": [
+        0.0,
+        26.4
+      ]
+    },
+    {
+      "name": "VV0001",
+      "term": "G(CUMG2,CU:MG;0) [1]",
+      "units": "J/mol",
+      "baseline": -32539.5,
+      "bounds": [
+        -65079.0,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0002",
+      "term": "L(FCC_A1,CU,MG;1) [T]",
+      "units": "J/(mol*K)",
+      "baseline": -2.74381,
+      "bounds": [
+        -5.48762,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0003",
+      "term": "L(FCC_A1,CU,MG;1) [1]",
+      "units": "J/mol",
+      "baseline": 8236.3,
+      "bounds": [
+        0.0,
+        16472.6
+      ]
+    },
+    {
+      "name": "VV0004",
+      "term": "L(FCC_A1,CU,MG;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": 4.89196,
+      "bounds": [
+        0.0,
+        9.78392
+      ]
+    },
+    {
+      "name": "VV0005",
+      "term": "L(FCC_A1,CU,MG;0) [1]",
+      "units": "J/mol",
+      "baseline": -14675.0,
+      "bounds": [
+        -29350.0,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0006",
+      "term": "L(HCP_A3,CU,MG;1) [1]",
+      "units": "J/mol",
+      "baseline": -24441.2,
+      "bounds": [
+        -48882.4,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0007",
+      "term": "L(HCP_A3,CU,MG;0) [1]",
+      "units": "J/mol",
+      "baseline": 20149.6,
+      "bounds": [
+        0.0,
+        40299.2
+      ]
+    },
+    {
+      "name": "VV0008",
+      "term": "G(LAVES_C15,CU:CU;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": -15.501,
+      "bounds": [
+        -31.002,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0009",
+      "term": "G(LAVES_C15,CU:CU;0) [1]",
+      "units": "J/mol",
+      "baseline": 46500.0,
+      "bounds": [
+        0.0,
+        93000.0
+      ]
+    },
+    {
+      "name": "VV0010",
+      "term": "G(LAVES_C15,CU:MG;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": 15.72,
+      "bounds": [
+        0.0,
+        31.44
+      ]
+    },
+    {
+      "name": "VV0011",
+      "term": "G(LAVES_C15,CU:MG;0) [1]",
+      "units": "J/mol",
+      "baseline": -39591.3,
+      "bounds": [
+        -79182.6,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0012",
+      "term": "G(LAVES_C15,MG:CU;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": -34.719,
+      "bounds": [
+        -69.438,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0013",
+      "term": "G(LAVES_C15,MG:CU;0) [1]",
+      "units": "J/mol",
+      "baseline": 104160.0,
+      "bounds": [
+        0.0,
+        208320.0
+      ]
+    },
+    {
+      "name": "VV0014",
+      "term": "G(LAVES_C15,MG:MG;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": -6.999,
+      "bounds": [
+        -13.998,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0015",
+      "term": "G(LAVES_C15,MG:MG;0) [1]",
+      "units": "J/mol",
+      "baseline": 21000.0,
+      "bounds": [
+        0.0,
+        42000.0
+      ]
+    },
+    {
+      "name": "VV0016",
+      "term": "L(LAVES_C15,CU:CU,MG;0) [1]",
+      "units": "J/mol",
+      "baseline": 17772.0,
+      "bounds": [
+        0.0,
+        35544.0
+      ]
+    },
+    {
+      "name": "VV0017",
+      "term": "L(LAVES_C15,CU,MG:MG;0) [1]",
+      "units": "J/mol",
+      "baseline": 21240.0,
+      "bounds": [
+        0.0,
+        42480.0
+      ]
+    },
+    {
+      "name": "VV0018",
+      "term": "L(LIQUID,CU,MG;1) [T]",
+      "units": "J/(mol*K)",
+      "baseline": 5.10644,
+      "bounds": [
+        0.0,
+        10.21288
+      ]
+    },
+    {
+      "name": "VV0019",
+      "term": "L(LIQUID,CU,MG;1) [1]",
+      "units": "J/mol",
+      "baseline": -8720.53,
+      "bounds": [
+        -17441.06,
+        0.0
+      ]
+    },
+    {
+      "name": "VV0020",
+      "term": "L(LIQUID,CU,MG;0) [T]",
+      "units": "J/(mol*K)",
+      "baseline": 11.4282,
+      "bounds": [
+        0.0,
+        22.8564
+      ]
+    },
+    {
+      "name": "VV0021",
+      "term": "L(LIQUID,CU,MG;0) [1]",
+      "units": "J/mol",
+      "baseline": -34437.6,
+      "bounds": [
+        -68875.2,
+        0.0
+      ]
+    }
+  ]
+}

@@ -930,3 +930,51 @@ def test_attach_interrupt_never_kills(monkeypatch):
     with pytest.raises(KeyboardInterrupt):
         remote_run.attach_delta("delta", "sb", "ex", kill_on_finish=True)
     assert not calls
+
+
+def test_ssh_rl_only_uses_gzip_scoped_archive(monkeypatch, tmp_path):
+    script = remote_run.build_ssh_script(
+        target={"work_root": "/work/ldm"},
+        sha="0123456789abcdef",
+        slot="drun",
+        threads=4,
+        timeout=600,
+        no_venv=True,
+        command=["true"],
+        ds_path_remote="/work/ldm/cache/ds/tag1",
+        compressed=True,
+    )
+    assert 'tar -xzf - -C "$snapshot"' in script
+    popens = []
+
+    class FakeArchive:
+        def __init__(self, cmd, **kwargs):
+            popens.append(cmd)
+            self.stdout = io.BytesIO(b"")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(remote_run, "resolve_ssh_connection", lambda target: (["relay1"], []))
+    monkeypatch.setattr(remote_run, "run_ssh", lambda *args, **kwargs: _proc(returncode=0))
+    monkeypatch.setattr(subprocess, "Popen", FakeArchive)
+    rc = remote_run.run_ssh_target(
+        "h20",
+        {"driver": "ssh", "work_root": "/work/ldm"},
+        tmp_path,
+        "0123456789abcdef",
+        _make_args(no_venv=True, rl_only=True),
+        ["true"],
+    )
+    assert rc == 0
+    assert popens == [[
+        "git", "-C", str(tmp_path), "archive", "--format=tar.gz", "0123456789abcdef",
+        "--", *remote_run.RL_ONLY_ARCHIVE_PATHS,
+    ]]
+

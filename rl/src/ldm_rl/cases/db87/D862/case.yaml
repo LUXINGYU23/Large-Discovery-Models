@@ -1,0 +1,143 @@
+case_id: d862
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-pysci-ext:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D862
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d862-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys: []
+      bound_tol: 1.0e-12
+      param_names:
+      - delta
+      - epsilon
+      - n
+      - log_kappa_day
+      - log_gamma_day
+      - log_f_day
+      - T_int_day
+      - log_kappa_night
+      - log_gamma_night
+      - log_f_night
+      - T_int_night
+      - log_vmr_H2O
+      - log_vmr_CO2
+      - log_vmr_CO
+      - log_vmr_CH4
+      - log_vmr_NH3
+      bounds:
+        delta:
+        - -45.0
+        - 45.0
+        epsilon:
+        - 0.5
+        - 1.2
+        n:
+        - 0.0
+        - 2.0
+        log_kappa_day:
+        - -4.0
+        - 2.0
+        log_gamma_day:
+        - -4.0
+        - 1.0
+        log_f_day:
+        - -4.0
+        - 1.0
+        T_int_day:
+        - 100.0
+        - 1000.0
+        log_kappa_night:
+        - -4.0
+        - 2.0
+        log_gamma_night:
+        - -4.0
+        - 1.0
+        log_f_night:
+        - -4.0
+        - 1.0
+        T_int_night:
+        - 100.0
+        - 1000.0
+        log_vmr_H2O:
+        - -10.0
+        - -2.0
+        log_vmr_CO2:
+        - -10.0
+        - -2.0
+        log_vmr_CO:
+        - -10.0
+        - -2.0
+        log_vmr_CH4:
+        - -10.0
+        - -2.0
+        log_vmr_NH3:
+        - -10.0
+        - -2.0
+      groups:
+      - - 0
+        - 1
+        - 2
+      - - 3
+        - 4
+        - 5
+        - 6
+      - - 7
+        - 8
+        - 9
+        - 10
+      - - 11
+        - 12
+        - 13
+        - 14
+        - 15
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ei_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

@@ -1,0 +1,110 @@
+case_id: d863
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-geo-cfor:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D863
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d863-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys: []
+      bound_tol: 1.0e-12
+      param_names:
+      - r_s
+      - z_s
+      - c_p1
+      - c_p2
+      - c_b
+      - H_w
+      - z_r1
+      - rho_s
+      - rho_b
+      - alpha_s
+      - alpha_b
+      - h_s
+      bounds:
+        r_s:
+        - 4500.0
+        - 6500.0
+        z_s:
+        - 50.0
+        - 90.0
+        c_p1:
+        - 1450.0
+        - 1550.0
+        c_p2:
+        - 1500.0
+        - 1600.0
+        c_b:
+        - 1550.0
+        - 1650.0
+        H_w:
+        - 127.0
+        - 128.0
+        z_r1:
+        - 111.0
+        - 113.0
+        rho_s:
+        - 1.5
+        - 2.0
+        rho_b:
+        - 1.7
+        - 2.2
+        alpha_s:
+        - 0.0
+        - 0.4
+        alpha_b:
+        - 0.0
+        - 0.4
+        h_s:
+        - 0.0
+        - 10.0
+      max_raw_bytes: 65536
+  gp:
+    kernel: ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ei_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

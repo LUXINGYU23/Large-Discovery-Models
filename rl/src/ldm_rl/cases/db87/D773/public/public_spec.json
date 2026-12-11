@@ -1,0 +1,75 @@
+{
+  "task_id": "D773",
+  "name": "Zeolite 13X 5-Step Post-Combustion CO2 Capture VSA/PSA Purity Maximization (PSASimulator.jl)",
+  "discipline": "porous-materials",
+  "direction": "maximize",
+  "units": "-log10(1 - CO2_purity)",
+  "baseline_score": 0.9995026671,
+  "baseline_raw_purity": 0.89988542,
+  "schema": {
+    "P_0_Pa": [
+      100000.0,
+      1000000.0
+    ],
+    "t_ads_s": [
+      5.0,
+      1000.0
+    ],
+    "alpha": [
+      0.01,
+      0.99
+    ],
+    "v_0_m_s": [
+      0.1,
+      2.0
+    ],
+    "beta": [
+      0.01,
+      1.0
+    ],
+    "P_l_Pa": [
+      10000.0,
+      50000.0
+    ]
+  },
+  "adsorbent": "Zeolite 13X (commercial benchmark aluminosilicate zeolite, Yancy-Caballero et al. 2020 MSDE)",
+  "feed_gas": {
+    "y_CO2": 0.15,
+    "y_N2": 0.85,
+    "T_feed_K": 313.15,
+    "L_bed_m": 1.0,
+    "P_intermediate_Pa": 10000.0
+  },
+  "material_simulation_params": [
+    1130.0,
+    -36000.0,
+    -15800.0
+  ],
+  "dual_site_langmuir_isotherm_params": [
+    3.09,
+    2.54,
+    8.65e-07,
+    2.63e-08,
+    -36641.21,
+    -35690.66,
+    5.84,
+    0.0,
+    2.5e-06,
+    0.0,
+    -15800.0,
+    0.0,
+    1.0
+  ],
+  "constraints": {
+    "recovery_over_mass_balance_min": 0.9,
+    "mass_balance_tol": 0.01
+  },
+  "baseline_candidate": {
+    "P_0_Pa": 763336.0,
+    "t_ads_s": 46.0896,
+    "alpha": 0.0951027,
+    "v_0_m_s": 0.96592,
+    "beta": 1.0,
+    "P_l_Pa": 10497.9
+  }
+}

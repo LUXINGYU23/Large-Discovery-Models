@@ -1,0 +1,594 @@
+{
+  "task_id": "D859",
+  "name": "Blended Watershed Catchment Hydrology Calibration of USGS 01643000 Monocacy River (42D, Raven v4.15 BMSC)",
+  "discipline": "Watershed catchment hydrology & land-surface modeling / multi-process hydrological ODEs",
+  "objective_name": "nash_sutcliffe_efficiency_nse",
+  "objective_direction": "maximize",
+  "objective_units": "NSE (dimensionless, <= 1.0)",
+  "baseline_objective": 0.018489,
+  "baseline_candidate": {
+    "params": {
+      "par_x01": 0.5,
+      "par_x02": 0.5,
+      "par_x03": 0.5,
+      "par_x04": -2.0,
+      "par_x05": 0.5,
+      "par_x06": 0.5,
+      "par_x07": 7.5,
+      "par_x08": 0.0,
+      "par_x09": 0.01,
+      "par_x10": 0.45,
+      "par_x11": -3.0,
+      "par_x12": 0.5,
+      "par_x13": 0.0,
+      "par_x14": 0.01,
+      "par_x15": 0.005,
+      "par_x16": 0.0,
+      "par_x17": 1.0,
+      "par_x18": 1.0,
+      "par_x19": 0.0,
+      "par_x20": 1.0,
+      "par_x21": 1.0,
+      "par_x22": 1.0,
+      "par_x23": 1.0,
+      "par_x24": 1.5,
+      "par_x25": 1.0,
+      "par_x26": 0.0,
+      "par_x27": 0.1,
+      "par_x28": 0.01,
+      "par_x29": 0.1,
+      "par_x30": 0.1,
+      "par_x31": 0.0,
+      "par_x32": 1.0,
+      "par_x33": 1.0,
+      "par_x34": 1.0,
+      "par_x36": 0.5556,
+      "par_x37": 0.5,
+      "par_x38": 0.5556,
+      "par_x39": 0.5,
+      "par_x40": 0.5,
+      "par_x41": 0.5,
+      "par_x42": 0.5556,
+      "par_x43": 0.5
+    }
+  },
+  "dim": 42,
+  "catchment": {
+    "catch_id": 2,
+    "usgs_id": "01643000",
+    "name": "MONOCACY RIVER AT JUG BRIDGE NEAR FREDERICK, MD",
+    "lat_deg": 39.63482804,
+    "lon_deg": -77.25715588,
+    "area_km2": 2115.115777,
+    "elevation_m": 194.633914,
+    "slope_deg": 3.09352526,
+    "forest_frac": 0.00713578,
+    "simulation_period": "1970-01-01 to 1989-12-31 (daily, 7305 timesteps; 2-yr warmup masked via General-ObsWeights_Qdaily.rvt)"
+  },
+  "tied_parameters": {
+    "FIELD_CAPACITY_TOPSOIL": "par_x09 + par_x10",
+    "BASEFLOW_COEFF_TOPSOIL": "10^(par_x04)",
+    "BASEFLOW_COEFF_PHREATIC": "10^(par_x11)",
+    "SNOW_SWI_MAX": "par_x13 + par_x14",
+    "MAX_MELT_FACTOR": "par_x24 + par_x25",
+    "INITIAL_TOPSOIL_STORAGE_MM": "500 * par_x29",
+    "INITIAL_PHREATIC_STORAGE_MM": "500 * par_x30"
+  },
+  "blended_process_groups": {
+    "infiltration": {
+      "options": [
+        "INF_HMETS",
+        "INF_VIC_ARNO",
+        "INF_HBV"
+      ],
+      "weight_params": [
+        "par_x36",
+        "par_x37"
+      ]
+    },
+    "quickflow": {
+      "options": [
+        "BASE_LINEAR_ANALYTIC",
+        "BASE_VIC",
+        "BASE_TOPMODEL"
+      ],
+      "weight_params": [
+        "par_x38",
+        "par_x39"
+      ]
+    },
+    "evaporation": {
+      "options": [
+        "SOILEVAP_ALL",
+        "SOILEVAP_TOPMODEL"
+      ],
+      "weight_params": [
+        "par_x40"
+      ]
+    },
+    "baseflow": {
+      "options": [
+        "BASE_LINEAR_ANALYTIC",
+        "BASE_POWER_LAW"
+      ],
+      "weight_params": [
+        "par_x41"
+      ]
+    },
+    "snow_balance": {
+      "options": [
+        "SNOBAL_HMETS",
+        "SNOBAL_SIMPLE_MELT",
+        "SNOBAL_HBV"
+      ],
+      "weight_params": [
+        "par_x42",
+        "par_x43"
+      ]
+    }
+  },
+  "parameters": [
+    {
+      "name": "par_x01",
+      "group": "infiltration",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "HMETS_RUNOFF_COEFF (LandUse)"
+    },
+    {
+      "name": "par_x02",
+      "group": "infiltration",
+      "units": "-",
+      "bounds": [
+        0.1,
+        3.0
+      ],
+      "baseline": 0.5,
+      "description": "B_EXP TOPSOIL (VIC/ARNO infiltration exponent)"
+    },
+    {
+      "name": "par_x03",
+      "group": "infiltration",
+      "units": "-",
+      "bounds": [
+        0.5,
+        3.0
+      ],
+      "baseline": 0.5,
+      "description": "HBV_BETA TOPSOIL (HBV nonlinear runoff exponent)"
+    },
+    {
+      "name": "par_x04",
+      "group": "quickflow",
+      "units": "log10(1/d)",
+      "bounds": [
+        -5.0,
+        -1.0
+      ],
+      "baseline": -2.0,
+      "description": "log10(BASEFLOW_COEFF TOPSOIL); tied pow_x04 = 10^x04"
+    },
+    {
+      "name": "par_x05",
+      "group": "quickflow",
+      "units": "mm/d",
+      "bounds": [
+        0.0,
+        100.0
+      ],
+      "baseline": 0.5,
+      "description": "MAX_BASEFLOW_RATE TOPSOIL"
+    },
+    {
+      "name": "par_x06",
+      "group": "quickflow",
+      "units": "-",
+      "bounds": [
+        0.5,
+        2.0
+      ],
+      "baseline": 0.5,
+      "description": "BASEFLOW_N TOPSOIL (VIC/TOPMODEL quickflow exponent)"
+    },
+    {
+      "name": "par_x07",
+      "group": "quickflow",
+      "units": "-",
+      "bounds": [
+        5.0,
+        10.0
+      ],
+      "baseline": 7.5,
+      "description": "TOPMODEL_LAMBDA (TerrainClass topographic index)"
+    },
+    {
+      "name": "par_x08",
+      "group": "evaporation",
+      "units": "-",
+      "bounds": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0,
+      "description": "PET_CORRECTION TOPSOIL"
+    },
+    {
+      "name": "par_x09",
+      "group": "evaporation",
+      "units": "-",
+      "bounds": [
+        0.0,
+        0.05
+      ],
+      "baseline": 0.01,
+      "description": "SAT_WILT TOPSOIL"
+    },
+    {
+      "name": "par_x10",
+      "group": "evaporation",
+      "units": "-",
+      "bounds": [
+        0.0,
+        0.45
+      ],
+      "baseline": 0.45,
+      "description": "Delta FIELD_CAPACITY TOPSOIL; tied FC = x09 + x10"
+    },
+    {
+      "name": "par_x11",
+      "group": "baseflow",
+      "units": "log10(1/d)",
+      "bounds": [
+        -5.0,
+        -2.0
+      ],
+      "baseline": -3.0,
+      "description": "log10(BASEFLOW_COEFF PHREATIC); tied pow_x11 = 10^x11"
+    },
+    {
+      "name": "par_x12",
+      "group": "baseflow",
+      "units": "-",
+      "bounds": [
+        0.5,
+        2.0
+      ],
+      "baseline": 0.5,
+      "description": "BASEFLOW_N PHREATIC (power-law baseflow exponent)"
+    },
+    {
+      "name": "par_x13",
+      "group": "snow_balance",
+      "units": "-",
+      "bounds": [
+        0.0,
+        0.1
+      ],
+      "baseline": 0.0,
+      "description": "SNOW_SWI_MIN (HMETS minimum snow liquid water capacity)"
+    },
+    {
+      "name": "par_x14",
+      "group": "snow_balance",
+      "units": "-",
+      "bounds": [
+        0.01,
+        0.3
+      ],
+      "baseline": 0.01,
+      "description": "Delta SNOW_SWI_MAX; tied SNOW_SWI_MAX = x13 + x14"
+    },
+    {
+      "name": "par_x15",
+      "group": "snow_balance",
+      "units": "1/mm",
+      "bounds": [
+        0.005,
+        0.1
+      ],
+      "baseline": 0.005,
+      "description": "SWI_REDUCT_COEFF (HMETS snow water retention decay)"
+    },
+    {
+      "name": "par_x16",
+      "group": "snow_balance",
+      "units": "degC",
+      "bounds": [
+        -5.0,
+        2.0
+      ],
+      "baseline": 0.0,
+      "description": "DD_REFREEZE_TEMP (snowpack refreeze threshold)"
+    },
+    {
+      "name": "par_x17",
+      "group": "snow_balance",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 1.0,
+      "description": "REFREEZE_EXP (refreeze nonlinear exponent)"
+    },
+    {
+      "name": "par_x18",
+      "group": "snow_balance",
+      "units": "mm/d/C",
+      "bounds": [
+        0.0,
+        5.0
+      ],
+      "baseline": 1.0,
+      "description": "REFREEZE_FACTOR"
+    },
+    {
+      "name": "par_x19",
+      "group": "snow_balance",
+      "units": "-",
+      "bounds": [
+        0.0,
+        0.4
+      ],
+      "baseline": 0.0,
+      "description": "SNOW_SWI (HBV snow liquid water holding fraction)"
+    },
+    {
+      "name": "par_x20",
+      "group": "convolution",
+      "units": "-",
+      "bounds": [
+        0.3,
+        20.0
+      ],
+      "baseline": 1.0,
+      "description": "GAMMA_SHAPE (surface runoff unit hydrograph)"
+    },
+    {
+      "name": "par_x21",
+      "group": "convolution",
+      "units": "1/d",
+      "bounds": [
+        0.01,
+        5.0
+      ],
+      "baseline": 1.0,
+      "description": "GAMMA_SCALE (surface runoff unit hydrograph)"
+    },
+    {
+      "name": "par_x22",
+      "group": "convolution",
+      "units": "-",
+      "bounds": [
+        0.5,
+        13.0
+      ],
+      "baseline": 1.0,
+      "description": "GAMMA_SHAPE2 (delayed runoff unit hydrograph)"
+    },
+    {
+      "name": "par_x23",
+      "group": "convolution",
+      "units": "1/d",
+      "bounds": [
+        0.15,
+        1.5
+      ],
+      "baseline": 1.0,
+      "description": "GAMMA_SCALE2 (delayed runoff unit hydrograph)"
+    },
+    {
+      "name": "par_x24",
+      "group": "snowmelt",
+      "units": "mm/d/C",
+      "bounds": [
+        1.5,
+        3.0
+      ],
+      "baseline": 1.5,
+      "description": "MIN_MELT_FACTOR (HMETS winter melt factor)"
+    },
+    {
+      "name": "par_x25",
+      "group": "snowmelt",
+      "units": "mm/d/C",
+      "bounds": [
+        0.0,
+        5.0
+      ],
+      "baseline": 1.0,
+      "description": "Delta MAX_MELT_FACTOR; tied MAX_MELT = x24 + x25"
+    },
+    {
+      "name": "par_x26",
+      "group": "snowmelt",
+      "units": "degC",
+      "bounds": [
+        -1.0,
+        1.0
+      ],
+      "baseline": 0.0,
+      "description": "DD_MELT_TEMP (degree-day snowmelt base temp)"
+    },
+    {
+      "name": "par_x27",
+      "group": "snowmelt",
+      "units": "1/mm",
+      "bounds": [
+        0.01,
+        0.2
+      ],
+      "baseline": 0.1,
+      "description": "DD_AGGRADATION (seasonal melt factor aggradation)"
+    },
+    {
+      "name": "par_x28",
+      "group": "percolation",
+      "units": "1/d",
+      "bounds": [
+        1e-05,
+        0.02
+      ],
+      "baseline": 0.01,
+      "description": "PERC_COEFF TOPSOIL (soil-to-phreatic recharge)"
+    },
+    {
+      "name": "par_x29",
+      "group": "soil_storage",
+      "units": "m",
+      "bounds": [
+        0.0,
+        0.5
+      ],
+      "baseline": 0.1,
+      "description": "TOPSOIL thickness (m); initial storage = 500*x29 mm"
+    },
+    {
+      "name": "par_x30",
+      "group": "soil_storage",
+      "units": "m",
+      "bounds": [
+        0.0,
+        2.0
+      ],
+      "baseline": 0.1,
+      "description": "PHREATIC thickness (m); initial storage = 500*x30 mm"
+    },
+    {
+      "name": "par_x31",
+      "group": "rain_snow",
+      "units": "degC",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.0,
+      "description": "RAINSNOW_TEMP (HBV rain-snow transition temp)"
+    },
+    {
+      "name": "par_x32",
+      "group": "rain_snow",
+      "units": "degC",
+      "bounds": [
+        0.5,
+        4.0
+      ],
+      "baseline": 1.0,
+      "description": "RAINSNOW_DELTA (HBV rain-snow transition range)"
+    },
+    {
+      "name": "par_x33",
+      "group": "forcing_bias",
+      "units": "-",
+      "bounds": [
+        0.8,
+        1.2
+      ],
+      "baseline": 1.0,
+      "description": "RAINCORRECTION (gauge rainfall multiplier)"
+    },
+    {
+      "name": "par_x34",
+      "group": "forcing_bias",
+      "units": "-",
+      "bounds": [
+        0.8,
+        1.2
+      ],
+      "baseline": 1.0,
+      "description": "SNOWCORRECTION (gauge snowfall multiplier)"
+    },
+    {
+      "name": "par_x36",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5556,
+      "description": "Infiltration ProcessGroup weight r1 (HMETS/VIC/HBV)"
+    },
+    {
+      "name": "par_x37",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "Infiltration ProcessGroup weight r2 (HMETS/VIC/HBV)"
+    },
+    {
+      "name": "par_x38",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5556,
+      "description": "Quickflow ProcessGroup weight r1 (LINEAR/VIC/TOPMODEL)"
+    },
+    {
+      "name": "par_x39",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "Quickflow ProcessGroup weight r2 (LINEAR/VIC/TOPMODEL)"
+    },
+    {
+      "name": "par_x40",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "Evaporation ProcessGroup weight r1 (ALL vs TOPMODEL)"
+    },
+    {
+      "name": "par_x41",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "Baseflow ProcessGroup weight r1 (LINEAR vs POWER_LAW)"
+    },
+    {
+      "name": "par_x42",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5556,
+      "description": "SnowBalance ProcessGroup weight r1 (HMETS/SIMPLE/HBV)"
+    },
+    {
+      "name": "par_x43",
+      "group": "process_weight",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.5,
+      "description": "SnowBalance ProcessGroup weight r2 (HMETS/SIMPLE/HBV)"
+    }
+  ]
+}

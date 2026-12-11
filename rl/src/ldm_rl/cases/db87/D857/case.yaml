@@ -1,0 +1,200 @@
+case_id: d857
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-geo-cfor:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D857
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 2
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d857-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys:
+      - omegach2
+      - tau
+      bound_tol: 1.0e-12
+      param_names:
+      - omegabh2
+      - omegach2
+      - theta_MC_100
+      - tau
+      - logA
+      - ns
+      - A_planck
+      - calib_100T
+      - calib_217T
+      - A_cib_217
+      - xi_sz_cib
+      - A_sz
+      - ksz_norm
+      - ps_A_100_100
+      - ps_A_143_143
+      - ps_A_143_217
+      - ps_A_217_217
+      - gal545_A_100
+      - gal545_A_143
+      - gal545_A_143_217
+      - gal545_A_217
+      - galf_TE_A_100
+      - galf_TE_A_100_143
+      - galf_TE_A_100_217
+      - galf_TE_A_143
+      - galf_TE_A_143_217
+      - galf_TE_A_217
+      bounds:
+        omegabh2:
+        - 0.005
+        - 0.1
+        omegach2:
+        - 0.001
+        - 0.99
+        theta_MC_100:
+        - 0.5
+        - 10.0
+        tau:
+        - 0.01
+        - 0.8
+        logA:
+        - 1.61
+        - 3.91
+        ns:
+        - 0.8
+        - 1.2
+        A_planck:
+        - 0.9
+        - 1.1
+        calib_100T:
+        - 0.0
+        - 3.0
+        calib_217T:
+        - 0.0
+        - 3.0
+        A_cib_217:
+        - 0.0
+        - 200.0
+        xi_sz_cib:
+        - 0.0
+        - 1.0
+        A_sz:
+        - 0.0
+        - 10.0
+        ksz_norm:
+        - 0.0
+        - 10.0
+        ps_A_100_100:
+        - 0.0
+        - 400.0
+        ps_A_143_143:
+        - 0.0
+        - 400.0
+        ps_A_143_217:
+        - 0.0
+        - 400.0
+        ps_A_217_217:
+        - 0.0
+        - 400.0
+        gal545_A_100:
+        - 0.0
+        - 50.0
+        gal545_A_143:
+        - 0.0
+        - 50.0
+        gal545_A_143_217:
+        - 0.0
+        - 100.0
+        gal545_A_217:
+        - 0.0
+        - 400.0
+        galf_TE_A_100:
+        - 0.0
+        - 10.0
+        galf_TE_A_100_143:
+        - 0.0
+        - 10.0
+        galf_TE_A_100_217:
+        - 0.0
+        - 10.0
+        galf_TE_A_143:
+        - 0.0
+        - 10.0
+        galf_TE_A_143_217:
+        - 0.0
+        - 10.0
+        galf_TE_A_217:
+        - 0.0
+        - 10.0
+      groups:
+      - - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+      - - 6
+        - 7
+        - 8
+      - - 9
+        - 10
+        - 11
+        - 12
+        - 13
+        - 14
+        - 15
+        - 16
+      - - 17
+        - 18
+        - 19
+        - 20
+      - - 21
+        - 22
+        - 23
+        - 24
+        - 25
+        - 26
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

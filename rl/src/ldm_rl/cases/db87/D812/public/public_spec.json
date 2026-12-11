@@ -1,0 +1,173 @@
+{
+  "task_id": "D812",
+  "version": "1.0.0",
+  "title": "Egg Model 3D Channelized Subsurface Reservoir 80D Waterflooding Control Optimization (OPM Flow)",
+  "objective": {
+    "name": "waterflooding_npv_musd",
+    "direction": "maximize",
+    "units": "M$ (Million USD)",
+    "formula": "NPV = (300 * FOPT(3570d) - 40 * FWPT(3570d) - 10 * FWIT(3570d)) / (1.1^(30/365)) / 1e6",
+    "description": "Exact PET/Nilsen et al. (2024) 10-year waterflooding Net Present Value evaluated by full 3D two-phase porous-media PDE simulator OPM Flow on the 18,553-active-cell channelized Egg reservoir."
+  },
+  "submission_format": {
+    "path": "/workspace/candidate.json",
+    "schema": {
+      "injection_rates": "list of 80 finite floats in [0.0, 150.0] Sm^3/day (10 yearly periods x 8 injectors INJECT1..INJECT8, period-major order: rate[p*8 + w])"
+    }
+  },
+  "starter_baseline": {
+    "name": "Uniform 80.0 Sm^3/day water injection across all 8 injectors x 10 years",
+    "candidate": {
+      "injection_rates": [
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0,
+        80.0
+      ]
+    },
+    "verified_npv_musd": 54.175244
+  },
+  "well_geometry": {
+    "grid": "60 x 60 x 7 (18,553 active cells, dx=dy=8m, dz=4m, phi=0.20, channelized permeability)",
+    "injectors_ij": {
+      "INJECT1": [
+        5,
+        57
+      ],
+      "INJECT2": [
+        30,
+        53
+      ],
+      "INJECT3": [
+        2,
+        35
+      ],
+      "INJECT4": [
+        27,
+        29
+      ],
+      "INJECT5": [
+        50,
+        35
+      ],
+      "INJECT6": [
+        8,
+        9
+      ],
+      "INJECT7": [
+        32,
+        2
+      ],
+      "INJECT8": [
+        57,
+        6
+      ]
+    },
+    "producers_ij_fixed_bhp_300bar": {
+      "PROD1": [
+        16,
+        43
+      ],
+      "PROD2": [
+        35,
+        40
+      ],
+      "PROD3": [
+        23,
+        16
+      ],
+      "PROD4": [
+        43,
+        18
+      ]
+    },
+    "injector_max_bhp_bar": 420.0,
+    "producer_bhp_bar": 300.0,
+    "control_step_days": 360,
+    "evaluation_horizon_days": 3570
+  },
+  "guardrails": {
+    "exact_dim": 80,
+    "bounds_sm3_day": [
+      0.0,
+      150.0
+    ],
+    "strict_opm_flow_convergence": "Full 3D two-phase Darcy PDE must converge cleanly in OPM Flow to >= 3570 days."
+  }
+}

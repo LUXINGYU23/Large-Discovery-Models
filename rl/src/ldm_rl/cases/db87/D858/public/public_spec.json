@@ -1,0 +1,1894 @@
+{
+  "task_id": "D858",
+  "name": "Gastric Cancer EGFR/c-MET Signaling ODE Calibration (136D, Raimundez_PCB2020 AMICI C++ CVODES)",
+  "discipline": "Mechanistic systems biology & oncology / stiff signaling ODE MAP inference",
+  "objective_name": "neg_log_posterior_nlp",
+  "objective_direction": "minimize",
+  "objective_units": "nats (-ln L - ln p)",
+  "baseline_objective": 77392.4213,
+  "baseline_candidate": {
+    "params": {
+      "KD_EGFR_CET": -0.4089,
+      "KD_EGFR_EGF": 0.301,
+      "KD_METinh": 0.0,
+      "d_AKTtotal__MKN1_2_HS746T": 0.0,
+      "d_AKTtotal__fm_2_hm": 0.0,
+      "d_MAPKtotal__MKN1_2_HS746T": 0.0,
+      "d_MAPKtotal__fm_2_hm": 0.0,
+      "d_MPI3Ktotal__fm_2_hm": 0.0,
+      "d_PI3Ktotal__fm_2_hm": 0.0,
+      "d_RAStotal__MKN1_2_HS746T": 0.0,
+      "d_RAStotal__fm_2_hm": 0.0,
+      "d_kdeg_membran__MKN1_2_HS746T": 0.0,
+      "d_kdeg_pEGFR_EGF_2_i__MKN1_2_HS746T": 0.0,
+      "d_kexp_pEGFR_EGF_2_i__MKN1_2_HS746T": 0.0,
+      "d_kimp_pEGFR_EGF_2__MKN1_2_HS746T": 0.0,
+      "d_ksyn_EGFR__MKN1_2_HS746T": 0.0,
+      "d_ksyn_EGFR__fm_2_hm": 0.0,
+      "d_ksyn_MMET__fm_2_hm": 0.0,
+      "ka_AKT__MKN1": 0.0,
+      "ka_MAPK__MKN1": 0.0,
+      "ka_PI3K__basal": 0.0,
+      "ka_PI3K__pEGFR_EGF_2": 0.0,
+      "ka_RAS__basal__MKN1": 0.0,
+      "ka_RAS__pEGFR_EGF_2__MKN1": 0.0,
+      "kbin_EGFR_CET": 0.0,
+      "kbin_EGFR_EGF": 0.0,
+      "kdeg_membran__MKN1": 0.0,
+      "kdeg_pEGFR_EGF_2_i__MKN1": 0.0,
+      "kdim_EGFR_EGF": 0.0,
+      "kdim_MMET": 0.0,
+      "kdim_MMET_EGFR": 0.0,
+      "kdim_MMETinh": 0.0,
+      "kexp_pEGFR_EGF_2_i__MKN1": 0.0,
+      "ki_AKT__MKN1": 1.9542,
+      "ki_MAPK": 0.0,
+      "ki_PI3K__MKN1": 0.0,
+      "ki_RAS__MKN1": 0.0,
+      "kimp_pEGFR_EGF_2__MKN1": -0.6021,
+      "kpho_EGFR_EGF": 0.0,
+      "kpho_MMET": 0.0,
+      "kpho_MMET_EGFR": 0.0,
+      "ksyn_MMET__HS746T_fm": 0.0,
+      "s_EGFR_ID10_HS746T_FM_EGF": 0.0,
+      "s_EGFR_ID10_HS746T_FM_EGF_CET": 0.0,
+      "s_EGFR_ID12_MKN1_FM_HM": 0.0,
+      "s_EGFR_ID3_HS746T_FM": 0.0,
+      "s_EGFR_ID3_MKN1_FM": 0.0,
+      "s_EGFR_ID4_HS746T_HM_3min": 0.0,
+      "s_EGFR_ID4_MKN1_HM_3min": 0.0,
+      "s_MMET_ID10_HS746T_FM_EGF": 0.0,
+      "s_MMET_ID10_HS746T_FM_EGF_CET": 0.0,
+      "s_pAKT_ID12_MKN1_FM_HM": 0.0,
+      "s_pAKT_ID2_HS746T_HM": 0.0,
+      "s_pAKT_ID2_MKN1_HM": 0.0,
+      "s_pAKT_ID5_MKN1_FM_15min": 0.0,
+      "s_pAKT_ID5_MKN1_FM_1min": 0.0,
+      "s_pAKT_ID5_MKN1_FM_240min": 0.0,
+      "s_pAKT_ID5_MKN1_FM_3min": 0.0,
+      "s_pAKT_ID7_HS746T_FM_15min": 0.0,
+      "s_pAKT_ID7_HS746T_FM_1min": 0.0,
+      "s_pAKT_ID7_HS746T_FM_240min": 0.0,
+      "s_pAKT_ID7_HS746T_FM_3min": 0.0,
+      "s_pAKT_ID8_HS746T_HM_15min": 0.0,
+      "s_pAKT_ID8_HS746T_HM_1min": 0.0,
+      "s_pAKT_ID8_HS746T_HM_240min": 0.0,
+      "s_pAKT_ID8_HS746T_HM_3min": 0.0,
+      "s_pAKT_ID9_HS746T_FM": 0.0,
+      "s_pAKT_ID9_HS746T_HM_30EGF": 0.0,
+      "s_pAKT_ID9_HS746T_HM_5EGF": 0.0,
+      "s_pEGFR_ID10_HS746T_FM_EGF": 0.0,
+      "s_pEGFR_ID10_HS746T_FM_EGF_CET": 0.0,
+      "s_pEGFR_ID12_MKN1_FM_HM": 0.0,
+      "s_pEGFR_ID2_HS746T_HM": 0.0,
+      "s_pEGFR_ID2_MKN1_HM": 0.0,
+      "s_pEGFR_ID3_HS746T_FM": 0.0,
+      "s_pEGFR_ID3_MKN1_FM": 0.0,
+      "s_pEGFR_ID4_HS746T_HM_3min": 0.0,
+      "s_pEGFR_ID4_MKN1_HM_3min": 0.0,
+      "s_pEGFR_ID5_MKN1_FM_15min": 0.0,
+      "s_pEGFR_ID5_MKN1_FM_1min": 0.0,
+      "s_pEGFR_ID5_MKN1_FM_240min": 0.0,
+      "s_pEGFR_ID5_MKN1_FM_3min": 0.0,
+      "s_pEGFR_ID6_MKN1_HM_15min": 0.0,
+      "s_pEGFR_ID6_MKN1_HM_1min": 0.0,
+      "s_pEGFR_ID6_MKN1_HM_240min": 0.0,
+      "s_pEGFR_ID6_MKN1_HM_3min": 0.0,
+      "s_pEGFR_ID7_HS746T_FM_15min": 0.0,
+      "s_pEGFR_ID7_HS746T_FM_1min": 0.0,
+      "s_pEGFR_ID7_HS746T_FM_240min": 0.0,
+      "s_pEGFR_ID7_HS746T_FM_3min": 0.0,
+      "s_pEGFR_ID8_HS746T_HM_15min": 0.0,
+      "s_pEGFR_ID8_HS746T_HM_1min": 0.0,
+      "s_pEGFR_ID8_HS746T_HM_240min": 0.0,
+      "s_pEGFR_ID8_HS746T_HM_3min": 0.0,
+      "s_pEGFR_ID9_HS746T_FM": 0.0,
+      "s_pEGFR_ID9_HS746T_HM_30EGF": 0.0,
+      "s_pEGFR_ID9_HS746T_HM_5EGF": 0.0,
+      "s_pEGFR_ID9b_MKN1_HM_1EGF": 0.0,
+      "s_pEGFR_ID9b_MKN1_HM_5EGF": 0.0,
+      "s_pMAPK_ID10_HS746T_FM_EGF": 0.0,
+      "s_pMAPK_ID10_HS746T_FM_EGF_CET": 0.0,
+      "s_pMAPK_ID12_MKN1_FM_HM": 0.0,
+      "s_pMAPK_ID2_HS746T_HM": 0.0,
+      "s_pMAPK_ID2_MKN1_HM": 0.0,
+      "s_pMAPK_ID5_MKN1_FM_15min": 0.0,
+      "s_pMAPK_ID5_MKN1_FM_1min": 0.0,
+      "s_pMAPK_ID5_MKN1_FM_240min": 0.0,
+      "s_pMAPK_ID5_MKN1_FM_3min": 0.0,
+      "s_pMAPK_ID7_HS746T_FM_15min": 0.0,
+      "s_pMAPK_ID7_HS746T_FM_1min": 0.0,
+      "s_pMAPK_ID7_HS746T_FM_240min": 0.0,
+      "s_pMAPK_ID7_HS746T_FM_3min": 0.0,
+      "s_pMAPK_ID8_HS746T_HM_15min": 0.0,
+      "s_pMAPK_ID8_HS746T_HM_1min": 0.0,
+      "s_pMAPK_ID8_HS746T_HM_240min": 0.0,
+      "s_pMAPK_ID8_HS746T_HM_3min": 0.0,
+      "s_pMAPK_ID9_HS746T_FM": 0.0,
+      "s_pMAPK_ID9_HS746T_HM_30EGF": 0.0,
+      "s_pMAPK_ID9_HS746T_HM_5EGF": 0.0,
+      "s_pMAPK_ID9b_MKN1_HM_1EGF": 0.0,
+      "s_pMAPK_ID9b_MKN1_HM_5EGF": 0.0,
+      "xi_ka_PI3K_pMMET_2": 0.0,
+      "xi_ka_PI3K_pMMET_pEGFR": 0.0,
+      "xi_ka_RAS_pMMET_2": 0.0,
+      "xi_ka_RAS_pMMET_pEGFR": 0.0,
+      "xi_kdeg_pMMET_2_i": 0.0,
+      "xi_kdeg_pMMET_pEGFR_i": 0.0,
+      "xi_kdim_MMET": 0.0,
+      "xi_kdim_MMET_EGFR": 0.0,
+      "xi_kexp_pMMET_2_i": 0.0,
+      "xi_kexp_pMMET_pEGFR_i": 0.0,
+      "xi_ki_MPI3K": -1.0,
+      "xi_kimp_pMMET_2": 0.0,
+      "xi_kimp_pMMET_pEGFR": 0.0,
+      "xi_kpho_MMET": 0.0,
+      "xi_kpho_MMET_EGFR": 0.0
+    }
+  },
+  "dim": 136,
+  "biological_system": {
+    "model": "Raimundez_PCB2020 (MKN1 & Hs746T gastric cancer cell lines, EGFR/c-MET/PI3K/AKT/RAS/MAPK signaling)",
+    "ode_states": 22,
+    "simulation_conditions": 170,
+    "steady_state_preequilibrations": 4,
+    "experimental_measurements": 627,
+    "estimated_noise_parameters": 0,
+    "parameter_groups": {
+      "signaling_kinetics_and_affinities": 27,
+      "mmet_modulator_ratios_xi": 15,
+      "cell_line_medium_deltas_d": 15,
+      "western_blot_observable_scalings_s": 79
+    }
+  },
+  "parameters": [
+    {
+      "name": "KD_EGFR_CET",
+      "group": "receptor_affinity",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        -0.4089,
+        0.2
+      ],
+      "baseline": -0.4089
+    },
+    {
+      "name": "KD_EGFR_EGF",
+      "group": "receptor_affinity",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.301,
+        0.2
+      ],
+      "baseline": 0.301
+    },
+    {
+      "name": "KD_METinh",
+      "group": "receptor_affinity",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "d_AKTtotal__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_AKTtotal__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_MAPKtotal__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_MAPKtotal__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_MPI3Ktotal__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_PI3Ktotal__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_RAStotal__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_RAStotal__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_kdeg_membran__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_kdeg_pEGFR_EGF_2_i__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_kexp_pEGFR_EGF_2_i__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_kimp_pEGFR_EGF_2__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_ksyn_EGFR__MKN1_2_HS746T",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_ksyn_EGFR__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "d_ksyn_MMET__fm_2_hm",
+      "group": "cell_line_medium_delta",
+      "scale": "lin",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "laplace",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_AKT__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_MAPK__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_PI3K__basal",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_PI3K__pEGFR_EGF_2",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_RAS__basal__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ka_RAS__pEGFR_EGF_2__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kbin_EGFR_CET",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kbin_EGFR_EGF",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdeg_membran__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdeg_pEGFR_EGF_2_i__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdim_EGFR_EGF",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdim_MMET",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdim_MMET_EGFR",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kdim_MMETinh",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kexp_pEGFR_EGF_2_i__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ki_AKT__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        1.9542,
+        0.2
+      ],
+      "baseline": 1.9542
+    },
+    {
+      "name": "ki_MAPK",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ki_PI3K__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ki_RAS__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kimp_pEGFR_EGF_2__MKN1",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        -0.6021,
+        0.2
+      ],
+      "baseline": -0.6021
+    },
+    {
+      "name": "kpho_EGFR_EGF",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kpho_MMET",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "kpho_MMET_EGFR",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "ksyn_MMET__HS746T_fm",
+      "group": "signaling_kinetics",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID10_HS746T_FM_EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID10_HS746T_FM_EGF_CET",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID12_MKN1_FM_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID3_HS746T_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID3_MKN1_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID4_HS746T_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_EGFR_ID4_MKN1_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_MMET_ID10_HS746T_FM_EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_MMET_ID10_HS746T_FM_EGF_CET",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID12_MKN1_FM_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID2_HS746T_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID2_MKN1_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID5_MKN1_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID5_MKN1_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID5_MKN1_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID5_MKN1_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID7_HS746T_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID7_HS746T_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID7_HS746T_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID7_HS746T_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID8_HS746T_HM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID8_HS746T_HM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID8_HS746T_HM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID8_HS746T_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID9_HS746T_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID9_HS746T_HM_30EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pAKT_ID9_HS746T_HM_5EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID10_HS746T_FM_EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID10_HS746T_FM_EGF_CET",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID12_MKN1_FM_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID2_HS746T_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID2_MKN1_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID3_HS746T_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID3_MKN1_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID4_HS746T_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID4_MKN1_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID5_MKN1_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID5_MKN1_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID5_MKN1_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID5_MKN1_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID6_MKN1_HM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID6_MKN1_HM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID6_MKN1_HM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID6_MKN1_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID7_HS746T_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID7_HS746T_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID7_HS746T_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID7_HS746T_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID8_HS746T_HM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID8_HS746T_HM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID8_HS746T_HM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID8_HS746T_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID9_HS746T_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID9_HS746T_HM_30EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID9_HS746T_HM_5EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID9b_MKN1_HM_1EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pEGFR_ID9b_MKN1_HM_5EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID10_HS746T_FM_EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID10_HS746T_FM_EGF_CET",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID12_MKN1_FM_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID2_HS746T_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID2_MKN1_HM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID5_MKN1_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID5_MKN1_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID5_MKN1_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID5_MKN1_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID7_HS746T_FM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID7_HS746T_FM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID7_HS746T_FM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID7_HS746T_FM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID8_HS746T_HM_15min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID8_HS746T_HM_1min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID8_HS746T_HM_240min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID8_HS746T_HM_3min",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID9_HS746T_FM",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID9_HS746T_HM_30EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID9_HS746T_HM_5EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID9b_MKN1_HM_1EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "s_pMAPK_ID9b_MKN1_HM_5EGF",
+      "group": "observable_scaling",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_ka_PI3K_pMMET_2",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_ka_PI3K_pMMET_pEGFR",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_ka_RAS_pMMET_2",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_ka_RAS_pMMET_pEGFR",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kdeg_pMMET_2_i",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kdeg_pMMET_pEGFR_i",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kdim_MMET",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kdim_MMET_EGFR",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kexp_pMMET_2_i",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kexp_pMMET_pEGFR_i",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_ki_MPI3K",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        0.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        -1.0,
+        3.0
+      ],
+      "baseline": -1.0
+    },
+    {
+      "name": "xi_kimp_pMMET_2",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kimp_pMMET_pEGFR",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "prior_type": "parameterScaleNormal",
+      "prior_params": [
+        0.0,
+        3.0
+      ],
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kpho_MMET",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    },
+    {
+      "name": "xi_kpho_MMET_EGFR",
+      "group": "mmet_modulator_ratio",
+      "scale": "log10",
+      "bounds": [
+        -5.0,
+        3.0
+      ],
+      "prior_type": "uniform",
+      "prior_params": null,
+      "baseline": 0.0
+    }
+  ]
+}

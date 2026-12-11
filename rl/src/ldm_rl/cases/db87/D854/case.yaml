@@ -1,0 +1,167 @@
+case_id: d854
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-pysci-ext:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D854
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d854-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys:
+      - gamma_CaDynamics_E2.axonal
+      - decay_CaDynamics_E2.axonal
+      - gamma_CaDynamics_E2.somatic
+      - decay_CaDynamics_E2.somatic
+      bound_tol: 1.0e-12
+      param_names:
+      - gNaTs2_tbar_NaTs2_t.apical
+      - gSKv3_1bar_SKv3_1.apical
+      - gImbar_Im.apical
+      - gNaTa_tbar_NaTa_t.axonal
+      - gNap_Et2bar_Nap_Et2.axonal
+      - gK_Pstbar_K_Pst.axonal
+      - gK_Tstbar_K_Tst.axonal
+      - gSK_E2bar_SK_E2.axonal
+      - gSKv3_1bar_SKv3_1.axonal
+      - gCa_HVAbar_Ca_HVA.axonal
+      - gCa_LVAstbar_Ca_LVAst.axonal
+      - gamma_CaDynamics_E2.axonal
+      - decay_CaDynamics_E2.axonal
+      - gNaTs2_tbar_NaTs2_t.somatic
+      - gSKv3_1bar_SKv3_1.somatic
+      - gSK_E2bar_SK_E2.somatic
+      - gCa_HVAbar_Ca_HVA.somatic
+      - gCa_LVAstbar_Ca_LVAst.somatic
+      - gamma_CaDynamics_E2.somatic
+      - decay_CaDynamics_E2.somatic
+      bounds:
+        gNaTs2_tbar_NaTs2_t.apical:
+        - 0.0
+        - 0.04
+        gSKv3_1bar_SKv3_1.apical:
+        - 0.0
+        - 0.04
+        gImbar_Im.apical:
+        - 0.0
+        - 0.001
+        gNaTa_tbar_NaTa_t.axonal:
+        - 0.0
+        - 4.0
+        gNap_Et2bar_Nap_Et2.axonal:
+        - 0.0
+        - 4.0
+        gK_Pstbar_K_Pst.axonal:
+        - 0.0
+        - 1.0
+        gK_Tstbar_K_Tst.axonal:
+        - 0.0
+        - 0.1
+        gSK_E2bar_SK_E2.axonal:
+        - 0.0
+        - 0.1
+        gSKv3_1bar_SKv3_1.axonal:
+        - 0.0
+        - 2.0
+        gCa_HVAbar_Ca_HVA.axonal:
+        - 0.0
+        - 0.001
+        gCa_LVAstbar_Ca_LVAst.axonal:
+        - 0.0
+        - 0.01
+        gamma_CaDynamics_E2.axonal:
+        - 0.0005
+        - 0.05
+        decay_CaDynamics_E2.axonal:
+        - 20.0
+        - 1000.0
+        gNaTs2_tbar_NaTs2_t.somatic:
+        - 0.0
+        - 1.0
+        gSKv3_1bar_SKv3_1.somatic:
+        - 0.0
+        - 1.0
+        gSK_E2bar_SK_E2.somatic:
+        - 0.0
+        - 0.1
+        gCa_HVAbar_Ca_HVA.somatic:
+        - 0.0
+        - 0.001
+        gCa_LVAstbar_Ca_LVAst.somatic:
+        - 0.0
+        - 0.01
+        gamma_CaDynamics_E2.somatic:
+        - 0.0005
+        - 0.05
+        decay_CaDynamics_E2.somatic:
+        - 20.0
+        - 1000.0
+      groups:
+      - - 0
+        - 1
+        - 2
+      - - 3
+        - 4
+        - 5
+        - 6
+        - 7
+        - 8
+        - 9
+        - 10
+        - 11
+        - 12
+      - - 13
+        - 14
+        - 15
+        - 16
+        - 17
+        - 18
+        - 19
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ei_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

@@ -1,0 +1,66 @@
+case_id: d830
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-pysci-np1:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D830
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: MixedVectorEncoder
+    version: db87-d830-v1
+    params:
+      mode: d830_acopf
+      continuous_fields:
+      - key: gen_p_mw
+        length: 53
+      - key: gen_vm_pu
+        length: 53
+      - key: slack_vm_pu
+        length: 1
+      discrete_fields:
+      - key: trafo_tap_pos
+        length: 13
+  gp:
+    kernel: additive_cat_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ts_batch
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

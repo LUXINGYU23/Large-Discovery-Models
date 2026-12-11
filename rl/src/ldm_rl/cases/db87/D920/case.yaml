@@ -1,0 +1,61 @@
+case_id: d920
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: maximize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-bio-rna:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D920
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: DiscreteSubsetEncoder
+    version: db87-d920-v1
+    params:
+      mode: unsigned_names
+      key: knockout_reactions
+      vocab_file: public_spec.json
+      vocab_key: candidate_reactions
+      min_count: 1
+      max_count: 8
+  gp:
+    kernel: tanimoto
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

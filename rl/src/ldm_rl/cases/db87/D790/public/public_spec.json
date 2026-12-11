@@ -1,0 +1,31 @@
+{
+  "task_id": "D790",
+  "challenge": "Tartarus Reactivity: Intramolecular Double-Hydrogen Transfer (Dyotropic Rearrangement) in syn-Sesquinorbornene Derivatives (Nigam et al., NeurIPS 2023 Table 4)",
+  "physics": "3D quantum-chemical transition-state barrier and reaction thermodynamics (GFN2-xTB + Polanyi geodesic-interpolation TS + Berny TS optimization + EllipticEnvelope saddle-point verification) with deterministic RDKit ETKDGv3(seed=42) + MMFF94 conformer initialization",
+  "objective": "Minimize Ea + Er (kcal/mol), where Ea = E(TS) - E(Reactant) is the activation barrier and Er = E(Product) - E(Reactant) is the reaction energy",
+  "constraints": {
+    "sa_score_max": 6.0,
+    "max_heavy_atoms": 85,
+    "allowed_elements": [
+      "H",
+      "B",
+      "C",
+      "N",
+      "O",
+      "F",
+      "Si",
+      "P",
+      "S",
+      "Cl",
+      "Br",
+      "I"
+    ],
+    "neutral_closed_shell_single_component": true,
+    "must_preserve_syn_sesquinorbornene_core": true,
+    "no_tartarus_substructure_violations": true,
+    "valid_3d_transition_state_convergence": true
+  },
+  "core_reference_smiles": "C1=CC2CC1C13CC21C1CC3CC1",
+  "baseline_smiles": "C=C1C23C4CCC(C4)C12C1C=CC3C1(N)Cc1ccccc1",
+  "baseline_Ea_plus_Er_kcal_mol": 87.826031
+}

@@ -108,7 +108,7 @@ class CaseAdapter:
         if isinstance(value, Candidate):
             return value
         if isinstance(value, Path):
-            payload = value.read_text(encoding="utf-8")
+            payload = value.read_bytes().decode("utf-8")
         elif isinstance(value, dict):
             payload = json.dumps(value, ensure_ascii=False)
         else:

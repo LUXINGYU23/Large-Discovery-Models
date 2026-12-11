@@ -128,3 +128,29 @@ def test_additive_molecular_groups_are_distinct_and_serializable():
     with pytest.raises(ValueError, match='partition'):
         ModularGPSurrogate(obs, kernel_kind='additive_tanimoto_matern52', tanimoto_dims=(0, 1),
                            continuous_dims=(2, 3, 4), continuous_groups=((2, 3), (3, 4)))
+
+
+@pytest.mark.parametrize('cat,groups', [
+    ((0,), (tuple(range(1, 6)), tuple(range(6, 11)))),
+    (tuple(range(10)), (tuple(range(10, 14)), tuple(range(14, 17)), tuple(range(17, 22)),
+                        tuple(range(22, 24)), tuple(range(24, 28)))),
+])
+def test_additive_categorical_grouped_replay(cat, groups):
+    cont = tuple(i for group in groups for i in group)
+    x = np.array([[float((i + j) % 3) for j in range(len(cat) + len(cont))] for i in range(4)])
+    obs = [BOObservation.scalar(str(i), float(i % 3), row) for i, row in enumerate(x)]
+    gp = ModularGPSurrogate(obs, kernel_kind='additive_cat_grouped_ard_matern52',
+                            categorical_dims=cat, continuous_dims=cont, continuous_groups=groups)
+    assert [c['type'] for c in gp.kernel['components']] == ['categorical', 'ard_matern52']
+    z = (x - gp.x_mean) / gp.x_std
+    cross = kernel_matrix(z, gp.Xz, gp.kernel)
+    projected = np.linalg.solve(gp.L, cross.T)
+    expected_mean = gp.y_mean + cross @ gp.alpha * gp.y_std
+    expected_cov = (kernel_matrix(z, z, gp.kernel) - projected.T @ projected) * gp.y_std ** 2
+    mean, cov = gp_joint({'available': True, **gp.snapshot_fields()}, x)
+    np.testing.assert_allclose(mean, expected_mean, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(cov, expected_cov, rtol=0, atol=1e-12)
+    for bad in (groups[:-1], groups + ((),), groups + (groups[0],)):
+        with pytest.raises(ValueError, match='partition'):
+            ModularGPSurrogate(obs, kernel_kind='additive_cat_grouped_ard_matern52',
+                               categorical_dims=cat, continuous_dims=cont, continuous_groups=bad)

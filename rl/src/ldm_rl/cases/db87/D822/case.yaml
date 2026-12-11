@@ -1,0 +1,67 @@
+case_id: d822
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: maximize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-conda-phys:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D822
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: MixedVectorEncoder
+    version: db87-d822-v1
+    params:
+      mode: d822_laminate
+      key: half_stack
+      length: 27
+      alphabet:
+      - -60
+      - -45
+      - -30
+      - 0
+      - 30
+      - 45
+      - 60
+      - 90
+  gp:
+    kernel: additive_cat_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

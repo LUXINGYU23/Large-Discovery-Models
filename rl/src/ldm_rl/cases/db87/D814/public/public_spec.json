@@ -1,0 +1,60 @@
+{
+  "task_id": "D814",
+  "version": "1.0.0",
+  "title": "Morita-Baylis-Hillman (MBH) Tertiary Amine Organocatalyst De Novo Quantum Transition-State Design",
+  "objective_direction": "minimize",
+  "objective_units": "kcal/mol",
+  "reaction": "Morita-Baylis-Hillman (MBH) reaction of p-nitrobenzaldehyde + methyl acrylate in methanol; rate-determining methanol-assisted proton-transfer transition state (TS3)",
+  "quantum_engine": "PySCF 2.15.1 RI-r2SCAN/def2-SVP + SMD(methanol) single-point barrier on GFN2-xTB 6.8.0 (GBSA methanol) constrained TS3 conformer geometries",
+  "baseline": {
+    "name": "DABCO (1,4-diazabicyclo[2.2.2]octane)",
+    "smiles": "C1CN2CCN1CC2",
+    "Ea_TS3_kcal_mol": 21.35104
+  },
+  "schema": {
+    "smiles": "Valid neutral single-component organic SMILES string containing at least one nucleophilic aliphatic tertiary amine"
+  },
+  "guardrails": {
+    "allowed_elements": [
+      "H",
+      "C",
+      "N",
+      "O",
+      "F",
+      "S",
+      "Cl"
+    ],
+    "mw_min_Da": 70.0,
+    "mw_max_Da": 320.0,
+    "heavy_atoms_min": 6,
+    "heavy_atoms_max": 22,
+    "max_sa_score": 3.5,
+    "max_rotatable_bonds": 10,
+    "max_logp": 4.5,
+    "max_bond_covalent_ratio": 1.3,
+    "min_bond_covalent_ratio": 0.75,
+    "min_nonbonded_heavy_dist_A": 1.75,
+    "ea_min_kcal_mol": 5.0,
+    "ea_max_kcal_mol": 50.0
+  },
+  "forbidden_motifs": [
+    "carboxylic_acid",
+    "sulfonic_or_sulfinic_acid",
+    "aldehyde",
+    "acyl_or_sulfonyl_halide",
+    "anhydride",
+    "isocyanate_or_isothiocyanate",
+    "peroxide",
+    "N_N_bond",
+    "N_O_bond",
+    "alkyne",
+    "epoxide_or_aziridine_3ring",
+    "free_thiol_or_thiocarbonyl",
+    "michael_enone_acyclic",
+    "amidine_or_guanidine",
+    "nitrile",
+    "hemiacetal_aminal_gemdiol",
+    "aliphatic_halide"
+  ],
+  "source_paper_doi": "10.1002/anie.202218565"
+}

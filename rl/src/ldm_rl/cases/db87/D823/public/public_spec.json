@@ -1,0 +1,37 @@
+{
+  "task_id": "D823",
+  "objective_name": "regularized_tof_mse_loss",
+  "objective_direction": "minimize",
+  "objective_units": "loss",
+  "param_names": [
+    "TS12",
+    "TS16",
+    "TS47",
+    "TS49",
+    "Cl*",
+    "H*",
+    "CH3CH3*",
+    "CH3CH2*",
+    "ClCH2CH2Cl*",
+    "ClCH2CH2*"
+  ],
+  "bounds_kJ_mol": [
+    -30.0,
+    30.0
+  ],
+  "reg_lambda": 2.5,
+  "n_experimental_points": 20,
+  "baseline_delta_kJ_mol": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "baseline_obj": 968.764542
+}

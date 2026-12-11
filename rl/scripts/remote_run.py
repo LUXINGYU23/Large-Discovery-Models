@@ -26,6 +26,7 @@ DEFAULT_H20_TARGET = {
 
 SUPPORTED_DRIVERS = ('ssh', 'delta_sandbox')
 _ENV_KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+RL_ONLY_ARCHIVE_PATHS = ('rl', 'ldm_tts', 'harnesses', 'pyproject.toml', 'README.md', 'LICENSE')
 
 
 class _Interrupted(BaseException):
@@ -165,7 +166,7 @@ fi'''
             raise SystemExit('archive upload failed')
 
 
-def build_ssh_script(target, sha, slot, threads, timeout, no_venv, command, ds_path_remote):
+def build_ssh_script(target, sha, slot, threads, timeout, no_venv, command, ds_path_remote, compressed=False):
     """Build the bash script executed on an SSH target."""
     work_root_raw = target.get('work_root')
     if not isinstance(work_root_raw, str) or not work_root_raw.strip():
@@ -196,6 +197,8 @@ export PATH="$UV_PROJECT_ENVIRONMENT/bin:$PATH"
     cuda_export = '' if cuda_visible is None else f' CUDA_VISIBLE_DEVICES={shlex.quote(str(cuda_visible))}'
     exec_prefix = f'timeout {timeout}' if nice is None else f'timeout {timeout} nice -n {int(nice)}'
 
+    tar_extract = 'tar -xzf - -C "$snapshot"' if compressed else 'tar -xf - -C "$snapshot"'
+
     return f'''set -eu
 mkdir -p {q_wt} {q_tmp} {q_cache}
 finish() {{
@@ -209,7 +212,7 @@ snapshot=$(mktemp -d {shlex.quote(f'{work_root}/wt/{slot}-{sha[:8]}-XXXXXX')})
 exec 9>"$snapshot/.running"
 flock -s 9
 runtmp=$(mktemp -d {shlex.quote(f'{work_root}/tmp/{slot}-XXXXXX')})
-tar -xf - -C "$snapshot"
+{tar_extract}
 echo HEAD={sha}
 # Never remove an active snapshot; keep at least the three newest for this slot.
 (
@@ -262,6 +265,7 @@ def run_ssh_target(target_name, target, worktree, sha, args, command):
                 ds,
             )
 
+    rl_only = bool(getattr(args, 'rl_only', False))
     script = build_ssh_script(
         target=target,
         sha=sha,
@@ -271,8 +275,14 @@ def run_ssh_target(target_name, target, worktree, sha, args, command):
         no_venv=args.no_venv,
         command=command,
         ds_path_remote=ds,
+        compressed=rl_only,
     )
-    with subprocess.Popen(['git', '-C', str(worktree), 'archive', sha], stdout=subprocess.PIPE) as source:
+    archive_cmd = ['git', '-C', str(worktree), 'archive']
+    if rl_only:
+        archive_cmd += ['--format=tar.gz', sha, '--', *RL_ONLY_ARCHIVE_PATHS]
+    else:
+        archive_cmd.append(sha)
+    with subprocess.Popen(archive_cmd, stdout=subprocess.PIPE) as source:
         result = run_ssh(relay, inner, script, stdin=source.stdout)
         source.stdout.close()
         source.wait()
@@ -714,6 +724,8 @@ def build_parser():
     parser.add_argument('--ds-path', default=os.environ.get('LDMRL_DS_PATH'),
                         help='local Discovery Suite source if the remote cache is absent (or LDMRL_DS_PATH)')
     parser.add_argument('--no-venv', action='store_true', help='skip Python environment setup')
+    parser.add_argument('--rl-only', action='store_true',
+                        help='archive only rl/ldm_tts/harnesses with gzip compression for SSH targets')
     parser.add_argument('--threads', type=int, default=4)
     parser.add_argument('--timeout', type=int, default=5400)
     parser.add_argument('--max-life', type=int, help='Delta sandbox lifetime in minutes')

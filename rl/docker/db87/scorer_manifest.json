@@ -1,0 +1,1860 @@
+{
+  "version": 1,
+  "tasks": {
+    "D049": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/np123/bin/python",
+      "adapter": "model_objective",
+      "valid_key": null,
+      "objective_key": "guaranteed_gain_W_m2",
+      "direction": "maximize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -13.42859347,
+        "incumbent_objective": 0.0,
+        "source": "reference_metrics.json: derived guaranteed gain",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D218": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/np123/bin/python",
+      "adapter": "score_grade_path",
+      "valid_key": "valid",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.3325824521,
+        "incumbent_objective": 0.702135751,
+        "source": "check_contract.py and oracle_verification.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D304": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np24_fc/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 35.85619183374929,
+        "incumbent_objective": 8.385155493172606,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.0001
+      }
+    },
+    "D305": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.1980303616270877,
+        "incumbent_objective": 0.05648117917984563,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 9.999999999999999e-06
+      }
+    },
+    "D313": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/np126/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 737883.0985079054,
+        "incumbent_objective": 882383.3040320876,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.008823833040320877
+      }
+    },
+    "D507": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 2.4229622841428764,
+        "incumbent_objective": 51.090442922668714,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 9.999999999999999e-06
+      }
+    },
+    "D512": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
+        "XTBHOME": "/opt/chem",
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -0.8423579159181207,
+        "incumbent_objective": 7.623352271178593,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D513": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
+        "XTBHOME": "/opt/chem",
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 13.169008826850735,
+        "incumbent_objective": 29.458107601837185,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D514": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
+        "XTBHOME": "/opt/chem"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -5.7,
+        "incumbent_objective": -9.9,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D515": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
+        "XTBHOME": "/opt/chem"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -7.8,
+        "incumbent_objective": -10.5,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D516": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
+        "XTBHOME": "/opt/chem"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -4.8,
+        "incumbent_objective": -8.3,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D517": {
+      "pack": "s5_aero_struct",
+      "venv_python": "/opt/venvs/aero/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/su2/bin:/usr/local/bin:/usr/bin:/bin",
+        "SU2_RUN": "/opt/su2/bin",
+        "PYTHONPATH": "/opt/su2/bin",
+        "SU2_OMP_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 457.0522457,
+        "incumbent_objective": 108.1365321,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.1
+      }
+    },
+    "D518": {
+      "pack": "s5_aero_struct",
+      "venv_python": "/opt/venvs/aero/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/su2/bin:/usr/local/bin:/usr/bin:/bin",
+        "SU2_RUN": "/opt/su2/bin",
+        "PYTHONPATH": "/opt/su2/bin",
+        "SU2_OMP_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 215.0117235,
+        "incumbent_objective": 30.77048711,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.1
+      }
+    },
+    "D525": {
+      "pack": "s7_py312_optics",
+      "venv_python": "/opt/venvs/rna312/bin/python",
+      "adapter": "evaluate_py_d525",
+      "valid_key": null,
+      "objective_key": "score",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.08188388210661018,
+        "incumbent_objective": 0.28547336661204264,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D533": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/andes/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.04676395209370294,
+        "incumbent_objective": 0.1406338691893168,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D560": {
+      "pack": "s7_py312_optics",
+      "venv_python": "/opt/venvs/epanet/bin/python",
+      "adapter": "batch_score_stdin",
+      "valid_key": "valid",
+      "objective_key": "cost_per_day",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "batch_score.py",
+          "from": "/grade",
+          "to": "/opt/db_tasks/D560/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 2997.08,
+        "incumbent_objective": 1723.37,
+        "source": "evidence/anchors.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D562": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "batch_score_stdin",
+      "valid_key": "valid",
+      "objective_key": "score_CF",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 76113,
+        "incumbent_objective": 153123,
+        "source": "evidence/anchors.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D564": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "batch_score_stdin",
+      "valid_key": "valid",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.9373032505185078,
+        "incumbent_objective": 0.9694861576796047,
+        "source": "evidence/anchors.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D682": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/simsopt/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.628334850285,
+        "incumbent_objective": 2.875131553505,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 9.999999999999999e-06
+      }
+    },
+    "D684": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/invrs/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "JAX_PLATFORMS": "cpu",
+        "JAX_ENABLE_X64": "1",
+        "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -0.9029963625662134,
+        "incumbent_objective": 0.8344184292921364,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 9.999999999999999e-06
+      }
+    },
+    "D689": {
+      "pack": "s5_aero_struct",
+      "venv_python": "/opt/venvs/aero/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/su2/bin:/usr/local/bin:/usr/bin:/bin",
+        "SU2_RUN": "/opt/su2/bin",
+        "PYTHONPATH": "/opt/su2/bin",
+        "SU2_OMP_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 214.575842,
+        "incumbent_objective": 122.602212,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.5
+      }
+    },
+    "D713": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna_cobra/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 22.727003023207306,
+        "incumbent_objective": 23.528198234154182,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D717": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd25/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 303.064747,
+        "incumbent_objective": 332.402404,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D718": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd25/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 315.789323,
+        "incumbent_objective": 370.004457,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D761": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 2.62697091,
+        "incumbent_objective": 2.98714544,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D766": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np24_pybamm/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PYBAMM_DISABLE_TELEMETRY": "true"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D766/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 144.54398882529867,
+        "incumbent_objective": 46.60301752094586,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D767": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D767/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 6.178519748599528,
+        "incumbent_objective": 15.719050831862141,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D791": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -4.66301,
+        "incumbent_objective": -11.182718,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.1
+      }
+    },
+    "D792": {
+      "pack": "s4_chem_mol",
+      "venv_python": "/opt/venvs/rd24/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -4.678584,
+        "incumbent_objective": -11.648137,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.1
+      }
+    },
+    "D793": {
+      "pack": "s7_py312_optics",
+      "venv_python": "/opt/venvs/deeplens/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 2.125458,
+        "incumbent_objective": 0.851115,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D794": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/vmec/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "JAX_PLATFORMS": "cpu",
+        "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 7.527051,
+        "incumbent_objective": 13.658474,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D801": {
+      "pack": "s7_py312_optics",
+      "venv_python": "/opt/venvs/deeplens/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 1.863297,
+        "incumbent_objective": 0.855134,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D802": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/vmec/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "JAX_PLATFORMS": "cpu",
+        "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 94.799297,
+        "incumbent_objective": 129.132502,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.01
+      }
+    },
+    "D827": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/np126/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.162123,
+        "incumbent_objective": 1.841431,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D830": {
+      "pack": "s2_pysci_np1",
+      "venv_python": "/opt/venvs/np126/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D830/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 193447.64950410198,
+        "incumbent_objective": 155150.5013612865,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.1
+      }
+    },
+    "D834": {
+      "pack": "s5_aero_struct",
+      "venv_python": "/opt/venvs/aero/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D834/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 76.44000000000001,
+        "incumbent_objective": 55.925,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D839": {
+      "pack": "s5_aero_struct",
+      "venv_python": "/opt/venvs/aero/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D839/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 2.320767804132619,
+        "incumbent_objective": 1.2731467716932903,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D853": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 14.008618987564649,
+        "incumbent_objective": 5.3721062878441606,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D900": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": -1.9125752788354038,
+        "incumbent_objective": -0.29195426975032435,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 9.999999999999999e-06
+      }
+    },
+    "D901": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "input_parser": "score_read_json",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.05620536095968025,
+        "incumbent_objective": 0.05567887917179576,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D903": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_evaluate_dict",
+      "input_parser": "score_parse",
+      "valid_key": "valid",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 2322.963396226415,
+        "incumbent_objective": 2264.1243218102654,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D912": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.29110228224468926,
+        "incumbent_objective": 12.007870404862604,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D913": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.9196816451963257,
+        "incumbent_objective": 6.928201756414931,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D914": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.0,
+        "incumbent_objective": 26.38000000000011,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D916": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_evaluate_dict",
+      "input_parser": "score_parse",
+      "valid_key": "valid",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 2389,
+        "incumbent_objective": 1257,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D919": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 4.218266589977442,
+        "incumbent_objective": 40.13205070148191,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D920": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/models",
+          "to": "/opt/db_tasks/D920/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.0,
+        "incumbent_objective": 10.75443380739542,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D921": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 6.10406494140625,
+        "incumbent_objective": 6.956367492675781,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D934": {
+      "pack": "s1_pysci_np2",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_evaluate_tuple",
+      "input_parser": "decimal",
+      "valid_key": "valid",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 7840,
+        "incumbent_objective": 6171,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 1e-06
+      }
+    },
+    "D956": {
+      "pack": "s3_bio_rna",
+      "venv_python": "/opt/venvs/rna22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 253.4,
+        "incumbent_objective": 426.2,
+        "source": "benchmark.json",
+        "rtol": 1e-06,
+        "atol": 0.001
+      }
+    },
+    "D789": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/invrs/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "OMP_NUM_THREADS": "8",
+        "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=true intra_op_parallelism_threads=8",
+        "OPENBLAS_NUM_THREADS": "8",
+        "MKL_NUM_THREADS": "8"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.242951,
+        "incumbent_objective": 0.993591,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 8,
+      "pids_limit": 1024
+    },
+    "D797": {
+      "pack": "s6_fusion_jax",
+      "venv_python": "/opt/venvs/vmec/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 3.796113,
+        "incumbent_objective": 1.174994,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D018": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/np123/bin/python",
+      "adapter": "d018_evaluate_path",
+      "valid_key": "feasible",
+      "objective_key": "worst_last_elution_min",
+      "direction": "minimize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 20.95005366911953,
+        "incumbent_objective": 19.778571485778926,
+        "source": "records.json reference and oracle_verification.json reward",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D294": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/np123/bin/python",
+      "adapter": "d294_evaluate_path",
+      "valid_key": null,
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
+      "path_rewrites": [
+        {
+          "file": "field_contract.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D294/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.5050505050505051,
+        "incumbent_objective": 0.3003003003003003,
+        "source": "benchmark.json reference and oracle_verification.json reward",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D043": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/np126/bin/python",
+      "adapter": "d043_model_reflectance",
+      "valid_key": null,
+      "objective_key": "reflectance",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.16761973026955357,
+        "incumbent_objective": 0.16708696685721322,
+        "source": "baseline.json and oracle_verification.json reward",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D561": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/pystorms/bin/python",
+      "adapter": "batch_score_stdin",
+      "valid_key": "valid",
+      "objective_key": "cost",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "batch_score.py",
+          "from": "/grade",
+          "to": "/opt/db_tasks/D561/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 7578.49496337591,
+        "incumbent_objective": 3735.7942228821453,
+        "source": "evidence/anchors.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D854": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/neuron/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D854/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 621.2485,
+        "incumbent_objective": 35.509778,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D856": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/calphad/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D856/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": -5147.637517,
+        "incumbent_objective": -4512.901779,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D861": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/xsuite/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D861/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.539583333333,
+        "incumbent_objective": 0.691458333333,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D862": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/np126/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PYTHONPATH": "/opt/nemesispy"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D862/bench"
+        },
+        {
+          "file": "warmup.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D862/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 7275.942131,
+        "incumbent_objective": 431.211828,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1,
+      "numba_seed_cache": "/opt/numba_cache"
+    },
+    "D865": {
+      "pack": "s8_pysci_ext",
+      "venv_python": "/opt/venvs/np22/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D865/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 1371.34666,
+        "incumbent_objective": 1282.650681,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D857": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OMP_NUM_THREADS": "2",
+        "COBAYA_PACKAGES": "/opt/cobaya_packages"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D857/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 4646.530529,
+        "incumbent_objective": 2774.316565,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 2
+    },
+    "D859": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D859/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.018489,
+        "incumbent_objective": 0.859356,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D860": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 14628.134,
+        "incumbent_objective": 12671.28,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D863": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "SAGADIR": "/opt/saga",
+        "HOSTTYPE": "x86_64",
+        "FORTRAN": "gfortran",
+        "PATH": "/usr/local/bin:/opt/saga/bin:/opt/saga/bin/x86_64-gfortran:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D863/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.930349,
+        "incumbent_objective": 0.039499,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D864": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D864/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 261.895222,
+        "incumbent_objective": 16.375184,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D866": {
+      "pack": "s9_geo_cfor",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "TMPDIR": "/tmp"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D866/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 3.998837,
+        "incumbent_objective": 0.821651,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D526": {
+      "pack": "s10_py312_bio",
+      "venv_python": "/opt/venvs/rna312/bin/python",
+      "adapter": "evaluate_py_d525",
+      "valid_key": null,
+      "objective_key": "score",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.22028705770798376,
+        "incumbent_objective": 0.33381720908149976,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D858": {
+      "pack": "s10_py312_bio",
+      "venv_python": "/opt/venvs/amici/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D858/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 77392.4213,
+        "incumbent_objective": 623.257575,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D660": {
+      "pack": "s11_pyscf_dft",
+      "venv_python": "/opt/venvs/pyscf28/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell",
+        "XTBHOME": "/opt/xtb",
+        "PATH": "/opt/xtb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "OMP_NUM_THREADS": "8",
+        "OPENBLAS_NUM_THREADS": "8",
+        "MKL_NUM_THREADS": "8"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 1.344813,
+        "incumbent_objective": 3.561223,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 8,
+      "memory_gb": 16
+    },
+    "D669": {
+      "pack": "s11_pyscf_dft",
+      "venv_python": "/opt/venvs/pyscf28/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell",
+        "XTBHOME": "/opt/xtb",
+        "PATH": "/opt/xtb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "OMP_NUM_THREADS": "16",
+        "OPENBLAS_NUM_THREADS": "16",
+        "MKL_NUM_THREADS": "16"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 1.725991,
+        "incumbent_objective": 5.420976,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 16,
+      "memory_gb": 24
+    },
+    "D790": {
+      "pack": "s11_pyscf_dft",
+      "venv_python": "/opt/venvs/tartarus/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell",
+        "XTBHOME": "/opt/xtb",
+        "PATH": "/opt/xtb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 87.826031,
+        "incumbent_objective": 10.084605,
+        "source": "benchmark.json",
+        "rtol": 0.05,
+        "atol": 4.0,
+        "incumbent_rtol": 0.05,
+        "incumbent_atol": 0.5
+      },
+      "cpus": 1
+    },
+    "D814": {
+      "pack": "s11_pyscf_dft",
+      "venv_python": "/opt/venvs/pyscf215/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell",
+        "XTBHOME": "/opt/xtb",
+        "PATH": "/opt/xtb/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "OMP_NUM_THREADS": "8",
+        "OPENBLAS_NUM_THREADS": "8",
+        "MKL_NUM_THREADS": "8",
+        "OMP_STACKSIZE": "512M",
+        "PYSCF_THREADS": "8"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 21.35104,
+        "incumbent_objective": 14.107351,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 8,
+      "memory_gb": 16
+    },
+    "D772": {
+      "pack": "s12_julia",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "JULIA_DEPOT_PATH": "/opt/julia_depot",
+        "JULIA_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.0003684690988529942,
+        "incumbent_objective": 0.0051751802377054505,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D773": {
+      "pack": "s12_julia",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "JULIA_DEPOT_PATH": "/opt/julia_depot",
+        "JULIA_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 0.9995026671247367,
+        "incumbent_objective": 1.5535966951426363,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D811": {
+      "pack": "s12_julia",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "JULIA_DEPOT_PATH": "/opt/julia_depot",
+        "JULIA_NUM_THREADS": "1"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 242236.788758,
+        "incumbent_objective": 180311.920755,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D812": {
+      "pack": "s13_ubuntu_sim",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {},
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 54.175244,
+        "incumbent_objective": 119.251509,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D813": {
+      "pack": "s13_ubuntu_sim",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_candidate_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D813/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.58977,
+        "incumbent_objective": 0.553088,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D817": {
+      "pack": "s13_ubuntu_sim",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "OMP_NUM_THREADS": "4",
+        "OPENBLAS_NUM_THREADS": "4",
+        "MKL_NUM_THREADS": "4"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D817/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": -0.059779,
+        "incumbent_objective": 0.028844,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 4
+    },
+    "D855": {
+      "pack": "s13_ubuntu_sim",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "PATH": "/opt/energyplus:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D855/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 1164.36,
+        "incumbent_objective": 1040.71,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D816": {
+      "pack": "s14_conda_phys",
+      "venv_python": "/opt/conda/envs/meep/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "PATH": "/opt/conda/envs/meep/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [
+        {
+          "file": "precompute_ref.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D816/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.192101,
+        "incumbent_objective": 0.913146,
+        "source": "benchmark.json",
+        "rtol": 0.001,
+        "atol": 0.001
+      },
+      "cpus": 1
+    },
+    "D821": {
+      "pack": "s14_conda_phys",
+      "venv_python": "/opt/conda/envs/openyield/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "PATH": "/opt/conda/envs/openyield/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "MPLBACKEND": "Agg"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench/payload",
+          "to": "/opt/db_tasks/D821/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 17.114095534962203,
+        "incumbent_objective": 17.270757092166054,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D822": {
+      "pack": "s14_conda_phys",
+      "venv_python": "/opt/conda/envs/calculix/bin/python",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "maximize",
+      "env": {
+        "PYTHONPATH": "/opt/db_tasks/D822/bench/composite_minply",
+        "CCX": "/opt/conda/envs/calculix/bin/ccx",
+        "CCX_BIN": "/opt/conda/envs/calculix/bin/ccx",
+        "PATH": "/opt/conda/envs/calculix/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D822/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 2.762123,
+        "incumbent_objective": 4.57891,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D777": {
+      "pack": "s15_openfoam",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "WM_PROJECT_DIR": "/opt/openfoam7",
+        "FOAM_INST_DIR": "/opt",
+        "LD_LIBRARY_PATH": "/opt/openfoam7/platforms/linux64GccDPInt32Opt/lib:/opt/openfoam7/platforms/linux64GccDPInt32Opt/lib/openmpi-system:/opt/openfoam7/platforms/linux64GccDPInt32Opt/lib/dummy:/usr/lib/x86_64-linux-gnu/openmpi/lib",
+        "PATH": "/usr/local/bin:/opt/openfoam7/platforms/linux64GccDPInt32Opt/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+      },
+      "path_rewrites": [],
+      "oracle_anchors": {
+        "baseline_objective": 125.287331752562,
+        "incumbent_objective": 18.1471382716577,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 1
+    },
+    "D815": {
+      "pack": "s16_dafoam",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "OMPI_MCA_btl_vader_single_copy_mechanism": "none",
+        "PMIX_MCA_ptl_base_if_include": "lo"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D815/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.01867894,
+        "incumbent_objective": 0.017309,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 4,
+      "memory_gb": 16,
+      "shm_mb": 1024,
+      "tmpfs_exec": true
+    },
+    "D819": {
+      "pack": "s16_dafoam",
+      "venv_python": "/usr/local/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "OMPI_MCA_btl_vader_single_copy_mechanism": "none",
+        "PMIX_MCA_ptl_base_if_include": "lo"
+      },
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench",
+          "to": "/opt/db_tasks/D819/bench"
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 0.03279372,
+        "incumbent_objective": -0.16439385,
+        "source": "benchmark.json",
+        "rtol": 1e-05,
+        "atol": 1e-05
+      },
+      "cpus": 4,
+      "memory_gb": 16,
+      "shm_mb": 1024,
+      "tmpfs_exec": true
+    },
+    "D823": {
+      "pack": "s17_openmkm",
+      "venv_python": "/usr/bin/python3",
+      "adapter": "score_grade_dict",
+      "valid_key": "feasible",
+      "objective_key": "objective",
+      "direction": "minimize",
+      "env": {},
+      "path_rewrites": [
+        {
+          "file": "score.py",
+          "from": "/opt/bench/payload",
+          "to": "/opt/db_tasks/D823/bench"
+        },
+        {
+          "file": "score.py",
+          "from": "PAYLOAD_DIR / \"_loader_wd\"",
+          "to": "Path(tempfile.gettempdir()) / \"_d823_loader_wd\""
+        }
+      ],
+      "oracle_anchors": {
+        "baseline_objective": 968.764542,
+        "incumbent_objective": 161.420547,
+        "source": "benchmark.json",
+        "rtol": 0.001,
+        "atol": 0.1
+      },
+      "cpus": 1
+    }
+  }
+}

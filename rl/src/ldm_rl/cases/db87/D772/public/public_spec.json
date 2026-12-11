@@ -1,0 +1,75 @@
+{
+  "task_id": "D772",
+  "name": "Cu-TDPAT MOF 5-Step Post-Combustion CO2 Capture VSA/PSA Productivity Maximization (PSASimulator.jl)",
+  "discipline": "porous-materials",
+  "direction": "maximize",
+  "units": "mol CO2 / (kg_ads * s)",
+  "baseline_score": 0.0003684691,
+  "schema": {
+    "P_0_Pa": [
+      100000.0,
+      1000000.0
+    ],
+    "t_ads_s": [
+      5.0,
+      1000.0
+    ],
+    "alpha": [
+      0.01,
+      0.99
+    ],
+    "v_0_m_s": [
+      0.1,
+      2.0
+    ],
+    "beta": [
+      0.01,
+      1.0
+    ],
+    "P_l_Pa": [
+      10000.0,
+      50000.0
+    ]
+  },
+  "adsorbent": "Cu-TDPAT (metal-organic framework, Yancy-Caballero et al. 2020 MSDE)",
+  "feed_gas": {
+    "y_CO2": 0.15,
+    "y_N2": 0.85,
+    "T_feed_K": 313.15,
+    "L_bed_m": 1.0,
+    "P_intermediate_Pa": 10000.0
+  },
+  "material_simulation_params": [
+    782.0,
+    -33000.0,
+    -12000.0
+  ],
+  "dual_site_langmuir_isotherm_params": [
+    1.0,
+    18.92,
+    1.395845e-09,
+    5.911813e-12,
+    -33000.0,
+    -33000.0,
+    3.2,
+    0.0,
+    1.040135e-08,
+    0.0,
+    -12000.0,
+    0.0,
+    0.0
+  ],
+  "constraints": {
+    "purity_min": 0.9,
+    "recovery_over_mass_balance_min": 0.9,
+    "mass_balance_tol": 0.01
+  },
+  "baseline_candidate": {
+    "P_0_Pa": 160000.0,
+    "t_ads_s": 657.72,
+    "alpha": 0.21,
+    "v_0_m_s": 0.16,
+    "beta": 1.0,
+    "P_l_Pa": 10000.0
+  }
+}

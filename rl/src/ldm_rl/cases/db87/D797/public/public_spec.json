@@ -1,0 +1,94 @@
+{
+  "task_id": "D797",
+  "name": "ConStellaration Geometrical 3D Stellarator Plasma Boundary Optimization (VMEC++)",
+  "discipline": "fusion-plasma-physics",
+  "direction": "minimize",
+  "units": "max_elongation (dimensionless)",
+  "representation": {
+    "schema": {
+      "n_field_periods": "int in {2, 3, 4, 5}",
+      "r_cos": "2D list of floats of shape (M, 2*N+1) with 2 <= M <= 10, 1 <= N <= 10; stellarator-symmetric (r_cos[0][0..N-1] == 0.0, r_cos[0][N] in [0.5, 2.0])",
+      "z_sin": "2D list of floats of shape (M, 2*N+1) matching r_cos; stellarator-symmetric (z_sin[0][0..N] == 0.0)"
+    },
+    "mode_indexing": "Row m in 0..M-1 is poloidal mode m; column j in 0..2N corresponds to toroidal mode n = j - N in -N..+N; R(theta,phi) = sum r_cos[m,j]*cos(m*theta - n*nfp*phi), Z(theta,phi) = sum z_sin[m,j]*sin(m*theta - n*nfp*phi)."
+  },
+  "hard_constraints": {
+    "allowed_n_field_periods": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "min_mpol_rows": 2,
+    "max_mpol_rows": 10,
+    "min_ntor_half": 1,
+    "max_ntor_half": 10,
+    "r00_range": [
+      0.5,
+      2.0
+    ],
+    "mode_abs_max": 1.0,
+    "aspect_ratio_upper_bound": 4.0,
+    "average_triangularity_upper_bound": -0.5,
+    "edge_rotational_transform_over_nfp_lower_bound": 0.3,
+    "feasibility_tolerance": 0.01
+  },
+  "baseline_candidate": {
+    "n_field_periods": 3,
+    "r_cos": [
+      [
+        0.0,
+        0.0,
+        1.0,
+        0.21156508007421487,
+        0.02430333724381058
+      ],
+      [
+        -0.00017308396152516874,
+        0.03020049855089333,
+        0.3272480460704042,
+        -0.20264411970295182,
+        0.0017557210808591202
+      ],
+      [
+        -0.0065615267632779285,
+        -0.00346690801684264,
+        -0.0052312269201697185,
+        -0.024798487998186427,
+        -0.02312685111917121
+      ]
+    ],
+    "z_sin": [
+      [
+        0.0,
+        0.0,
+        0.0,
+        -0.2036681679684832,
+        -0.021806060147155262
+      ],
+      [
+        0.0026552937567387086,
+        0.02948808846880341,
+        0.29202725606458774,
+        0.1198731406632671,
+        0.02484179013304189
+      ],
+      [
+        0.008279321381579219,
+        -0.003641611859909774,
+        0.02442321122275469,
+        -3.616158197076329e-05,
+        0.024893534183931972
+      ]
+    ]
+  },
+  "baseline_score": 3.796113,
+  "output_format": {
+    "file": "/workspace/candidate.json",
+    "schema": {
+      "n_field_periods": 3,
+      "r_cos": "[[...]]",
+      "z_sin": "[[...]]"
+    }
+  }
+}

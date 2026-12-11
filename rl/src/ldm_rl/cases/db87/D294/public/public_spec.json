@@ -1,0 +1,18 @@
+{
+  "task_id": "D294",
+  "evaluation_mode": "black-box-external-verifier",
+  "hidden_evaluation": true,
+  "candidate_path": "/workspace/candidate.json",
+  "note": "No local ground-truth evaluator or physics/chemistry/biology simulator is installed in the agent container. Submitted candidates are graded exclusively by the isolated external Harbor verifier.",
+  "units": "reciprocal of one plus symmetric passing margin in percent",
+  "starter_baseline_candidate": {
+    "zones": [
+      [
+        19,
+        0.20958524665479977,
+        0.2794741429899298
+      ]
+    ],
+    "cap": 0.5273169567825292
+  }
+}

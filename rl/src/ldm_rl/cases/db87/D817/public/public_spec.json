@@ -1,0 +1,69 @@
+{
+  "task_id": "D817",
+  "name": "Field-Scale 3D Microbially Induced Calcite Precipitation (MICP) CO2 Caprock Leakage Mitigation (OPM Flow)",
+  "discipline": "geoscience-co2-sequestration-reactive-transport",
+  "direction": "maximize",
+  "objective_units": "J_MICP (sum_III..V max_leak_calcite - gamma * total_days)",
+  "baseline_score": -0.059779,
+  "gamma_per_day": 0.00714,
+  "design_space": {
+    "dimension": 15,
+    "schema": {
+      "sol_days": "list of 5 floats in [0.0, 5.0] (Phase I..V reactive solution injection durations in days)",
+      "wat_days": "list of 5 floats in [0.0, 5.0] (Phase I..V water flush durations in days)",
+      "nof_days": "list of 5 floats in [0.0, 6.0] (Phase I..V shut-in / no-flow durations in days)"
+    },
+    "phase_injectates": [
+      "Phase I: microbial suspension (0.01 kg/m^3 microbes, Q=0.02 m^3/s)",
+      "Phase II: oxygen growth solution (0.04 kg/m^3 O2, Q=0.02 m^3/s)",
+      "Phase III: urea solution (60.0 kg/m^3 urea, Q=0.02 m^3/s)",
+      "Phase IV: co-injection O2 + urea (0.04 kg/m^3 O2 + 60.0 kg/m^3 urea, Q=0.02 m^3/s)",
+      "Phase V: co-injection O2 + urea (0.04 kg/m^3 O2 + 60.0 kg/m^3 urea, Q=0.02 m^3/s)"
+    ],
+    "hard_constraints": {
+      "sol_days_bounds": [
+        0.0,
+        5.0
+      ],
+      "wat_days_bounds": [
+        0.0,
+        5.0
+      ],
+      "nof_days_bounds": [
+        0.0,
+        6.0
+      ],
+      "min_total_days": 0.01,
+      "strict_json": "Exact keys sol_days, wat_days, nof_days; finite non-boolean floats only."
+    }
+  },
+  "domain_summary": {
+    "geometry": "Quarter-symmetry 3D two-aquifer + 20 m caprock system (100m x 100m x 30m, 37x37x30 grid, 13,710 active cells); upper aquifer z in [0,5]m, lower aquifer z in [25,30]m, single 1m x 1m vertical caprock leakage path at x in [12,13]m, y in [14,15]m, z in [5,25]m.",
+    "wells": "Multi-segment vertical MICP injector at (x=0, y=0) in lower aquifer (z in [25,30]m) with staggered completions; constant-BHP producer at far corner (x=100m, y=100m).",
+    "objective_formula": "J(x) = sum_{p in {III, IV, V}} max_{c in leak_path} phi_calcite(c, t_3^p) - 0.00714 * sum(sol_days + wat_days + nof_days)",
+    "key_physics": "Balance transporting microbes, O2, and urea 18 m laterally from the wellbore into the caprock leakage path while avoiding premature near-wellbore/aquifer-base clogging and minimizing total treatment duration."
+  },
+  "starter_baseline_candidate": {
+    "sol_days": [
+      1.0,
+      1.0,
+      1.0,
+      1.0,
+      1.0
+    ],
+    "wat_days": [
+      0.05,
+      0.05,
+      0.05,
+      0.05,
+      0.05
+    ],
+    "nof_days": [
+      2.0,
+      2.0,
+      2.0,
+      2.0,
+      2.0
+    ]
+  }
+}

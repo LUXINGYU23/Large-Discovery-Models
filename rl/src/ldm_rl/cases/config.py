@@ -42,9 +42,9 @@ def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = No
         raise FileNotFoundError(f"case configuration not found: {case_id!r}")
     candidates = (
         root / name / "case.yaml",
-        root / "db50" / name / "case.yaml",
-        root / "db50" / name.upper() / "case.yaml",
-        root / "db50" / name.lower() / "case.yaml",
+        root / "db87" / name / "case.yaml",
+        root / "db87" / name.upper() / "case.yaml",
+        root / "db87" / name.lower() / "case.yaml",
     )
     seen: set[Path] = set()
     for candidate in candidates:

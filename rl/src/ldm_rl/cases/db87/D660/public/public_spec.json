@@ -1,0 +1,43 @@
+{
+  "task_id": "D660",
+  "version": "3.0.0",
+  "title": "Aqueous Reversible CO2 Chemisorption Amine Solvent De Novo First-Principles DFT Design",
+  "objective": {
+    "name": "dC_cyclic_mol_CO2_per_kg",
+    "direction": "maximize",
+    "units": "mol CO2 / kg_amine",
+    "formula": "dC_cyclic = (1000 / MW) * [alpha(313.15 K, 0.12 bar) - alpha(393.15 K, 0.05 bar)], alpha(T,P) = sqrt(K(T)*P)/(1 + 2*sqrt(K(T)*P))",
+    "quantum_level": "Multi-conformer ETKDGv3 -> GFN2-xTB 6.8.0 (ALPB water --opt + --ohess RRHO) -> PySCF 2.8.0 wB97X/def2-SVPD + Minnesota SMD(water)"
+  },
+  "submission_format": {
+    "smiles": "<neutral organic SMILES string>"
+  },
+  "starter_baseline": {
+    "name": "Monoethanolamine (MEA)",
+    "smiles": "NCCO",
+    "verified_score_mol_CO2_per_kg": 1.344813
+  },
+  "guardrails": {
+    "allowed_elements": [
+      "H",
+      "C",
+      "N",
+      "O"
+    ],
+    "mw_min_Da": 60.0,
+    "mw_max_Da": 260.0,
+    "heavy_atoms_min": 4,
+    "heavy_atoms_max": 18,
+    "n_nuc_min": 1,
+    "n_nuc_max": 5,
+    "max_sa_score": 3.5,
+    "max_logp": 1.0,
+    "min_tpsa_A2": 35.0,
+    "max_dG_solv_kcal_mol": -6.0,
+    "max_homo_eV": -8.7,
+    "min_homo_lumo_gap_eV": 5.0,
+    "max_bond_stretch_ratio": 1.25,
+    "min_bond_ratio": 0.78,
+    "min_nonbonded_heavy_dist_A": 1.75
+  }
+}

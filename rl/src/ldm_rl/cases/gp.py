@@ -242,6 +242,7 @@ class ModularGPSurrogate:
             "grouped_ard_matern52": ("grouped",), "tanimoto": ("tan",),
             "categorical": ("cat",), "additive_tanimoto_matern52": ("tan", "cont"),
             "additive_cat_matern52": ("cat", "cont"),
+            "additive_cat_grouped_ard_matern52": ("cat", "grouped"),
             "additive_tanimoto_cat_matern52": ("tan", "cat", "cont"),
         }
         if kernel_kind not in kinds:
@@ -252,8 +253,9 @@ class ModularGPSurrogate:
         if not components:
             raise ValueError("kernel has no nonempty components")
         groups = [list(g) for g in continuous_groups]
-        if kernel_kind == "grouped_ard_matern52" and sorted(i for g in groups for i in g) != sorted(cont):
-            raise ValueError("continuous groups must partition continuous dimensions")
+        if kernel_kind in ("grouped_ard_matern52", "additive_cat_grouped_ard_matern52"):
+            if any(not group for group in groups) or sorted(i for g in groups for i in g) != sorted(cont):
+                raise ValueError("continuous groups must partition continuous dimensions")
         if kernel_kind == "additive_tanimoto_matern52" and groups:
             if any(not group for group in groups) or sorted(i for group in groups for i in group) != sorted(cont):
                 raise ValueError("continuous groups must partition continuous dimensions")

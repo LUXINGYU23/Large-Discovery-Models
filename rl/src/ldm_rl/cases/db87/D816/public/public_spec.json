@@ -1,0 +1,51 @@
+{
+  "task_id": "D816",
+  "version": "1.0.0",
+  "title": "3D Full-Vector Silicon Metagrating Wide-Angle (50 deg) TM Beam Deflector Topology Design",
+  "discipline": "Computational photonics / 3D full-vector Maxwell FDTD inverse design",
+  "objective_direction": "maximize",
+  "objective_units": "+1 diffraction order TM transmittance efficiency T_+1 (dimensionless, 0..1)",
+  "physics": {
+    "governing_pde": "3D 6-component full-vector time-domain Maxwell equations (Ex, Ey, Ez, Hx, Hy, Hz) in Meep 1.29",
+    "materials": {
+      "grating_Si_index": 3.45,
+      "substrate_SiO2_index": 1.45,
+      "superstrate_air_index": 1.0
+    },
+    "wavelength_um": 1.05,
+    "deflection_angle_deg": 50.0,
+    "polarization": "TM (Ex electric field in XZ plane of incidence; normal incidence from semi-infinite SiO2 substrate)",
+    "grating_height_um": 0.325,
+    "unit_cell_period_um": {
+      "px": 1.370678,
+      "py": 0.525
+    },
+    "grid_dims": {
+      "nx": 118,
+      "ny_full": 45,
+      "ny_half": 23,
+      "pixel_pitch_nm": 11.6159
+    },
+    "symmetry": "Exact mirror symmetry across y=0 (full row = half_row + half_row[:-1][::-1])",
+    "periodic_boundary_conditions": "Periodic in x and y; PML absorbing boundaries in +z and -z"
+  },
+  "candidate_schema": {
+    "half_grid": "List of 118 binary strings, each of length 23 containing only '0' (air) and '1' (Si). Expanded by y-mirror symmetry (row + row[:-1][::-1]) into the 118x45 periodic unit cell."
+  },
+  "hard_constraints": {
+    "binary_only": "Every pixel must be strictly '0' (air) or '1' (Si).",
+    "non_degenerate": "Si fill fraction strictly in (0.01, 0.99).",
+    "foundry_periodic_minimum_feature_size": "Both solid Si linewidth >= 55 nm AND void air spacing >= 55 nm (>= 5 pixels at 11.616 nm/px), evaluated on the expanded 118x45 boolean array via imageruler.minimum_length_scale(pat, periodic=(True, True))."
+  },
+  "baseline": {
+    "name": "Simple 45%-fill 1D binary silicon ridge (ix in [0, 53) = '1', else '0')",
+    "T_plus1_TM": 0.192101,
+    "solid_mls_nm": 615.6,
+    "void_mls_nm": 755.0
+  },
+  "drc_tool_available_in_agent_env": "imageruler is installed so you can verify exact periodic >= 55 nm DRC locally before submitting.",
+  "source_papers": [
+    "Chen et al., J. Opt. Soc. Am. B 42, A161-A176 (2024) \u2014 Photonics Optimization Testbed (Metagrating3D)",
+    "Sell et al., Nano Letters 17(6), 3752-3757 (2017), DOI 10.1021/acs.nanolett.7b01082"
+  ]
+}

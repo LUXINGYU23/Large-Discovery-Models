@@ -1,0 +1,173 @@
+case_id: d856
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: maximize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-pysci-ext:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D856
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d856-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys: []
+      bound_tol: 1.0e-12
+      param_names:
+      - VV0000
+      - VV0001
+      - VV0002
+      - VV0003
+      - VV0004
+      - VV0005
+      - VV0006
+      - VV0007
+      - VV0008
+      - VV0009
+      - VV0010
+      - VV0011
+      - VV0012
+      - VV0013
+      - VV0014
+      - VV0015
+      - VV0016
+      - VV0017
+      - VV0018
+      - VV0019
+      - VV0020
+      - VV0021
+      bounds:
+        VV0000:
+        - 0.0
+        - 26.4
+        VV0001:
+        - -65079.0
+        - 0.0
+        VV0002:
+        - -5.48762
+        - 0.0
+        VV0003:
+        - 0.0
+        - 16472.6
+        VV0004:
+        - 0.0
+        - 9.78392
+        VV0005:
+        - -29350.0
+        - 0.0
+        VV0006:
+        - -48882.4
+        - 0.0
+        VV0007:
+        - 0.0
+        - 40299.2
+        VV0008:
+        - -31.002
+        - 0.0
+        VV0009:
+        - 0.0
+        - 93000.0
+        VV0010:
+        - 0.0
+        - 31.44
+        VV0011:
+        - -79182.6
+        - 0.0
+        VV0012:
+        - -69.438
+        - 0.0
+        VV0013:
+        - 0.0
+        - 208320.0
+        VV0014:
+        - -13.998
+        - 0.0
+        VV0015:
+        - 0.0
+        - 42000.0
+        VV0016:
+        - 0.0
+        - 35544.0
+        VV0017:
+        - 0.0
+        - 42480.0
+        VV0018:
+        - 0.0
+        - 10.21288
+        VV0019:
+        - -17441.06
+        - 0.0
+        VV0020:
+        - 0.0
+        - 22.8564
+        VV0021:
+        - -68875.2
+        - 0.0
+      groups:
+      - - 0
+        - 1
+      - - 2
+        - 3
+        - 4
+        - 5
+      - - 6
+        - 7
+      - - 8
+        - 9
+        - 10
+        - 11
+        - 12
+        - 13
+        - 14
+        - 15
+        - 16
+        - 17
+      - - 18
+        - 19
+        - 20
+        - 21
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

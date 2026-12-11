@@ -7,7 +7,7 @@ import subprocess
 import uuid
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Protocol
+from typing import Any, Protocol
 
 from ldm_rl.sandbox.base import (
     SandboxCreateError,
@@ -43,21 +43,42 @@ class ScorerRunner(Protocol):
 
 class LocalDockerScorer:
     name = "local_docker"
+    supports_resources = True
 
     def descriptor(self, image: str) -> dict[str, str]:
         return {"runner": self.name, "image": image}
 
     def run(self, image: str, mounts: list[Mount], command: list[str],
-            seconds: float, env: dict[str, str]) -> int:
+            seconds: float, env: dict[str, str], *,
+            resources: dict[str, Any] | None = None) -> int:
         name = "ldm-case-" + uuid.uuid4().hex
+        if resources is None:
+            cpus = 4
+            memory_gb = 8
+            pids_limit = 128
+            tmpfs_mb = 512
+            shm_mb = 0
+            tmpfs_exec = False
+        else:
+            host_cpus = os.cpu_count() or 4
+            cpus = max(1, min(int(resources.get("threads", 4)), host_cpus))
+            memory_gb = int(resources.get("memory_gb", 8))
+            pids_limit = int(resources.get("pids_limit", 512))
+            tmpfs_mb = int(resources.get("tmpfs_mb", 2048))
+            shm_mb = int(resources.get("shm_mb", 0))
+            tmpfs_exec = bool(resources.get("tmpfs_exec", False))
+        tmpfs_spec = f"/tmp:rw,exec,size={tmpfs_mb}m,mode=1777" if tmpfs_exec else f"/tmp:rw,size={tmpfs_mb}m,mode=1777"
         args = [
             "docker", "run", "--rm", "--pull=never", "--name", name,
-            "--network=none", "--cpus=4", "--memory=8g", "--pids-limit=128",
+            "--network=none", f"--cpus={cpus}", f"--memory={memory_gb}g",
+            f"--pids-limit={pids_limit}",
             "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only",
-            "--tmpfs", "/tmp:rw,size=512m,mode=1777",
+            "--tmpfs", tmpfs_spec,
             "--tmpfs", "/workspace:rw,size=128m,mode=1777",
             "--user", f"{os.getuid()}:{os.getgid()}",
         ]
+        if shm_mb > 0:
+            args.append(f"--shm-size={shm_mb}m")
         for key, value in env.items():
             args.extend(["--env", f"{key}={value}"])
         for source, target, readonly in mounts:

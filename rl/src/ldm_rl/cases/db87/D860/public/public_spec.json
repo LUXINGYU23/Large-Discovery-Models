@@ -1,0 +1,1116 @@
+{
+  "task_id": "D860",
+  "direction": "minimize",
+  "objective": "total NPV cost J = CCE + CCI + FCO + VCE + VCS + VCC (thousand US$), objfunc3 Formulation 1",
+  "grid": {
+    "layers": 4,
+    "rows": 165,
+    "cols": 99,
+    "cell_size_ft": 200.0
+  },
+  "management_periods": 7,
+  "years_per_period": 3,
+  "years": 21,
+  "rate_unit": "ft3/day (MODFLOW well-package rate, already including the 95% uptime factor)",
+  "cfd_to_gpm": 0.005195,
+  "uptime_alpha": 0.95,
+  "existing_extraction_wells": {
+    "1": {
+      "name": "E-1",
+      "row": 63,
+      "col": 48,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 220.0
+    },
+    "2": {
+      "name": "E-2-1",
+      "row": 76,
+      "col": 41,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 310.0
+    },
+    "3": {
+      "name": "E-2-2",
+      "row": 77,
+      "col": 41,
+      "layers": [
+        3
+      ],
+      "limit_gpm": 520.0
+    },
+    "4": {
+      "name": "E-3-1",
+      "row": 88,
+      "col": 49,
+      "layers": [
+        1,
+        2
+      ],
+      "limit_gpm": 450.0
+    },
+    "5": {
+      "name": "E-3-2",
+      "row": 88,
+      "col": 48,
+      "layers": [
+        3
+      ],
+      "limit_gpm": 500.0
+    },
+    "6": {
+      "name": "E-4",
+      "row": 102,
+      "col": 37,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 800.0
+    },
+    "7": {
+      "name": "E-5",
+      "row": 104,
+      "col": 45,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 690.0
+    },
+    "8": {
+      "name": "E-6",
+      "row": 115,
+      "col": 37,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 320.0
+    },
+    "9": {
+      "name": "E-8",
+      "row": 109,
+      "col": 45,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 220.0
+    },
+    "10": {
+      "name": "E-9",
+      "row": 94,
+      "col": 48,
+      "layers": [
+        2,
+        3,
+        4
+      ],
+      "limit_gpm": 850.0
+    },
+    "11": {
+      "name": "E-10",
+      "row": 95,
+      "col": 53,
+      "layers": [
+        3
+      ],
+      "limit_gpm": 850.0
+    },
+    "12": {
+      "name": "E-11",
+      "row": 57,
+      "col": 45,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 650.0
+    },
+    "14": {
+      "name": "E-13",
+      "row": 84,
+      "col": 28,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 580.0
+    },
+    "15": {
+      "name": "E-14",
+      "row": 90,
+      "col": 32,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 530.0
+    },
+    "16": {
+      "name": "E-15",
+      "row": 64,
+      "col": 34,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 640.0
+    }
+  },
+  "existing_injection_wells": {
+    "1": {
+      "name": "I-1",
+      "row": 72,
+      "col": 65,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 204.0
+    },
+    "2": {
+      "name": "I-2",
+      "row": 62,
+      "col": 61,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 95.0
+    },
+    "3": {
+      "name": "I-3",
+      "row": 58,
+      "col": 60,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 653.0
+    },
+    "4": {
+      "name": "I-4",
+      "row": 53,
+      "col": 58,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 804.0
+    },
+    "5": {
+      "name": "I-5",
+      "row": 45,
+      "col": 56,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 963.0
+    },
+    "6": {
+      "name": "I-6",
+      "row": 40,
+      "col": 54,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 413.0
+    },
+    "7": {
+      "name": "I-7",
+      "row": 35,
+      "col": 49,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 1188.0
+    },
+    "8": {
+      "name": "I-8",
+      "row": 32,
+      "col": 43,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 786.0
+    },
+    "9": {
+      "name": "I-9",
+      "row": 31,
+      "col": 37,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 739.0
+    },
+    "10": {
+      "name": "I-10",
+      "row": 37,
+      "col": 33,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 728.0
+    },
+    "11": {
+      "name": "I-11",
+      "row": 42,
+      "col": 28,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 603.0
+    },
+    "12": {
+      "name": "I-12",
+      "row": 48,
+      "col": 20,
+      "layers": [
+        2
+      ],
+      "limit_gpm": 402.0
+    },
+    "13": {
+      "name": "I-13",
+      "row": 54,
+      "col": 15,
+      "layers": [
+        2,
+        3
+      ],
+      "limit_gpm": 229.0
+    }
+  },
+  "fixed_ne_well": {
+    "id": 17,
+    "row": 118,
+    "col": 69,
+    "layers": [
+      1,
+      2
+    ],
+    "entries_cfd": [
+      203194.44,
+      71118.06
+    ],
+    "modeled_gpm_approx": 1425.05,
+    "added_by_verifier": true
+  },
+  "new_well_ids": {
+    "extraction": [
+      18,
+      500
+    ],
+    "injection": [
+      14,
+      500
+    ]
+  },
+  "new_well_limits_gpm": {
+    "extraction": 400.0,
+    "injection": 600.0
+  },
+  "treatment_capacity_gpm": 8000.0,
+  "balance_tolerance_gpm": 1.0,
+  "limit_slack_gpm": 0.1,
+  "poe_mp_cells_row_col": [
+    [
+      41,
+      30
+    ],
+    [
+      42,
+      31
+    ],
+    [
+      43,
+      32
+    ],
+    [
+      44,
+      33
+    ],
+    [
+      45,
+      34
+    ],
+    [
+      45,
+      35
+    ],
+    [
+      46,
+      36
+    ],
+    [
+      47,
+      37
+    ],
+    [
+      48,
+      38
+    ],
+    [
+      49,
+      39
+    ],
+    [
+      49,
+      40
+    ],
+    [
+      50,
+      41
+    ],
+    [
+      51,
+      42
+    ],
+    [
+      52,
+      43
+    ],
+    [
+      53,
+      44
+    ],
+    [
+      54,
+      45
+    ],
+    [
+      54,
+      46
+    ],
+    [
+      55,
+      47
+    ],
+    [
+      56,
+      48
+    ],
+    [
+      57,
+      49
+    ],
+    [
+      58,
+      50
+    ],
+    [
+      58,
+      51
+    ],
+    [
+      59,
+      52
+    ],
+    [
+      60,
+      53
+    ],
+    [
+      61,
+      54
+    ],
+    [
+      62,
+      55
+    ]
+  ],
+  "poe_limit_ugl": 5.0,
+  "poe_years": [
+    3,
+    21
+  ],
+  "initial_plume_area_ft2": 118720000.0,
+  "costs_kusd": {
+    "new_extraction_well": 307.0,
+    "new_injection_well": 223.0,
+    "fixed_om_per_year": 525.0,
+    "electricity_per_operating_extraction_well_per_year": 34.5,
+    "sampling_per_year_at_initial_area": 208.0,
+    "chemicals_per_gpm_per_year": 0.02,
+    "discount_rate": 0.05
+  },
+  "rate_rounding_cfd": 0.01,
+  "min_rate_cfd": 1.0,
+  "max_rate_cfd": 999999.99,
+  "max_entries_per_period": 500,
+  "baseline_candidate": {
+    "periods": [
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 2,
+            "rate_cfd": 56691.25
+          },
+          {
+            "type": "extraction",
+            "id": 12,
+            "rate_cfd": 62177.5
+          },
+          {
+            "type": "extraction",
+            "id": 18,
+            "row": 49,
+            "col": 37,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 48125.0
+          },
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 62427.75
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 96250.0,
+            "layer_rates_cfd": [
+              38500.0,
+              57750.0
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 10,
+            "rate_cfd": 107800.0,
+            "layer_rates_cfd": [
+              43120.0,
+              64680.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 2,
+            "rate_cfd": 56691.25
+          },
+          {
+            "type": "extraction",
+            "id": 12,
+            "rate_cfd": 62177.5
+          },
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 83602.75
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 134750.0,
+            "layer_rates_cfd": [
+              53900.0,
+              80850.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 2,
+            "rate_cfd": 56691.25
+          },
+          {
+            "type": "extraction",
+            "id": 12,
+            "rate_cfd": 62177.5
+          },
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 83602.75
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 134750.0,
+            "layer_rates_cfd": [
+              53900.0,
+              80850.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 3234.0
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 96250.0,
+            "layer_rates_cfd": [
+              38500.0,
+              57750.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 3234.0
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 96250.0,
+            "layer_rates_cfd": [
+              38500.0,
+              57750.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 3234.0
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 96250.0,
+            "layer_rates_cfd": [
+              38500.0,
+              57750.0
+            ]
+          }
+        ]
+      },
+      {
+        "wells": [
+          {
+            "type": "extraction",
+            "id": 19,
+            "row": 51,
+            "col": 39,
+            "layers": [
+              1
+            ],
+            "rate_cfd": 68337.5
+          },
+          {
+            "type": "extraction",
+            "id": 21,
+            "row": 53,
+            "col": 41,
+            "layers": [
+              1,
+              2
+            ],
+            "rate_cfd": 73150.0,
+            "layer_rates_cfd": [
+              24383.3,
+              48766.7
+            ]
+          },
+          {
+            "type": "extraction",
+            "id": 53,
+            "row": 51,
+            "col": 38,
+            "layers": [
+              2
+            ],
+            "rate_cfd": 73150.0
+          },
+          {
+            "type": "injection",
+            "id": 1,
+            "rate_cfd": 37306.5
+          },
+          {
+            "type": "injection",
+            "id": 2,
+            "rate_cfd": 17373.12,
+            "layer_rates_cfd": [
+              6949.25,
+              10423.875
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 3,
+            "rate_cfd": 119417.38
+          },
+          {
+            "type": "injection",
+            "id": 4,
+            "rate_cfd": 147031.5
+          },
+          {
+            "type": "injection",
+            "id": 5,
+            "rate_cfd": 3234.0
+          },
+          {
+            "type": "injection",
+            "id": 6,
+            "rate_cfd": 68337.5,
+            "layer_rates_cfd": [
+              27335.0,
+              41002.5
+            ]
+          },
+          {
+            "type": "injection",
+            "id": 9,
+            "rate_cfd": 96250.0,
+            "layer_rates_cfd": [
+              38500.0,
+              57750.0
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "baseline_score": 14628.134,
+  "feedback_fields": [
+    "objective_kusd",
+    "cce_kusd",
+    "cci_kusd",
+    "fco_kusd",
+    "vce_kusd",
+    "vcs_kusd",
+    "vcc_kusd",
+    "poe_max_conc_ugl_years_3_21",
+    "dry_cells_max",
+    "plume_area_ft2",
+    "poe_max_conc_ugl_by_year",
+    "total_extraction_gpm_by_period",
+    "total_injection_gpm_by_period",
+    "operating_extraction_wells_by_period",
+    "operating_injection_wells_by_period"
+  ]
+}

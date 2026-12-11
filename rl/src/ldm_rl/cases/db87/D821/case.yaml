@@ -1,0 +1,185 @@
+case_id: d821
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: maximize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-conda-phys:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D821
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: MixedVectorEncoder
+    version: db87-d821-v1
+    params:
+      mode: d821_sram
+      cont_groups:
+      - - 10
+        - 11
+        - 12
+        - 13
+      - - 14
+        - 15
+        - 16
+      - - 17
+        - 18
+        - 19
+        - 20
+        - 21
+      - - 22
+        - 23
+      - - 24
+        - 25
+        - 26
+        - 27
+      cat_keys:
+      - pu_model
+      - pd_model
+      - pg_model
+      - sa_p_model
+      - sa_n_model
+      - wld_nand_p_model
+      - wld_inv_p_model
+      - wld_nand_n_model
+      - wld_inv_n_model
+      - prc_p_model
+      cat_choices:
+        pu_model:
+        - PMOS_VTL
+        - PMOS_VTG
+        - PMOS_VTH
+        pd_model:
+        - NMOS_VTL
+        - NMOS_VTG
+        - NMOS_VTH
+        pg_model:
+        - NMOS_VTL
+        - NMOS_VTG
+        - NMOS_VTH
+        sa_p_model:
+        - PMOS_VTL
+        - PMOS_VTG
+        - PMOS_VTH
+        sa_n_model:
+        - NMOS_VTL
+        - NMOS_VTG
+        - NMOS_VTH
+        wld_nand_p_model:
+        - PMOS_VTL
+        - PMOS_VTG
+        - PMOS_VTH
+        wld_inv_p_model:
+        - PMOS_VTL
+        - PMOS_VTG
+        - PMOS_VTH
+        wld_nand_n_model:
+        - NMOS_VTL
+        - NMOS_VTG
+        - NMOS_VTH
+        wld_inv_n_model:
+        - NMOS_VTL
+        - NMOS_VTG
+        - NMOS_VTH
+        prc_p_model:
+        - PMOS_VTL
+        - PMOS_VTG
+        - PMOS_VTH
+      cont_keys:
+      - pu_width
+      - pd_width
+      - pg_width
+      - cell_length
+      - sa_p_width
+      - sa_n_width
+      - sa_length
+      - wld_nand_p_width
+      - wld_inv_p_width
+      - wld_nand_n_width
+      - wld_inv_n_width
+      - wld_length
+      - prc_p_width
+      - prc_length
+      cont_bounds:
+        pu_width:
+        - 7.2e-08
+        - 1.08e-07
+        pd_width:
+        - 1.64e-07
+        - 2.46e-07
+        pg_width:
+        - 1.08e-07
+        - 1.62e-07
+        cell_length:
+        - 5.0e-08
+        - 6.0e-08
+        sa_p_width:
+        - 4.32e-07
+        - 6.48e-07
+        sa_n_width:
+        - 2.16e-07
+        - 3.24e-07
+        sa_length:
+        - 5.0e-08
+        - 6.0e-08
+        wld_nand_p_width:
+        - 2.16e-07
+        - 3.24e-07
+        wld_inv_p_width:
+        - 2.16e-07
+        - 3.24e-07
+        wld_nand_n_width:
+        - 1.44e-07
+        - 2.16e-07
+        wld_inv_n_width:
+        - 7.2e-08
+        - 1.08e-07
+        wld_length:
+        - 5.0e-08
+        - 6.0e-08
+        prc_p_width:
+        - 2.16e-07
+        - 3.24e-07
+        prc_length:
+        - 5.0e-08
+        - 6.0e-08
+  gp:
+    kernel: additive_cat_grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ei_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

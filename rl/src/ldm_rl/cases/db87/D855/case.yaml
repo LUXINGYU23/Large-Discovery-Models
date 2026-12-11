@@ -1,0 +1,115 @@
+case_id: d855
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-ubuntu-sim:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D855
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d855-v1
+    params:
+      mode: flat_list
+      key: x
+      length: 13
+      bounds_strict: true
+      bound_tol: 1.0e-12
+      window_height_pairs:
+      - - 0
+        - 1
+      - - 2
+        - 3
+      - - 4
+        - 5
+      - - 6
+        - 7
+      groups:
+      - - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        - 6
+        - 7
+      - - 13
+        - 14
+        - 15
+        - 16
+      - - 8
+        - 9
+        - 10
+        - 11
+        - 12
+      bounds:
+      - - 0.8
+        - 1.25
+      - - 1.35
+        - 2.2
+      - - 0.8
+        - 1.25
+      - - 1.35
+        - 2.2
+      - - 0.8
+        - 1.25
+      - - 1.35
+        - 2.2
+      - - 0.8
+        - 1.25
+      - - 1.35
+        - 2.2
+      - - 12.0
+        - 18.0
+      - - 13.0
+        - 21.0
+      - - 13.0
+        - 21.0
+      - - 24.0
+        - 36.0
+      - - 24.0
+        - 36.0
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ei_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

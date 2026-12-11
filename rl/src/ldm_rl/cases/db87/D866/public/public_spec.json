@@ -1,0 +1,432 @@
+{
+  "task_id": "D866",
+  "name": "DSSAT-CERES-Wheat 32D Ecotype Calibration on CIMMYT Multi-Genotype Field Trials (Fortran DSSAT v4.8.2.0)",
+  "discipline": "Agricultural physics & crop-soil-atmosphere process modeling / DSSAT-CERES Fortran",
+  "objective_name": "balanced_weighted_least_squares_phi",
+  "objective_direction": "minimize",
+  "objective_units": "dimensionless balanced WLS Phi",
+  "baseline_objective": 3.998837,
+  "baseline_candidate": {
+    "params": {
+      "P1": 400.0,
+      "P2FR1": 0.25,
+      "P2": 280.0,
+      "P3": 200.0,
+      "P4FR1": 0.25,
+      "P4FR2": 0.1,
+      "P4": 260.0,
+      "VEFF": 0.6,
+      "PARUE": 2.0,
+      "PARU2": 2.5,
+      "PHL2": 13.0,
+      "PHF3": 1.0,
+      "LA1S": 10.0,
+      "LAFV": 0.3,
+      "LAFR": 0.4,
+      "SLAS": 350.0,
+      "LSPHS": 5.4,
+      "LSPHE": 6.1,
+      "TIL#S": 2.3,
+      "TIPHE": 1.95,
+      "TIFAC": 2.0,
+      "TDPHS": 2.8,
+      "TDPHE": 6.0,
+      "TDFAC": 4.0,
+      "RDGS": 3.0,
+      "HTSTD": 100.0,
+      "AWNS": 5.0,
+      "KCAN": 0.85,
+      "RS%S": 30.0,
+      "GN%S": 2.2,
+      "GN%MN": 1.9,
+      "TKFH": -20.0
+    }
+  },
+  "dim": 32,
+  "experiment": {
+    "site": "CIMMYT CENEB, Ciudad Obregon, Sonora, Mexico (2022-2023 irrigated WW23 wheat field trials)",
+    "simulator": "Compiled Fortran DSSAT v4.8.2.0 Cropping System Model (CERES-Wheat, dscsm048)",
+    "genotypes_count": 9,
+    "observations_count": 108,
+    "balanced_observation_groups": {
+      "phenology": [
+        "Emergence (DAP)",
+        "Anthesis (DAP)",
+        "Maturity (DAP)"
+      ],
+      "yield": [
+        "Grain yield (kg/ha)",
+        "Grain unit wt (g)",
+        "Grains/m2",
+        "Harvest index",
+        "Grain N (kg/ha)",
+        "Grain N (%)"
+      ],
+      "lai": [
+        "Maximum LAI"
+      ],
+      "biomass": [
+        "Aboveground biomass (kg/ha)",
+        "Vegetative biomass (kg/ha)"
+      ]
+    },
+    "ordering_constraints": [
+      "LSPHE > LSPHS",
+      "TDPHE > TDPHS"
+    ]
+  },
+  "parameters": [
+    {
+      "name": "P1",
+      "group": "PHEN",
+      "units": "PVTU",
+      "bounds": [
+        100.0,
+        500.0
+      ],
+      "baseline": 400.0,
+      "description": "Duration end-juvenile to terminal spikelet"
+    },
+    {
+      "name": "P2FR1",
+      "group": "PHEN",
+      "units": "frac",
+      "bounds": [
+        0.0,
+        0.6
+      ],
+      "baseline": 0.25,
+      "description": "Fraction of P2 to jointing"
+    },
+    {
+      "name": "P2",
+      "group": "PHEN",
+      "units": "TU",
+      "bounds": [
+        100.0,
+        500.0
+      ],
+      "baseline": 280.0,
+      "description": "Duration terminal spikelet to end leaf growth"
+    },
+    {
+      "name": "P3",
+      "group": "PHEN",
+      "units": "TU",
+      "bounds": [
+        100.0,
+        500.0
+      ],
+      "baseline": 200.0,
+      "description": "Duration end leaf growth to end spike growth"
+    },
+    {
+      "name": "P4FR1",
+      "group": "PHEN",
+      "units": "frac",
+      "bounds": [
+        0.15,
+        0.35
+      ],
+      "baseline": 0.25,
+      "description": "Fraction of P4 to anthesis"
+    },
+    {
+      "name": "P4FR2",
+      "group": "PHEN",
+      "units": "frac",
+      "bounds": [
+        0.05,
+        0.5
+      ],
+      "baseline": 0.1,
+      "description": "Fraction of P4 from anthesis to grain-fill start"
+    },
+    {
+      "name": "P4",
+      "group": "PHEN",
+      "units": "TU",
+      "bounds": [
+        100.0,
+        500.0
+      ],
+      "baseline": 260.0,
+      "description": "Duration end spike growth to end grain-fill lag"
+    },
+    {
+      "name": "VEFF",
+      "group": "VERN",
+      "units": "-",
+      "bounds": [
+        0.0,
+        1.0
+      ],
+      "baseline": 0.6,
+      "description": "Vernalization effect (fractional reduction in development rate)"
+    },
+    {
+      "name": "PARUE",
+      "group": "RUE",
+      "units": "g/MJ",
+      "bounds": [
+        1.0,
+        6.0
+      ],
+      "baseline": 2.0,
+      "description": "PAR conversion to dry matter pre-grain-fill"
+    },
+    {
+      "name": "PARU2",
+      "group": "RUE",
+      "units": "g/MJ",
+      "bounds": [
+        1.0,
+        6.0
+      ],
+      "baseline": 2.5,
+      "description": "PAR conversion to dry matter post-grain-fill"
+    },
+    {
+      "name": "PHL2",
+      "group": "LEAF",
+      "units": "leaf#",
+      "bounds": [
+        4.0,
+        200.0
+      ],
+      "baseline": 13.0,
+      "description": "Leaf number at which phyllochron factor PHF3 starts"
+    },
+    {
+      "name": "PHF3",
+      "group": "LEAF",
+      "units": "-",
+      "bounds": [
+        1.0,
+        1.6
+      ],
+      "baseline": 1.0,
+      "description": "Factor multiplying phyllochron beyond PHL2"
+    },
+    {
+      "name": "LA1S",
+      "group": "LEAF",
+      "units": "cm^2",
+      "bounds": [
+        1.0,
+        20.0
+      ],
+      "baseline": 10.0,
+      "description": "Area of standard first leaf"
+    },
+    {
+      "name": "LAFV",
+      "group": "LEAF",
+      "units": "frac/leaf",
+      "bounds": [
+        0.01,
+        0.8
+      ],
+      "baseline": 0.3,
+      "description": "Fractional leaf area increase during vegetative phase"
+    },
+    {
+      "name": "LAFR",
+      "group": "LEAF",
+      "units": "frac/leaf",
+      "bounds": [
+        0.1,
+        3.0
+      ],
+      "baseline": 0.4,
+      "description": "Fractional leaf area increase during reproductive phase"
+    },
+    {
+      "name": "SLAS",
+      "group": "LEAF",
+      "units": "cm^2/g",
+      "bounds": [
+        100.0,
+        600.0
+      ],
+      "baseline": 350.0,
+      "description": "Specific leaf area of standard leaf"
+    },
+    {
+      "name": "LSPHS",
+      "group": "LSEN",
+      "units": "GS",
+      "bounds": [
+        4.0,
+        5.7
+      ],
+      "baseline": 5.4,
+      "description": "Zadoks/growth stage when final leaf senescence starts"
+    },
+    {
+      "name": "LSPHE",
+      "group": "LSEN",
+      "units": "GS",
+      "bounds": [
+        5.5,
+        6.5
+      ],
+      "baseline": 6.1,
+      "description": "Growth stage when final leaf senescence ends"
+    },
+    {
+      "name": "TIL#S",
+      "group": "TILL",
+      "units": "leaf#",
+      "bounds": [
+        2.3,
+        7.0
+      ],
+      "baseline": 2.3,
+      "description": "Leaf number at which tillering begins"
+    },
+    {
+      "name": "TIPHE",
+      "group": "TILL",
+      "units": "GS",
+      "bounds": [
+        1.95,
+        4.0
+      ],
+      "baseline": 1.95,
+      "description": "Growth stage at which tillering ends"
+    },
+    {
+      "name": "TIFAC",
+      "group": "TILL",
+      "units": "-",
+      "bounds": [
+        0.5,
+        2.0
+      ],
+      "baseline": 2.0,
+      "description": "Tillering rate multiplier"
+    },
+    {
+      "name": "TDPHS",
+      "group": "TDTH",
+      "units": "GS",
+      "bounds": [
+        1.5,
+        4.0
+      ],
+      "baseline": 2.8,
+      "description": "Growth stage when tiller death starts"
+    },
+    {
+      "name": "TDPHE",
+      "group": "TDTH",
+      "units": "GS",
+      "bounds": [
+        2.0,
+        6.0
+      ],
+      "baseline": 6.0,
+      "description": "Growth stage when tiller death ends"
+    },
+    {
+      "name": "TDFAC",
+      "group": "TDTH",
+      "units": "-",
+      "bounds": [
+        0.0,
+        20.0
+      ],
+      "baseline": 4.0,
+      "description": "Tiller death rate factor"
+    },
+    {
+      "name": "RDGS",
+      "group": "ROOT",
+      "units": "cm/d",
+      "bounds": [
+        1.0,
+        5.0
+      ],
+      "baseline": 3.0,
+      "description": "Root depth growth rate standard"
+    },
+    {
+      "name": "HTSTD",
+      "group": "CANOPY",
+      "units": "cm",
+      "bounds": [
+        60.0,
+        150.0
+      ],
+      "baseline": 100.0,
+      "description": "Standard canopy height"
+    },
+    {
+      "name": "AWNS",
+      "group": "CANOPY",
+      "units": "-",
+      "bounds": [
+        0.0,
+        10.0
+      ],
+      "baseline": 5.0,
+      "description": "Awn score (0=none, 10=very long)"
+    },
+    {
+      "name": "KCAN",
+      "group": "CANOPY",
+      "units": "-",
+      "bounds": [
+        0.65,
+        0.95
+      ],
+      "baseline": 0.85,
+      "description": "PAR light extinction coefficient"
+    },
+    {
+      "name": "RS%S",
+      "group": "COMP",
+      "units": "%",
+      "bounds": [
+        10.0,
+        60.0
+      ],
+      "baseline": 30.0,
+      "description": "Reserves concentration standard"
+    },
+    {
+      "name": "GN%S",
+      "group": "COMP",
+      "units": "%",
+      "bounds": [
+        1.0,
+        3.5
+      ],
+      "baseline": 2.2,
+      "description": "Standard grain nitrogen concentration"
+    },
+    {
+      "name": "GN%MN",
+      "group": "COMP",
+      "units": "%",
+      "bounds": [
+        0.0,
+        6.0
+      ],
+      "baseline": 1.9,
+      "description": "Minimum grain nitrogen concentration"
+    },
+    {
+      "name": "TKFH",
+      "group": "KILL",
+      "units": "degC",
+      "bounds": [
+        -25.0,
+        -10.0
+      ],
+      "baseline": -20.0,
+      "description": "Cold-hardened killing temperature"
+    }
+  ]
+}

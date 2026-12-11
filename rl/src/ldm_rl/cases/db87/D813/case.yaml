@@ -1,0 +1,67 @@
+case_id: d813
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 262144
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-ubuntu-sim:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D813
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: MixedVectorEncoder
+    version: db87-d813-v1
+    params:
+      mode: d813_gb
+      lx: 31.859561054101164
+      ly: 2.9305000000000003
+      dz_bounds:
+      - 33.5
+      - 37.5
+      z_lo: 26.0
+      z_hi_offset: 9.0
+      n_min: 65
+      n_max: 115
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - POSCAR_SUBSTRATE_1
+  - POSCAR_SUBSTRATE_2
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

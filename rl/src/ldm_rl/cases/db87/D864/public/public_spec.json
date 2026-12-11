@@ -1,0 +1,474 @@
+{
+  "task_id": "D864",
+  "name": "CARDAMOM v2.3 DALEC_1006 37D Terrestrial Carbon-Water-Phenology Assimilation (Pure C)",
+  "discipline": "Terrestrial carbon cycle & ecosystem biogeochemistry / CARDAMOM DALEC_1006 C",
+  "objective_name": "negative_log_likelihood_nll",
+  "objective_direction": "minimize",
+  "objective_units": "dimensionless NLL (-PROB, >= 0)",
+  "baseline_objective": 261.895222,
+  "baseline_candidate": {
+    "params": {
+      "tr_lit2soil": 0.0006418513235579917,
+      "f_auto": 0.6190035797387976,
+      "f_foliar": 0.018246146837042423,
+      "f_root": 0.04617124508258705,
+      "t_foliar": 4.633658761092375,
+      "t_wood": 7.316316027268651e-05,
+      "t_root": 0.0013925791890750535,
+      "t_lit": 0.0005278858993804018,
+      "t_soil": 1.0649793932733347e-05,
+      "temp_factor": 0.06427101369083993,
+      "canopy_eff": 7.3190691045105485,
+      "Bday": 755.5583571112282,
+      "f_lab": 0.10075286770957648,
+      "labile_rel": 44.81913600598827,
+      "Fday": 974.394463729862,
+      "leaf_fall": 111.05919878879986,
+      "LCMA": 118.72028406394725,
+      "i_labile": 59.06416880073788,
+      "i_foliar": 346.0751495820194,
+      "i_root": 584.4927874143136,
+      "i_wood": 5.717112180262715,
+      "i_lit": 471.7298743915229,
+      "i_som": 1028.3725396046973,
+      "uWUE": 11.987069803387074,
+      "PAW_Qmax": 56519.94935884737,
+      "wilting": 1.3165522955992248,
+      "i_PAW": 350.4936249876339,
+      "cf_foliar": 0.3716877708257737,
+      "cf_ligneous": 0.020562181522251723,
+      "cf_DOM": 0.18541522518524628,
+      "resilience": 0.020131293607371942,
+      "t_labile": 3.4032143241453,
+      "moisture": 0.45320191693836315,
+      "h2o_xfer": 0.010225154434693113,
+      "PUW_Qmax": 2438.8771363693,
+      "i_PUW": 6.990282058389755,
+      "boese_r": 0.02261033708719296
+    }
+  },
+  "dim": 37,
+  "experiment": {
+    "simulator": "Compiled pure-C NASA JPL CARDAMOM v2.3 (DALEC_1006 coupled carbon-water-phenology ecosystem model)",
+    "site": "Mid-latitude subalpine forest site (40.25 deg N), 192 monthly meteorological forcing timesteps (16 years)",
+    "pools": 9,
+    "fluxes": 32,
+    "active_observation_streams": [
+      "ABGB (Aboveground biomass)",
+      "ET (Evapotranspiration)",
+      "GPP (Gross Primary Productivity)",
+      "NBE (Net Biome Exchange)"
+    ],
+    "hard_constraints": "All CARDAMOM DALEC_1006 Ecological & Dynamic Constraints (EDC1 + EDC2: pool turnover ordering, steady-state attractors, realistic C/water trajectories). Only ~1.5% of log-uniform random 37D prior vectors pass EDCs.",
+    "parameter_scale_note": "Most turnover rates, initial carbon pools, and soil water capacities span 2 to 5 orders of magnitude; optimizing in log-space for positive rate/pool parameters while staying near the EDC-feasible manifold is strongly recommended."
+  },
+  "parameters": [
+    {
+      "name": "tr_lit2soil",
+      "group": "CARBON_TURNOVER",
+      "units": "d^-1",
+      "bounds": [
+        1e-05,
+        0.01
+      ],
+      "baseline": 0.0006418513235579917,
+      "description": "Litter-to-SOM decomposition transfer rate"
+    },
+    {
+      "name": "f_auto",
+      "group": "ALLOCATION",
+      "units": "frac",
+      "bounds": [
+        0.2,
+        0.8
+      ],
+      "baseline": 0.6190035797387976,
+      "description": "Autotrophic respiration fraction of GPP"
+    },
+    {
+      "name": "f_foliar",
+      "group": "ALLOCATION",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        0.5
+      ],
+      "baseline": 0.018246146837042423,
+      "description": "Fraction of NPP allocated directly to foliage"
+    },
+    {
+      "name": "f_root",
+      "group": "ALLOCATION",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.04617124508258705,
+      "description": "Fraction of remaining NPP allocated to fine roots"
+    },
+    {
+      "name": "t_foliar",
+      "group": "PHENOLOGY",
+      "units": "yr",
+      "bounds": [
+        1.001,
+        8.0
+      ],
+      "baseline": 4.633658761092375,
+      "description": "Leaf lifespan (years)"
+    },
+    {
+      "name": "t_wood",
+      "group": "CARBON_TURNOVER",
+      "units": "d^-1",
+      "bounds": [
+        2.5e-05,
+        0.001
+      ],
+      "baseline": 7.316316027268651e-05,
+      "description": "Wood carbon pool turnover rate"
+    },
+    {
+      "name": "t_root",
+      "group": "CARBON_TURNOVER",
+      "units": "d^-1",
+      "bounds": [
+        0.0001,
+        0.01
+      ],
+      "baseline": 0.0013925791890750535,
+      "description": "Fine root carbon pool turnover rate"
+    },
+    {
+      "name": "t_lit",
+      "group": "CARBON_TURNOVER",
+      "units": "d^-1",
+      "bounds": [
+        0.0001,
+        0.01
+      ],
+      "baseline": 0.0005278858993804018,
+      "description": "Litter carbon pool mineralization rate"
+    },
+    {
+      "name": "t_soil",
+      "group": "CARBON_TURNOVER",
+      "units": "d^-1",
+      "bounds": [
+        1e-07,
+        0.001
+      ],
+      "baseline": 1.0649793932733347e-05,
+      "description": "Soil organic matter (SOM) turnover rate"
+    },
+    {
+      "name": "temp_factor",
+      "group": "CARBON_TURNOVER",
+      "units": "degC^-1",
+      "bounds": [
+        0.018,
+        0.08
+      ],
+      "baseline": 0.06427101369083993,
+      "description": "Exponential temperature sensitivity factor (Q10 = exp(10*theta))"
+    },
+    {
+      "name": "canopy_eff",
+      "group": "PHOTOSYNTHESIS",
+      "units": "gC/m^2/d",
+      "bounds": [
+        5.0,
+        50.0
+      ],
+      "baseline": 7.3190691045105485,
+      "description": "ACM canopy photosynthetic efficiency parameter"
+    },
+    {
+      "name": "Bday",
+      "group": "PHENOLOGY",
+      "units": "DOY",
+      "bounds": [
+        365.25,
+        1461.0
+      ],
+      "baseline": 755.5583571112282,
+      "description": "Day-of-year leaf onset / labile carbon release center"
+    },
+    {
+      "name": "f_lab",
+      "group": "ALLOCATION",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        0.5
+      ],
+      "baseline": 0.10075286770957648,
+      "description": "Fraction of NPP allocated to labile carbon storage"
+    },
+    {
+      "name": "labile_rel",
+      "group": "PHENOLOGY",
+      "units": "d",
+      "bounds": [
+        30.4375,
+        100.0
+      ],
+      "baseline": 44.81913600598827,
+      "description": "Labile carbon spring release duration"
+    },
+    {
+      "name": "Fday",
+      "group": "PHENOLOGY",
+      "units": "DOY",
+      "bounds": [
+        365.25,
+        1461.0
+      ],
+      "baseline": 974.394463729862,
+      "description": "Day-of-year leaf senescence / leaf-fall center"
+    },
+    {
+      "name": "leaf_fall",
+      "group": "PHENOLOGY",
+      "units": "d",
+      "bounds": [
+        30.4375,
+        150.0
+      ],
+      "baseline": 111.05919878879986,
+      "description": "Autumn leaf-fall duration"
+    },
+    {
+      "name": "LCMA",
+      "group": "PHOTOSYNTHESIS",
+      "units": "gC/m^2",
+      "bounds": [
+        5.0,
+        200.0
+      ],
+      "baseline": 118.72028406394725,
+      "description": "Leaf carbon mass per unit area (LAI = C_foliar / LCMA)"
+    },
+    {
+      "name": "i_labile",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        2000.0
+      ],
+      "baseline": 59.06416880073788,
+      "description": "Initial labile carbon pool at t=0"
+    },
+    {
+      "name": "i_foliar",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        2000.0
+      ],
+      "baseline": 346.0751495820194,
+      "description": "Initial foliar carbon pool at t=0"
+    },
+    {
+      "name": "i_root",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        2000.0
+      ],
+      "baseline": 584.4927874143136,
+      "description": "Initial fine root carbon pool at t=0"
+    },
+    {
+      "name": "i_wood",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        100000.0
+      ],
+      "baseline": 5.717112180262715,
+      "description": "Initial woody biomass carbon pool at t=0"
+    },
+    {
+      "name": "i_lit",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        2000.0
+      ],
+      "baseline": 471.7298743915229,
+      "description": "Initial litter carbon pool at t=0"
+    },
+    {
+      "name": "i_som",
+      "group": "INITIAL_POOLS",
+      "units": "gC/m^2",
+      "bounds": [
+        1.0,
+        200000.0
+      ],
+      "baseline": 1028.3725396046973,
+      "description": "Initial soil organic matter carbon pool at t=0"
+    },
+    {
+      "name": "uWUE",
+      "group": "HYDROLOGY",
+      "units": "gC*hPa^0.5/kgH2O",
+      "bounds": [
+        0.5,
+        30.0
+      ],
+      "baseline": 11.987069803387074,
+      "description": "Underlying water-use efficiency (GPP*sqrt(VPD)/T)"
+    },
+    {
+      "name": "PAW_Qmax",
+      "group": "HYDROLOGY",
+      "units": "mm",
+      "bounds": [
+        1.0,
+        100000.0
+      ],
+      "baseline": 56519.94935884737,
+      "description": "Plant-available soil water (PAW) runoff focal capacity"
+    },
+    {
+      "name": "wilting",
+      "group": "HYDROLOGY",
+      "units": "mm",
+      "bounds": [
+        1.0,
+        10000.0
+      ],
+      "baseline": 1.3165522955992248,
+      "description": "Plant-available water wilting point threshold"
+    },
+    {
+      "name": "i_PAW",
+      "group": "HYDROLOGY",
+      "units": "mm",
+      "bounds": [
+        1.0,
+        10000.0
+      ],
+      "baseline": 350.4936249876339,
+      "description": "Initial plant-available soil water storage at t=0"
+    },
+    {
+      "name": "cf_foliar",
+      "group": "FIRE",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.3716877708257737,
+      "description": "Fire combustion completeness factor for foliar biomass"
+    },
+    {
+      "name": "cf_ligneous",
+      "group": "FIRE",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.020562181522251723,
+      "description": "Fire combustion completeness factor for woody/root biomass"
+    },
+    {
+      "name": "cf_DOM",
+      "group": "FIRE",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.18541522518524628,
+      "description": "Fire combustion completeness factor for dead organic matter"
+    },
+    {
+      "name": "resilience",
+      "group": "FIRE",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.020131293607371942,
+      "description": "Post-fire live biomass survival/resilience factor"
+    },
+    {
+      "name": "t_labile",
+      "group": "PHENOLOGY",
+      "units": "yr",
+      "bounds": [
+        1.001,
+        8.0
+      ],
+      "baseline": 3.4032143241453,
+      "description": "Labile carbon pool lifespan"
+    },
+    {
+      "name": "moisture",
+      "group": "HYDROLOGY",
+      "units": "-",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.45320191693836315,
+      "description": "Soil moisture sensitivity parameter for heterotrophic respiration"
+    },
+    {
+      "name": "h2o_xfer",
+      "group": "HYDROLOGY",
+      "units": "frac",
+      "bounds": [
+        0.01,
+        1.0
+      ],
+      "baseline": 0.010225154434693113,
+      "description": "Fraction of PAW excess transferred to plant-unavailable water (PUW)"
+    },
+    {
+      "name": "PUW_Qmax",
+      "group": "HYDROLOGY",
+      "units": "mm",
+      "bounds": [
+        1.0,
+        100000.0
+      ],
+      "baseline": 2438.8771363693,
+      "description": "Plant-unavailable soil water (PUW) runoff focal capacity"
+    },
+    {
+      "name": "i_PUW",
+      "group": "HYDROLOGY",
+      "units": "mm",
+      "bounds": [
+        1.0,
+        10000.0
+      ],
+      "baseline": 6.990282058389755,
+      "description": "Initial plant-unavailable soil water storage at t=0"
+    },
+    {
+      "name": "boese_r",
+      "group": "HYDROLOGY",
+      "units": "mm/MJ",
+      "bounds": [
+        0.01,
+        0.3
+      ],
+      "baseline": 0.02261033708719296,
+      "description": "Boese (2017) radiation-driven soil evaporation coefficient"
+    }
+  ]
+}

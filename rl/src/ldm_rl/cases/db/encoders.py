@@ -111,6 +111,18 @@ def _require_keys(doc, keys):
         raise ValueError("unexpected candidate fields")
 
 
+def _dssat5(value):
+    if abs(value) < 1e-12:
+        return 0.0
+    if 0 < value < 1:
+        return float(f'{value:.4f}'[1:][:5])
+    for precision in (3, 2, 1, 0):
+        formatted = f'{value:.{precision}f}'
+        if len(formatted) <= 5:
+            return float(formatted)
+    return float(f' {value:5.1f}'[:6])
+
+
 class BaseDBEncoder:
     candidate_format = 'json'
     categorical_dims = ()
@@ -131,17 +143,27 @@ class BaseDBEncoder:
         self.dimension = cat + tan + cont
 
     def describe(self):
-        return SurrogateSpaceSpec(kind='vector', representation='DB50 features', dimension_policy='fixed',
+        return SurrogateSpaceSpec(kind='vector', representation='DB87 features', dimension_policy='fixed',
                                   dimension=self.dimension, encoder=type(self).__name__, version=self.version)
 
     def canonicalize(self, raw):
         try:
+            limit = self.params.get('max_raw_bytes')
+            if limit is not None:
+                if isinstance(raw, str):
+                    size = len(raw.encode('utf-8'))
+                elif isinstance(raw, (bytes, bytearray)):
+                    size = len(raw)
+                else:
+                    size = len(json.dumps(raw, allow_nan=False).encode('utf-8'))
+                if size > limit:
+                    raise ValueError('candidate exceeds raw byte limit')
             doc, values = self._transform(_json(raw))
             if len(values) != self.dimension or not np.isfinite(values).all():
                 raise ValueError("invalid feature vector")
             data = json.dumps(doc, sort_keys=True, separators=(',', ':'), allow_nan=False).encode('utf-8')
             return data, hashlib.sha256(data).hexdigest()
-        except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError):
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError, UnicodeError):
             return None
 
     def encode(self, candidate):
@@ -162,7 +184,7 @@ class ContinuousVectorEncoder(BaseDBEncoder):
         p, mode = params, params['mode']
         groups = p.get('groups', [])
         if mode == 'flat_list':
-            dimension = p['length']
+            dimension = p['length'] + len(p.get('window_height_pairs', []))
         elif mode == 'concat_lists':
             dimension = sum(f['length'] for f in p['fields'])
             if p.get('group_by_field'):
@@ -178,6 +200,18 @@ class ContinuousVectorEncoder(BaseDBEncoder):
             dimension = len(p['outer_keys']) * (len(p['scalar_keys']) + 1)
         elif mode == 'fourier_2d':
             dimension = 1 + 2 * p['m_max'] * (2 * p['n_max'] + 1)
+            if p.get('group_by_mode_order'):
+                width = 2 * p['n_max'] + 1
+                groups = [[0], [], []]
+                for matrix in range(2):
+                    for m in range(p['m_max']):
+                        groups[1 if m <= 3 else 2].extend(
+                            range(1 + matrix * p['m_max'] * width + m * width,
+                                  1 + matrix * p['m_max'] * width + (m + 1) * width))
+        elif mode == 'flat_dict':
+            dimension = len(p['param_names']) + (2 if p.get('derived_mode') == 'psa_physics' else 0)
+            if any(p['bounds'][key][0] <= 0 for key in p.get('log_keys', [])):
+                raise ValueError('log bounds must be positive')
         else:
             raise ValueError(f'unknown continuous mode {mode!r}')
         self.bounds = _read(self.root, p['bounds_file']) if p.get('bounds_file') else None
@@ -188,17 +222,87 @@ class ContinuousVectorEncoder(BaseDBEncoder):
         if mode == 'flat_list':
             _require_keys(doc, [p['key']])
             values = _vector(doc[p['key']], p['length'], p.get('shape'))
+            bounds = p.get('bounds')
+            if bounds:
+                bounds = [bounds] * len(values) if isinstance(bounds[0], (int, float)) else bounds
+                if len(bounds) != len(values):
+                    raise ValueError('wrong bounds length')
+                tol = p.get('bound_tol', 0.0)
+                if p.get('bounds_strict') and any(v < lo - tol or v > hi + tol
+                                                  for v, (lo, hi) in zip(values, bounds, strict=True)):
+                    raise ValueError('out of bounds')
+            if p.get('scale_invariant_unit_max'):
+                if math.hypot(*values) < 1e-6:
+                    raise ValueError('zero vector')
+                dec_vals = [Decimal(str(v)) for v in values]
+                max_abs = max(abs(d) for d in dec_vals)
+                values = [round(float(d / max_abs), 12) for d in dec_vals]
+                values = [0.0 if v == 0 else v for v in values]
+                doc = {p['key']: values}
+            raw_values = values[:]
             for i in p.get('log_dims', []):
                 values[i] = math.log10(values[i])
             if self.bounds:
                 lb, ub = self.bounds['lb'], self.bounds['ub']
                 values = [(v - lb[i]) / (ub[i] - lb[i]) for i, v in enumerate(values)]
+            elif bounds and not p.get('scale_invariant_unit_max'):
+                values = [(v - lo) / (hi - lo) for v, (lo, hi) in zip(values, bounds, strict=True)]
+            values.extend(raw_values[hi] - raw_values[lo] for lo, hi in p.get('window_height_pairs', []))
         elif mode == 'concat_lists':
             _require_keys(doc, [f['key'] for f in p['fields']])
             values = []
             for f in p['fields']:
-                part = _vector(doc[f['key']], f['length'], f.get('shape'))
+                part = ([_number(doc[f['key']])] if f.get('scalar') and f['length'] == 1
+                        else _vector(doc[f['key']], f['length'], f.get('shape')))
+                if f.get('bounds'):
+                    lo, hi = f['bounds']
+                    tol = f.get('bound_tol', p.get('bound_tol', 0.0))
+                    if any(v < lo - tol or v > hi + tol for v in part):
+                        raise ValueError('out of bounds')
+                    part = [min(hi, max(lo, v)) for v in part]
+                    doc[f['key']] = part[0] if f.get('scalar') else part
                 values.extend([math.log10(v) for v in part] if f.get('log') else part)
+        elif mode == 'flat_dict':
+            wrapper = p.get('wrapper_key')
+            if wrapper is not None:
+                _require_keys(doc, [wrapper])
+            obj = doc[wrapper] if wrapper is not None else doc
+            _require_keys(obj, p['param_names'])
+            clean = {}
+            for key in p['param_names']:
+                lo, hi = p['bounds'][key]
+                value = _number(obj[key])
+                tol = p.get('bound_tol', 1e-12)
+                if value < lo - tol or value > hi + tol:
+                    raise ValueError('out of bounds')
+                clean[key] = min(hi, max(lo, value))
+            for hi_key, lo_key, tol in p.get('ordering_constraints', []):
+                if clean[hi_key] <= clean[lo_key] + tol:
+                    raise ValueError('invalid ordering')
+            if p.get('formatter') == 'dssat5':
+                formatted_clean = {}
+                for key, value in clean.items():
+                    lo, hi = p['bounds'][key]
+                    fv = _dssat5(value)
+                    if lo <= fv <= hi:
+                        formatted_clean[key] = fv
+                    else:
+                        # Upstream _fmt_dssat5(v) wraps 0.99995 <= v < 1.0 to ".0000" (0.0);
+                        # preserve a legal in-bounds canonical representative that formats identically.
+                        rep = 0.99996
+                        formatted_clean[key] = rep if (lo <= rep <= hi and _dssat5(rep) == fv) else value
+                clean = formatted_clean
+            values = []
+            for key in p['param_names']:
+                lo, hi = p['bounds'][key]
+                v = clean[key]
+                if key in p.get('log_keys', []):
+                    v, lo, hi = math.log10(v), math.log10(lo), math.log10(hi)
+                values.append((v - lo) / (hi - lo))
+            if p.get('derived_mode') == 'psa_physics':
+                values.extend([math.log10(clean['P_0_Pa'] / clean['P_l_Pa']),
+                               math.log10(clean['v_0_m_s'] * clean['t_ads_s'])])
+            return ({wrapper: clean} if wrapper is not None else clean), values
         elif mode == 'nested_dict_keys':
             _require_keys(doc, [p['root_key']])
             obj = doc[p['root_key']]
@@ -243,6 +347,13 @@ class ContinuousVectorEncoder(BaseDBEncoder):
             m, width = matrices[0].shape
             if not 2 <= m <= p['m_max'] or width % 2 != 1 or not 1 <= width // 2 <= p['n_max']:
                 raise ValueError('Fourier shape outside allowed range')
+            if p.get('check_symmetry'):
+                r, z = (np.array([[_number(v) for v in row] for row in matrix]) for matrix in matrices)
+                n = width // 2
+                if (np.max(np.abs(r[0, :n])) > 1e-12 or np.max(np.abs(z[0, :n + 1])) > 1e-12
+                        or not 0.5 <= r[0, n] <= 2.0 or abs(r[1, n]) < 1e-3 or abs(z[1, n]) < 1e-3
+                        or np.max(np.abs(np.concatenate((r.ravel()[:n], r.ravel()[n + 1:], z.ravel())))) > 1 + 1e-9):
+                    raise ValueError('invalid Fourier symmetry or coefficients')
             for key, matrix in zip((p['r_key'], p['z_key']), matrices, strict=True):
                 m, width = matrix.shape
                 n = width // 2
@@ -278,11 +389,35 @@ class MixedVectorEncoder(BaseDBEncoder):
             self._dims(cont=len(self.keys) + 4)
         elif mode == 'd916_hospital':
             self._dims(cat=p['n_patients'] * 3, cont=35)
+        elif mode == 'd018_oven':
+            self._dims(cont=35, groups=[range(16), range(16, 20), range(20, 35)])
+        elif mode == 'd294_zones':
+            self._dims(cont=45, groups=[range(13), range(13, 29), range(29, 45)])
+        elif mode == 'd561_stormwater':
+            self._dims(cat=1, cont=10, groups=[range(1, 6), range(6, 11)])
+        elif mode == 'd822_laminate':
+            self._dims(cat=p['length'], cont=18)
+        elif mode == 'd813_gb':
+            self._dims(cont=38, groups=[range(6), range(6, 22), range(22, 38)])
+        elif mode == 'd821_sram':
+            self._dims(cat=10, cont=18, groups=p['cont_groups'])
+        elif mode == 'd860_wells':
+            spec = _read(self.root, p['spec_file'])
+            self.existing = {kind: {int(k): v for k, v in spec[f'existing_{kind}_wells'].items()}
+                             for kind in ('extraction', 'injection')}
+            self.well_rate_bounds = (max(p['rate_bounds'][0], spec.get('min_rate_cfd', p['rate_bounds'][0])),
+                                     min(p['rate_bounds'][1], spec.get('max_rate_cfd', p['rate_bounds'][1])))
+            self.max_well_entries = spec.get('max_entries_per_period')
+            self.fixed_well_entries = len(spec.get('fixed_ne_well', {}).get('layers', []))
+            self._dims(cont=70, groups=[range(56), range(56, 70)])
         else:
             raise ValueError(f'unknown mixed mode {mode!r}')
 
     def _transform(self, doc):
         p, mode = self.params, self.params['mode']
+        if mode in ('d018_oven', 'd294_zones', 'd561_stormwater', 'd822_laminate', 'd813_gb', 'd821_sram',
+                    'd860_wells'):
+            return self._new_transform(doc)
         if mode == 'd049_layers':
             _require_keys(doc, [p['key']])
             layers = doc[p['key']]
@@ -377,6 +512,254 @@ class MixedVectorEncoder(BaseDBEncoder):
             doc = {p['admissions_key']: norm_admissions, p['staff_key']: norm_staff}
         return doc, values
 
+    def _new_transform(self, doc):
+        p, mode = self.params, self.params['mode']
+        if mode == 'd018_oven':
+            key = p['key']
+            _require_keys(doc, [key])
+            rows = doc[key]
+            if not isinstance(rows, list) or not 1 <= len(rows) <= p['max_segments']:
+                raise ValueError('invalid segments')
+            points, clean, ramps, holds = [(0., 60.), (5., 60.)], [], [], []
+            for row in rows:
+                _require_keys(row, ['end_C', 'rate_C_per_min', 'hold_min'])
+                end, rate, hold = (_number(row[k]) for k in ('end_C', 'rate_C_per_min', 'hold_min'))
+                t, temp = points[-1]
+                if not temp < end <= 320 or not 6.5 <= rate <= 52 or not 0 <= hold <= 15:
+                    raise ValueError('invalid segment')
+                ramp = (end - temp) / rate
+                if t + ramp <= t or (hold and t + ramp + hold <= t + ramp):
+                    raise ValueError('invalid duration')
+                points.append((t + ramp, end))
+                if hold:
+                    points.append((t + ramp + hold, end))
+                clean.append({'end_C': end, 'rate_C_per_min': rate, 'hold_min': hold})
+                ramps.append(ramp)
+                holds.append(hold)
+            if end != 320 or hold != 15 or points[-1][0] > 60 + 1e-9:
+                raise ValueError('invalid final segment')
+            curve = np.interp(np.linspace(5, 55, 16), *zip(*points)).tolist()
+            padded = [v for row in clean for v in (row['end_C'], math.log10(row['rate_C_per_min']), row['hold_min'])]
+            padded += [0.] * (15 - len(padded))
+            return {key: clean}, curve + [len(clean), sum(ramps), sum(holds), points[-1][0]] + padded
+        if mode == 'd294_zones':
+            cap_key, zones_key = p['cap_key'], p['zones_key']
+            _require_keys(doc, [cap_key, zones_key])
+            cap, zones = _number(doc[cap_key]), doc[zones_key]
+            if not 0.5 <= cap <= 1 or not isinstance(zones, list) or not 1 <= len(zones) <= 64:
+                raise ValueError('invalid zones')
+            merged, expanded = [], []
+            for row in zones:
+                if not isinstance(row, list) or len(row) != 3:
+                    raise ValueError('invalid zone')
+                count, a, b = _strict_int(row[0]), _number(row[1]), _number(row[2])
+                if not 1 <= count <= 64 or not 1e-4 <= a <= 1 or not 1e-4 <= b <= 1:
+                    raise ValueError('invalid zone')
+                if merged and merged[-1][1:] == [a, b]:
+                    merged[-1][0] += count
+                else:
+                    merged.append([count, a, b])
+                expanded.extend([(a, b)] * count)
+            if len(expanded) > p['max_doublets']:
+                raise ValueError('too many doublets')
+            arr = np.asarray(expanded)
+            stats = [cap, len(expanded), len(merged), *arr.sum(axis=0), arr[:, 0].mean(), arr[:, 0].std(),
+                     arr[:, 1].mean(), arr[:, 1].std(), *arr[0], *arr[-1]]
+            indices = np.minimum((np.arange(16) + 0.5) * len(arr) // 16, len(arr) - 1).astype(int)
+            profiles = [arr[indices, i].tolist() for i in range(2)]
+            return {cap_key: cap, zones_key: merged}, stats + profiles[0] + profiles[1]
+        if mode == 'd561_stormwater':
+            if doc == {'policy': 'all_open'}:
+                return doc, [0] + [1.] * 10
+            _require_keys(doc, ['policy', 'params'])
+            if doc['policy'] != 'constant_flow':
+                raise ValueError('invalid policy')
+            vals = _vector(doc['params'], 10)
+            if any(not lo <= v <= hi for v, lo, hi in zip(vals, p['lower'], p['upper'], strict=True)):
+                raise ValueError('invalid policy parameters')
+            features = [(v - lo) / (hi - lo) for v, lo, hi in zip(vals, p['lower'], p['upper'], strict=True)]
+            return {'policy': 'constant_flow', 'params': vals}, [1] + features
+        if mode == 'd813_gb':
+            _require_keys(doc, ['dx', 'dy', 'dz_sep', 'core_atoms'])
+            lx, ly = p['lx'], p['ly']
+            poscar = Path(self.root) / 'public' / 'POSCAR_SUBSTRATE_1'
+            if poscar.is_file():
+                ls = [ln.strip() for ln in poscar.read_text(encoding='utf-8').splitlines() if ln.strip()]
+                sc = float(ls[1])
+                lx = 2.0 * float(ls[2].split()[0]) * sc
+                ly = float(ls[3].split()[1]) * sc
+            def _wrap10(val, period):
+                w = round(val % period, 10)
+                return 0.0 if w >= period or period - w < 5e-11 else w
+
+            dx, dy, dz = _wrap10(_number(doc['dx']), lx), _wrap10(_number(doc['dy']), ly), _number(doc['dz_sep'])
+            atoms = doc['core_atoms']
+            if not p['dz_bounds'][0] <= dz <= p['dz_bounds'][1] or not isinstance(atoms, list):
+                raise ValueError('invalid geometry')
+            if not p['n_min'] <= len(atoms) <= p['n_max']:
+                raise ValueError('invalid atom count')
+            clean = []
+            for atom in atoms:
+                if not isinstance(atom, list) or len(atom) != 3:
+                    raise ValueError('invalid atom')
+                x, y, z = map(_number, atom)
+                if not p['z_lo'] <= z <= dz + p['z_hi_offset']:
+                    raise ValueError('invalid z')
+                clean.append([_wrap10(x, lx), _wrap10(y, ly), round(z, 10)])
+            clean.sort(key=lambda a: (round(a[2], 8), round(a[0], 8), round(a[1], 8), a[2], a[0], a[1]))
+            xyz = np.asarray(clean)
+            delta = np.abs(xyz[:, None, :] - xyz[None, :, :])
+            delta[:, :, 0] = np.minimum(delta[:, :, 0], lx - delta[:, :, 0])
+            delta[:, :, 1] = np.minimum(delta[:, :, 1], ly - delta[:, :, 1])
+            dist = np.linalg.norm(delta, axis=2)
+            xy_dist = np.linalg.norm(delta[:, :, :2], axis=2)
+            upper = np.triu_indices(len(clean), 1)
+            rdf = np.histogram(xy_dist[upper], bins=16, range=(1.8, 5.8))[0] / len(clean)
+            zhist = np.histogram(xyz[:, 2], bins=8, range=(p['z_lo'], dz + p['z_hi_offset']))[0] / len(clean)
+            coordination = ((dist < 3.5) & (dist > 0)).sum(axis=1)
+            z_values = xyz[:, 2]
+            stats = [coordination.mean(), coordination.std(), coordination.min(), coordination.max(),
+                     dist[upper].min(), np.diff(z_values).max(), z_values.mean(), z_values.std()]
+            head = [math.sin(2 * math.pi * dx / lx), math.cos(2 * math.pi * dx / lx),
+                    math.sin(2 * math.pi * dy / ly), math.cos(2 * math.pi * dy / ly),
+                    (dz - p['dz_bounds'][0]) / (p['dz_bounds'][1] - p['dz_bounds'][0]),
+                    (len(clean) - p['n_min']) / (p['n_max'] - p['n_min'])]
+            return {'dx': dx, 'dy': dy, 'dz_sep': dz, 'core_atoms': clean}, head + rdf.tolist() + zhist.tolist() + stats
+        if mode == 'd821_sram':
+            _require_keys(doc, p['cat_keys'] + p['cont_keys'])
+            clean, cats, cont = {}, [], []
+            for key in p['cat_keys']:
+                value = doc[key]
+                if not isinstance(value, str) or value not in p['cat_choices'][key]:
+                    raise ValueError('invalid model')
+                clean[key] = value
+                cats.append(p['cat_choices'][key].index(value))
+            for key in p['cont_keys']:
+                lo, hi = p['cont_bounds'][key]
+                value = _number(doc[key])
+                if value < lo - 1e-15 or value > hi + 1e-15:
+                    raise ValueError('invalid size')
+                clean[key] = min(hi, max(lo, value))
+                cont.append((math.log10(clean[key]) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)))
+            ratios = [('pd_width', 'pu_width'), ('pg_width', 'pu_width'),
+                      ('sa_p_width', 'sa_n_width'), ('wld_inv_p_width', 'wld_inv_n_width')]
+            return clean, cats + cont + [math.log10(clean[a] / clean[b]) for a, b in ratios]
+        if mode == 'd860_wells':
+            return self._wells(doc)
+        key, n, alphabet = p['key'], p['length'], p['alphabet']
+        _require_keys(doc, [key])
+        half = doc[key]
+        if not isinstance(half, list) or len(half) != n:
+            raise ValueError('invalid laminate')
+        half = [_strict_int(v) for v in half]
+        if any(v not in alphabet for v in half):
+            raise ValueError('invalid angle')
+        angles = np.radians(half)
+        terms = np.array([np.cos(2 * angles), np.cos(4 * angles), np.sin(2 * angles), np.sin(4 * angles)])
+        weights = np.array([((n - k) / n) ** 3 - ((n - k - 1) / n) ** 3 for k in range(n)])
+        full = half + half[::-1]
+        fractions = [full.count(a) / len(full) for a in alphabet]
+        change = sum(a != b for a, b in zip(full, full[1:])) / (len(full) - 1)
+        run = max(len(list(group)) for _, group in itertools.groupby(full)) / len(full)
+        return {key: half}, [alphabet.index(a) for a in half] + terms.mean(axis=1).tolist() + (terms @ weights).tolist() + fractions + [change, run]
+
+    def _wells(self, doc):
+        p = self.params
+        _require_keys(doc, ['periods'])
+        periods = doc['periods']
+        if not isinstance(periods, list) or len(periods) != p['n_periods']:
+            raise ValueError('invalid periods')
+        geometries, normalized, features, all_wells = {}, [], [], []
+        for period in periods:
+            _require_keys(period, ['wells'])
+            if not isinstance(period['wells'], list):
+                raise ValueError('invalid wells')
+            seen, clean, period_wells = set(), [], []
+            for well in period['wells']:
+                if not isinstance(well, dict) or not {'type', 'id', 'rate_cfd'} <= set(well) or (
+                        set(well) - {'type', 'id', 'rate_cfd', 'row', 'col', 'layers', 'layer_rates_cfd'}):
+                    raise ValueError('invalid well')
+                kind, wid = well['type'], _strict_int(well['id'])
+                if kind not in self.existing or (kind, wid) in seen or (kind == 'extraction' and wid == 17):
+                    raise ValueError('invalid well identity')
+                seen.add((kind, wid))
+                existing = self.existing[kind].get(wid)
+                if existing is not None:
+                    row, col, layers = existing['row'], existing['col'], existing['layers']
+                    for key, ref in (('row', row), ('col', col), ('layers', layers)):
+                        if key in well:
+                            value = well[key]
+                            if key == 'layers':
+                                if not isinstance(value, list):
+                                    raise ValueError('invalid layers')
+                                value = [_strict_int(v) for v in value]
+                            else:
+                                value = _strict_int(value)
+                            if value != ref:
+                                raise ValueError('existing well geometry differs')
+                else:
+                    if not (18 if kind == 'extraction' else 14) <= wid <= 500:
+                        raise ValueError('invalid new well id')
+                    row, col = _strict_int(well['row']), _strict_int(well['col'])
+                    layers = well['layers']
+                    if not isinstance(layers, list):
+                        raise ValueError('invalid layers')
+                    layers = [_strict_int(v) for v in layers]
+                    if (not 1 <= row <= p['nr'] or not 1 <= col <= p['nc'] or not layers
+                            or sorted(set(layers)) != layers or any(not 1 <= v <= p['nl'] for v in layers)):
+                        raise ValueError('invalid geometry')
+                    geom = (row, col, tuple(layers))
+                    if geometries.setdefault((kind, wid), geom) != geom:
+                        raise ValueError('new well geometry changed')
+                rate = _number(well['rate_cfd'])
+                if not self.well_rate_bounds[0] <= rate <= self.well_rate_bounds[1]:
+                    raise ValueError('invalid rate')
+                out = {'type': kind, 'id': wid, 'rate_cfd': round(rate, 2)}
+                if existing is None:
+                    out.update(row=row, col=col, layers=layers)
+                if 'layer_rates_cfd' in well:
+                    lr = well['layer_rates_cfd']
+                    if not isinstance(lr, list) or len(lr) != len(layers):
+                        raise ValueError('invalid layer rates')
+                    lr = [round(_number(v), 2) for v in lr]
+                    if any(v <= 0 or v > self.well_rate_bounds[1] for v in lr) or abs(sum(lr) - rate) > 0.0101 * len(lr):
+                        raise ValueError('invalid layer rates')
+                    lo, hi = self.well_rate_bounds
+                    if len(layers) == 1 and lr[0] >= lo:
+                        out['rate_cfd'] = lr[0]
+                    elif len(layers) == 1:
+                        out['rate_cfd'] = lo
+                        out['layer_rates_cfd'] = lr
+                    else:
+                        out['rate_cfd'] = max(lo, min(hi, round(sum(lr), 2)))
+                        out['layer_rates_cfd'] = lr
+                record = (kind, wid, row, col, layers, out['rate_cfd'], existing is None)
+                clean.append(out)
+                period_wells.append(record)
+                all_wells.append(record)
+            if (self.max_well_entries is not None
+                    and self.fixed_well_entries + sum(len(w[4]) for w in period_wells) > self.max_well_entries):
+                raise ValueError('too many well entries')
+            clean.sort(key=lambda w: (w['type'], w['id']))
+            normalized.append({'wells': clean})
+            grouped = [[w for w in period_wells if w[0] == kind] for kind in ('extraction', 'injection')]
+            totals = [sum(w[5] for w in group) for group in grouped]
+            features.extend([v / 1e6 for v in totals] + [len(group) / 20 for group in grouped])
+            for group, total in zip(grouped, totals, strict=True):
+                features.extend([sum(w[2] * w[5] for w in group) / total / p['nr'] if total else 0.,
+                                 sum(w[3] * w[5] for w in group) / total / p['nc'] if total else 0.])
+        groups = [[w for w in all_wells if w[0] == kind] for kind in ('extraction', 'injection')]
+        features.extend([len({w[1] for w in group if w[6]}) / 10 for group in groups])
+        features.extend([sum(w[5] for w in group) / 1e7 for group in groups])
+        for group in groups:
+            for index, scale in ((2, p['nr']), (3, p['nc'])):
+                vals = [w[index] / scale for w in group]
+                features.extend([float(np.mean(vals)), float(np.std(vals))] if vals else [0., 0.])
+        total = sum(w[5] for w in all_wells)
+        features.extend([sum(w[5] / len(w[4]) for w in all_wells if layer in w[4]) / total if total else 0.
+                         for layer in (1, 2)])
+        return {'periods': normalized}, features
+
 
 def _chem():
     try:
@@ -403,7 +786,14 @@ class MolecularSMILESEncoder(BaseDBEncoder):
         self._dims(tan=bits, cont=12 + extra, groups=groups)
 
     def _molecule(self, smiles):
-        if not isinstance(smiles, str) or any(char.isspace() for char in smiles):
+        if not isinstance(smiles, str):
+            raise ValueError('SMILES must be a string without whitespace')
+        max_len = self.params.get('max_smiles_len')
+        if max_len is not None and len(smiles) > max_len:
+            raise ValueError('SMILES exceeds maximum length')
+        if self.params.get('strip_whitespace'):
+            smiles = smiles.strip()
+        if not smiles or any(char.isspace() for char in smiles):
             raise ValueError('SMILES must be a string without whitespace')
         Chem, DataStructs, Descriptors, Lipinski, QED, rd, generator = _chem()
         mol = Chem.MolFromSmiles(smiles)
@@ -518,6 +908,8 @@ class RNASequenceEncoder(BaseDBEncoder):
                 if stack:
                     raise ValueError('unbalanced structure')
             denom = max(valid + invalid, 1)
+            if p.get('require_legal_pairs') and (self.structure is None or invalid):
+                raise ValueError('invalid base pairs')
             values = cat + _frequencies(seq, 1) + _frequencies(seq, 2) + _frequencies(seq, 3)
             values += [gc, _homopolymer(seq), valid / denom, invalid / denom]
         else:
@@ -567,7 +959,7 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
             raise ValueError('duplicate vocabulary entries')
         self.index = {value: i for i, value in enumerate(self.vocab)}
         self._dims(tan=len(self.vocab) * (3 if mode == 'signed_regulation' else 1),
-                   cont=4 if mode == 'signed_regulation' else 0)
+                   cont=4 if mode == 'signed_regulation' else int(bool(p.get('append_count_feature'))))
 
     def _transform(self, doc):
         p, mode = self.params, self.params['mode']
@@ -579,7 +971,8 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
             if not isinstance(items, list):
                 raise ValueError('invalid subset')
             if mode == 'unsigned_ids':
-                items = [_exact_int(x) for x in items]
+                convert = _strict_int if p.get('strict_int') else _exact_int
+                items = [convert(x) for x in items]
             if len(items) != len(set(items)):
                 raise ValueError('invalid subset')
             if any(x not in self.index for x in items) or seen.intersection(items):
@@ -597,6 +990,8 @@ class DiscreteSubsetEncoder(BaseDBEncoder):
             values += counts + [sum(counts)]
         elif not p.get('min_count', 0) <= counts[0] <= p.get('max_count', len(self.vocab)):
             raise ValueError('invalid subset size')
+        elif p.get('append_count_feature'):
+            values.append(counts[0] / max(p.get('max_count', len(self.vocab)), 1))
         return normalized, values
 
 
@@ -608,11 +1003,18 @@ class BinaryStructureEncoder(BaseDBEncoder):
             self._dims(tan=n * params['bits_per_key'], cont=2 * n)
         elif params['mode'] == 'photonics_grid':
             self._dims(tan=params['block_grid'] ** 2, cont=16)
+        elif params['mode'] == 'continuous_rle_grid':
+            n = params['block_rows'] * params['block_cols']
+            self._dims(cont=n + 16, groups=[range(n), range(n, n + 7), range(n + 7, n + 16)])
+        elif params['mode'] == 'mirror_half_grid':
+            self._dims(tan=params['block_rows'] * params['block_cols'], cont=16)
         else:
             raise ValueError('unknown binary structure mode')
 
     def _transform(self, doc):
         p = self.params
+        if p['mode'] in ('continuous_rle_grid', 'mirror_half_grid'):
+            return self._grid_transform(doc)
         if p['mode'] == 'pump_bitstrings':
             _require_keys(doc, p['keys'])
             bits, duty, switches = [], [], []
@@ -671,6 +1073,68 @@ class BinaryStructureEncoder(BaseDBEncoder):
                 bands.append([1, row[0], runs])
         normalized = {p['bands_key']: bands}
         return normalized, density.tolist() + stats
+
+    def _grid_transform(self, doc):
+        p = self.params
+        h = p['height']
+        if p['mode'] == 'continuous_rle_grid':
+            key, w = p['bands_key'], p['width']
+            _require_keys(doc, [key])
+            bands, rows = doc[key], []
+            if not isinstance(bands, list) or not bands:
+                raise ValueError('invalid bands')
+            for band in bands:
+                if not isinstance(band, list) or len(band) != 2:
+                    raise ValueError('invalid band')
+                count, runs = band
+                count = _strict_int(count)
+                if count <= 0 or len(rows) + count > h or not isinstance(runs, list) or not runs:
+                    raise ValueError('invalid row count')
+                row = []
+                for run in runs:
+                    if not isinstance(run, list) or len(run) != 2:
+                        raise ValueError('invalid run')
+                    length, value = _strict_int(run[0]), _number(run[1])
+                    if length <= 0 or len(row) + length > w or not 0 <= value <= 1:
+                        raise ValueError('invalid run')
+                    row.extend([value] * length)
+                if len(row) != w:
+                    raise ValueError('invalid width')
+                rows.extend([row] * count)
+            if len(rows) != h:
+                raise ValueError('invalid height')
+            grid = np.asarray(rows, dtype=float)
+            canonical = []
+            for row in rows:
+                runs = [[len(list(group)), value] for value, group in itertools.groupby(row)]
+                if canonical and canonical[-1][1] == runs:
+                    canonical[-1][0] += 1
+                else:
+                    canonical.append([1, runs])
+            normalized = {key: canonical}
+        else:
+            key, w = p['key'], p['half_width']
+            _require_keys(doc, [key])
+            rows = doc[key]
+            if (not isinstance(rows, list) or len(rows) != h
+                    or any(not isinstance(row, str) or len(row) != w or set(row) - {'0', '1'} for row in rows)):
+                raise ValueError('invalid half grid')
+            grid = np.asarray([[int(v) for v in row + row[:-1][::-1]] for row in rows], dtype=float)
+            normalized = doc
+        blocks = [float(block.mean()) for row in np.array_split(grid, p['block_rows'], axis=0)
+                  for block in np.array_split(row, p['block_cols'], axis=1)]
+        tv_x = float(np.abs(np.diff(grid, axis=1)).mean())
+        tv_y = float(np.abs(np.diff(grid, axis=0)).mean())
+        fft = np.abs(np.fft.rfft2(grid)) ** 2 / grid.size ** 2
+        if p['mode'] == 'continuous_rle_grid':
+            stats = [float(grid.mean()), float((4 * grid * (1 - grid)).mean()), tv_x, tv_y,
+                     float(grid[:20].mean()), float(grid[-20:].mean()), float(grid[:, -20:].mean())]
+            energy = [float(fft[i, j]) for i in range(3) for j in range(3)]
+        else:
+            stats = [float(grid.mean()), tv_x, tv_y]
+            energy = [float(fft[i, j]) for i in range(3) for j in range(5)
+                      if (i, j) not in ((0, 0), (0, 1))]
+        return normalized, blocks + stats + energy
 
 
 class PermutationEncoder(BaseDBEncoder):

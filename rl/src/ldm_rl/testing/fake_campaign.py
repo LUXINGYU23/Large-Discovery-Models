@@ -85,19 +85,45 @@ def _starter_from_spec(spec):
     ):
         val = spec.get(key)
         if isinstance(val, dict):
+            if isinstance(val.get("candidate"), dict):
+                return copy.deepcopy(val["candidate"])
             return copy.deepcopy(val)
     anchors = spec.get("anchors")
     if isinstance(anchors, dict) and isinstance(anchors.get("baseline_candidate"), dict):
         return copy.deepcopy(anchors["baseline_candidate"])
     baseline = spec.get("baseline")
     if isinstance(baseline, dict):
+        if isinstance(baseline.get("candidate"), dict):
+            return copy.deepcopy(baseline["candidate"])
         if "mrna_sequence" in baseline:
             return {"mrna_sequence": baseline["mrna_sequence"]}
+        if "smiles" in baseline and len(baseline) > 1:
+            return {"smiles": baseline["smiles"]}
         return copy.deepcopy(baseline)
+    for spec_key, cand_key in (
+        ("baseline_fourier_coeffs", "fourier_coeffs"),
+        ("baseline_smiles", "smiles"),
+        ("baseline_half_stack", "half_stack"),
+        ("baseline_delta_kJ_mol", "delta_kJ_mol"),
+    ):
+        if spec_key in spec:
+            return {cand_key: copy.deepcopy(spec[spec_key])}
     return None
 
 
-def _perturb_nested_list(arr, index, eps=1e-3):
+def _step_within_bounds(val, lo, hi, step):
+    """Move val by +step or -step while staying strictly inside [lo, hi]."""
+    v = float(val)
+    lo_f, hi_f = float(lo), float(hi)
+    if v + step <= hi_f:
+        return v + step
+    if v - step >= lo_f:
+        return v - step
+    span = hi_f - lo_f
+    return lo_f + ((v - lo_f + step) % span) if span > 0 else lo_f
+
+
+def _perturb_nested_list(arr, index, eps=1e-3, bounds=None):
     """Apply a tiny deterministic perturbation to a 1D or 2D numeric list."""
     out = copy.deepcopy(arr)
     if not out:
@@ -108,11 +134,18 @@ def _perturb_nested_list(arr, index, eps=1e-3):
         pos = index % total
         r, c = divmod(pos, cols)
         step = ((index // total) + 1) * eps
-        out[r][c] = float(out[r][c]) + step
+        if bounds is not None and isinstance(bounds[0], (int, float)):
+            out[r][c] = _step_within_bounds(out[r][c], bounds[0], bounds[1], step)
+        else:
+            out[r][c] = float(out[r][c]) + step
         return out
     pos = index % len(out)
     step = ((index // len(out)) + 1) * eps
-    out[pos] = float(out[pos]) + step
+    if bounds is not None:
+        lo, hi = (bounds[0], bounds[1]) if isinstance(bounds[0], (int, float)) else bounds[pos]
+        out[pos] = _step_within_bounds(out[pos], lo, hi, step)
+    else:
+        out[pos] = float(out[pos]) + step
     return out
 
 
@@ -121,16 +154,43 @@ def _synthetic_continuous(case, params, spec, index):
     starter = _starter_from_spec(spec)
     if mode == "flat_list":
         key = params["key"]
+        inline_bounds = params.get("bounds")
         if starter is not None and key in starter:
             if index == 0:
-                return starter
-            doc = copy.deepcopy(starter)
+                return {key: copy.deepcopy(starter[key])}
+            doc = {key: copy.deepcopy(starter[key])}
+            if params.get("scale_invariant_unit_max"):
+                vec = [float(v) for v in doc[key]]
+                max_idx = max(range(len(vec)), key=lambda i: abs(vec[i]))
+                free = [i for i in range(len(vec)) if i != max_idx] or list(range(len(vec)))
+                pos = free[(index - 1) % len(free)]
+                step = 0.05 * (((index - 1) // len(free)) + 1)
+                lo, hi = (inline_bounds[0], inline_bounds[1]) if inline_bounds else (-10.0, 10.0)
+                vec[pos] = round(_step_within_bounds(vec[pos], lo, hi, step), 6)
+                doc[key] = vec
+                return doc
+            if params.get("window_height_pairs"):
+                vec = [float(v) for v in doc[key]]
+                paired = {idx for pair in params["window_height_pairs"] for idx in pair}
+                free = [i for i in range(len(vec)) if i not in paired] or list(range(len(vec)))
+                pos = free[(index - 1) % len(free)]
+                lo, hi = inline_bounds[pos] if inline_bounds else (vec[pos] - 1.0, vec[pos] + 1.0)
+                step = 0.05 * (hi - lo) * (((index - 1) // len(free)) + 1)
+                vec[pos] = round(_step_within_bounds(vec[pos], lo, hi, step), 6)
+                doc[key] = vec
+                return doc
             eps = 1e-4 if case.case_id in ("d517", "d518", "d689", "d793", "d801") else 1e-3
-            doc[key] = _perturb_nested_list(doc[key], index, eps=eps)
+            doc[key] = _perturb_nested_list(doc[key], index, eps=eps, bounds=inline_bounds)
             return doc
         bounds = _read_public_json(case, params["bounds_file"]) if params.get("bounds_file") else {}
         lb, ub = bounds.get("lb"), bounds.get("ub")
         length = params["length"]
+        if inline_bounds and not (lb and ub):
+            if isinstance(inline_bounds[0], (int, float)):
+                lb, ub = [float(inline_bounds[0])] * length, [float(inline_bounds[1])] * length
+            else:
+                lb = [float(b[0]) for b in inline_bounds]
+                ub = [float(b[1]) for b in inline_bounds]
         if lb and ub and len(lb) == length:
             vals = [
                 float(lo) + ((0.2 + 0.6 * (((index * 7 + j * 13) % 97) / 96.0)) * (float(hi) - float(lo)))
@@ -140,10 +200,11 @@ def _synthetic_continuous(case, params, spec, index):
             vals = [0.1 * ((index + j) % 19) for j in range(length)]
         return {key: vals}
     if mode == "concat_lists":
-        if starter is not None:
+        fields = params["fields"]
+        if starter is not None and all(f["key"] in starter for f in fields):
             if index == 0:
-                return starter
-            doc = copy.deepcopy(starter)
+                return {f["key"]: copy.deepcopy(starter[f["key"]]) for f in fields}
+            doc = {f["key"]: copy.deepcopy(starter[f["key"]]) for f in fields}
             if case.case_id == "d562":
                 # Preserve strictly increasing times_min in (0, 60) and nondecreasing methanol_pct in [10, 30].
                 delta_t = 0.25 * ((index % 8) + 1)
@@ -151,10 +212,51 @@ def _synthetic_continuous(case, params, spec, index):
                 doc["times_min"] = [round(float(t) + delta_t, 4) for t in doc["times_min"]]
                 doc["methanol_pct"] = [min(30.0, round(float(m) + delta_m, 4)) for m in doc["methanol_pct"]]
                 return doc
-            first_key = params["fields"][0]["key"]
-            doc[first_key] = _perturb_nested_list(doc[first_key], index, eps=1e-3)
+            first_field = fields[0]
+            first_key = first_field["key"]
+            if first_field.get("scalar"):
+                lo, hi = first_field.get("bounds", [0.0, 10.0])
+                doc[first_key] = round(_step_within_bounds(doc[first_key], lo, hi, 0.05 * index), 6)
+            else:
+                doc[first_key] = _perturb_nested_list(
+                    doc[first_key], index, eps=1e-3, bounds=first_field.get("bounds")
+                )
             return doc
-        return {f["key"]: [0.05 * ((index + j) % 11) for j in range(f["length"])] for f in params["fields"]}
+        out = {}
+        for f in fields:
+            b = f.get("bounds")
+            if f.get("scalar"):
+                lo, hi = b if b else (0.0, 1.0)
+                out[f["key"]] = round(float(lo) + (0.2 + 0.05 * (index % 15)) * (float(hi) - float(lo)), 6)
+            elif b:
+                lo, hi = float(b[0]), float(b[1])
+                out[f["key"]] = [
+                    round(lo + (0.2 + 0.6 * (((index * 7 + j * 11) % 97) / 96.0)) * (hi - lo), 6)
+                    for j in range(f["length"])
+                ]
+            else:
+                out[f["key"]] = [0.05 * ((index + j) % 11) for j in range(f["length"])]
+        return out
+    if mode == "flat_dict":
+        wrapper = params.get("wrapper_key")
+        names = params["param_names"]
+        bounds_map = params["bounds"]
+        if starter is not None:
+            raw_inner = starter.get(wrapper) if wrapper else starter
+            if isinstance(raw_inner, dict) and all(k in raw_inner for k in names):
+                inner = {k: float(raw_inner[k]) for k in names}
+            else:
+                inner = {k: 0.5 * (float(bounds_map[k][0]) + float(bounds_map[k][1])) for k in names}
+        else:
+            inner = {k: 0.5 * (float(bounds_map[k][0]) + float(bounds_map[k][1])) for k in names}
+        if index > 0:
+            constrained = {k for rule in params.get("ordering_constraints", ()) for k in rule[:2]}
+            free = [k for k in names if k not in constrained] or list(names)
+            target = free[(index - 1) % len(free)]
+            lo, hi = float(bounds_map[target][0]), float(bounds_map[target][1])
+            step = (hi - lo) * min(0.35, 0.02 * (((index - 1) // len(free)) + 1))
+            inner[target] = round(_step_within_bounds(inner[target], lo, hi, step), 8)
+        return {wrapper: inner} if wrapper else inner
     if mode == "nested_dict_keys":
         root_key = params["root_key"]
         outer_keys = params["outer_keys"]
@@ -195,6 +297,7 @@ def _synthetic_continuous(case, params, spec, index):
         z_sin = [[0.0] * (2 * n_max + 1) for _ in range(m_max)]
         r_cos[0][n_max] = 1.0
         r_cos[1][n_max] = 0.1 + 1e-4 * index
+        z_sin[1][n_max] = 0.1
         return {params["nfp_key"]: params["allowed_nfp"][0], params["r_key"]: r_cos, params["z_key"]: z_sin}
     raise ValueError(f"unsupported continuous mode {mode!r}")
 
@@ -211,12 +314,117 @@ def _synthetic_mixed(case, params, spec, index):
             pos = index % len(layers)
             layers[pos]["thickness_nm"] = round(float(layers[pos]["thickness_nm"]) + 1.5 * ((index // len(layers)) + 1), 3)
         return doc
+    if mode == "d018_oven":
+        key = params.get("key", "segments")
+        doc = {key: copy.deepcopy(starter[key])} if (starter and key in starter) else {
+            key: [
+                {"end_C": 160.0, "rate_C_per_min": 20.0, "hold_min": 2.0},
+                {"end_C": 320.0, "rate_C_per_min": 20.0, "hold_min": 15.0},
+            ]
+        }
+        if index > 0:
+            segs = doc[key]
+            last = segs[-1]
+            # Increasing the final ramp rate strictly reduces total oven cycle time (always <= 60 min).
+            base_rate = float(last["rate_C_per_min"])
+            new_rate = round(min(52.0, base_rate + 0.5 * index), 4)
+            if new_rate == base_rate and len(segs) > 1:
+                segs[0]["hold_min"] = round(max(0.0, float(segs[0]["hold_min"]) - 0.05 * index), 4)
+            else:
+                last["rate_C_per_min"] = new_rate
+        return doc
+    if mode == "d294_zones":
+        cap_key = params.get("cap_key", "cap")
+        zones_key = params.get("zones_key", "zones")
+        if starter and cap_key in starter and zones_key in starter:
+            cap = float(starter[cap_key])
+            zones = [[int(z[0]), float(z[1]), float(z[2])] for z in starter[zones_key]]
+        else:
+            cap = 0.55
+            zones = [[19, 0.21, 0.28]]
+        if index > 0:
+            cap = round(_step_within_bounds(cap, 0.5, 1.0, 0.015 * index), 6)
+        return {cap_key: cap, zones_key: zones}
+    if mode == "d561_stormwater":
+        if index == 0:
+            return {"policy": "all_open"}
+        lower = params["lower"]
+        upper = params["upper"]
+        vals = [
+            round(
+                float(lo) + (0.2 + 0.6 * (((index * 7 + j * 11) % 97) / 96.0)) * (float(hi) - float(lo)),
+                6,
+            )
+            for j, (lo, hi) in enumerate(zip(lower, upper, strict=True))
+        ]
+        return {"policy": "constant_flow", "params": vals}
+    if mode == "d813_gb":
+        lx = float(params.get("lx", 31.85956105))
+        ly = float(params.get("ly", 2.9305))
+        doc = copy.deepcopy(starter) if starter is not None else {
+            "dx": 0.0,
+            "dy": 0.0,
+            "dz_sep": 35.0,
+            "core_atoms": [[(i * 0.45) % lx, (i * 0.13) % ly, 27.0 + (i % 15) * 0.9] for i in range(70)],
+        }
+        if index > 0:
+            doc["dx"] = round((float(doc["dx"]) + 0.37 * index) % lx, 6)
+            doc["dy"] = round((float(doc["dy"]) + 0.19 * index) % ly, 6)
+        return doc
+    if mode == "d821_sram":
+        cat_keys = params["cat_keys"]
+        cat_choices = params["cat_choices"]
+        cont_keys = params["cont_keys"]
+        cont_bounds = params["cont_bounds"]
+        if starter and all(k in starter for k in cat_keys + cont_keys):
+            doc = {k: starter[k] for k in cat_keys}
+            doc.update({k: float(starter[k]) for k in cont_keys})
+        else:
+            doc = {k: cat_choices[k][0] for k in cat_keys}
+            doc.update({k: 0.5 * (float(cont_bounds[k][0]) + float(cont_bounds[k][1])) for k in cont_keys})
+        if index > 0:
+            ck = cont_keys[(index - 1) % len(cont_keys)]
+            lo, hi = float(cont_bounds[ck][0]), float(cont_bounds[ck][1])
+            step = (hi - lo) * min(0.35, 0.05 * (((index - 1) // len(cont_keys)) + 1))
+            doc[ck] = _step_within_bounds(doc[ck], lo, hi, step)
+            catk = cat_keys[(index - 1) % len(cat_keys)]
+            choices = cat_choices[catk]
+            cur_i = choices.index(doc[catk]) if doc[catk] in choices else 0
+            doc[catk] = choices[(cur_i + 1) % len(choices)]
+        return doc
+    if mode == "d822_laminate":
+        key = params.get("key", "half_stack")
+        length = int(params.get("length", 27))
+        alphabet = [int(a) for a in params["alphabet"]]
+        stack = [int(x) for x in starter[key]] if (starter and key in starter) else [alphabet[0]] * length
+        if index > 0:
+            pos = (index - 1) % length
+            cur_i = alphabet.index(stack[pos]) if stack[pos] in alphabet else 0
+            stack[pos] = alphabet[(cur_i + 1 + ((index - 1) // length)) % len(alphabet)]
+        return {key: stack}
     if mode == "d830_acopf":
         doc = copy.deepcopy(starter)
         if index > 0:
             vms = doc["gen_vm_pu"]
             pos = index % len(vms)
             vms[pos] = round(min(1.055, max(0.945, float(vms[pos]) + 1e-4 * ((index // len(vms)) + 1))), 6)
+        return doc
+    if mode == "d860_wells":
+        doc = copy.deepcopy(starter)
+        if index > 0 and doc and doc.get("periods"):
+            periods = doc["periods"]
+            p_idx = (index - 1) % len(periods)
+            wells = periods[p_idx].get("wells") or []
+            if wells:
+                well = wells[0]
+                lo, hi = params.get("rate_bounds", [1.0, 2000000.0])
+                old_rate = float(well["rate_cfd"])
+                step = 25.0 * (((index - 1) // len(periods)) + 1)
+                new_rate = round(_step_within_bounds(old_rate, lo, hi, step), 2)
+                well["rate_cfd"] = new_rate
+                if "layer_rates_cfd" in well and old_rate > 0:
+                    ratio = new_rate / old_rate
+                    well["layer_rates_cfd"] = [round(float(r) * ratio, 2) for r in well["layer_rates_cfd"]]
         return doc
     if mode == "d903_starts":
         doc = copy.deepcopy(starter)
@@ -246,7 +454,29 @@ def _synthetic_smiles(params, spec, index):
     if mode == "single":
         skey = params["smiles_key"]
         if index == 0 and starter is not None and skey in starter:
-            return starter
+            return {skey: starter[skey]}
+        if (
+            starter is not None
+            and isinstance(starter.get(skey), str)
+            and starter[skey].endswith("c1ccccc1")
+            and spec.get("constraints", {}).get("must_preserve_syn_sesquinorbornene_core")
+        ):
+            base = starter[skey][:-len("c1ccccc1")]
+            subs = (
+                "c1ccc(C)cc1",
+                "c1ccc(F)cc1",
+                "c1ccc(CC)cc1",
+                "c1ccc(OC)cc1",
+                "c1ccc(Cl)cc1",
+                "c1cc(C)ccc1",
+                "c1cc(F)ccc1",
+                "c1ccc(CCC)cc1",
+                "c1cc(OC)ccc1",
+                "c1ccc(C(C)C)cc1",
+                "c1cc(Cl)ccc1",
+                "c1ccc(OCC)cc1",
+            )
+            return {skey: base + subs[(index - 1) % len(subs)]}
         idx = index - 1 if (starter is not None and skey in starter) else index
         if idx < len(_DRUGLIKE_SMILES):
             return {skey: _DRUGLIKE_SMILES[idx]}
@@ -310,6 +540,12 @@ def _synthetic_rna(case, params, spec, index):
     template = spec.get("sequence_template")
     forbidden = tuple(spec.get("forbidden_motifs") or ())
     mutable = [i for i, ch in enumerate(template) if ch == "N"] if isinstance(template, str) else list(range(len(base_seq)))
+    if params.get("require_legal_pairs") and params.get("structure_file"):
+        structure = _read_public_json(case, params["structure_file"]).get(params["structure_key"])
+        if isinstance(structure, str) and len(structure) == len(base_seq):
+            unpaired = [i for i in mutable if structure[i] == "."]
+            if unpaired:
+                mutable = unpaired
     chars = list(base_seq)
     if mutable:
         pos = mutable[index % len(mutable)]
@@ -357,6 +593,14 @@ def _synthetic_subset(case, params, spec, index):
         if index == 0:
             return {key: base}
         selected = list(base)
+        if not selected:
+            first = id_min + ((index - 1) % universe)
+            if index <= universe:
+                return {key: [first]}
+            second = id_min + ((index - 1 + ((index - 1) // universe)) % universe)
+            if second == first:
+                second = id_min + ((first - id_min + 1) % universe)
+            return {key: sorted([first, second])}
         unselected = [i for i in range(id_min, id_max + 1) if i not in set(selected)]
         s_idx = index % len(selected)
         u_idx = (index // len(selected)) % len(unselected)
@@ -430,6 +674,35 @@ def _synthetic_binary(params, spec, index):
         w2 = 100 - w1
         top_w = 56 + ((index // 30) % 5) * 2
         return {"bands": [[40, 0, [top_w, 40, 120 - top_w]], [80, 0, [w1, 60, w2]], [40, 0, [top_w, 40, 120 - top_w]]]}
+    if mode == "continuous_rle_grid":
+        bands_key = params.get("bands_key", "bands")
+        h = int(params.get("height", 200))
+        w = int(params.get("width", 100))
+        if index == 0 and starter is not None and bands_key in starter:
+            return {bands_key: copy.deepcopy(starter[bands_key])}
+        fluid_w = 10 + ((index * 5) % (w - 20))
+        top_h = 50 + ((index * 13) % (h - 100))
+        val = round(0.2 + 0.05 * (index % 15), 4)
+        return {
+            bands_key: [
+                [top_h, [[w - fluid_w, 0.0], [fluid_w, 1.0]]],
+                [h - top_h, [[w - fluid_w, 0.0], [fluid_w, val]]],
+            ]
+        }
+    if mode == "mirror_half_grid":
+        key = params.get("key", "half_grid")
+        h = int(params.get("height", 118))
+        hw = int(params.get("half_width", 23))
+        if index == 0:
+            return {key: ["1" * hw] * 53 + ["0" * hw] * (h - 53)}
+        cut = 40 + ((index * 3) % 45)
+        rows = ["1" * hw] * cut + ["0" * hw] * (h - cut)
+        r_idx = (index * 7) % h
+        c_idx = (index * 5) % hw
+        chars = list(rows[r_idx])
+        chars[c_idx] = "0" if chars[c_idx] == "1" else "1"
+        rows[r_idx] = "".join(chars)
+        return {key: rows}
     raise ValueError(f"unsupported binary mode {mode!r}")
 
 

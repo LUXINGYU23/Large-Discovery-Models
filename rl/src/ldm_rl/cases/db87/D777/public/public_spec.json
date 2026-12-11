@@ -1,0 +1,59 @@
+{
+  "task_id": "D777",
+  "name": "2D Liquid-Cooled Microchannel Heat Sink CHT Topology Optimization (OpenFOAM 7 MTO_ThermalFluid)",
+  "discipline": "thermal-fluid-topology",
+  "direction": "minimize",
+  "units": "K (domain-averaged temperature rise above inlet T_in=0)",
+  "baseline_score": 125.2873317526,
+  "schema": {
+    "bands": "RLE encoding [[row_count, [[col_count, value], ...]], ...] of 200x100 design field (j=0..199 bottom->top, i=0..99 left->right, value in [0.0=solid Al, 1.0=fluid water])"
+  },
+  "physics_specification": {
+    "solver": "OpenFOAM 7 steady incompressible Navier-Stokes with Brinkman-Darcy impermeability + steady CHT energy equation (Yu et al. 2020 MTO_ThermalFluid)",
+    "domain_half_symmetry_mm": {
+      "width_x": 5.0,
+      "height_y": 10.0,
+      "grid_ny_x_nx": [
+        200,
+        100
+      ],
+      "cell_size_mm": 0.05
+    },
+    "inlet": "Top plenum x in [4.0, 5.0] mm, y in [10.0, 12.0] mm (800 fixed fluid cells), U=(0, -0.05, 0) m/s, T_in=0 K",
+    "outlet": "Bottom plenum x in [4.0, 5.0] mm, y in [-2.0, 0.0] mm (800 fixed fluid cells), p=0, zeroGradient T",
+    "symmetry_plane": "Right boundary x=5.0 mm (i=99)",
+    "outer_walls": "Left/top-left/bottom-left walls noSlip, adiabatic (zeroGradient T)",
+    "material_properties": {
+      "water_kf_W_mK": 0.61,
+      "aluminum_ks_W_mK": 237.0,
+      "water_rhoc_J_m3K": 4180000.0,
+      "water_nu_m2_s": 1e-06,
+      "volumetric_heat_source_W_m3": 100000000.0,
+      "alphaMAX_s_inv": 2500000.0,
+      "q_u": 0.01,
+      "helmholtz_filterR_cells": 2.5,
+      "heaviside_beta": 40.0
+    },
+    "constraints": {
+      "vol_frac_max": 0.4,
+      "power_diss_max": 10.0
+    }
+  },
+  "baseline_candidate": {
+    "bands": [
+      [
+        200,
+        [
+          [
+            80,
+            0.0
+          ],
+          [
+            20,
+            1.0
+          ]
+        ]
+      ]
+    ]
+  }
+}

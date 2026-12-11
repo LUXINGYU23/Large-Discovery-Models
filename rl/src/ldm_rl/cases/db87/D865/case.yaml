@@ -1,0 +1,211 @@
+case_id: d865
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 65536
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-pysci-ext:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D865
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d865-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys:
+      - sigma
+      - CLint_hat
+      - KbBR
+      - KbMU
+      - KbAD
+      - KbBO
+      - KbRB
+      - omega
+      bound_tol: 1.0e-12
+      param_names:
+      - sigma
+      - CLint_hat
+      - KbBR
+      - KbMU
+      - KbAD
+      - KbBO
+      - KbRB
+      - omega
+      - eta_01
+      - eta_02
+      - eta_03
+      - eta_04
+      - eta_05
+      - eta_06
+      - eta_07
+      - eta_08
+      - eta_09
+      - eta_10
+      - eta_11
+      - eta_12
+      - eta_13
+      - eta_14
+      - eta_15
+      - eta_16
+      - eta_17
+      - eta_18
+      - eta_19
+      - eta_20
+      bounds:
+        sigma:
+        - 0.02
+        - 3.0
+        CLint_hat:
+        - 300.0
+        - 5000.0
+        KbBR:
+        - 0.5
+        - 15.0
+        KbMU:
+        - 0.2
+        - 10.0
+        KbAD:
+        - 1.0
+        - 30.0
+        KbBO:
+        - 0.2
+        - 8.0
+        KbRB:
+        - 0.2
+        - 10.0
+        omega:
+        - 0.01
+        - 1.0
+        eta_01:
+        - -4.5
+        - 4.5
+        eta_02:
+        - -4.5
+        - 4.5
+        eta_03:
+        - -4.5
+        - 4.5
+        eta_04:
+        - -4.5
+        - 4.5
+        eta_05:
+        - -4.5
+        - 4.5
+        eta_06:
+        - -4.5
+        - 4.5
+        eta_07:
+        - -4.5
+        - 4.5
+        eta_08:
+        - -4.5
+        - 4.5
+        eta_09:
+        - -4.5
+        - 4.5
+        eta_10:
+        - -4.5
+        - 4.5
+        eta_11:
+        - -4.5
+        - 4.5
+        eta_12:
+        - -4.5
+        - 4.5
+        eta_13:
+        - -4.5
+        - 4.5
+        eta_14:
+        - -4.5
+        - 4.5
+        eta_15:
+        - -4.5
+        - 4.5
+        eta_16:
+        - -4.5
+        - 4.5
+        eta_17:
+        - -4.5
+        - 4.5
+        eta_18:
+        - -4.5
+        - 4.5
+        eta_19:
+        - -4.5
+        - 4.5
+        eta_20:
+        - -4.5
+        - 4.5
+      groups:
+      - - 0
+      - - 1
+        - 7
+      - - 2
+        - 3
+        - 4
+        - 5
+        - 6
+      - - 8
+        - 9
+        - 10
+        - 11
+        - 12
+        - 13
+        - 14
+        - 15
+        - 16
+        - 17
+        - 18
+        - 19
+        - 20
+        - 21
+        - 22
+        - 23
+        - 24
+        - 25
+        - 26
+        - 27
+      max_raw_bytes: 65536
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ucb_kb
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

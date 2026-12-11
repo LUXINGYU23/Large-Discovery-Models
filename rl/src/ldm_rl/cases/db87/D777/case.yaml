@@ -1,0 +1,62 @@
+case_id: d777
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 2097152
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-openfoam:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D777
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 300
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: BinaryStructureEncoder
+    version: db87-d777-v1
+    params:
+      mode: continuous_rle_grid
+      bands_key: bands
+      height: 200
+      width: 100
+      block_rows: 10
+      block_cols: 5
+      max_raw_bytes: 2097152
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ts_batch
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4

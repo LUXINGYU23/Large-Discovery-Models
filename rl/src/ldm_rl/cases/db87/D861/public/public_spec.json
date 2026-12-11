@@ -1,0 +1,454 @@
+{
+  "task_id": "D861",
+  "name": "CERN FCC-ee Z-Pole 36D Nonlinear Multipole Optics Dynamic & Momentum Aperture Optimization (Xsuite)",
+  "discipline": "Particle accelerator physics & 6D symplectic beam dynamics / CERN Xsuite C tracker",
+  "objective_name": "mean_6d_da_ma_survival_fraction",
+  "objective_direction": "maximize",
+  "objective_units": "dimensionless 100-turn survival fraction [0, 1]",
+  "baseline_objective": 0.539583333333,
+  "baseline_candidate": {
+    "params": {
+      "sfscale": 1.052161,
+      "sdscale": 1.0392505,
+      "ksdm1l": -0.207755089,
+      "ksdm1r": -0.280777183,
+      "ksdy1l": -1.547069903212,
+      "ksdy1r": -1.151015273056,
+      "ksfm2l": 0.241754781,
+      "ksfm2r": 0.517040171,
+      "ksfx1l": 1.102112444655,
+      "ksfx1r": 0.40764140818,
+      "ksf3il": 0.118,
+      "ksf3ir": 0.118,
+      "ksf3ml": 0.255,
+      "ksf3mr": 0.255,
+      "koc3fl": 0.0,
+      "koc3fr": 0.0,
+      "koc3il": 0.0,
+      "koc3ir": 0.0,
+      "koct1l": 0.0,
+      "koct1r": 0.0,
+      "koct2l": 0.0,
+      "koct2r": 0.0,
+      "kocx1l": 0.0,
+      "kocx1r": 0.0,
+      "kocy1l": 0.0,
+      "kocy1r": 0.0,
+      "dkocx2l": 0.0,
+      "dkocx2r": 0.0,
+      "dkocy2l": 0.0,
+      "dkocy2r": 0.0,
+      "kdec1l": 0.0,
+      "kdec1r": 0.0,
+      "kdecdl": 0.0,
+      "kdecdr": 0.0,
+      "kdecfl": 0.0,
+      "kdecfr": 0.0
+    }
+  },
+  "dim": 36,
+  "experiment": {
+    "simulator": "Compiled C CERN Xsuite (xtrack/xobjects) 6D symplectic + mean synchrotron radiation tracker",
+    "lattice": "CERN FCC-ee Z-pole 45.6 GeV Local Chromaticity Correction (LCC) storage ring (19,113 elements, 91 km circumference, qx~194.16, qy~170.20)",
+    "tracking_protocol": "48-particle 6D Dynamic Aperture (20 transverse particles: 5 radii [6..30 sigma] x 4 angles) + Momentum Acceptance (28 off-momentum particles: 7 deltas [-1.8%..+1.8%] x 4 radii [4..22 sigma]) tracked for 100 turns with mean synchrotron radiation.",
+    "baseline_note": "S0 keeps the 14 sextupole families at their chromaticity-matched baseline (dqx=12.11, dqy=5.24) with all 22 octupole & decapole nonlinear correctors set to 0.0 (mean survival = 0.539583). Note: large uncoordinated perturbations to sextupoles destabilize the 6D closed orbit or linear chromaticity immediately."
+  },
+  "parameters": [
+    {
+      "name": "sfscale",
+      "group": "ARC_SEXT",
+      "units": "scale",
+      "bounds": [
+        0.7,
+        1.4
+      ],
+      "baseline": 1.052161,
+      "description": "Global focusing arc chromatic sextupole scale factor"
+    },
+    {
+      "name": "sdscale",
+      "group": "ARC_SEXT",
+      "units": "scale",
+      "bounds": [
+        0.7,
+        1.4
+      ],
+      "baseline": 1.0392505,
+      "description": "Global defocusing arc chromatic sextupole scale factor"
+    },
+    {
+      "name": "ksdm1l",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": -0.207755089,
+      "description": "Left IR chromatic defocusing sextupole family M1"
+    },
+    {
+      "name": "ksdm1r",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": -0.280777183,
+      "description": "Right IR chromatic defocusing sextupole family M1"
+    },
+    {
+      "name": "ksdy1l",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": -1.547069903212,
+      "description": "Left vertical chromaticity correction sextupole Y1"
+    },
+    {
+      "name": "ksdy1r",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": -1.151015273056,
+      "description": "Right vertical chromaticity correction sextupole Y1"
+    },
+    {
+      "name": "ksfm2l",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.241754781,
+      "description": "Left IR chromatic focusing sextupole family M2"
+    },
+    {
+      "name": "ksfm2r",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.517040171,
+      "description": "Right IR chromatic focusing sextupole family M2"
+    },
+    {
+      "name": "ksfx1l",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 1.102112444655,
+      "description": "Left horizontal chromaticity correction sextupole X1"
+    },
+    {
+      "name": "ksfx1r",
+      "group": "IR_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.40764140818,
+      "description": "Right horizontal chromaticity correction sextupole X1"
+    },
+    {
+      "name": "ksf3il",
+      "group": "HARM_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.118,
+      "description": "Left inner harmonic sextupole family F3I"
+    },
+    {
+      "name": "ksf3ir",
+      "group": "HARM_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.118,
+      "description": "Right inner harmonic sextupole family F3I"
+    },
+    {
+      "name": "ksf3ml",
+      "group": "HARM_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.255,
+      "description": "Left middle harmonic sextupole family F3M"
+    },
+    {
+      "name": "ksf3mr",
+      "group": "HARM_SEXT",
+      "units": "m^-3",
+      "bounds": [
+        -3.0,
+        3.0
+      ],
+      "baseline": 0.255,
+      "description": "Right middle harmonic sextupole family F3M"
+    },
+    {
+      "name": "koc3fl",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left focusing octupole family 3F"
+    },
+    {
+      "name": "koc3fr",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right focusing octupole family 3F"
+    },
+    {
+      "name": "koc3il",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left inner octupole family 3I"
+    },
+    {
+      "name": "koc3ir",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right inner octupole family 3I"
+    },
+    {
+      "name": "koct1l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left final-focus octupole family T1"
+    },
+    {
+      "name": "koct1r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right final-focus octupole family T1"
+    },
+    {
+      "name": "koct2l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left final-focus octupole family T2"
+    },
+    {
+      "name": "koct2r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right final-focus octupole family T2"
+    },
+    {
+      "name": "kocx1l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left horizontal-plane octupole X1"
+    },
+    {
+      "name": "kocx1r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right horizontal-plane octupole X1"
+    },
+    {
+      "name": "kocy1l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left vertical-plane octupole Y1"
+    },
+    {
+      "name": "kocy1r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right vertical-plane octupole Y1"
+    },
+    {
+      "name": "dkocx2l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left differential horizontal octupole trim X2"
+    },
+    {
+      "name": "dkocx2r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right differential horizontal octupole trim X2"
+    },
+    {
+      "name": "dkocy2l",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Left differential vertical octupole trim Y2"
+    },
+    {
+      "name": "dkocy2r",
+      "group": "OCTUPOLE",
+      "units": "m^-4",
+      "bounds": [
+        -25.0,
+        25.0
+      ],
+      "baseline": 0.0,
+      "description": "Right differential vertical octupole trim Y2"
+    },
+    {
+      "name": "kdec1l",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Left primary decapole family DEC1"
+    },
+    {
+      "name": "kdec1r",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Right primary decapole family DEC1"
+    },
+    {
+      "name": "kdecdl",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Left defocusing decapole family DECD"
+    },
+    {
+      "name": "kdecdr",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Right defocusing decapole family DECD"
+    },
+    {
+      "name": "kdecfl",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Left focusing decapole family DECF"
+    },
+    {
+      "name": "kdecfr",
+      "group": "DECAPOLE",
+      "units": "m^-5",
+      "bounds": [
+        -2500.0,
+        2500.0
+      ],
+      "baseline": 0.0,
+      "description": "Right focusing decapole family DECF"
+    }
+  ]
+}

@@ -1,0 +1,743 @@
+case_id: d858
+version: '1'
+backend: discovery_bench
+metric: objective
+direction: minimize
+candidate:
+  format: json
+  suffixes:
+  - .json
+  max_bytes: 131072
+  submit_max: 32
+images:
+  scorer: ldmrl-scorer-py312-bio:v1
+  agent: ldmrl-db87-agent:v1
+scorer:
+  argv:
+  - python3
+  - /opt/bench/ldm_grade.py
+  - --task
+  - D858
+  - '{candidate}'
+  - '{report}'
+  timeout_sec: 180
+  threads: 1
+  memory_gb: 8
+bo:
+  encoder:
+    name: ContinuousVectorEncoder
+    version: db87-d858-v1
+    params:
+      mode: flat_dict
+      wrapper_key: params
+      log_keys: []
+      bound_tol: 1.0e-12
+      param_names:
+      - KD_EGFR_CET
+      - KD_EGFR_EGF
+      - KD_METinh
+      - d_AKTtotal__MKN1_2_HS746T
+      - d_AKTtotal__fm_2_hm
+      - d_MAPKtotal__MKN1_2_HS746T
+      - d_MAPKtotal__fm_2_hm
+      - d_MPI3Ktotal__fm_2_hm
+      - d_PI3Ktotal__fm_2_hm
+      - d_RAStotal__MKN1_2_HS746T
+      - d_RAStotal__fm_2_hm
+      - d_kdeg_membran__MKN1_2_HS746T
+      - d_kdeg_pEGFR_EGF_2_i__MKN1_2_HS746T
+      - d_kexp_pEGFR_EGF_2_i__MKN1_2_HS746T
+      - d_kimp_pEGFR_EGF_2__MKN1_2_HS746T
+      - d_ksyn_EGFR__MKN1_2_HS746T
+      - d_ksyn_EGFR__fm_2_hm
+      - d_ksyn_MMET__fm_2_hm
+      - ka_AKT__MKN1
+      - ka_MAPK__MKN1
+      - ka_PI3K__basal
+      - ka_PI3K__pEGFR_EGF_2
+      - ka_RAS__basal__MKN1
+      - ka_RAS__pEGFR_EGF_2__MKN1
+      - kbin_EGFR_CET
+      - kbin_EGFR_EGF
+      - kdeg_membran__MKN1
+      - kdeg_pEGFR_EGF_2_i__MKN1
+      - kdim_EGFR_EGF
+      - kdim_MMET
+      - kdim_MMET_EGFR
+      - kdim_MMETinh
+      - kexp_pEGFR_EGF_2_i__MKN1
+      - ki_AKT__MKN1
+      - ki_MAPK
+      - ki_PI3K__MKN1
+      - ki_RAS__MKN1
+      - kimp_pEGFR_EGF_2__MKN1
+      - kpho_EGFR_EGF
+      - kpho_MMET
+      - kpho_MMET_EGFR
+      - ksyn_MMET__HS746T_fm
+      - s_EGFR_ID10_HS746T_FM_EGF
+      - s_EGFR_ID10_HS746T_FM_EGF_CET
+      - s_EGFR_ID12_MKN1_FM_HM
+      - s_EGFR_ID3_HS746T_FM
+      - s_EGFR_ID3_MKN1_FM
+      - s_EGFR_ID4_HS746T_HM_3min
+      - s_EGFR_ID4_MKN1_HM_3min
+      - s_MMET_ID10_HS746T_FM_EGF
+      - s_MMET_ID10_HS746T_FM_EGF_CET
+      - s_pAKT_ID12_MKN1_FM_HM
+      - s_pAKT_ID2_HS746T_HM
+      - s_pAKT_ID2_MKN1_HM
+      - s_pAKT_ID5_MKN1_FM_15min
+      - s_pAKT_ID5_MKN1_FM_1min
+      - s_pAKT_ID5_MKN1_FM_240min
+      - s_pAKT_ID5_MKN1_FM_3min
+      - s_pAKT_ID7_HS746T_FM_15min
+      - s_pAKT_ID7_HS746T_FM_1min
+      - s_pAKT_ID7_HS746T_FM_240min
+      - s_pAKT_ID7_HS746T_FM_3min
+      - s_pAKT_ID8_HS746T_HM_15min
+      - s_pAKT_ID8_HS746T_HM_1min
+      - s_pAKT_ID8_HS746T_HM_240min
+      - s_pAKT_ID8_HS746T_HM_3min
+      - s_pAKT_ID9_HS746T_FM
+      - s_pAKT_ID9_HS746T_HM_30EGF
+      - s_pAKT_ID9_HS746T_HM_5EGF
+      - s_pEGFR_ID10_HS746T_FM_EGF
+      - s_pEGFR_ID10_HS746T_FM_EGF_CET
+      - s_pEGFR_ID12_MKN1_FM_HM
+      - s_pEGFR_ID2_HS746T_HM
+      - s_pEGFR_ID2_MKN1_HM
+      - s_pEGFR_ID3_HS746T_FM
+      - s_pEGFR_ID3_MKN1_FM
+      - s_pEGFR_ID4_HS746T_HM_3min
+      - s_pEGFR_ID4_MKN1_HM_3min
+      - s_pEGFR_ID5_MKN1_FM_15min
+      - s_pEGFR_ID5_MKN1_FM_1min
+      - s_pEGFR_ID5_MKN1_FM_240min
+      - s_pEGFR_ID5_MKN1_FM_3min
+      - s_pEGFR_ID6_MKN1_HM_15min
+      - s_pEGFR_ID6_MKN1_HM_1min
+      - s_pEGFR_ID6_MKN1_HM_240min
+      - s_pEGFR_ID6_MKN1_HM_3min
+      - s_pEGFR_ID7_HS746T_FM_15min
+      - s_pEGFR_ID7_HS746T_FM_1min
+      - s_pEGFR_ID7_HS746T_FM_240min
+      - s_pEGFR_ID7_HS746T_FM_3min
+      - s_pEGFR_ID8_HS746T_HM_15min
+      - s_pEGFR_ID8_HS746T_HM_1min
+      - s_pEGFR_ID8_HS746T_HM_240min
+      - s_pEGFR_ID8_HS746T_HM_3min
+      - s_pEGFR_ID9_HS746T_FM
+      - s_pEGFR_ID9_HS746T_HM_30EGF
+      - s_pEGFR_ID9_HS746T_HM_5EGF
+      - s_pEGFR_ID9b_MKN1_HM_1EGF
+      - s_pEGFR_ID9b_MKN1_HM_5EGF
+      - s_pMAPK_ID10_HS746T_FM_EGF
+      - s_pMAPK_ID10_HS746T_FM_EGF_CET
+      - s_pMAPK_ID12_MKN1_FM_HM
+      - s_pMAPK_ID2_HS746T_HM
+      - s_pMAPK_ID2_MKN1_HM
+      - s_pMAPK_ID5_MKN1_FM_15min
+      - s_pMAPK_ID5_MKN1_FM_1min
+      - s_pMAPK_ID5_MKN1_FM_240min
+      - s_pMAPK_ID5_MKN1_FM_3min
+      - s_pMAPK_ID7_HS746T_FM_15min
+      - s_pMAPK_ID7_HS746T_FM_1min
+      - s_pMAPK_ID7_HS746T_FM_240min
+      - s_pMAPK_ID7_HS746T_FM_3min
+      - s_pMAPK_ID8_HS746T_HM_15min
+      - s_pMAPK_ID8_HS746T_HM_1min
+      - s_pMAPK_ID8_HS746T_HM_240min
+      - s_pMAPK_ID8_HS746T_HM_3min
+      - s_pMAPK_ID9_HS746T_FM
+      - s_pMAPK_ID9_HS746T_HM_30EGF
+      - s_pMAPK_ID9_HS746T_HM_5EGF
+      - s_pMAPK_ID9b_MKN1_HM_1EGF
+      - s_pMAPK_ID9b_MKN1_HM_5EGF
+      - xi_ka_PI3K_pMMET_2
+      - xi_ka_PI3K_pMMET_pEGFR
+      - xi_ka_RAS_pMMET_2
+      - xi_ka_RAS_pMMET_pEGFR
+      - xi_kdeg_pMMET_2_i
+      - xi_kdeg_pMMET_pEGFR_i
+      - xi_kdim_MMET
+      - xi_kdim_MMET_EGFR
+      - xi_kexp_pMMET_2_i
+      - xi_kexp_pMMET_pEGFR_i
+      - xi_ki_MPI3K
+      - xi_kimp_pMMET_2
+      - xi_kimp_pMMET_pEGFR
+      - xi_kpho_MMET
+      - xi_kpho_MMET_EGFR
+      bounds:
+        KD_EGFR_CET:
+        - -3.0
+        - 3.0
+        KD_EGFR_EGF:
+        - -3.0
+        - 3.0
+        KD_METinh:
+        - -5.0
+        - 3.0
+        d_AKTtotal__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_AKTtotal__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_MAPKtotal__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_MAPKtotal__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_MPI3Ktotal__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_PI3Ktotal__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_RAStotal__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_RAStotal__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_kdeg_membran__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_kdeg_pEGFR_EGF_2_i__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_kexp_pEGFR_EGF_2_i__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_kimp_pEGFR_EGF_2__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_ksyn_EGFR__MKN1_2_HS746T:
+        - -3.0
+        - 3.0
+        d_ksyn_EGFR__fm_2_hm:
+        - -3.0
+        - 3.0
+        d_ksyn_MMET__fm_2_hm:
+        - -3.0
+        - 3.0
+        ka_AKT__MKN1:
+        - -5.0
+        - 3.0
+        ka_MAPK__MKN1:
+        - -5.0
+        - 3.0
+        ka_PI3K__basal:
+        - -5.0
+        - 3.0
+        ka_PI3K__pEGFR_EGF_2:
+        - -5.0
+        - 3.0
+        ka_RAS__basal__MKN1:
+        - -5.0
+        - 3.0
+        ka_RAS__pEGFR_EGF_2__MKN1:
+        - -5.0
+        - 3.0
+        kbin_EGFR_CET:
+        - -5.0
+        - 3.0
+        kbin_EGFR_EGF:
+        - -5.0
+        - 3.0
+        kdeg_membran__MKN1:
+        - -5.0
+        - 3.0
+        kdeg_pEGFR_EGF_2_i__MKN1:
+        - -5.0
+        - 3.0
+        kdim_EGFR_EGF:
+        - -5.0
+        - 3.0
+        kdim_MMET:
+        - -5.0
+        - 3.0
+        kdim_MMET_EGFR:
+        - -5.0
+        - 3.0
+        kdim_MMETinh:
+        - -5.0
+        - 3.0
+        kexp_pEGFR_EGF_2_i__MKN1:
+        - -5.0
+        - 3.0
+        ki_AKT__MKN1:
+        - -5.0
+        - 3.0
+        ki_MAPK:
+        - -5.0
+        - 3.0
+        ki_PI3K__MKN1:
+        - -5.0
+        - 3.0
+        ki_RAS__MKN1:
+        - -5.0
+        - 3.0
+        kimp_pEGFR_EGF_2__MKN1:
+        - -3.0
+        - 3.0
+        kpho_EGFR_EGF:
+        - -5.0
+        - 3.0
+        kpho_MMET:
+        - -5.0
+        - 3.0
+        kpho_MMET_EGFR:
+        - -5.0
+        - 3.0
+        ksyn_MMET__HS746T_fm:
+        - -5.0
+        - 3.0
+        s_EGFR_ID10_HS746T_FM_EGF:
+        - -5.0
+        - 3.0
+        s_EGFR_ID10_HS746T_FM_EGF_CET:
+        - -5.0
+        - 3.0
+        s_EGFR_ID12_MKN1_FM_HM:
+        - -5.0
+        - 3.0
+        s_EGFR_ID3_HS746T_FM:
+        - -5.0
+        - 3.0
+        s_EGFR_ID3_MKN1_FM:
+        - -5.0
+        - 3.0
+        s_EGFR_ID4_HS746T_HM_3min:
+        - -5.0
+        - 3.0
+        s_EGFR_ID4_MKN1_HM_3min:
+        - -5.0
+        - 3.0
+        s_MMET_ID10_HS746T_FM_EGF:
+        - -5.0
+        - 3.0
+        s_MMET_ID10_HS746T_FM_EGF_CET:
+        - -5.0
+        - 3.0
+        s_pAKT_ID12_MKN1_FM_HM:
+        - -5.0
+        - 3.0
+        s_pAKT_ID2_HS746T_HM:
+        - -5.0
+        - 3.0
+        s_pAKT_ID2_MKN1_HM:
+        - -5.0
+        - 3.0
+        s_pAKT_ID5_MKN1_FM_15min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID5_MKN1_FM_1min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID5_MKN1_FM_240min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID5_MKN1_FM_3min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID7_HS746T_FM_15min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID7_HS746T_FM_1min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID7_HS746T_FM_240min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID7_HS746T_FM_3min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID8_HS746T_HM_15min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID8_HS746T_HM_1min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID8_HS746T_HM_240min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID8_HS746T_HM_3min:
+        - -5.0
+        - 3.0
+        s_pAKT_ID9_HS746T_FM:
+        - -5.0
+        - 3.0
+        s_pAKT_ID9_HS746T_HM_30EGF:
+        - -5.0
+        - 3.0
+        s_pAKT_ID9_HS746T_HM_5EGF:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID10_HS746T_FM_EGF:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID10_HS746T_FM_EGF_CET:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID12_MKN1_FM_HM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID2_HS746T_HM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID2_MKN1_HM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID3_HS746T_FM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID3_MKN1_FM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID4_HS746T_HM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID4_MKN1_HM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID5_MKN1_FM_15min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID5_MKN1_FM_1min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID5_MKN1_FM_240min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID5_MKN1_FM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID6_MKN1_HM_15min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID6_MKN1_HM_1min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID6_MKN1_HM_240min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID6_MKN1_HM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID7_HS746T_FM_15min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID7_HS746T_FM_1min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID7_HS746T_FM_240min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID7_HS746T_FM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID8_HS746T_HM_15min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID8_HS746T_HM_1min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID8_HS746T_HM_240min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID8_HS746T_HM_3min:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID9_HS746T_FM:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID9_HS746T_HM_30EGF:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID9_HS746T_HM_5EGF:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID9b_MKN1_HM_1EGF:
+        - -5.0
+        - 3.0
+        s_pEGFR_ID9b_MKN1_HM_5EGF:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID10_HS746T_FM_EGF:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID10_HS746T_FM_EGF_CET:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID12_MKN1_FM_HM:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID2_HS746T_HM:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID2_MKN1_HM:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID5_MKN1_FM_15min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID5_MKN1_FM_1min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID5_MKN1_FM_240min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID5_MKN1_FM_3min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID7_HS746T_FM_15min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID7_HS746T_FM_1min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID7_HS746T_FM_240min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID7_HS746T_FM_3min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID8_HS746T_HM_15min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID8_HS746T_HM_1min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID8_HS746T_HM_240min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID8_HS746T_HM_3min:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID9_HS746T_FM:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID9_HS746T_HM_30EGF:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID9_HS746T_HM_5EGF:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID9b_MKN1_HM_1EGF:
+        - -5.0
+        - 3.0
+        s_pMAPK_ID9b_MKN1_HM_5EGF:
+        - -5.0
+        - 3.0
+        xi_ka_PI3K_pMMET_2:
+        - -3.0
+        - 3.0
+        xi_ka_PI3K_pMMET_pEGFR:
+        - -3.0
+        - 3.0
+        xi_ka_RAS_pMMET_2:
+        - -3.0
+        - 3.0
+        xi_ka_RAS_pMMET_pEGFR:
+        - -3.0
+        - 3.0
+        xi_kdeg_pMMET_2_i:
+        - -3.0
+        - 3.0
+        xi_kdeg_pMMET_pEGFR_i:
+        - -3.0
+        - 3.0
+        xi_kdim_MMET:
+        - -3.0
+        - 3.0
+        xi_kdim_MMET_EGFR:
+        - -3.0
+        - 3.0
+        xi_kexp_pMMET_2_i:
+        - -3.0
+        - 3.0
+        xi_kexp_pMMET_pEGFR_i:
+        - -3.0
+        - 3.0
+        xi_ki_MPI3K:
+        - -3.0
+        - 0.0
+        xi_kimp_pMMET_2:
+        - -3.0
+        - 3.0
+        xi_kimp_pMMET_pEGFR:
+        - -3.0
+        - 3.0
+        xi_kpho_MMET:
+        - -5.0
+        - 3.0
+        xi_kpho_MMET_EGFR:
+        - -5.0
+        - 3.0
+      groups:
+      - - 0
+        - 1
+        - 2
+      - - 3
+        - 4
+        - 5
+        - 6
+        - 7
+        - 8
+        - 9
+        - 10
+        - 11
+        - 12
+        - 13
+        - 14
+        - 15
+        - 16
+        - 17
+      - - 18
+        - 19
+        - 20
+        - 21
+        - 22
+        - 23
+        - 24
+        - 25
+        - 26
+        - 27
+        - 28
+        - 29
+        - 30
+        - 31
+        - 32
+        - 33
+        - 34
+        - 35
+        - 36
+        - 37
+        - 38
+        - 39
+        - 40
+        - 41
+      - - 42
+        - 43
+        - 44
+        - 45
+        - 46
+        - 47
+        - 48
+        - 49
+        - 50
+        - 51
+        - 52
+        - 53
+        - 54
+        - 55
+        - 56
+        - 57
+        - 58
+        - 59
+        - 60
+        - 61
+        - 62
+        - 63
+        - 64
+        - 65
+        - 66
+        - 67
+        - 68
+        - 69
+        - 70
+        - 71
+        - 72
+        - 73
+        - 74
+        - 75
+        - 76
+        - 77
+        - 78
+        - 79
+        - 80
+        - 81
+        - 82
+        - 83
+        - 84
+        - 85
+        - 86
+        - 87
+        - 88
+        - 89
+        - 90
+        - 91
+        - 92
+        - 93
+        - 94
+        - 95
+        - 96
+        - 97
+        - 98
+        - 99
+        - 100
+        - 101
+        - 102
+        - 103
+        - 104
+        - 105
+        - 106
+        - 107
+        - 108
+        - 109
+        - 110
+        - 111
+        - 112
+        - 113
+        - 114
+        - 115
+        - 116
+        - 117
+        - 118
+        - 119
+        - 120
+      - - 121
+        - 122
+        - 123
+        - 124
+        - 125
+        - 126
+        - 127
+        - 128
+        - 129
+        - 130
+        - 131
+        - 132
+        - 133
+        - 134
+        - 135
+      max_raw_bytes: 131072
+  gp:
+    kernel: grouped_ard_matern52
+    feature_scale_floor: 0.2
+    min_fit: 2
+  selector:
+    name: ts_batch
+    beta: 2.0
+    pool_size: 128
+    k: 32
+    seed: 0
+reward:
+  utility: improvement_over_incumbent
+public:
+  instruction: public/task.md
+  files:
+  - public_spec.json
+  metric_keys:
+  - objective
+  failure_reasons:
+  - invalid_candidate
+  - scorer_failed
+  - timeout
+campaign:
+  rounds: 10
+  leaves: 4
