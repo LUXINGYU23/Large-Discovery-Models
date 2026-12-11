@@ -1,5 +1,7 @@
 import itertools
 import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -147,3 +149,24 @@ def test_molecules_and_permutation_invariance(tmp_path):
     b = {**a, 'smiles_pair': ['CCC', 'CCO'], 'mole_fraction_1': 0.7}
     assert check(enc, a).values == encode(enc, b).values
     assert enc.canonicalize(a) == enc.canonicalize(b)
+
+
+def test_real_baselines_when_fixture_supplied():
+    fixture = os.environ.get('DB50_FIXTURE_ROOT')
+    if not fixture:
+        pytest.skip('DB50_FIXTURE_ROOT not supplied')
+    import yaml
+
+    root = Path(fixture)
+    cases = sorted((root / 'db50').glob('D*/case.yaml'))
+    assert len(cases) == 50
+    for config_path in cases:
+        doc = yaml.safe_load(config_path.read_text())
+        case = SimpleNamespace(root=config_path.parent, case_id=doc['case_id'], bo=doc['bo'])
+        enc = make_encoder(case)
+        candidate = json.loads((root / 'baselines' / f'{config_path.parent.name}.json').read_text())
+        result = encode(enc, candidate)
+        assert result.metadata['representable'], config_path.parent.name
+        assert len(result.values) == enc.dimension, config_path.parent.name
+        assert np.isfinite(result.values).all(), config_path.parent.name
+        assert enc.canonicalize(candidate) is not None, config_path.parent.name
