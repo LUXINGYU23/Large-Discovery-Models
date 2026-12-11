@@ -92,7 +92,86 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 历史结果不重新标记成新方法。portfolio 的已完成实验代码保存在本次第一笔提交 `f6cc5b35`，报告见 [portfolio 结果](../../docs/minibinder-portfolio-rollout-report.md)。此前方法的精确旧入口与配置也可从该提交复现；本分支的历史目录用于保留模型/数值诊断，不保留旧在线服务兼容层。
 
 
-## LDM Hub
+## Research Loop：主 Agent、研究分支和 GP（2026-12-11）
+
+新配置为 `config/minibinder/research.yaml`，仍由标准 runner 启动。主 Agent 先决定是否考虑
+追加计算；四个研究分支扩充候选，GP 搜索 C32 并提供前瞻建议，主 Agent 决定执行或跳过。
+`+0.1` 是整批预计新增纯化命中条数的建议，不是主 Agent 的硬门控。实验轮次与预算仍由宿主控制。
+湿实验名单由 GP 冻结，主 Agent 可以要求重新扩池，不能提交替换序列绕过选点。
+
+| 参数 | 作用 |
+|---|---|
+| `bo-candidate-source=scripted/research` | 脚本扩池或持续研究主会话＋四个 snapshot fork 分支 |
+| `bo-batch-optimizer=portfolio/local_search` | 启发式完整名单，或增加 1/4 条替换的多起点局部搜索 |
+| `bo-compute-controller=policy/agent` | policy 按收益门槛执行；agent 将收益作为建议并记录自己的决定 |
+| `research-driver=pi/fixture` | 真正 Harness 或显式的离线验收 fixture；fixture 仅允许 mock 后端 |
+| `research-candidates-per-branch=128` | 每支目标数；四支合并、校验、去重，默认本次池为 512 条 |
+
+`agent` 控制要求 research 候选来源；不会复活旧的 `llm-agent=ldm` Laplace 路径。
+原 C32、脚本 portfolio、MF-KG/MF-MES 和 Pure Agent 配置保持独立。
+
+候选每次冻结，训练序列索引、研究候选与前瞻代表集在 `DecisionContext` 中分别保存。
+首版以当次研究候选作为共同代表集；历史始终全部用于拟合，不因候选退出当前池而丢失观测。
+候选不足以完成后续轮次时要求补充，不能解释成“计算收益为零”。上清与纯化可复用同一序列，
+同检测项目内去重。没有明确结构证据时，不赋予同骨架或对齐标签。
+
+名单搜索最多四代、每代八个邻居，总共最多 32 份不同名单（含初始名单）。
+16 组共同后验样本用于搜索，独立 100 组用于一次复核；失败后不再改挑第二名。
+`mean_gain_hits` 是被复核名单相对参照的增益；`selected_gain_hits` 是最终采用名单的增益，
+湿实验复核失败、保留原名单时后者为 0。末轮直接取达标概率 top-32，无 fantasy。
+候选编码、后验构造和选点在 60 秒子进程期限内；超时优先返回已保存的原名单，
+无复核时标记 `time_protection_unconfirmed`、收益为空。若连合法基准名单都未能构造，
+显式失败并保留状态，不编造一个随机名单或零收益。非法数值与协方差错误仍报错。
+
+### Agent 可见信息和工具
+
+专用 skill 为 `resources/harness/skills/minibinder-research/SKILL.md`。配置使用 `skill_dirs`
+及目录哈希，角色指令要求读取正文。Agent 接收正常实验口径：检测项目、已回测量、检测界限、
+质量状态；**skill、提示词和公开回执均不透露模拟来源、隐藏打分器或检测模型**。
+宿主日志和报告保留真实后端来源，不把模拟结果对用户报告成真实湿实验。
+
+主会话用 `submit_research_action` 选择考虑计算、执行、跳过、重新扩池或接受 GP 湿实验名单。
+这是分阶段工具协议：提交动作即结束当前 turn，宿主持久化动作后执行，完成后用新证据续接同一主会话。
+`get_public_observations`、`get_gp_recommendation`、`get_research_status` 均为只读工具。
+分支用 `submit_candidates` 提交 `candidates.json`；每条含 sequence、parent_sequence、
+hypothesis_id、modification、evidence、artifact_refs，碰撞退回原分支修改。
+分支没有 Hub 评分工具。guest 仅挂载公开工作区、skill 和只读工具，不挂载 oracle 或项目运行目录。
+
+沿用已有 Pi provider profile 的连接、guest 和预算字段，额外显式提供：
+
+```json
+{
+  "research_task": {
+    "target": "团队确认的靶点名称",
+    "description": "构建体、序列、实验条件和设计要求；仅包含给研究者的任务信息"
+  }
+}
+```
+
+旧 profile 的 task_description 可能暴露后端实现，因此不自动复制到 research_task。
+API 凭据继续由原 credential 配置读取，不写入任务描述。
+
+```bash
+# 在线准备完成后才执行；需要实际 profile、Hub 和任务输入。
+python scripts/run_ldm_tts.py config/minibinder/research.yaml \
+  --set "args.agent-profile=$PROFILE" --set "args.hub-url=$HUB_URL" \
+  --set "args.target-construct=$TARGET" --set "args.candidates=$PANEL_FILE" \
+  --set "args.out-dir=$RUN_DIR" --set "args.campaign-id=$SESSION_ID"
+
+# 本地完整协议验收：使用真正 GP/名单优化器，研究者和反馈明确为 fixture/mock。
+python scripts/run_ldm_tts.py config/minibinder/research.yaml \
+  --set args.backend=mock --set args.research-driver=fixture \
+  --set args.compute-ceiling=64 --set args.bo-fit-steps=40 \
+  --set "args.out-dir=$ABSOLUTE_TEST_DIR"
+```
+
+`research-progress.json` 保存阶段、模型版本、候选版本、已冻结名单和请求 ID；
+`research-decisions/` 保存公开输入、主决策、候选和完整 GP 诊断。请求先整批持久化再提交，
+结果逐条入账，恢复读取已提交动作和名单，已完成会话不重新发单。
+同一公开快照比较使用 `--bo-diagnostic research --rollout-snapshot ...`，禁止 Hub 与网络调用。
+验收范围和结果见 [Research Loop 验收记录](../../docs/minibinder-research-loop-report.md)。
+
+## LDM Hub 操作
 
 The independent [LDM Hub](../../docs/ldm-hub.md) is the current live dashboard and
 evaluation router. Start it outside the repository, then connect runners with

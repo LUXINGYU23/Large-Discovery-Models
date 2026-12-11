@@ -69,6 +69,9 @@ def describe_ldm_task(args):
     if args.method == "sequence_bo":
         acquisition = AcquisitionSpec("scheduled_ucb", (), "maximize",
                                       f"Wet policy {args.bo_wet_policy}; final policy {args.bo_final_policy}; external assay schedule.")
+        if args.bo_candidate_source == 'research':
+            acquisition = AcquisitionSpec('research_batch_rollout', (), 'maximize',
+                'Main researcher controls computation; GP selects complete batches for cumulative purified hits.')
     elif args.mock_agent == "pure" or args.llm_agent == 'pure':
         acquisition = AcquisitionSpec("agent_selection", (), "maximize", "Dispatch the agent's frozen shortlist.")
     else:
@@ -83,7 +86,8 @@ def describe_ldm_task(args):
         response_spaces=(ResponseSpaceSpec("panel", "json", description="Candidate sequence and assay round"),),
         acquisition=acquisition,
         reservoir=ReservoirSpec(
-            "fixed_panel", (ReservoirExpansionSpec("panel", "emit_candidate", "panel", True),),
+            "research_expansion" if getattr(args, 'bo_candidate_source', None) == 'research' else "fixed_panel",
+            (ReservoirExpansionSpec("panel", "emit_candidate", "panel", True),),
             "minibinder assay v1 sequence admission", "target construct and canonical sequence",
         ),
         surrogate=(SurrogateSpaceSpec("kernel", "Sequence GP with separate assay and computation channels", "implicit")
@@ -97,6 +101,9 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         if args.bo_diagnostic:
+            if args.bo_diagnostic == 'research':
+                from tasks.minibinder.repro.diagnostics.research_diagnostic import run
+                return run(args)
             if args.bo_diagnostic == 'portfolio':
                 from tasks.minibinder.repro.diagnostics.portfolio_diagnostic import run
                 return run(args)

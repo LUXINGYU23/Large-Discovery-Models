@@ -6,7 +6,13 @@ from tasks.minibinder.core.schedule import Schedule
 
 def add_arguments(parser):
     bo = parser.add_argument_group("sequence BO (--method sequence_bo)")
-    bo.add_argument('--bo-diagnostic', choices=('portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
+    bo.add_argument('--bo-candidate-source', choices=('scripted', 'research'))
+    bo.add_argument('--bo-batch-optimizer', choices=('portfolio', 'local_search'))
+    bo.add_argument('--bo-compute-controller', choices=('policy', 'agent'))
+    bo.add_argument('--research-driver', choices=('pi', 'fixture'))
+    bo.add_argument('--research-candidates-per-branch', type=int)
+    bo.add_argument('--research-max-turns', type=int)
+    bo.add_argument('--bo-diagnostic', choices=('research', 'portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
     bo.add_argument('--bo-acquisition-optimizer', choices=('discrete_local','relaxed_lbfgs'))
     bo.add_argument('--replay-compute-counts', type=int, nargs='+', action='extend')
     bo.add_argument('--replay-replicates', type=int)
@@ -67,6 +73,12 @@ def configure(parser, args, bo):
     if args.bo_diagnostic and args.method != 'sequence_bo':
         parser.error('offline rollout uses --method sequence_bo')
     if args.method == "sequence_bo":
+        args.bo_candidate_source = args.bo_candidate_source or 'scripted'
+        args.bo_batch_optimizer = args.bo_batch_optimizer or 'portfolio'
+        args.bo_compute_controller = args.bo_compute_controller or 'policy'
+        args.research_driver = args.research_driver or 'pi'
+        args.research_candidates_per_branch = args.research_candidates_per_branch or 128
+        args.research_max_turns = args.research_max_turns or 4096
         args.replay_replicates = 2 if args.replay_replicates is None else args.replay_replicates
         args.bo_acquisition_optimizer = args.bo_acquisition_optimizer or 'discrete_local'
         args.batch_oracle_count = 100 if args.batch_oracle_count is None else args.batch_oracle_count
@@ -84,6 +96,16 @@ def configure(parser, args, bo):
             parser.error("sequence_bo requires --backend mock or prodigy")
         incompatible = ("model_config", "mock_agent", "llm_agent", "fast_acquisition", "compute_screen_budget", "compute_search_plan",
                         "dashboard_port", "fast_provider", "fast_config", "agent_profile", "handoff_dir")
+        if args.bo_candidate_source == 'research':
+            incompatible = tuple(k for k in incompatible if k != 'agent_profile')
+            if args.research_driver == 'pi' and not args.agent_profile:
+                parser.error('research Pi requires --agent-profile with public research_task inputs')
+            if args.research_driver == 'fixture' and (args.backend != 'mock' or args.agent_profile):
+                parser.error('fixture researcher is only for explicit mock validation, without a provider profile')
+            if args.research_candidates_per_branch < 24 or args.research_max_turns < 1:
+                parser.error('research needs at least 24 candidates per branch and a positive turn limit')
+        elif args.bo_compute_controller == 'agent' or args.research_driver == 'fixture':
+            parser.error('Agent control/fixture requires --bo-candidate-source=research')
         if args.bo_diagnostic:
             if args.bo_diagnostic == 'batch_compute':
                 if args.hub_url or args.rollout_snapshot:
@@ -124,6 +146,10 @@ def configure(parser, args, bo):
         for key, default in defaults.items():
             if getattr(args, key) is None:
                 setattr(args, key, default)
+        if args.bo_candidate_source == 'research' or args.bo_batch_optimizer == 'local_search':
+            if (args.compute_stop_rule != 'remaining_rounds_batch' or args.bo_final_policy != 'hit_probability'
+                    or args.bo_wet_group != 4 or args.bo_diagnostic):
+                parser.error('research/whole-batch search requires online C32 schedule, groups of 4 and final hit_probability')
         if (not math.isfinite(args.bo_hit_kd_nm) or args.bo_hit_kd_nm <= 0
                 or not 0 < args.bo_pessimistic_quantile < .5):
             parser.error('positive finite hit Kd and pessimistic quantile in (0,0.5) required')
@@ -131,7 +157,7 @@ def configure(parser, args, bo):
             parser.error('final recommendation policies require sequence search')
         if args.rollout_utility == 'purified_hit_fraction':
             if args.bo_diagnostic:
-                if args.bo_diagnostic not in ('portfolio','rollout','batch_compute','compute_replay') or args.rollout_horizons != ['remaining_rounds']:
+                if args.bo_diagnostic not in ('research','portfolio','rollout','batch_compute','compute_replay') or args.rollout_horizons != ['remaining_rounds']:
                     parser.error('purified_hit_fraction diagnostic requires remaining_rounds only')
             elif args.compute_stop_rule != 'remaining_rounds_batch' and (args.compute_stop_rule != 'remaining_rounds' or explicit_rollout_threshold is None):
                 parser.error('purified_hit_fraction requires remaining_rounds and an explicit fraction-per-cost --rollout-cost-threshold')

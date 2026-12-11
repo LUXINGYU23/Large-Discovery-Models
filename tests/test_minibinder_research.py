@@ -1,0 +1,213 @@
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from tasks.minibinder.bo.policies import batch_search as bs, portfolio as p
+from tasks.minibinder.bo.runtime import research as runtime
+from tasks.minibinder.core.schedule import Schedule, FAST, AFFINITY
+from tasks.minibinder.ldm_task.procedure import parse_args
+from tasks.minibinder.research.evidence import public_history, recommendation
+from tasks.minibinder.research.expander import validate_candidates
+from tasks.minibinder.simulation.research import FixtureResearcher
+from test_minibinder_online_batch import Hub, sequence
+from test_minibinder_portfolio import problem
+
+
+def options(directory):
+    args = parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg',
+        '--compute-stop-rule','remaining_rounds_batch','--rollout-utility','purified_hit_fraction',
+        '--batch-gain-threshold-hits','.1','--bo-final-policy','hit_probability',
+        '--bo-candidate-source','research','--bo-batch-optimizer','local_search',
+        '--bo-compute-controller','agent','--research-driver','fixture'])
+    args.out_dir = directory
+    return args
+
+
+def test_explicit_configuration(tmp_path):
+    assert options(tmp_path).research_candidates_per_branch == 128
+    with pytest.raises(SystemExit):
+        parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg',
+                    '--bo-candidate-source','research'])
+    assert parse_args(['--backend','mock','--llm-agent','pure']).llm_agent == 'pure'
+
+
+def test_public_evidence_never_exposes_evaluator():
+    record = dict(round=4, assay=AFFINITY, calls=[dict(sequence=sequence(1), score=.4, source='mock')],
+        wet=[dict(sequence=sequence(2), measurement={'kd':{'relation':'le','unit':'nM','value':10},
+                'oracle':'PRODIGY', 'binding_probability':.8}, request_id='mock.prodigy', source='simulated')])
+    value = public_history(dict(completed_rounds=[record], current=None))
+    encoded = json.dumps(value).lower()
+    assert all(word not in encoded for word in ('mock','prodigy','simulated','binding_probability','oracle'))
+    assert value[1]['measurement']['kd']['relation'] == 'le'
+    advice = recommendation(dict(selected_sequences=[sequence(1)], mean_gain_hits=-.2,
+                                oracle='secret', raw_score=12, artifact='/oracle/private.json'))
+    assert 'oracle' not in json.dumps(advice) and advice['mean_gain_hits'] == -.2
+    text = Path('tasks/minibinder/resources/harness/skills/minibinder-research/SKILL.md').read_text(encoding='utf-8')
+    assert not any(word in text.lower() for word in ('prodigy','mock','simulated assay','模拟'))
+
+
+def test_candidate_fields_and_cross_branch_collisions():
+    item = dict(sequence=sequence(1), parent_sequence=None, hypothesis_id='h1', modification='one change',
+                evidence='public receipt', artifact_refs=[])
+    assert validate_candidates([item], count=1)[0]['sequence'] == sequence(1)
+    with pytest.raises(ValueError, match='duplicate'):
+        validate_candidates([item], count=1, blocked={sequence(1)})
+    with pytest.raises(ValueError):
+        validate_candidates([dict(item, scaffold_id='invented')], count=1)
+    with pytest.raises(ValueError, match='replenishment'):
+        bs.capacity([sequence(i) for i in range(64)], {c:set() for c in range(3)}, 1, 0)
+
+
+def test_batch_search_keeps_C_even_when_independent():
+    x = problem(n=96, channel=0, number=4)
+    x['blocked'] = set()
+    result = bs.optimize(x, {'mfkg':list(range(32)), 'ucb':list(range(32,64))}, seed=42,
+        deadline=time.monotonic()+30, screen_paths=4, confirm_paths=8, max_batches=8, generations=1, neighbors=6)
+    assert result['confirmed'] and len(result['selected_indices']) == 32
+    assert result['mean_gain_hits'] == 0
+    assert result['decision'] == 'advisory'   # main can override +0.1
+    assert all(len(set(r['indices'])) == 32 for r in result['search'])
+    assert len(result['search']) <= 8 and result['confirmation_seed'] != result['screen_seed']
+
+
+def test_exchange_and_confirmation_no_second_pick(monkeypatch):
+    x = problem(n=96, channel=2, number=4)
+    x['blocked'] = {95}
+    def values(problem, actions, draws, deadline):
+        # Search favors large indices; held-out confirmation disfavors the winner.
+        count = len(draws[0])
+        return {name:[sum(batch or [])*(1 if count == 4 else -1)]*count for name,batch in actions.items()}
+    monkeypatch.setattr(p,'values',values)
+    result = bs.optimize(x, {'ucb':list(range(32))}, seed=42, deadline=time.monotonic()+30,
+                         screen_paths=4, confirm_paths=8, max_batches=12)
+    assert any(row['name'].startswith('exchange') for row in result['search'])
+    assert all(95 not in row['indices'] for row in result['search'])
+    assert result['selected_policy'] == 'ucb' and result['mean_gain_hits'] < 0
+
+
+def test_terminal_top32_avoids_worlds(monkeypatch):
+    x = problem(channel=2, number=6)
+    from tasks.minibinder.bo.modeling.conditioning import GaussianState
+    ids, _ = p.propose(GaussianState(x['mean'], x['covariance']), x['size'], 2, 'hit_probability')
+    monkeypatch.setattr(p, 'worlds', lambda *a: pytest.fail('terminal needs no rollout'))
+    result = bs.optimize(x, {'hit_probability':ids}, seed=42, deadline=time.monotonic()+1)
+    assert result['selected_indices'] == ids and result['fantasy'] == 'none'
+
+
+def test_research_six_round_resume_and_main_override(tmp_path, monkeypatch):
+    args = options(tmp_path)
+    args.compute_ceiling = 64
+    monkeypatch.setattr(runtime, 'fit_posterior', lambda *a: object())
+    decisions = []
+    def select(ctx, args):
+        assert ctx.candidates == ctx.representers and ctx.candidates != ctx.sequences
+        decisions.append((ctx.round, ctx.channel, len(ctx.observations)))
+        selected = [s for s in ctx.candidates if s not in ctx.seen[ctx.channel]][:32]
+        return dict(selected_sequences=selected, selected_policy='test', mean_gain_hits=-.2,
+                    confirmed=True, decision='advisory')
+    researcher = FixtureResearcher(42)
+    contexts = []
+    original = researcher.decide
+    def decide(context):
+        contexts.append(context)
+        return original(context)
+    researcher.decide = decide
+    initial = [SimpleNamespace(sequence=sequence(i), round=1) for i in range(64)]
+    schedule = Schedule(((FAST,32),)*3+((AFFINITY,32),)*3)
+    hub = Hub()
+    with pytest.raises(ConnectionError):
+        runtime.run(args, schedule, initial, hub, researcher=researcher, optimizer=select)
+    frozen = json.loads((tmp_path/'research-progress.json').read_text())
+    assert len(frozen['current']['pending_c']['ids']) == 32
+    result = runtime.run(args, schedule, initial, hub, researcher=researcher, optimizer=select)
+    assert result['compute_attempts'] == 64 and len(hub.jobs) == 256
+    assert [len(r['wet']) for r in result['rounds']] == [32]*6
+    assert [len(r['calls']) for r in result['rounds']] == [32,32,0,0,0,0]
+    assert any(r['phase']=='compute_review' and r['recommendation']['mean_gain_hits']<0 for r in contexts)
+    assert any(r['round'] == 2 and r['history'] for r in contexts)
+    prior = len(contexts), len(decisions), hub.count
+    runtime.run(args, schedule, initial, hub, researcher=researcher, optimizer=select)
+    assert (len(contexts), len(decisions), hub.count) == prior
+
+
+def test_no_Gp_batch_replacement_by_main():
+    from tasks.minibinder.research.harness import validate_action
+    with pytest.raises(ValueError):
+        validate_action({'action':'accept_wet','reason':'ok','sequences':[sequence(1)]}, 'wet_review')
+
+
+def test_timeout_publishes_unconfirmed_baseline_not_zero_gain():
+    x=problem(channel=2,number=4)
+    progress=[]
+    with pytest.raises(TimeoutError):
+        bs.optimize(x, {'ucb':list(range(32))}, seed=42, deadline=time.monotonic()-1,
+                    publish=progress.append)
+    assert progress[0]['selected_indices']==list(range(32))
+    assert progress[0]['mean_gain_hits'] is None and not progress[0]['confirmed']
+
+
+def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypatch):
+    from tasks.minibinder.research import harness as h
+    args=options(tmp_path)
+    args.agent_profile=tmp_path/'provider.json'
+    args.agent_profile.write_text(json.dumps(dict(research_task={'target':'IL7RA','description':'design binders'},
+        max_provider_calls=1000,wall_time_seconds=3600,turn_seconds=180,
+        base_url='https://provider.invalid/v1',model='test',thinking='off',max_output_tokens=4096,
+        sidecar_image='test-sidecar',cache_root=str(tmp_path/'cache'),
+        guest_runtime=dict(image_ref='ldm/minibinder:0123456789ab',recipe_sha256='1'*64,
+                           rootfs_size='4G',install_policy='session_overlay'))),encoding='utf-8')
+    captured={}
+    monkeypatch.setattr(h,'credential',lambda _: 'test-credential')
+    def command(root,image,**kw):
+        captured['mounts']=kw['mounts'];return ['unused-test-command']
+    monkeypatch.setattr(h,'pi_sidecar_command',command)
+    class Client:
+        def __init__(self,command,**kw):
+            captured['config']=kw['config'];self.config=kw['config']
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def run_turn(self,turns,**kw):
+            captured['turns']=turns
+            value=dict(action='research_wet',reason='use current laboratory evidence')
+            request=SimpleNamespace(submission=value)
+            assert kw['submission_validator'](request).decision=='accept'
+            return [SimpleNamespace(submission_status='accepted',submission=value)]
+    monkeypatch.setattr(h,'HarnessClient',Client)
+    researcher=h.PiResearcher(args)
+    value=researcher.decide(dict(decision_id='epoch_00000',epoch=1,round=1,phase='plan',history=[]))
+    assert value['action']=='research_wet'
+    config=captured['config']
+    assert config.profiles[0].skill_dirs and config.profiles[0].skill_dir_sha256
+    assert config.submission_contract.tool_name=='submit_research_action'
+    names=set(config.tool_extensions[0].tool_names)
+    assert names=={'get_public_observations','get_gp_recommendation','get_research_status'}
+    assert all('oracle' not in str(source) and source != tmp_path for source,_,_ in captured['mounts'])
+    assert 'mock' not in captured['turns'][0].message.lower()
+    assert 'prodigy' not in captured['turns'][0].message.lower()
+
+
+def test_main_decisions_and_coordinator_briefs_share_cursor(tmp_path):
+    from tasks.minibinder.research.harness import MainSessionClient
+    from ldm_tts.harness import HarnessTurn
+    from ldm_tts.harness import canonical_sha256
+    calls=[]
+    class Client:
+        config=None
+        def run_turn(self,turns,**kw):
+            calls.append(turns[0])
+            return [SimpleNamespace(submission_status='accepted')]
+    def invoke(name, history):
+        client=MainSessionClient(Client(),tmp_path/'main-cursor.json',history)
+        turn=HarnessTurn('main_research',name,1,0,len(history),canonical_sha256(history),json.dumps(history))
+        client.run_turn((turn,))
+    invoke('decision_0',[])
+    invoke('main_round_0001',[])
+    invoke('decision_5',[{'result':1}])
+    invoke('main_round_0002',[{'result':1}])
+    invoke('main_round_0002',[{'result':1}])
+    assert [t.round_index for t in calls]==[1,2,3,4,4]
+    assert [(t.history_from_seq,t.history_to_seq) for t in calls]==[(0,0),(0,0),(0,1),(1,1),(1,1)]

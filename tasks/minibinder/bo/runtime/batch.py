@@ -84,6 +84,9 @@ def run(args, schedule, initial, oracle, features=None):
     path = args.out_dir / 'sequence-bo-progress.json'
     policies = dict(compute=getattr(args, 'bo_compute_list_policy', 'mfkg'),
                     wet=getattr(args, 'bo_wet_policy', 'heuristic'))
+    local_search = getattr(args, 'bo_batch_optimizer', 'portfolio') == 'local_search'
+    if local_search:
+        policies['batch_optimizer'] = 'local_search'
     version = portfolio.VERSION if 'rollout_portfolio' in policies.values() else VERSION
     rep = SequenceRepresentation(args.bo_kernel, features, args.model_cache, args.encoder_device)
     if path.exists():
@@ -104,6 +107,18 @@ def run(args, schedule, initial, oracle, features=None):
     if not state['sequences']:
         raise ValueError('initial sequences required')
     emit = getattr(args, 'bo_event_log', lambda *a, **k: None)
+
+    def select_portfolio(posterior, seen, number, channel, seed):
+        context = DecisionContext(posterior, rep, tuple(state['sequences']), tuple(state['history']), number, channel, seen, seed)
+        if not local_search:
+            return portfolio.decide_context(context, args).diagnostics
+        from dataclasses import replace
+        from tasks.minibinder.bo.policies import batch_search
+        _, support, _, _, _ = portfolio.prepare(posterior, rep, state['sequences'], seen, number, channel, args, seed)
+        record = batch_search.bounded_decide(replace(context, candidates=tuple(support), representers=tuple(support)), args)
+        record['accepted'] = bool(record.get('confirmed') and record.get('mean_gain_hits') is not None
+                                  and record['mean_gain_hits'] > args.batch_gain_threshold_hits) if channel == 0 else True
+        return record
 
     def save():
         state['updated_at'] = time.time()
@@ -179,12 +194,11 @@ def run(args, schedule, initial, oracle, features=None):
                 decision = dict(execute=False, decision='compute_protection_ceiling',
                                 mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits)
                 support = light.representatives(posterior, rep, state['sequences'], [], [], args, seed, size=512)
-            elif policies['compute'] == 'rollout_portfolio':
+            elif policies['compute'] == 'rollout_portfolio' or local_search:
                 t = time.monotonic()
                 artifact = args.out_dir / 'portfolio' / f'round-{number}-C-{len(current["decisions"])+1:04d}.json'
                 try:
-                    record = portfolio.decide_context(DecisionContext(posterior, rep, tuple(state['sequences']),
-                        tuple(state['history']), number, 0, seen, seed), args).diagnostics
+                    record = select_portfolio(posterior, seen, number, 0, seed)
                     support = record['support']
                     decision = dict(record, execute=record['accepted'], c32=record['selected_sequences'])
                     if decision['execute'] and (len(set(decision['c32'])) != 32 or set(decision['c32']) & seen[0]):
@@ -234,11 +248,10 @@ def run(args, schedule, initial, oracle, features=None):
                 save()  # Entire accepted batch exists before any Hub submission.
                 continue
             current['stop'] = decision['decision']
-            if policies['wet'] == 'rollout_portfolio' and number < 6:
+            if (policies['wet'] == 'rollout_portfolio' or local_search) and number < 6:
                 artifact = args.out_dir / 'portfolio' / f'round-{number}-wet.json'
                 try:
-                    wet_record = portfolio.decide_context(DecisionContext(posterior, rep, tuple(state['sequences']),
-                        tuple(state['history']), number, 1 if number <= 3 else 2, seen, seed+700000), args).diagnostics
+                    wet_record = select_portfolio(posterior, seen, number, 1 if number <= 3 else 2, seed+700000)
                     chosen = wet_record['selected_sequences']
                     current['support'] = wet_record['support']
                 except TimeoutError as exc:

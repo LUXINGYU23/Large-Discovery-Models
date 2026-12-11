@@ -1,0 +1,30 @@
+name: minibinder_research_gp
+task: minibinder
+algorithm: sequence_bo
+description: Persistent research coordinator, four proposal branches and discrete batch rollout search.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: minibinder-research-seed42
+  out-dir: runs/minibinder-research
+  seed: 42
+  bo-candidate-source: research
+  bo-batch-optimizer: local_search
+  bo-compute-controller: agent
+  research-driver: pi
+  research-candidates-per-branch: 128
+  research-max-turns: 4096
+  bo-kernel: kmer_tk
+  bo-components: 1
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds_batch
+  rollout-utility: purified_hit_fraction
+  batch-oracle-count: 100
+  batch-gain-threshold-hits: 0.1
+  bo-final-policy: hit_probability
+  bo-wet-group: 4
+  bo-prior-binding-probability: 0.1
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-ceiling: 100000
+  schedule: config/minibinder/six_round_schedule.json

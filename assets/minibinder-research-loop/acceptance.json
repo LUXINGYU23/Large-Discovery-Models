@@ -1,0 +1,257 @@
+{
+  "version": "research-agent-gp-batches-v1",
+  "real_llm_run": false,
+  "cloud_evaluations": 0,
+  "regression_tests": {
+    "passed": 308,
+    "skipped": 13,
+    "warnings": 2,
+    "wall_seconds": 124.86
+  },
+  "validation": {
+    "backend": "mock",
+    "researcher": "deterministic fixture",
+    "model": "GPyTorch learned ICM",
+    "kernel": "kmer_tk",
+    "fit_steps": 40,
+    "seed": 42,
+    "first_complete_wall_seconds": 120.126,
+    "completed_rounds": 6,
+    "compute_receipts": 64,
+    "wet_receipts": 192,
+    "unique_jobs_after_completed_replay": 256,
+    "batch_decisions": [
+      {
+        "decision": "advisory",
+        "seconds": 18.57800000000134,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "replace_baseline",
+        "seconds": 14.968999999997322,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "advisory",
+        "seconds": 15.812999999994645,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "keep_baseline",
+        "seconds": 11.43800000000192,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "keep_baseline",
+        "seconds": 9.235000000000582,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "replace_baseline",
+        "seconds": 7.1560000000026776,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "keep_baseline",
+        "seconds": 3.3430000000007567,
+        "confirmed": true,
+        "searched_batches": 32
+      },
+      {
+        "decision": "terminal_probability",
+        "seconds": 1.7189999999973224,
+        "confirmed": true,
+        "searched_batches": 0
+      }
+    ]
+  },
+  "offline_diagnostic": {
+    "seconds": 125.07800000000134,
+    "passed": true,
+    "network_attempts": 0,
+    "evaluator_requests": 0,
+    "hidden_oracle_read": false,
+    "comparisons": [
+      {
+        "snapshot_sha256": "b9ea2cee1f2513dff1399dd1e46ee70b6b230ffa56f5e58db119c086bdcd5523",
+        "round": 1,
+        "channel": 0,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "ucb",
+          "decision": "advisory",
+          "mean_gain_hits": 1.36,
+          "paired_se_hits": 1.248879902192765,
+          "elapsed_s": 6.796999999998661,
+          "searched_batches": 2
+        },
+        "local_search": {
+          "selected_policy": "exchange_2_0",
+          "decision": "advisory",
+          "mean_gain_hits": 2.8,
+          "paired_se_hits": 1.1604596790352806,
+          "elapsed_s": 18.01600000000326,
+          "searched_batches": 32
+        },
+        "original_portfolio": {
+          "selected_policy": "ucb",
+          "decision": "execute",
+          "mean_gain_hits": 1.36,
+          "paired_se_hits": 1.248879902192765,
+          "elapsed_s": 12.25
+        }
+      },
+      {
+        "snapshot_sha256": "b9ea2cee1f2513dff1399dd1e46ee70b6b230ffa56f5e58db119c086bdcd5523",
+        "round": 1,
+        "channel": 1,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "positivity",
+          "decision": "keep_baseline",
+          "mean_gain_hits": -0.78,
+          "paired_se_hits": 0.9547943879350795,
+          "elapsed_s": 5.671999999998661,
+          "searched_batches": 2
+        },
+        "local_search": {
+          "selected_policy": "exchange_3_2",
+          "decision": "replace_baseline",
+          "mean_gain_hits": 1.13,
+          "paired_se_hits": 0.8825645596896592,
+          "elapsed_s": 15.171999999998661,
+          "searched_batches": 32
+        },
+        "original_portfolio": {
+          "selected_policy": "positivity",
+          "decision": "keep_baseline",
+          "mean_gain_hits": 0.0,
+          "paired_se_hits": 0.0,
+          "elapsed_s": 4.672000000005937
+        }
+      },
+      {
+        "snapshot_sha256": "ca03f79ada00860a5c24431c1d83a1fe0104b65c0f09c121c3c4985e8da06ecb",
+        "round": 5,
+        "channel": 0,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "mfkg",
+          "decision": "advisory",
+          "mean_gain_hits": 0.06,
+          "paired_se_hits": 0.07761599335344761,
+          "elapsed_s": 3.7180000000007567,
+          "searched_batches": 3
+        },
+        "local_search": {
+          "selected_policy": "mfkg",
+          "decision": "advisory",
+          "mean_gain_hits": 0.06,
+          "paired_se_hits": 0.07761599335344761,
+          "elapsed_s": 8.5,
+          "searched_batches": 32
+        },
+        "original_portfolio": {
+          "selected_policy": "mfkg",
+          "decision": "execute",
+          "mean_gain_hits": 0.06,
+          "paired_se_hits": 0.07761599335344761,
+          "elapsed_s": 6.953000000001339
+        }
+      },
+      {
+        "snapshot_sha256": "ca03f79ada00860a5c24431c1d83a1fe0104b65c0f09c121c3c4985e8da06ecb",
+        "round": 5,
+        "channel": 2,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "ucb",
+          "decision": "keep_baseline",
+          "mean_gain_hits": 0.0,
+          "paired_se_hits": 0.0,
+          "elapsed_s": 3.2340000000040163,
+          "searched_batches": 4
+        },
+        "local_search": {
+          "selected_policy": "ucb",
+          "decision": "keep_baseline",
+          "mean_gain_hits": 0.0,
+          "paired_se_hits": 0.0,
+          "elapsed_s": 6.75,
+          "searched_batches": 32
+        },
+        "original_portfolio": {
+          "selected_policy": "ucb",
+          "decision": "keep_baseline",
+          "mean_gain_hits": 0.0,
+          "paired_se_hits": 0.0,
+          "elapsed_s": 3.4219999999986612
+        }
+      },
+      {
+        "snapshot_sha256": "edbca0bd131578cfd8da88f955ba8d075e787c83f65a3d441e19d999b5eb629d",
+        "round": 6,
+        "channel": 0,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "mfkg",
+          "decision": "advisory",
+          "mean_gain_hits": 0.01,
+          "paired_se_hits": 0.022450844172110858,
+          "elapsed_s": 1.5930000000007567,
+          "searched_batches": 3
+        },
+        "local_search": {
+          "selected_policy": "mfkg",
+          "decision": "advisory",
+          "mean_gain_hits": 0.01,
+          "paired_se_hits": 0.022450844172110858,
+          "elapsed_s": 2.4689999999973224,
+          "searched_batches": 32
+        },
+        "original_portfolio": {
+          "selected_policy": "mfkg",
+          "decision": "execute",
+          "mean_gain_hits": 0.01,
+          "paired_se_hits": 0.022450844172110858,
+          "elapsed_s": 2.0160000000032596
+        }
+      },
+      {
+        "snapshot_sha256": "edbca0bd131578cfd8da88f955ba8d075e787c83f65a3d441e19d999b5eb629d",
+        "round": 6,
+        "channel": 2,
+        "pool_size": 512,
+        "portfolio": {
+          "selected_policy": "hit_probability",
+          "decision": "terminal_probability",
+          "mean_gain_hits": null,
+          "paired_se_hits": null,
+          "elapsed_s": 0.9069999999992433,
+          "searched_batches": 0
+        },
+        "local_search": {
+          "selected_policy": "hit_probability",
+          "decision": "terminal_probability",
+          "mean_gain_hits": null,
+          "paired_se_hits": null,
+          "elapsed_s": 0.9219999999986612,
+          "searched_batches": 0
+        },
+        "original_portfolio": {
+          "selected_policy": "hit_probability",
+          "decision": "terminal_probability",
+          "mean_gain_hits": null,
+          "paired_se_hits": null,
+          "elapsed_s": 0.9219999999986612
+        }
+      }
+    ]
+  }
+}

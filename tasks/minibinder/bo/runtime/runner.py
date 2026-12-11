@@ -35,6 +35,15 @@ def run_campaign(args):
                     prior_matrix=args.bo_prior_matrix, mf_uncertain_policy=args.mf_uncertain_policy,
                     covariance_version="separated-schur-v2", decision_version="paired-refinement-fallback-v2",
                     compute_cost_unit="normalized cost per public calculation")
+    if args.bo_candidate_source != 'scripted' or args.bo_batch_optimizer != 'portfolio':
+        settings.update(candidate_source=args.bo_candidate_source, batch_optimizer=args.bo_batch_optimizer,
+                        compute_controller=args.bo_compute_controller)
+    if args.bo_candidate_source == 'research':
+        from ldm_tts.harness import file_sha256
+        settings.update(research_driver=args.research_driver, candidates_per_branch=args.research_candidates_per_branch,
+                        research_max_turns=args.research_max_turns,
+                        agent_profile_sha256=file_sha256(args.agent_profile) if args.agent_profile else None,
+                        research_version='research-agent-gp-batches-v1')
     settings.update(quantitative_cost=args.quantitative_cost, cost_ratio=args.quantitative_cost/args.compute_cost,
                     refit_every=args.bo_refit_every, mf_samples=args.bo_mf_samples,
                     mf_quadrature=args.bo_mf_quadrature, mf_representers=args.bo_mf_representers)
@@ -69,6 +78,11 @@ def run_campaign(args):
                             independent_confirmation_paths=100, continuation='legacy fixed wet policy; no future C')
     if synthetic:
         settings.update(mock_world=args.mock_scenario, candidates_per_round=64)
+    if args.bo_candidate_source == 'research':
+        settings.update(decision_version='research-agent-gp-batches-v1',
+                        compute_threshold_role='advisory' if args.bo_compute_controller == 'agent' else 'gate',
+                        screening_paths=16, independent_confirmation_paths=100,
+                        actual_evaluator_source=settings['assay_source'])
     print(json.dumps(settings), flush=True)
     if args.dry_run:
         return 0
@@ -77,6 +91,9 @@ def run_campaign(args):
     if synthetic:
         rows = random_families(args.seed, 64, rounds=len(schedule.rounds))
         oracle = MockOracle(args.seed, args.mock_scenario)
+        if args.bo_candidate_source == 'research':
+            from tasks.minibinder.simulation.research import DurableMockFeedback
+            oracle = DurableMockFeedback(oracle, args.out_dir)
         from tasks.minibinder.bo.modeling.features import SequenceFeatures
         features = {r.sequence: SequenceFeatures(scaffold_id=r.family, alignment=r.sequence) for r in rows}
     else:
@@ -110,7 +127,9 @@ def run_campaign(args):
     monitor = Thread(target=heartbeat, daemon=True)
     monitor.start()
     try:
-        if args.compute_stop_rule == 'remaining_rounds_batch':
+        if args.bo_candidate_source == 'research':
+            from tasks.minibinder.bo.runtime.research import run as search_run
+        elif args.compute_stop_rule == 'remaining_rounds_batch':
             from tasks.minibinder.bo.runtime.batch import run as search_run
         else:
             from tasks.minibinder.bo.runtime.adaptive import run as search_run

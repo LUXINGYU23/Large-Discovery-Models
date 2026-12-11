@@ -22,6 +22,10 @@ class DecisionContext:
     channel: int = 0
     seen: Mapping[int, set[str]] = field(default_factory=dict)
     seed: int = 42
+    # Training sequence indices remain stable; proposals are never appended to
+    # observation history simply to ask a policy to rank them.
+    candidates: tuple[str, ...] = ()
+    representers: tuple[str, ...] = ()
 
 @dataclass(frozen=True)
 class BatchProposal:
