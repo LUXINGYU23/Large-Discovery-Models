@@ -574,7 +574,6 @@
       "direction": "maximize",
       "env": {
         "JAX_PLATFORMS": "cpu",
-        "JAX_ENABLE_X64": "1",
         "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
       },
       "path_rewrites": [],
@@ -612,7 +611,6 @@
       "direction": "maximize",
       "env": {
         "JAX_PLATFORMS": "cpu",
-        "JAX_ENABLE_X64": "1",
         "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
       },
       "path_rewrites": [],
@@ -748,6 +746,7 @@
       "pack": "s1_pysci_np2",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
+      "input_parser": "score_read_json",
       "valid_key": "feasible",
       "objective_key": "objective",
       "direction": "minimize",
@@ -765,6 +764,7 @@
       "pack": "s1_pysci_np2",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_dict",
+      "input_parser": "score_parse",
       "valid_key": "valid",
       "objective_key": "objective",
       "direction": "minimize",
@@ -833,6 +833,7 @@
       "pack": "s1_pysci_np2",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_dict",
+      "input_parser": "score_parse",
       "valid_key": "valid",
       "objective_key": "objective",
       "direction": "minimize",
@@ -907,6 +908,7 @@
       "pack": "s1_pysci_np2",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_tuple",
+      "input_parser": "decimal",
       "valid_key": "valid",
       "objective_key": "objective",
       "direction": "minimize",

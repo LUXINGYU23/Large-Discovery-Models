@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import math
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,7 @@ def load(name):
 
 grade = load("ldm_grade")
 prepare = load("prepare_task_payloads")
+build = load("build_images")
 
 
 def test_manifest():
@@ -121,3 +123,38 @@ def test_prepare_rejects_unreviewed_path(tmp_path):
     (tmp_path / "score.py").write_text('path = "/opt/bench/private"\n')
     with pytest.raises(ValueError, match="unreviewed"):
         prepare.prepare(tmp_path, {"path_rewrites": []})
+
+
+def test_staging_excludes_reference_files(tmp_path):
+    payload = tmp_path / "cache/final/tasks/D304/tests/verifier_env/payload"
+    payload.mkdir(parents=True)
+    (payload / "score.py").write_text("pass\n")
+    (payload / "incumbent.json").write_text("{}")
+    (payload / "_verifier_refs").mkdir()
+    (payload / "_verifier_refs/baseline.json").write_text("{}")
+    context = tmp_path / "context"
+    context.mkdir()
+    build.stage_scorer(context, tmp_path / "cache", {"D304": {}}, "s1")
+    bench = context / "tasks/D304/bench"
+    assert (bench / "score.py").is_file()
+    assert not (bench / "incumbent.json").exists()
+    assert not (bench / "_verifier_refs").exists()
+
+
+@pytest.mark.parametrize("parser", ["score_parse", "score_read_json", "decimal"])
+def test_preserves_upstream_numeric_parser(monkeypatch, tmp_path, parser):
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text('{"x": 1e0}')
+
+    def evaluate(value):
+        assert value["x"] == Decimal("1")
+        assert isinstance(value["x"], Decimal)
+        return {"valid": True, "objective": 1}
+
+    parse = lambda raw: json.loads(raw, parse_float=Decimal)  # noqa: E731
+    fake = SimpleNamespace(grade=evaluate, evaluate=evaluate, parse=parse,
+                           read_json=lambda path: parse(path.read_text()))
+    monkeypatch.setattr(grade.importlib, "import_module", lambda _: fake)
+    config = {"adapter": "score_grade_dict", "input_parser": parser,
+              "valid_key": "valid", "objective_key": "objective"}
+    assert grade.score_one(config, candidate, tmp_path)["status"] == "succeeded"

@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("scorer_manifest.json")
@@ -47,6 +48,13 @@ def score_one(config, candidate_path, bench):
     try:
         # Upstream libraries sometimes print diagnostics containing private information.
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            parser = config.get("input_parser")
+            if parser == "score_parse":
+                candidate = importlib.import_module("score").parse(raw)
+            elif parser == "score_read_json":
+                candidate = importlib.import_module("score").read_json(candidate_path)
+            elif parser == "decimal":
+                candidate = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant, parse_float=Decimal)
             if adapter == "score_grade_dict":
                 result = importlib.import_module("score").grade(candidate)
             elif adapter == "score_grade_path":
