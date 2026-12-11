@@ -24,8 +24,10 @@ from typing import Any, Literal
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness.protocol import HarnessToolError, HarnessToolRequest
 
-from ldm_rl.sandbox.base import SandboxError, SandboxGone, SandboxProvider, SandboxSpec
+from ldm_rl.sandbox.base import SandboxError, SandboxGone, SandboxProvider, SandboxSpec, unregister
 from ldm_rl.sandbox.layout import TaskLayout
+from ldm_rl.sandbox.ledger import LedgerProvider
+from ldm_rl.sandbox.ledger import append as ledger_append
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,7 @@ class _ProfileSandbox:
     host_workspace: Path
     read_only: tuple[str, ...]
     opened_at: str
+    turn_seq: int = 0
 
 
 def _now() -> str:
@@ -261,11 +264,37 @@ class RemoteToolHost:
             if request.turn_id:
                 self._append_rpc_log(request, started, meta, error_record)
 
-    def _try_kill(self, sid: str) -> bool:
+    def _unregister_preserved(self, sid: str) -> None:
+        """Detach a pending-sync sandbox from process-exit cleanup across provider wrappers."""
+        current: Any = self.provider
+        seen: set[int] = set()
+        while current is not None and id(current) not in seen:
+            seen.add(id(current))
+            unregister(current, sid)
+            current = getattr(current, "provider", None)
+
+    def _kill_sandbox(self, sid: str) -> None:
+        needs_ledger_append = (
+            isinstance(self.provider, LedgerProvider)
+            and sid not in self.provider.keys
+        )
         try:
             self.provider.kill(sid)
         except SandboxGone:
-            return True
+            pass
+        if needs_ledger_append:
+            assert isinstance(self.provider, LedgerProvider)
+            ledger_append(
+                self.provider.ledger,
+                "kill",
+                sid,
+                self.provider.name,
+                owner=self.provider.owner,
+            )
+
+    def _try_kill(self, sid: str) -> bool:
+        try:
+            self._kill_sandbox(sid)
         except Exception as exc:  # noqa: BLE001
             logger.warning("failed to kill sandbox %s: %s", sid, exc)
             return False
@@ -324,6 +353,118 @@ class RemoteToolHost:
             except OSError as exc:
                 logger.warning("failed to persist tool_backend.json for %s/%s: %s", profile_id, turn_id, exc)
 
+    def _iter_turn_backend_states(self, profile_id: str) -> list[tuple[str, dict[str, Any]]]:
+        turns_dir = (self.artifact_root / "sessions" / profile_id / "turns").resolve()
+        try:
+            turns_dir.relative_to(self.artifact_root)
+        except ValueError:
+            return []
+        if not turns_dir.is_dir():
+            return []
+        records: list[tuple[str, dict[str, Any]]] = []
+        for child in sorted(turns_dir.iterdir()):
+            backend_file = child / "tool_backend.json"
+            if not backend_file.is_file():
+                continue
+            try:
+                loaded = json.loads(backend_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(loaded, dict):
+                records.append((child.name, loaded))
+        return records
+
+    def _next_turn_seq(self, profile_id: str, turn_id: str | None) -> int:
+        if not turn_id:
+            return 0
+        with self._state_lock:
+            records = self._iter_turn_backend_states(profile_id)
+            max_seq = 0
+            current_seq = 0
+            for tid, payload in records:
+                seq = payload.get("turn_seq")
+                val = int(seq) if isinstance(seq, int) and not isinstance(seq, bool) else 0
+                if val > max_seq:
+                    max_seq = val
+                if tid == turn_id:
+                    current_seq = val
+            if current_seq > 0 and current_seq == max_seq:
+                return current_seq
+            return max_seq + 1
+
+    def _validate_sync_turn_freshness(
+        self,
+        profile_id: str,
+        effective_turn_id: str | None,
+        sid: str,
+    ) -> None:
+        with self._state_lock:
+            records = self._iter_turn_backend_states(profile_id)
+        if not records:
+            return
+        by_turn = dict(records)
+        if effective_turn_id is not None:
+            this_record = by_turn.get(effective_turn_id)
+            if this_record is not None:
+                persisted_sid = this_record.get("sandboxId") or this_record.get("sandbox_id")
+                if isinstance(persisted_sid, str) and persisted_sid and persisted_sid != sid:
+                    raise HarnessToolError(
+                        "ESTALE",
+                        "sync",
+                        "/workspace",
+                        f"turn {effective_turn_id!r} belongs to sandbox {persisted_sid!r}, not {sid!r}",
+                    )
+                raw_seq = this_record.get("turn_seq")
+                this_seq = int(raw_seq) if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) else 0
+                this_opened = str(this_record.get("opened_at") or this_record.get("openedAt") or "")
+            else:
+                this_seq = 0
+                this_opened = ""
+            for other_turn_id, other in records:
+                if other_turn_id == effective_turn_id:
+                    continue
+                other_raw = other.get("turn_seq")
+                other_seq = int(other_raw) if isinstance(other_raw, int) and not isinstance(other_raw, bool) else 0
+                other_opened = str(other.get("opened_at") or other.get("openedAt") or "")
+                if other_seq > this_seq or (
+                    other_seq == this_seq == 0 and other_opened and other_opened > this_opened
+                ):
+                    raise HarnessToolError(
+                        "ESTALE",
+                        "sync",
+                        "/workspace",
+                        f"profile {profile_id!r} already advanced to turn {other_turn_id!r}; "
+                        f"refusing stale sync for {effective_turn_id!r}",
+                    )
+        else:
+            owner_turn_id: str | None = None
+            owner_seq = 0
+            owner_opened = ""
+            for tid, payload in records:
+                persisted_sid = payload.get("sandboxId") or payload.get("sandbox_id")
+                if persisted_sid == sid:
+                    owner_turn_id = tid
+                    raw_seq = payload.get("turn_seq")
+                    owner_seq = int(raw_seq) if isinstance(raw_seq, int) and not isinstance(raw_seq, bool) else 0
+                    owner_opened = str(payload.get("opened_at") or payload.get("openedAt") or "")
+                    break
+            for other_turn_id, other in records:
+                if other_turn_id == owner_turn_id:
+                    continue
+                other_raw = other.get("turn_seq")
+                other_seq = int(other_raw) if isinstance(other_raw, int) and not isinstance(other_raw, bool) else 0
+                other_opened = str(other.get("opened_at") or other.get("openedAt") or "")
+                if other_seq > owner_seq or (
+                    other_seq == owner_seq == 0 and other_opened and other_opened > owner_opened
+                ):
+                    raise HarnessToolError(
+                        "ESTALE",
+                        "sync",
+                        "/workspace",
+                        f"profile {profile_id!r} already advanced to turn {other_turn_id!r}; "
+                        f"refusing stale sync for sandbox {sid!r}",
+                    )
+
     def _is_pending_sync(self, sid: str) -> bool:
         with self._lock:
             turn_info = self._sid_turns.get(sid)
@@ -351,6 +492,7 @@ class RemoteToolHost:
         preserved: set[str] = set()
         for sid in sorted(sids):
             if self._is_pending_sync(sid):
+                self._unregister_preserved(sid)
                 preserved.add(sid)
             else:
                 to_kill.append(sid)
@@ -441,6 +583,7 @@ class RemoteToolHost:
             "openedAt": session.opened_at,
             "opened_at": session.opened_at,
             "turn_id": session.turn_id,
+            "turn_seq": session.turn_seq,
             "reseeded": reseeded,
         }
 
@@ -546,6 +689,7 @@ class RemoteToolHost:
             host_workspace=host_ws,
             read_only=read_only,
             opened_at=_now(),
+            turn_seq=self._next_turn_seq(profile_id, turn_id),
         )
 
     def _persist_open_state(self, profile_id: str, session: _ProfileSandbox, *, reseeded: bool) -> None:
@@ -613,9 +757,7 @@ class RemoteToolHost:
                         resume_sid = None
                 else:
                     try:
-                        self.provider.kill(existing.sandbox_id)
-                    except SandboxGone:
-                        pass
+                        self._kill_sandbox(existing.sandbox_id)
                     except Exception as exc:
                         logger.warning(
                             "failed to kill previous turn sandbox %s: %s",
@@ -650,7 +792,9 @@ class RemoteToolHost:
                             self._sessions[request.profile_id] = resumed
                             should_kill = False
                     if should_kill:
-                        if not self._is_pending_sync(resume_sid) and self._try_kill(resume_sid):
+                        if self._is_pending_sync(resume_sid):
+                            self._unregister_preserved(resume_sid)
+                        elif self._try_kill(resume_sid):
                             with self._lock:
                                 self._created_sids.discard(resume_sid)
                                 self._sid_turns.pop(resume_sid, None)
@@ -704,6 +848,7 @@ class RemoteToolHost:
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
 
             opened_at = _now()
+            turn_seq = self._next_turn_seq(request.profile_id, request.turn_id)
             session = _ProfileSandbox(
                 sandbox_id=sid,
                 turn_id=request.turn_id,
@@ -713,6 +858,7 @@ class RemoteToolHost:
                 host_workspace=host_ws,
                 read_only=read_only,
                 opened_at=opened_at,
+                turn_seq=turn_seq,
             )
             with self._lock:
                 if self._closed:
@@ -1019,7 +1165,7 @@ class RemoteToolHost:
                 session = self._sessions.get(request.profile_id)
 
             attached_from_resume = False
-            if session is not None and (resume_sid is None or resume_sid == session.sandbox_id):
+            if session is not None:
                 if effective_turn_id is not None and session.turn_id != effective_turn_id:
                     meta["sandbox_id"] = None
                     raise HarnessToolError(
@@ -1028,23 +1174,29 @@ class RemoteToolHost:
                         "/workspace",
                         f"active sandbox belongs to turn {session.turn_id!r}, not {effective_turn_id!r}",
                     )
+                if resume_sid is not None and resume_sid != session.sandbox_id:
+                    meta["sandbox_id"] = None
+                    raise HarnessToolError(
+                        "ESTALE",
+                        "sync",
+                        "/workspace",
+                        f"active sandbox is {session.sandbox_id!r}, not {resume_sid!r}",
+                    )
                 sid = session.sandbox_id
+                self._validate_sync_turn_freshness(request.profile_id, effective_turn_id, sid)
                 working_dir = session.working_dir
                 host_ws = session.host_workspace
                 read_only = session.read_only
             elif resume_sid is not None:
                 sid = resume_sid
+                self._validate_sync_turn_freshness(request.profile_id, effective_turn_id, sid)
                 if "workspace" in request.args and request.args.get("workspace") is not None:
                     host_ws = self._resolve_host_workspace(request.args.get("workspace"), "sync")
-                elif session is not None:
-                    host_ws = session.host_workspace
                 else:
                     host_ws = self._derive_host_workspace(request.profile_id, "sync")
                 read_only_raw = request.args.get("readOnly")
                 if isinstance(read_only_raw, list):
                     read_only = tuple(str(item) for item in read_only_raw if isinstance(item, str))
-                elif session is not None and session.turn_id == effective_turn_id:
-                    read_only = session.read_only
                 else:
                     read_only = self._load_persisted_read_only(request.profile_id, effective_turn_id, sid)
                 try:
@@ -1057,7 +1209,7 @@ class RemoteToolHost:
                     self._created_sids.add(sid)
                     if effective_turn_id:
                         self._sid_turns[sid] = (request.profile_id, effective_turn_id)
-                attached_from_resume = session is None
+                attached_from_resume = True
             else:
                 raise HarnessToolError(
                     "EIO",
@@ -1254,9 +1406,7 @@ class RemoteToolHost:
 
             meta["sandbox_id"] = target_sid
             try:
-                self.provider.kill(target_sid)
-            except SandboxGone:
-                pass
+                self._kill_sandbox(target_sid)
             except Exception as exc:
                 logger.warning("failed to kill sandbox %s during release: %s", target_sid, exc)
                 raise HarnessToolError("EIO", "release", "/workspace", str(exc)) from exc
