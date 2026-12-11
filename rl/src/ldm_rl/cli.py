@@ -53,6 +53,12 @@ def _plan_group(args, case_path, case, snapshot, model_ref, group_id=None):
         if folder.name != "r0":
             raise ValueError(f"snapshot does not exist: {snapshot}")
         make_snapshot(adapter, [], 0, case.campaign["rounds"], folder, ctx=args.ctx)
+    meta = _read(folder / "meta.json")
+    remaining = meta.get("remaining_evaluations")
+    if remaining is None and (folder / "visible/state.json").is_file():
+        remaining = _read(folder / "visible/state.json").get("remaining_evaluations")
+    if remaining is not None and hasattr(case, "bo") and remaining < case.bo["selector"]["k"]:
+        raise ValueError(f"snapshot has insufficient remaining evaluations: {snapshot}")
     types = () if group_id == "warmup" else (("qei_single", "qei_marginal", "measured")
                                                if args.reward == "all" else (args.reward,))
     return save_group(args.ctx, args.queue, case_path=case_path, case=case, run_id=args.run_id,
@@ -89,6 +95,8 @@ def _plan_campaign(args, path, case):
             previous = json.loads(plan_file.read_text())
             if previous["payload"] != task.payload:
                 raise ValueError(f"campaign configuration differs from existing plan: {task.task_id}")
+            if not args.ctx.storage.exists(key):
+                args.ctx.storage.write_bytes(key, plan_file.read_bytes())
         else:
             plan = json.dumps(asdict(task), ensure_ascii=False).encode() + b"\n"
             temporary = plan_file.with_suffix(".tmp")
@@ -96,6 +104,18 @@ def _plan_campaign(args, path, case):
             temporary.replace(plan_file)
             args.ctx.storage.write_bytes(key, plan)
     args.queue.put([task])
+
+
+def _ensure_campaign_dir(ctx, run_dir):
+    run_dir = Path(run_dir)
+    if (run_dir / "run.json").exists() or (run_dir / "checkpoint.json").exists():
+        return
+    try:
+        prefix = run_dir.resolve().relative_to(ctx.data_root.resolve()).as_posix()
+    except ValueError:
+        return
+    if ctx.storage.exists(prefix + "/run.json") or ctx.storage.exists(prefix + "/checkpoint.json"):
+        ctx.storage.get_tree(prefix, run_dir)
 
 
 def _close_adapter(case, ctx):
@@ -124,6 +144,7 @@ def pipeline(args):
     if args.sampling == "tts" and enabled("export"):
         for _, case in cases:
             run_dir = args.data_root / "campaigns" / case.case_id / args.run_id
+            _ensure_campaign_dir(args.ctx, run_dir)
             export_tts_tree(run_dir, args.data_root / "tts_export" / case.case_id / args.run_id,
                             data_root=args.data_root, ctx=args.ctx)
             export_snapshots(run_dir, args.data_root, ctx=args.ctx)
@@ -140,7 +161,8 @@ def pipeline(args):
                 raise RuntimeError(f"warm-up group unresolved: {initial}")
             advanced = next_snapshot(SimpleNamespace(**{**vars(opts), "from_snapshot": initial}), case,
                                      CaseAdapter(case))
-            if advanced["meta"].get("gp_available"):
+            if (advanced["meta"].get("gp_available")
+                    and advanced["meta"].get("remaining_evaluations", 0) >= case.bo["selector"]["k"]):
                 snapshots = [advanced["snapshot_id"]]
         if end >= stages.index("sample") and start <= stages.index("train") and not snapshots:
             raise ValueError(f"no eligible snapshots for {case.case_id}")
@@ -250,7 +272,7 @@ def _episodes(data_root, run_id, snapshot_id, group_id, adapter, m):
         features = {}
         submission_dir = path.parent / "raw/agent/submission"
         submission_file = submission_dir / "submission.json"
-        if submission_file.is_file():
+        if record.get("status") == "ok" and submission_file.is_file():
             for admission, item in zip(record["admission"], _read(submission_file), strict=True):
                 candidate_id = admission["canonical_id"]
                 if candidate_id is not None and not admission.get("reason"):
@@ -439,14 +461,44 @@ def collect_rewards(data_root, run_id, storage=None):
     output = root / "rewards" / f"{run_id}.jsonl"
     output.parent.mkdir(parents=True, exist_ok=True)
     rows = []
+    found_group_files = False
     if storage is None:
-        for path in sorted((root / "groups" / run_id).rglob("rewards.jsonl")):
+        group_dir = root / "groups" / run_id
+        group_files = sorted(group_dir.rglob("rewards.jsonl")) if group_dir.exists() else []
+        found_group_files = bool(group_files)
+        for path in group_files:
             rows.extend(_lines(path))
     else:
         prefix = f"groups/{run_id}/"
-        for key in storage.list(prefix):
-            if key.startswith(prefix) and key.endswith("/rewards.jsonl"):
-                rows.extend(json.loads(line) for line in storage.read_bytes(key).decode().splitlines() if line.strip())
+        group_keys = [key for key in storage.list(prefix)
+                      if key.startswith(prefix) and key.endswith("/rewards.jsonl")]
+        found_group_files = bool(group_keys)
+        for key in group_keys:
+            rows.extend(json.loads(line) for line in storage.read_bytes(key).decode().splitlines() if line.strip())
+    if not found_group_files:
+        legacy_key = f"rewards/{run_id}.jsonl"
+        legacy_bytes = None
+        if output.is_file() and output.stat().st_size > 0:
+            legacy_bytes = output.read_bytes()
+        elif storage is not None and hasattr(storage, "exists") and storage.exists(legacy_key):
+            raw = storage.read_bytes(legacy_key)
+            if raw.strip():
+                legacy_bytes = raw
+        if legacy_bytes is not None:
+            legacy_rows = [json.loads(line) for line in legacy_bytes.decode("utf-8").splitlines() if line.strip()]
+            if legacy_rows:
+                if not output.is_file() or output.read_bytes() != legacy_bytes:
+                    with tempfile.NamedTemporaryFile(mode="wb", dir=output.parent, delete=False) as stream:
+                        temporary = Path(stream.name)
+                        try:
+                            stream.write(legacy_bytes)
+                        except BaseException:
+                            temporary.unlink(missing_ok=True)
+                            raise
+                    temporary.replace(output)
+                if storage is not None and (not hasattr(storage, "exists") or not storage.exists(legacy_key)):
+                    storage.write_bytes(legacy_key, legacy_bytes)
+                return {"path": str(output), "rows": len(legacy_rows)}
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=output.parent, delete=False) as stream:
         temporary = Path(stream.name)
         try:
@@ -471,10 +523,44 @@ def next_snapshot(args, case, adapter):
     history = _read(source / "visible/history.json")["observations"] + new_receipts
     private_receipts = _lines(source / "private/receipts.jsonl") + new_receipts
     next_round = state["round"] + 1
+    rounds_total = state["rounds_total"]
+    k = case.bo["selector"]["k"]
+    remaining = max(0, (rounds_total - next_round) * k)
+    if state.get("remaining_evaluations") is not None:
+        remaining = min(remaining, max(0, int(state["remaining_evaluations"]) - len(closed.get("X_t", ()))))
     snapshot_id = str(Path(case.case_id) / f"{args.run_id}--{args.group_id}" / f"r{next_round}")
-    make_snapshot(adapter, history, next_round, state["rounds_total"], args.data_root / "snapshots" / snapshot_id,
+    out_dir = args.data_root / "snapshots" / snapshot_id
+    make_snapshot(adapter, history, next_round, rounds_total, out_dir,
                   private_receipts=private_receipts, parent_snapshot_id=args.from_snapshot, ctx=args.ctx)
-    return {"snapshot_id": snapshot_id, "meta": _read(args.data_root / "snapshots" / snapshot_id / "meta.json")}
+    meta_path = out_dir / "meta.json"
+    meta = _read(meta_path)
+    state_path = out_dir / "visible/state.json"
+    changed = False
+    if state_path.is_file():
+        next_state = _read(state_path)
+        if next_state.get("remaining_evaluations") != remaining:
+            next_state["remaining_evaluations"] = remaining
+            state_path.write_text(json.dumps(next_state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            changed = True
+    if "remaining_evaluations" in meta and meta["remaining_evaluations"] != remaining:
+        meta["remaining_evaluations"] = remaining
+        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        changed = True
+    if changed:
+        key = f"snapshots/{snapshot_id}"
+        fields = ("case_id", "source_run", "round", "gp_available", "remaining_evaluations", "parent_snapshot_id")
+        row = {"snapshot_id": snapshot_id, **{name: meta[name] for name in fields if name in meta}}
+        plain = tuple(p.relative_to(out_dir).as_posix() for p in out_dir.rglob("*") if p.is_file())
+        if getattr(args, "ctx", None):
+            args.ctx.storage.put_tree(key, out_dir, plain=plain)
+            args.ctx.index.upsert("snapshots", [row])
+        else:
+            from ldm_rl.index import SqliteIndex
+            from ldm_rl.storage import LocalStorage
+
+            LocalStorage(args.data_root).put_tree(key, out_dir, plain=plain)
+            SqliteIndex(args.data_root / "index/ldmrl.sqlite").upsert("snapshots", [row])
+    return {"snapshot_id": snapshot_id, "meta": meta}
 
 
 def rebuild_tasks(ctx, queue, run_id):
@@ -638,6 +724,7 @@ def main(argv=None):
         _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
         result = {"run_dir": str(args.data_root / "campaigns" / case.case_id / args.run_id)}
     elif args.command in ("export-tree", "export-snapshots"):
+        _ensure_campaign_dir(args.ctx, args.run_dir)
         if args.command == "export-tree":
             result = export_tts_tree(args.run_dir, args.output, data_root=args.data_root, ctx=args.ctx)
         else:

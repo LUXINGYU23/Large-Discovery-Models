@@ -259,7 +259,8 @@ def summarize(root, index=None, *, case_id="dev_d085", run_id="flow", group_id="
                  jsonl(root / 'snapshots/index.jsonl'))
     result['snapshots'] = [row for row in snapshots
                            if row['snapshot_id'].startswith(f'{case_id}/{run_id}/') and row.get('gp_available', True)]
-    records = [read(p) for p in sorted((root / 'episodes' / run_id).rglob('record.json'))]
+    records = [read(p) for p in sorted((root / 'episodes' / run_id).rglob('record.json'))
+               if p.parent.parent.name == group_id]
     for record in records:
         record['disk_bytes'] = size(root / record['episode_id'])
         record['call_usage'] = usage(jsonl(root / record['calls']))
@@ -289,17 +290,18 @@ def summarize(root, index=None, *, case_id="dev_d085", run_id="flow", group_id="
         'truncated': sum(record['usage']['truncated'] for record in records)}
     result['episode_call_kinds'] = dict(Counter(c['kind'] for r in records for c in jsonl(root / r['calls'])))
     result['episode_usage'] = usage([c for r in records for c in jsonl(root / r['calls'])])
-    rewards = jsonl(root / 'rewards' / f'{run_id}.jsonl')
+    rewards = [row for row in jsonl(root / 'rewards' / f'{run_id}.jsonl') if row.get('group_id') == group_id]
     result['reward_distribution'] = {kind: distribution([r for r in rewards if r['type'] == kind])
         for kind in ('qei_single', 'qei_marginal', 'measured_attribution')}
     grouped_rewards = defaultdict(list)
     for row in rewards:
         grouped_rewards[(row['snapshot_id'], row['group_id'], row['type'])].append(row)
     result['reward_groups'] = [
-        {'snapshot_id': snapshot_id, 'group_id': group_id, 'type': kind, **distribution(group)}
-        for (snapshot_id, group_id, kind), group in sorted(grouped_rewards.items())
+        {'snapshot_id': snapshot_id, 'group_id': gid, 'type': kind, **distribution(group)}
+        for (snapshot_id, gid, kind), group in sorted(grouped_rewards.items())
     ]
-    closes = [read(p) for p in sorted((root / 'groups' / run_id).rglob('close.json'))]
+    closes = [close for p in sorted((root / 'groups' / run_id).rglob('close.json'))
+              if (close := read(p)).get('group_id', p.parent.name) == group_id]
     for close in closes:
         measured = [r for r in rewards if r['type'] == 'measured_attribution'
                     and r['snapshot_id'] == close['snapshot_id'] and r['group_id'] == close['group_id']
@@ -328,10 +330,13 @@ def batch2_checks(data):
             if episode.startswith(prefix):
                 paths[snapshot_id].add(episode[len(prefix):].split('-', 1)[0])
                 break
-    closed = {close['snapshot_id'] for close in data['group_closes'] if close['status'] == 'complete'}
+    target_group = data.get('group_id', 'group')
+    closed = {close['snapshot_id'] for close in data['group_closes']
+              if close['status'] == 'complete' and close.get('group_id', target_group) == target_group}
     reward_types = defaultdict(set)
     for group in data['reward_groups']:
-        reward_types[group['snapshot_id']].add(group['type'])
+        if group.get('group_id', target_group) == target_group:
+            reward_types[group['snapshot_id']].add(group['type'])
     return {
         'campaign_completed_20_rounds': (data['campaign'].get('rounds') == 20
             and data['campaign_status']['status'] == 'completed'
