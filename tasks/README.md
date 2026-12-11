@@ -20,9 +20,9 @@ tasks/<task_id>/
 │   └── dependencies.py       # optional dependency-check adapter
 ├── core/                     # private task implementation
 │   └── __init__.py
-├── resources/                # versioned schemas, seeds, inputs, models
+├── resources/                # versioned schemas, seeds, inputs, metadata
 │   ├── README.md
-│   ├── harness/              # optional Agent profiles, skills, and tools
+│   ├── harness/              # optional Agent profiles, skills, image recipe, tools
 │   └── qualification_evidence.json  # ordered machine-readable gate evidence
 ├── scripts/                  # optional maintenance/training CLIs
 ├── environments/             # optional Conda or external-tool specs
@@ -36,24 +36,12 @@ config/<task_id>/
 ```
 
 `ldm_task` is the external seam. The shared runner and dependency checker know
-only `procedure.main(argv)` and the optional manifest hook. Keep implementation
-out of this package so the interface remains small and stable. Export the
-`main`, `parse_args`, and `describe_ldm_task` functions with explicit imports
-from `core.workflow`; forwarding functions are unnecessary.
-
-The remaining directories have one ownership rule each:
-
-- `core/` contains importable search, surrogate, evaluator, direct model-client,
-  and optional Harness adapter code.
-- `resources/` contains versioned non-generated inputs required at runtime.
-- `scripts/` contains auxiliary CLIs that are not runner entrypoints.
-- `environments/` contains optional environment specifications beyond `pyproject.toml`.
-- `tests/` verifies the task interface and implementation.
-- `runs/` contains all generated artifacts and must never be committed.
-
-Do not create alternate task entrypoints or implementation packages beside
-these directories. Add domain-specific subpackages inside `core/` and organize
-resource types inside `resources/` instead.
+only `procedure.main(argv)` and the optional manifest hook. Export `main`,
+`parse_args`, and `describe_ldm_task` directly from `core.workflow`; keep
+domain implementation inside `core/`, versioned inputs inside `resources/`,
+auxiliary CLIs in `scripts/`, optional env specs in `environments/`, tests in
+`tests/`, and all generated outputs under Git-ignored `runs/`. Do not create
+alternate task entrypoints or sibling implementation packages.
 
 ## Scaffold A Task
 
@@ -64,10 +52,9 @@ python scripts/scaffold_task.py protein_design \
   --description "Optimize protein candidates against structure objectives."
 ```
 
-The command creates `tasks/protein_design/` and
-`config/protein_design/mock.yaml`. It never overwrites an existing task. The
-generated mock adapter runs immediately, but deliberately contains semantic
-placeholders that must be replaced before a real run.
+This creates `tasks/protein_design/` and `config/protein_design/mock.yaml`
+without overwriting existing tasks. The generated mock adapter runs immediately
+but contains semantic placeholders that must be replaced before a real run.
 
 ## Registration Manifest
 
@@ -82,178 +69,109 @@ placeholders that must be replaced before a real run.
 }
 ```
 
-Rules:
-
 - `task_id` must match the directory name and be a lowercase Python identifier.
 - `description` must be a non-empty one-line domain description.
-- `dependency_checker` is optional. When present, it must use
-  `python.module:function` notation.
-- Module and working-directory paths are convention-derived and cannot be
-  overridden by the manifest:
-  `tasks.<task_id>.ldm_task.procedure` and `tasks/<task_id>`.
-- Unknown manifest fields and schema versions fail registration.
+- `dependency_checker` is optional (`python.module:function`).
+- Procedure module and working directory are convention-derived
+  (`tasks.<task_id>.ldm_task.procedure` and `tasks/<task_id>`) and cannot be
+  overridden by the manifest. Unknown fields or schema versions fail
+  registration.
 
-The runner discovers manifests when a process starts. Adding the directory and
-manifest is sufficient to make a task ID available to configs.
+## Experiment Contract & Qualification Evidence
 
-## Experiment Contract
+New tasks carry `experiment.json` alongside `task.json`. While `task.json`
+registers the adapter, `experiment.json` locks benchmark provenance, metric
+roles (reported/optimized/diagnostic), official evaluator settings,
+per-candidate limits, proposal-provider capabilities, and named campaign
+profiles. Endpoint preflight is required only when
+`proposal_provider.requires_endpoint_preflight` is true. For
+`proposal_provider.kind: hybrid`, declare per-method provider types under
+`evaluation.settings` so offline BO remains service-free while direct and
+Harness methods preflight their actual runtime and wire API.
 
-New tasks also carry `experiment.json`. `task.json` answers "what adapter is
-registered?" while `experiment.json` answers "what scientific and operational
-claim does this run enforce?" The contract records immutable benchmark
-provenance, reported/optimized/diagnostic metric roles, official evaluator
-settings, per-candidate limits, proposal-provider capabilities, and named
-campaign profiles. Endpoint preflight is required only when
-`proposal_provider.requires_endpoint_preflight` is true.
-
-For `proposal_provider.kind: hybrid`, record which named methods use direct
-model, Harness, dataset, or deterministic providers under
-`evaluation.settings`. Preflight must follow the selected method: offline BO
-must remain service-free, while direct and Harness methods verify their actual
-wire API and runtime.
-
-Scaffolds begin at `qualification: draft`. Change this to `qualified` only after
-one official-budget seed evaluation and a tiny LDM-selected real evaluation pass.
-Real configs select a profile at top level:
+Scaffolds start at `qualification: draft` and promote to `qualified` only after
+an official-budget seed evaluation and a tiny LDM-selected real run pass. Real
+configs lock budgets by selecting a top-level profile:
 
 ```yaml
 contract_profile: official_campaign
 ```
 
-The shared runner validates the profile's locked arguments before importing the
-task procedure. Qualified procedures snapshot the active contract into the run
-directory and use `ldm_tts.engine.run_store` for durable `budget.json` and `status.json`.
+`resources/qualification_evidence.json` starts at `scaffolded` and advances
+through `registered`, `mock_verified`, `contract_verified`, `seed_evaluated`,
+`tiny_campaign_verified`, and `campaign_qualified`, citing Git-tracked
+repository-relative evidence under `tasks/<task_id>/resources/` (never ignored
+`runs/`, `ldm_runs/`, or `data/generated/` files). Before advancing a gate,
+verify clean-checkout tracking:
 
-New scaffolds also start
-`resources/qualification_evidence.json` at `scaffolded`. Advance it through
-`registered`, `mock_verified`, `contract_verified`, `seed_evaluated`,
-`tiny_campaign_verified`, and `campaign_qualified`, citing existing
-repository-relative artifacts for every passed gate. Validate an explicit claim
-with `scripts/validate_tasks.py --task <task_id> --require-stage <stage>`.
-
-Those evidence paths must exist in a clean checkout. Do not cite ignored
-`runs/`, `ldm_runs/`, or `data/generated/` files; promote the relevant campaign
-result, contract and artifact digests, counters, metrics, and provenance into a
-compact versioned record under the task's `resources/` directory.
-
-A path that exists only as an untracked working-tree file is not clean-checkout
-evidence. Before advancing a qualification gate, inspect `git status --short
---untracked-files=all -- tasks/<task_id> config/<task_id>` and require
-`git ls-files --error-unmatch -- <evidence-path>` to succeed for every cited
-path. This check prevents a local pass followed by a CI failure because a cited
-mock or real config was never added to Git.
+```bash
+git status --short --untracked-files=all -- tasks/<task_id> config/<task_id>
+git ls-files --error-unmatch -- <evidence-path>
+python scripts/validate_tasks.py --task <task_id> --require-stage <stage>
+```
 
 ## Procedure Interface
 
-`ldm_task/procedure.py` must define:
+`ldm_task/procedure.py` exposes:
 
 ```python
-def main(argv: list[str] | None = None) -> int | None:
-    ...
+def main(argv: list[str] | None = None) -> int | None: ...
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace: ...
+def describe_ldm_task(...) -> LDMTaskSpec: ...
 ```
 
-The shared runner changes into the task directory, applies config environment
-variables, imports the procedure module, and calls `main(plan_argv)`. The
-adapter owns argument parsing, task-contract description, execution dispatch,
-and result exit status. Candidate generation, model calls, surrogate fitting,
-acquisition, and evaluators belong in `core/`. Versioned schemas and seed
-inputs belong in `resources/`.
+The shared runner changes into `tasks/<task_id>`, applies config environment
+variables, and calls `main(plan_argv)`.
 
-New tasks should normally implement mock and real campaigns through
-`ldm_tts.campaign.run_campaign`. Supply a `CampaignRecipe` with the minimum
-behavioral adapters: `ReservoirExpander`, `CandidateDomainAdapter`, and
-`CandidateEvaluator`. Add `SurrogateEncoder` plus `AcquisitionSelector` only
-when the task uses surrogate-guided selection. Keep the procedure adapter
-limited to CLI parsing, `LDMTaskSpec` construction, dependency preparation, and
-campaign dispatch.
+- Implement campaigns through `ldm_tts.campaign.run_campaign` with a
+  `CampaignRecipe` (`ReservoirExpander`, `CandidateDomainAdapter`,
+  `CandidateEvaluator`, plus `SurrogateEncoder` and `AcquisitionSelector` when
+  surrogate-guided). Forward `round_idx` passed into `AcquisitionSelector.select`
+  rather than inferring it from successful observations.
+- Use authoritative `Candidate`, `EvaluationResult`, and `Observation` records.
+  Specialized evaluators that cannot fit `CampaignRecipe` may construct
+  `LDMEngine` and `CampaignRuntime` directly under `core/`, still delegating
+  contract snapshots, `budget.json`, `status.json`, checkpoints, and summaries
+  to shared components.
+- `describe_ldm_task` must accurately describe candidate domain,
+  reservoir-expansion actions, surrogate representation, measured objectives,
+  model response contracts, and acquisition rules via `ldm_tts.contracts`.
+- Every task must ship a deterministic, service-free `mode: mock` config.
 
-The engine supplies `round_idx` to `AcquisitionSelector.select` independently of
-the successful observations passed to `fit`. Forward it through selector
-decorators and use it for round-scoped policies and artifacts; do not infer the
-current campaign round from the last successful measurement.
+### Optional Research Harness & Cloud Sandbox Backends
 
-The campaign algorithm creates authoritative `Candidate`, `EvaluationResult`, and
-`Observation` records. Do not introduce task-local equivalents unless the task
-payload needs a private intermediate record behind an engine adapter.
-`run_campaign` normally owns `CampaignRuntime`; a documented specialized path
-under `core/` may construct the shared `LDMEngine` and one `CampaignRuntime`
-directly when an official evaluator lifecycle cannot be represented by a
-`CampaignRecipe`. It must still delegate run identity, contract snapshots,
-budgets, events, checkpoints, status, and final summaries to those shared
-components rather than assembling parallel task-local lifecycle machinery.
+Tasks may back reservoir expansion (and optional compiled optimization policies)
+with persistent Pi sessions via `ldm_tts.harness` behind their ordinary
+`ReservoirExpander`:
 
-### Optional Research Harness Backends
+- Keep `AGENTS.md` profiles, optional skills, pinned guest Docker recipes
+  (`image/Dockerfile`, `guest-image.json`, `smoke.sh`), and digest-verified
+  tools under `resources/harness/`.
+- Assemble clients and policy executors through `ldm_tts.harness.HarnessRuntime`
+  and register CLI runtime overrides with `add_runtime_cli_args()`. Omitting
+  runtime config preserves default local Linux Docker + `/dev/kvm` + Gondolin
+  execution; supplying `--harness-runtime-config`, top-level YAML `sandbox:`, or
+  `LDM_HARNESS_RUNTIME_CONFIG` switches transparently to zero-KVM local Docker
+  or zero-Docker Delta cloud sandboxes (`RemoteToolHost` +
+  `SandboxPolicyExecutor`).
+- Candidate canonicalization, scientific legality, and submission repair remain
+  authoritative in Python via `HarnessClient.run_turn` validation callbacks.
+  For `ldm_harness_compiled`, keep the policy pool, feature encoder,
+  `OptimizationPolicyAdapter`, and isolated `PolicyExecutor` separate from
+  candidate generation; never import or execute Agent-authored code in the host
+  interpreter.
+- Store Harness-native sessions and redacted provider captures under ignored
+  run directories (`<run_dir>/harness/` and `<run_dir>/policy_harness/`). They
+  are raw research traces, not automatic `ldm-2.0` training rows.
 
-A task may implement reservoir expansion with persistent Agent sessions through
-the public `ldm_tts.harness` package. The Harness remains behind the task's
-ordinary `ReservoirExpander`; it must not introduce another campaign, BO loop,
-or evaluator path.
-
-Keep `AGENTS.md` profiles, optional skills, and structured task tools under
-`resources/harness/`. Give every resource a stable digest and mount it
-read-only. Start one `HarnessClient` for the campaign, submit versioned
-`HarnessTurn` batches, and pass a task-owned validator to `run_turn`. Candidate
-canonicalization and scientific validity remain authoritative in Python.
-
-Pi-only runtime extensions are configured through `PiHarnessConfig`, not copied
-into task resources or task validation. A task may expose an explicit extension
-config path when needed; omitting it must retain ordinary Pi behavior. The
-extension may improve session operations, but it must not change task-owned
-candidate admission, measured history, surrogate, acquisition, or evaluation.
-
-Submission validation happens before a turn commits. Return indexed, stable,
-actionable reasons for invalid candidates, historical repeats, and any
-task-defined duplicate rule so the Agent can replace rejected entries in the
-same session. Accept a complete minibatch before computing empirical proposal
-mass or running acquisition.
-
-Large or annotated minibatches may be submitted as immutable workspace file
-snapshots. Keep task-defined research notes in candidate metadata and preserve
-all contributing notes through canonical admission and measured checkpoints.
-Prefer compact measurement indexes plus task-local paginated detail and
-membership tools. Runtime Skills are task resources loaded on demand, with
-pinned attribution and dependencies exercised by the task guest smoke.
-
-A Harness-Compiled LDM method keeps that proposal path unchanged and adds one
-independent policy `HarnessClient`. The task owns its numeric feature encoder,
-`OptimizationPolicyAdapter`, residual-GP wiring, policy profile, and capability
-contract. The policy Agent submits a complete `optimization_policy.py`; it must
-not select candidates or change the kernel, uncertainty, acquisition, pool,
-evaluator, or budget. Snapshot and execute the artifact through the isolated
-policy runner, never the host interpreter.
-
-Harness-native sessions and redacted provider request/response records belong
-under the ignored run directory. Keep proposal and policy roots separate. They
-are raw research traces, not automatic `ldm-2.0` training rows. See the
-[Research Harness integration guide](../docs/research-harness.md) and the
-[Pi sidecar contract](../harnesses/pi/README.md).
-
-For consistency and inspectability, also define:
-
-```python
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    ...
-
-def describe_ldm_task(...) -> LDMTaskSpec:
-    ...
-```
-
-`describe_ldm_task` is task-internal and may accept domain-specific prepared
-objects. It must describe the candidate domain, reservoir-expansion actions,
-surrogate representation, measured objectives, model response contracts, and
-acquisition rule using the shared `ldm_tts.contracts` types. Every reservoir
-expansion must reference a declared response space, and at least one expansion
-must produce candidates. Keep domain dependencies and encodings inside the task
-implementation.
-
-Every task must provide a deterministic `mode: mock` config that avoids remote
-models, external evaluators, GPUs, and large datasets. This is the contract test
-used before real dependencies are introduced.
+See [`docs/research-harness.md`](../docs/research-harness.md),
+[`docs/cloud-sandbox.md`](../docs/cloud-sandbox.md), and
+[`harnesses/pi/README.md`](../harnesses/pi/README.md).
 
 ## Optional Dependency Hook
 
-A task-specific hook receives the already-resolved runner plan and returns
-shared `DependencyCheck` records:
+Declare `dependency_checker` in `task.json` to receive the resolved runner plan
+and return `DependencyCheck` records:
 
 ```python
 from typing import Any
@@ -272,42 +190,32 @@ def check_dependencies(
     return [ok(task, "adapter", "Task dependency hook loaded.", str(cwd))]
 ```
 
-Declare the hook in `task.json`. Keep domain checks in the task module; reuse
-shared helpers for LLM settings, paths, and CUDA when useful. If the manifest
-omits the hook, the dependency checker returns a warning rather than blocking
-the task. Keep `dependencies.py` import-light: import optional scientific or
-model packages inside the check function so the hook can report that they are
-missing instead of failing during module import.
+Keep `dependencies.py` import-light (import optional scientific packages inside
+the check function) and use `HarnessRuntime` dependency helpers for Harness
+tasks so preflight is backend-aware (for example, checking Node.js `>=22.15`,
+`harnesses/pi/dist/main.js`, and `delta-cli` in cloud mode without requiring
+local Docker or `/dev/kvm`).
 
 ## Fine-Tuning Data Collection Contract
 
 Every task that accepts model-generated actions must make an explicit data
-collection decision. Use `DataCollectionSink.from_env` from `ldm_tts.data` and a
-run-local `<run_dir>/ldm_data` default when the accepted action can be represented
-as canonical `ldm-2.0` IR. Collection remains off unless
-`LDM_DATA_COLLECTION_ENABLED` or `LDM_DATA_COLLECTION_DIR` enables it.
+collection decision using `DataCollectionSink.from_env` (`ldm_tts.data`),
+defaulting to `<run_dir>/ldm_data` and staying off unless
+`LDM_DATA_COLLECTION_ENABLED` or `LDM_DATA_COLLECTION_DIR` is set.
 
-The hook belongs at the accepted-action boundary: after response parsing and
-task validation, but before downstream evaluation changes what was visible to
-the model. Build the target from the accepted structured payload. Never train on
-the first raw response, rejected retries, or random fallbacks. Put run identity,
-selection results, and evaluator outcomes under `collection.provenance` or
-`collection.outcome`; those fields are intentionally excluded from rendered
-instructions.
-
-Different semantic actions need different contracts. A direct candidate
-proposal must not share a target schema with a search-policy or DSL update unless
-the inference API intentionally supports both. When a task cannot yet emit a
-trainable action, document the reason and intended future boundary in its README.
-
-Mock coverage must enable collection, execute one accepted action, validate the
-emitted IR, and confirm collection-only metadata is absent from rendered SFT.
-Stable run/task provenance is required because fine-tuning preparation groups
-related records to prevent split leakage.
+- Emit canonical `ldm-2.0` IR at the accepted-action boundary (after parsing and
+  validation, before downstream evaluation alters visible context). Never train
+  on raw responses, rejected retries, or random fallbacks.
+- Put run identity, selection results, and evaluator outcomes under
+  `collection.provenance` or `collection.outcome` (excluded from rendered SFT).
+- Keep distinct semantic actions on separate contracts; if a task cannot emit
+  trainable actions yet, document why and the intended boundary in its README.
+- Cover collection in mock tests: enable collection, validate emitted IR, and
+  confirm collection-only metadata is excluded from rendered SFT.
 
 ## Config Contract
 
-Create configs under `config/<task_id>/` using the registered `task_id`:
+Store runner configs under `config/<task_id>/`:
 
 ```yaml
 name: protein_design_mock
@@ -319,17 +227,17 @@ args:
   iterations: 1
 ```
 
-Task CLI flags belong under `args`, environment variables under `env`, and
-literal positional arguments under `extra_args`. A config normally does not
-need `runner.cwd` or `runner.module`; those escape hatches are intended for
-temporary experiments, not registration.
-
-Use `contract_profile` for real configs whose evaluator/search budgets must not
-drift. Do not select a qualified profile from a mock config.
+Put CLI flags under `args`, environment variables under `env`, and positional
+arguments under `extra_args`. For Harness tasks targeting Docker (zero-KVM) or
+Delta cloud sandboxes, configs (or suites) may set top-level `sandbox:` to a
+runtime YAML/JSON file or inline mapping (see
+[`docs/cloud-sandbox.md`](../docs/cloud-sandbox.md)). Use `contract_profile`
+for real configs whose budgets must not drift; never select a qualified profile
+from a mock config.
 
 ## Required Verification
 
-Run these checks in order:
+Run in order from the repository root:
 
 ```bash
 python scripts/validate_tasks.py --task protein_design
@@ -339,34 +247,26 @@ python scripts/run_ldm_tts.py config/protein_design/mock.yaml --dry-run
 python scripts/run_ldm_tts.py config/protein_design/mock.yaml
 ```
 
-Before adding a real config, replace every generated placeholder, document the
-model endpoint and evaluator requirements in the task README, and add a staged
-first-real-run sequence: endpoint probe, dependency check, zero-iteration or
-dry contract run, then a tiny evaluated run.
+Before adding a real config, replace all scaffold placeholders, document
+endpoint and evaluator requirements in `tasks/<task_id>/README.md`, and provide
+a staged real-run workflow in `QUICKSTART.md` (endpoint probe, dependency check,
+dry/zero-iteration check, then a tiny evaluated run).
 
 ## Registration Checklist
 
-- The manifest validates without warnings or errors.
-- `experiment.json` identifies metric roles and honestly reports `draft` or
-  `qualified` status.
-- `main(argv)` runs through the shared runner rather than a separate launcher.
-- `ldm_task/` contains only the adapter files accepted by task validation.
-- Importable implementation lives under `core/`; versioned inputs live under `resources/`.
-- Every generated file is written beneath `runs/` or another explicitly ignored temporary path.
-- `describe_ldm_task` matches actual candidates, objectives, response parsing,
-  and acquisition behavior.
-- Acquisition scoring uses `ldm_tts.optimization.acquisition` unless a documented domain
-  algorithm requires additional task-local behavior.
-- Mock tests cross the same procedure interface as real runs.
-- Harness-backed tasks test profile/tool digests, strict minibatches,
-  provisional rejection and correction, turn lineage, budgets, and secret
-  redaction before a real sidecar capability smoke.
-- Secrets are supplied through environment variables or ignored local files.
-- Generated runs, caches, model downloads, and virtual environments remain
+- `scripts/validate_tasks.py --task <task_id>` passes with zero warnings/errors.
+- `experiment.json` defines metric roles and honest `draft` / `qualified` state.
+- `main(argv)` runs via the shared runner; `ldm_task/` holds only the adapter;
+  implementation lives in `core/`, versioned inputs in `resources/`, outputs in
+  Git-ignored `runs/`.
+- `describe_ldm_task` matches actual candidates, objectives, parsing, and
+  acquisition (`ldm_tts.optimization.acquisition` unless documented otherwise).
+- Mock tests cross the same procedure interface as real runs. Harness tasks test
+  digests, strict minibatches, provisional rejection/repair, lineage, budgets,
+  and secret redaction before live capability smoke.
+- Secrets come from environment variables or ignored local files; generated
+  runs, caches, external model artifacts, and virtual environments remain
   untracked.
 - Qualified runs snapshot the contract, enforce a budget ledger, emit status
-  heartbeats, serialize zero-valued counters, and run provider-required
-  preflight before iteration 1.
-- Run artifact references are portable and relative to the run directory;
-  scalar campaigns should export `result.json` and `trajectory.csv` when
-  practical.
+  heartbeats, serialize zero counters, run required preflight before iteration
+  1, and keep artifact paths relative to the run directory.
