@@ -22,6 +22,10 @@ _ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _SLOT_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
 _VENV_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
 _EXTRA_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_UV_SYNC_SEGMENT_RE = re.compile(r"(?P<cmd>(?:^|[;&|\n]\s*)(?:\S*/)?uv\s+sync\b[^;&|\n]*)")
+_UV_PIP_INSTALL_SEGMENT_RE = re.compile(
+    r"(?P<cmd>(?:^|[;&|\n]\s*)(?:\S*/)?uv\s+pip\s+install\b[^;&|\n]*)"
+)
 _PROXY_ENV_KEYS = (
     "http_proxy",
     "https_proxy",
@@ -584,6 +588,81 @@ def build_delta_create_argv(target: dict, idempotency_key: str | None = None) ->
     return argv
 
 
+def _uv_sync_has_extra(segment: str, extra: str) -> bool:
+    try:
+        tokens = shlex.split(segment)
+    except ValueError:
+        tokens = segment.split()
+    if "--all-extras" in tokens:
+        return True
+    for idx, tok in enumerate(tokens):
+        if tok == "--extra" and idx + 1 < len(tokens) and tokens[idx + 1] == extra:
+            return True
+        if tok == f"--extra={extra}":
+            return True
+    return False
+
+
+def _append_extras_to_editable(spec: str, extras: Sequence[str]) -> str:
+    if "[" in spec and spec.endswith("]"):
+        base, raw_existing = spec[:-1].split("[", 1)
+        merged = [item.strip() for item in raw_existing.split(",") if item.strip()]
+    else:
+        base = spec
+        merged = []
+    for extra in extras:
+        if extra not in merged:
+            merged.append(extra)
+    return f"{base}[{','.join(merged)}]"
+
+
+def _inject_delta_setup_extras(setup_cmd: str, extras: Sequence[str], *, project: str = ".") -> str:
+    if not extras:
+        return setup_cmd
+
+    def _patch_sync(match: re.Match[str]) -> str:
+        seg = match.group("cmd")
+        missing = [extra for extra in extras if not _uv_sync_has_extra(seg, extra)]
+        if not missing:
+            return seg
+        stripped = seg.rstrip()
+        trailing = seg[len(stripped):]
+        extra_flags = "".join(f" --extra {shlex.quote(extra)}" for extra in missing)
+        return f"{stripped}{extra_flags}{trailing}"
+
+    updated, sync_count = _UV_SYNC_SEGMENT_RE.subn(_patch_sync, setup_cmd)
+    if sync_count:
+        return updated
+
+    def _patch_pip(match: re.Match[str]) -> str:
+        seg = match.group("cmd")
+        leading_len = len(seg) - len(seg.lstrip(" \t;&|\n"))
+        prefix = seg[:leading_len]
+        body = seg[leading_len:]
+        try:
+            tokens = shlex.split(body)
+        except ValueError:
+            return seg
+        editable_indices: list[int] = []
+        for idx, tok in enumerate(tokens):
+            if tok in ("-e", "--editable") and idx + 1 < len(tokens):
+                editable_indices.append(idx + 1)
+        if not editable_indices:
+            return seg
+        target_idx = editable_indices[-1]
+        if project != "." and len(editable_indices) > 1:
+            for idx in editable_indices:
+                base = tokens[idx].split("[", 1)[0].rstrip("/")
+                if base in (project, f"./{project}"):
+                    target_idx = idx
+                    break
+        tokens[target_idx] = _append_extras_to_editable(tokens[target_idx], extras)
+        return prefix + shlex.join(tokens)
+
+    updated, _ = _UV_PIP_INSTALL_SEGMENT_RE.subn(_patch_pip, setup_cmd)
+    return updated
+
+
 def build_delta_remote_script(
     wd: str,
     sha: str,
@@ -595,6 +674,7 @@ def build_delta_remote_script(
     *,
     project: str = ".",
     workdir: str | None = None,
+    extras: Sequence[str] = (),
 ) -> str:
     """Build the command script executed inside a Delta sandbox."""
     repo_dir = f"{wd}/repo"
@@ -604,6 +684,7 @@ def build_delta_remote_script(
         subdir = normalize_workdir_path(workdir)
     else:
         subdir = normalize_project_path(target.get("workdir_subdir", "."))
+    uv_extras = normalize_extras(extras)
     extra_pp = normalize_extra_pythonpath(target.get("extra_pythonpath"))
     run_dir = repo_dir if subdir == "." else f"{repo_dir}/{subdir}"
     base_pythonpath = ":".join([repo_dir, *extra_pp])
@@ -615,6 +696,8 @@ def build_delta_remote_script(
         f"export LDM_RL_COMMIT={shlex.quote(sha)}",
         f"export PYTHONPATH={shlex.quote(base_pythonpath)}",
     ]
+    if uv_extras:
+        lines.append(f"export LDM_REMOTE_EXTRAS={shlex.quote(','.join(uv_extras))}")
     for rel in reversed(list(dict.fromkeys(p for p in (project_rel, subdir) if p != "."))):
         q_src = shlex.quote(f"{repo_dir}/{rel}/src")
         lines.append(f'if [ -d {q_src} ]; then export PYTHONPATH={q_src}:"$PYTHONPATH"; fi')
@@ -645,7 +728,7 @@ def build_delta_remote_script(
     setup_cmd = target.get("setup_cmd")
     if not no_venv and setup_cmd:
         lines.append(f"cd {shlex.quote(repo_dir)}")
-        lines.append(str(setup_cmd))
+        lines.append(_inject_delta_setup_extras(str(setup_cmd), uv_extras, project=project_rel))
     lines.append(f"cd {shlex.quote(run_dir)}")
     lines.append(shlex.join(command))
     return "\n".join(lines)
@@ -870,7 +953,7 @@ def run_delta_sandbox_target(
     create_cmd = build_delta_create_argv(target, idempotency_key=idempotency_key)
     cli_bin = create_cmd[0]
     cli_env = _build_delta_cli_env(target)
-    # Validate environment names, workdir, project, and extra_pythonpath before creating remote resources.
+    # Validate environment names, workdir, project, extras, and extra_pythonpath before creating remote resources.
     build_delta_remote_script(
         "/workspace",
         sha,
@@ -880,6 +963,7 @@ def run_delta_sandbox_target(
         target,
         project=getattr(args, "project", "."),
         workdir=getattr(args, "workdir", None),
+        extras=getattr(args, "extras", ()),
     )
 
     fd, tmp_name = tempfile.mkstemp(prefix=f"ldm-{sha[:8]}-", suffix=".tar")
@@ -994,6 +1078,7 @@ def run_delta_sandbox_target(
                 sandbox_id,
                 project=getattr(args, "project", "."),
                 workdir=getattr(args, "workdir", None),
+                extras=getattr(args, "extras", ()),
             )
             run_cmd = [
                 cli_bin,

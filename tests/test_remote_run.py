@@ -1459,7 +1459,7 @@ def test_delta_workdir_override_project_src_and_extra_pythonpath(monkeypatch, tm
             "/work", "abc", 1, True, ["true"], {"workdir_subdir": "."}, workdir="../bad"
         )
 
-    # run_delta_sandbox_target forwards args.project and args.workdir into run-bg script.
+    # run_delta_sandbox_target forwards args.project, args.workdir, and args.extras into run-bg script.
     calls, _ = _install_fake_delta_subprocess(
         monkeypatch,
         run_bg_response=_json_proc(
@@ -1467,19 +1467,103 @@ def test_delta_workdir_override_project_src_and_extra_pythonpath(monkeypatch, tm
         ),
     )
     rc = remote_run.run_delta_sandbox_target(
-        target={"driver": "delta_sandbox", "image_name": "cpu-img", "extra_pythonpath": "/opt/ds"},
+        target={
+            "driver": "delta_sandbox",
+            "image_name": "cpu-img",
+            "extra_pythonpath": "/opt/ds",
+            "setup_cmd": "uv sync --project rl --group dev --no-install-project",
+        },
         worktree=tmp_path,
         sha="1122334455667788",
-        args=_make_args(no_venv=True, project="rl", workdir="rl"),
+        args=_make_args(no_venv=False, project="rl", workdir="rl", extras=["s3"]),
         command=["python3", "-c", "pass"],
     )
     assert rc == 0
     run_bg_cmd = next(c for c in calls if c[1:3] == ["sandbox", "run-bg"])
     remote_cmd = run_bg_cmd[run_bg_cmd.index("--command") + 1]
     assert "export LDM_RL_COMMIT=1122334455667788" in remote_cmd
+    assert "export LDM_REMOTE_EXTRAS=s3" in remote_cmd
+    assert "uv sync --project rl --group dev --no-install-project --extra s3" in remote_cmd
     assert "export PYTHONPATH=/workspace/u1/sb-123/repo:/opt/ds" in remote_cmd
     assert "/workspace/u1/sb-123/repo/rl/src" in remote_cmd
     assert "cd /workspace/u1/sb-123/repo/rl\n" in remote_cmd
+
+    # Already-present extra is not duplicated, chained commands stay valid, and uv pip install -e appends extras.
+    chained = remote_run.build_delta_remote_script(
+        "/workspace/u1/sb1",
+        "11223344",
+        2,
+        False,
+        ["true"],
+        {"setup_cmd": "export X=1 && uv sync --project rl --extra s3 --no-install-project && echo ok"},
+        project="rl",
+        workdir="rl",
+        extras=["s3", "postgres"],
+    )
+    assert "export LDM_REMOTE_EXTRAS=s3,postgres" in chained
+    assert (
+        "export X=1 && uv sync --project rl --extra s3 --no-install-project --extra postgres && echo ok"
+        in chained
+    )
+
+    pip_script = remote_run.build_delta_remote_script(
+        "/workspace/u1/sb1",
+        "11223344",
+        2,
+        False,
+        ["true"],
+        {"setup_cmd": "uv pip install -e . -e ./rl"},
+        project="rl",
+        workdir="rl",
+        extras=["s3"],
+    )
+    assert "uv pip install -e . -e './rl[s3]'" in pip_script
+
+    # End-to-end main(["--remote", "delta-cpu", "--extra", "s3", ...]) forwards extras into run_delta_sandbox_target.
+    cfg_path = tmp_path / "remote.yaml"
+    cfg_path.write_text(
+        "targets:\n"
+        "  delta-cpu:\n"
+        "    driver: delta_sandbox\n"
+        "    image_name: cpu-img\n"
+        "    workdir_subdir: rl\n"
+        "    setup_cmd: uv sync --project rl --group dev --no-install-project\n",
+        encoding="utf-8",
+    )
+    calls2, _ = _install_fake_delta_subprocess(
+        monkeypatch,
+        run_bg_response=_json_proc(
+            {"ok": True, "data": {"finished": True, "exit_code": 0, "stdout_tail": "", "stderr_tail": ""}}
+        ),
+    )
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda cmd, **kwargs: str(tmp_path)
+        if "--show-toplevel" in cmd
+        else ("deadbeef12345678" if "HEAD" in cmd else b""),
+    )
+    rc2 = remote_run.main(
+        [
+            "--remote-config",
+            str(cfg_path),
+            "--remote",
+            "delta-cpu",
+            "--project",
+            "rl",
+            "--extra",
+            "s3",
+            "--",
+            "python3",
+            "-c",
+            "import zstandard",
+        ]
+    )
+    assert rc2 == 0
+    run_bg_cmd2 = next(c for c in calls2 if c[1:3] == ["sandbox", "run-bg"])
+    remote_cmd2 = run_bg_cmd2[run_bg_cmd2.index("--command") + 1]
+    assert "uv sync --project rl --group dev --no-install-project --extra s3" in remote_cmd2
+    assert "export LDM_REMOTE_EXTRAS=s3" in remote_cmd2
 
 
 def test_rl_remote_run_sh_thin_delegation(tmp_path):
