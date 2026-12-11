@@ -1,11 +1,16 @@
 # Generic RL controller image (build from repository root):
-#   docker build -f rl/docker/controller/Dockerfile -t ldmrl-controller:v1 .
+#   Local / Docker controller (no delta-cli needed):
+#     docker build -f rl/docker/controller/Dockerfile -t ldmrl-controller:v1 .
+#   Delta Infra cloud controller (delta-cli is required for DeltaCliSandbox and
+#   gateway `sandbox_expose`):
+#     docker build --build-context extrabin=/path/to/dir-containing-delta-cli \
+#       -f rl/docker/controller/Dockerfile -t ldmrl-controller:v1 .
 # Default Node image satisfies harnesses/pi engines.node >=22.15.
 # Optional mirror overrides: --build-arg DEBIAN_MIRROR=... --build-arg UV_INDEX_URL=...
-# Optional delta-cli binary: --build-context extrabin=/path/to/dir-containing-delta-cli
 # Runtime Discovery Suite note: for cases that depend on Discovery Suite (for example
-# dev_d085 or dev_d313), mount the read-only Discovery Suite directory at runtime
-# (e.g. -v /path/to/ds:/opt/ds:ro) and append it to PYTHONPATH (e.g. -e PYTHONPATH=/opt/ds).
+# dev_d085 or dev_d313), mount a read-only Discovery Suite directory at runtime on
+# Docker (e.g. -v /path/to/ds:/opt/ds:ro -e PYTHONPATH=/opt/ds), or stage it read-only
+# into /opt/ds inside a Delta controller sandbox and prepend /opt/ds to PYTHONPATH.
 # Never bake private Discovery Suite packages or credentials into this image.
 ARG NODE_IMAGE=node:24.7.0-bookworm-slim
 

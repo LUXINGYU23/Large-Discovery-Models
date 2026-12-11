@@ -21,8 +21,11 @@ In the current data contract, `tool_calls[].arguments` is a normalized JSON stri
 | `utility` | Configured utility transformation. |
 | `incumbent` | Previous best value on the utility scale; null when unavailable. |
 | `y_std` | Snapshot GP `target_scale`, useful for within-snapshot normalization; may be null. |
-| `failure_reward` | Configured penalty for a policy failure. |
 | `n_mc`, `seed` | Monte Carlo sample count and random seed used by qEI; measured attribution uses 0 for both. |
+
+`failure_reward` is a group configuration field in `group.json`, not a key on
+individual reward rows; for a policy failure (`status: "episode_not_ok"`), the
+configured penalty is written into the row's `value` field.
 
 The utility scale is larger-is-better: for `direction: minimize`, the objective
 is negated. Thus `incumbent`, closure `Y_t`, snapshot `I_t`, and TTS

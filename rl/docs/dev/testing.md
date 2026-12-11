@@ -6,7 +6,7 @@ Run tests on a configured remote target from the repository root. The runner arc
 threads and avoid GPU use:
 
 ```sh
-rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- bash -c 'cd ../harnesses/pi && npm ci && cd ../../rl && python -m pytest -q tests/test_fake_model.py tests/test_fake_upstream.py'
+rl/scripts/remote_run.sh --slot dc-fake --threads 4 --timeout 1800 -- bash -c 'cd ../harnesses/pi && npm ci && cd ../../rl && python -m pytest -q tests/test_fake_model.py tests/test_fake_upstream.py'
 ```
 
 The Pi integration tests use the pinned `@earendil-works/pi-ai` 0.85.1 dependency
@@ -178,7 +178,7 @@ includes a deliberately oversized prompt. `--only overflow` limits it to two
 requests:
 
 ```sh
-rl/scripts/remote_run.sh --slot fake --threads 4 --timeout 1800 -- python src/ldm_rl/testing/scripts/capture_deepseek.py --key-file /path/to/deepseek_api_key
+rl/scripts/remote_run.sh --slot dc-fake --threads 4 --timeout 1800 -- python src/ldm_rl/testing/scripts/capture_deepseek.py --key-file /path/to/deepseek_api_key
 ```
 
 Keep the raw `.bin` bytes intact. Record capture date and provenance in the

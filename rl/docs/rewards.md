@@ -130,8 +130,14 @@ training command.
 
 ## Using the rewards in training
 
-- Compute advantages **within a group** (same `snapshot_id` and `group_id`).
-  Mixing groups mixes incomparable scales.
+- Compute advantages **within a group** keyed by `(run_id, snapshot_id, group_id)`.
+  Separate sampling runs against the same snapshot can reuse the same
+  `group_id` (for example the default `g0`), so grouping only by
+  `(snapshot_id, group_id)` across merged reward files would combine
+  independent runs into one group. Take `run_id` from the source reward file
+  (`rewards/<run_id>.jsonl`) or the second path segment of `episode_id`
+  (`episodes/<run_id>/<snapshot>/<group>/...`). Mixing groups mixes
+  incomparable scales.
 - qEI values can be very small in absolute terms. Normalize within the group,
   or divide by `y_std` (the snapshot GP's target scale) if a cross-group scale
   is needed.
