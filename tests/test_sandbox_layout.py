@@ -115,13 +115,11 @@ def test_layout_apply_generated_commands(
     else:
         assert "mount -o remount,bind,ro" in script
         assert script.index("/workspace/out") < script.index("mount -o remount,bind,ro")
-        if user == "root":
-            assert "/ldm/ro/" not in script
-            for ro_dir in read_only_dirs:
-                assert f"mount --bind {ro_dir} {ro_dir} && mount -o remount,bind,ro {ro_dir}" in script
-        elif read_only_dirs:
+        if read_only_dirs:
             assert "/ldm/ro/ldm-resources" in script
             assert "chmod 0700 /ldm /ldm/ro" in script
+        elif user == "root":
+            assert "/ldm/ro/" not in script
     if user != "root":
         assert "useradd" in script
     if not inputs_present:
@@ -269,7 +267,8 @@ def test_fake_provider_bind_mount_layout_and_put_resource(tmp_path: Path) -> Non
         provider.close()
 
 
-def test_fake_provider_bind_mount_root_layout_and_gateway_param(tmp_path: Path) -> None:
+def test_fake_provider_bind_mount_root_layout_put_resource_and_gateway(tmp_path: Path) -> None:
+    """HIGH 3: bind_mount + user=root mounts ro_dirs via /ldm/ro so put_resource updates are immediately visible."""
     provider = FakeSandboxProvider()
     try:
         sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
@@ -278,7 +277,7 @@ def test_fake_provider_bind_mount_root_layout_and_gateway_param(tmp_path: Path) 
         (inputs / "data.txt").write_text("root-input", encoding="utf-8")
         seed = tmp_path / "seed"
         (seed / ".ldm-resources").mkdir(parents=True)
-        (seed / ".ldm-resources" / "seed.txt").write_text("root-seed", encoding="utf-8")
+        (seed / ".ldm-resources" / "a").write_text("old", encoding="utf-8")
 
         applied = apply(
             provider,
@@ -291,10 +290,44 @@ def test_fake_provider_bind_mount_root_layout_and_gateway_param(tmp_path: Path) 
         )
         assert applied == {"user": "root", "readonly": "bind_mount", "egress": "open", "hide_platform_dirs": False}
         assert (provider.sandboxes[sid] / "workspace" / "inputs" / "data.txt").read_text(encoding="utf-8") == "root-input"
-        assert (provider.sandboxes[sid] / "workspace" / ".ldm-resources" / "seed.txt").read_text(encoding="utf-8") == "root-seed"
+        assert (provider.sandboxes[sid] / "workspace" / ".ldm-resources" / "a").read_text(encoding="utf-8") == "old"
         assert (provider.sandboxes[sid] / "workspace" / "out").is_dir()
+
+        updated = tmp_path / "updated.txt"
+        updated.write_text("updated", encoding="utf-8")
+        guest = put_resource(provider, sid, applied, root=".ldm-resources", relative_path="a", source=updated)
+        assert guest == "/workspace/.ldm-resources/a"
+        res = provider.exec(sid, agent_command(applied, f"cat {guest}", cwd="/workspace", env=None), timeout_sec=5)
+        assert res.exit_code == 0 and res.stdout == b"updated"
     finally:
         provider.close()
+
+
+def test_bind_mount_skips_duplicate_chown_when_inputs_listed_in_read_only_dirs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """MEDIUM: bind_mount/ldmagent skips redundant chown/self-mount when /workspace/inputs is in read_only_dirs."""
+    commands: list[str] = []
+    provider = SimpleNamespace(
+        exec=lambda sid, cmd, **kw: (commands.append(cmd), ExecResult(0, b"", b"", False, 0.0))[-1],
+        write=lambda sid, path, src: None,
+        working_dir=lambda sid: "/workspace",
+    )
+    monkeypatch.setattr(layout_mod, "put_tree", lambda *a, **kw: None)
+    apply(
+        provider,  # type: ignore[arg-type]
+        "sid",
+        layout={"user": "ldmagent", "readonly": "bind_mount", "egress": "open"},
+        workspace_seed=None,
+        inputs=tmp_path,
+        read_only_dirs=("/workspace/.ldm-resources", "/workspace/inputs"),
+    )
+    assert len(commands) == 2
+    post_cmd = commands[1]
+    assert "mount --bind /ldm/ro/inputs /workspace/inputs && mount -o remount,bind,ro /workspace/inputs" in post_cmd
+    assert "chown -R root:root /workspace/inputs" not in post_cmd
+    assert "mount --bind /workspace/inputs /workspace/inputs" not in post_cmd
 
 
 @pytest.mark.parametrize(

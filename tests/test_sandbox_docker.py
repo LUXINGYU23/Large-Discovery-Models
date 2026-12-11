@@ -575,6 +575,7 @@ def test_docker_real_bind_mount_root(tmp_path: Path) -> None:
         seed = tmp_path / "seed"
         (seed / ".ldm-resources").mkdir(parents=True)
         (seed / ".ldm-resources" / "history.json").write_text("root-history", encoding="utf-8")
+        (seed / ".ldm-resources" / "a").write_text("old", encoding="utf-8")
         (seed / ".web-evidence").mkdir(parents=True)
         (seed / ".web-evidence" / "note.txt").write_text("root-web", encoding="utf-8")
         (seed / "writable.txt").write_text("old", encoding="utf-8")
@@ -621,6 +622,27 @@ def test_docker_real_bind_mount_root(tmp_path: Path) -> None:
             )
             assert r.exit_code != 0
 
+        # HIGH 3: put_resource updates /ldm/ro/<slug> and is immediately visible read-only as root.
+        updated_res = tmp_path / "updated_a.txt"
+        updated_res.write_text("updated", encoding="utf-8")
+        guest_a = put_resource(
+            provider,
+            sid,
+            applied,
+            root=".ldm-resources",
+            relative_path="a",
+            source=updated_res,
+        )
+        assert guest_a == "/workspace/.ldm-resources/a"
+        r_a = provider.exec(sid, agent_command(applied, f"cat {guest_a}", cwd="/workspace", env=None), timeout_sec=10)
+        assert r_a.exit_code == 0 and r_a.stdout == b"updated"
+        r_a_deny = provider.exec(
+            sid,
+            agent_command(applied, f"echo hack > {guest_a}", cwd="/workspace", env=None),
+            timeout_sec=10,
+        )
+        assert r_a_deny.exit_code != 0
+
         # Writable workspace and extra writable directory remain writable.
         r_ws = provider.exec(
             sid,
@@ -641,6 +663,49 @@ def test_docker_real_bind_mount_root(tmp_path: Path) -> None:
         put_tree(provider, sid, src_tree, "/workspace/tree", ensure_transfer_dir=False)
         get_tree(provider, sid, "/workspace/tree", tmp_path / "retrieved", cleanup=False)
         assert (tmp_path / "retrieved" / "file.txt").read_text(encoding="utf-8") == "fast-transfer"
+    finally:
+        provider.kill(sid)
+
+    leftover = subprocess.run(
+        ["docker", "ps", "-a", "-q", "--no-trunc", "--filter", f"id={sid}"],
+        capture_output=True,
+        check=True,
+    )
+    assert not leftover.stdout.strip()
+
+
+@pytest.mark.skipif(os.environ.get("LDM_SANDBOX_DOCKER_SMOKE") != "1", reason="explicit Docker smoke only")
+def test_docker_real_bind_mount_ldmagent_overlapping_inputs_ro_dir(tmp_path: Path) -> None:
+    """MEDIUM: bind_mount/ldmagent succeeds when inputs overlaps with read_only_dirs."""
+    provider = DockerSandbox(caps=["SYS_ADMIN"])
+    sid = provider.create(SandboxSpec(_docker_smoke_image(), 1, "1Gi"))
+    try:
+        inputs = tmp_path / "inputs"
+        inputs.mkdir()
+        (inputs / "data.txt").write_text("overlap-input", encoding="utf-8")
+        (inputs / "data.txt").chmod(0o600)
+
+        layout = {"user": "ldmagent", "readonly": "bind_mount", "egress": "open", "hide_platform_dirs": False}
+        applied = apply(
+            provider,
+            sid,
+            layout=layout,
+            workspace_seed=None,
+            inputs=inputs,
+            read_only_dirs=("/workspace/.ldm-resources", "/workspace/inputs"),
+        )
+        r_read = provider.exec(
+            sid,
+            agent_command(applied, "cat /workspace/inputs/data.txt", cwd="/workspace", env=None),
+            timeout_sec=10,
+        )
+        assert r_read.exit_code == 0 and r_read.stdout == b"overlap-input"
+        r_write = provider.exec(
+            sid,
+            agent_command(applied, "echo denied > /workspace/inputs/data.txt", cwd="/workspace", env=None),
+            timeout_sec=10,
+        )
+        assert r_write.exit_code != 0
     finally:
         provider.kill(sid)
 

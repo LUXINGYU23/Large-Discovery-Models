@@ -104,7 +104,7 @@ def apply(
         raise ValueError("permissions mode requires a non-root user")
 
     ro_backing_pairs: list[tuple[str, str]] = []
-    if readonly == "bind_mount" and user != "root":
+    if readonly == "bind_mount":
         seen_slugs: set[str] = set()
         for ro_dir in ro_dirs:
             slug = _ro_slug(ro_dir)
@@ -172,22 +172,9 @@ def apply(
             full = "/workspace/" + rel[2:]
             q_full = shlex.quote(full)
             steps.append(f"if [ -e {q_full} ]; then chown -R root:root {q_full} && chmod 0700 {q_full}; fi")
-    elif user == "root":
-        covered_ro = [PurePosixPath(d) for d in ro_dirs]
-        ro_paths_root: list[str] = list(ro_dirs)
-        if inputs is not None:
-            ro_paths_root.append("/workspace/inputs")
-            covered_ro.append(PurePosixPath("/workspace/inputs"))
-        for path in extra_items:
-            cand = PurePosixPath(path)
-            if any(cand == base or base in cand.parents for base in covered_ro):
-                continue
-            ro_paths_root.append(path)
-        for path in dict.fromkeys(ro_paths_root):
-            q_path = shlex.quote(path)
-            steps.append(f"mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}")
     else:
-        steps.append("mkdir -p /ldm/ro && chown -R root:root /ldm && chmod 0700 /ldm")
+        if ro_backing_pairs or user != "root":
+            steps.append("mkdir -p /ldm/ro && chown -R root:root /ldm && chmod 0700 /ldm")
         for backing, ro_dir in ro_backing_pairs:
             q_dir = shlex.quote(ro_dir)
             q_back = shlex.quote(backing)
@@ -195,12 +182,14 @@ def apply(
                 f"rm -rf {q_back} && mv {q_dir} {q_back} && mkdir -p {q_dir} "
                 f"&& chown -R root:root {q_back} && chmod -R u+rwX,go+rX,go-w {q_back}"
             )
-        q_user = shlex.quote(user)
-        steps.append(
-            f"chown -R {q_user} /workspace && chmod -R u+rwX /workspace "
-            f"&& chown root:root /workspace && chmod 1777 /workspace"
-        )
-        steps.append("chown root:root /ldm /ldm/ro && chmod 0700 /ldm /ldm/ro")
+        if user != "root":
+            q_user = shlex.quote(user)
+            steps.append(
+                f"chown -R {q_user} /workspace && chmod -R u+rwX /workspace "
+                f"&& chown root:root /workspace && chmod 1777 /workspace"
+            )
+        if ro_backing_pairs or user != "root":
+            steps.append("chown root:root /ldm /ldm/ro && chmod 0700 /ldm /ldm/ro")
         for backing, ro_dir in ro_backing_pairs:
             q_back = shlex.quote(backing)
             q_dir = shlex.quote(ro_dir)
@@ -212,18 +201,21 @@ def apply(
         other_ro: list[str] = []
         if inputs is not None:
             other_ro.append("/workspace/inputs")
-            covered_ro.append(PurePosixPath("/workspace/inputs"))
-        for path in extra_items:
+        other_ro.extend(extra_items.keys())
+        other_ro_sorted = sorted(dict.fromkeys(other_ro), key=lambda pth: len(PurePosixPath(pth).parts))
+        for path in other_ro_sorted:
             cand = PurePosixPath(path)
             if any(cand == base or base in cand.parents for base in covered_ro):
                 continue
-            other_ro.append(path)
-        for path in dict.fromkeys(other_ro):
+            covered_ro.append(cand)
             q_path = shlex.quote(path)
-            steps.append(
-                f"chown -R root:root {q_path} && chmod -R a+rX {q_path} "
-                f"&& mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}"
-            )
+            if user != "root":
+                steps.append(
+                    f"chown -R root:root {q_path} && chmod -R a+rX {q_path} "
+                    f"&& mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}"
+                )
+            else:
+                steps.append(f"mount --bind {q_path} {q_path} && mount -o remount,bind,ro {q_path}")
 
     if steps:
         _run(p, sid, " && ".join(steps))
