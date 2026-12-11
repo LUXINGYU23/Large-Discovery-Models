@@ -238,15 +238,16 @@ def test_registry_and_all_50_case_yamls_load():
             if file_key in params:
                 assert (case.root / "public" / params[file_key]).is_file(), f"{tid} missing {params[file_key]}"
 
-    # Spot-check frozen §7.4 ADDENDUM 1 parameter keys across representative tasks.
+    # Spot-check frozen §7.4 + Wave 1 aligned parameter keys across representative tasks.
     assert CaseConfig.load("d901").bo["encoder"]["params"] == {
-        "mode": "unsigned_ids", "key": "sites", "universe_size": 79, "min_count": 61, "max_count": 61,
+        "mode": "unsigned_ids", "key": "sites", "id_start": 1, "universe_size": 79,
+        "min_count": 61, "max_count": 61,
     }
     assert CaseConfig.load("d903").bo["encoder"]["params"] == {
         "mode": "d903_starts", "key": "starts",
         "keys_source_file": "public_spec.json", "keys_source_path": ["baseline_candidate", "starts"],
     }
-    assert CaseConfig.load("d218").bo["encoder"]["params"]["max_filters"] == 2
+    assert CaseConfig.load("d218").bo["encoder"]["params"]["max_filters"] == 3
 
 
 def test_resolve_case_config_path_existing_and_errors():
@@ -464,3 +465,51 @@ def test_cli_resolves_db50_case_id_without_breaking_custom_paths(tmp_path):
     existing = SimpleNamespace(path=tmp_path / "custom.yaml")
     existing.path.write_text("case_id: x\n", encoding="utf-8")
     assert _resolve_case_arg(existing.path) == existing.path
+
+
+def test_task_instructions_require_single_candidate_files_and_sync_helpers(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "sync_db50_public", Path(__file__).parents[1] / "scripts/sync_db50_public.py"
+    )
+    sync_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sync_mod)
+
+    # All 50 synced task.md files must pass single-candidate submission validation.
+    for entry in yaml.safe_load(REGISTRY_PATH.read_text(encoding="utf-8"))["tasks"]:
+        tid = entry["task_id"]
+        pub_dir = DB50_DIR / tid / "public"
+        assert not sync_mod.sanitize_submission_instructions(tid, pub_dir)
+    for tid in ("D901", "D903", "D916", "D934", "D525", "D560", "D562", "D564"):
+        text = (DB50_DIR / tid / "public/task.md").read_text(encoding="utf-8")
+        assert 'do **not** wrap' in text.lower()
+        assert "submit_candidates" in text
+
+    # rewrite_public_paths rewrites /opt/bench/<file> and /workspace/<public_file>, keeping candidate paths.
+    pub = tmp_path / "D919/public"
+    pub.mkdir(parents=True)
+    (pub / "public_spec.json").write_text(json.dumps({"baseline_candidate": {"x": [1, 2]}}), encoding="utf-8")
+    (pub / "task.md").write_text(
+        "Read `/workspace/public_spec.json` and `/opt/bench/public_spec.json.` "
+        "Write `/workspace/candidate.json` or `/workspace/candidates/`.\n",
+        encoding="utf-8",
+    )
+    rewritten = sync_mod.rewrite_public_paths(pub)
+    assert rewritten == ["public_spec.json"]
+    updated = (pub / "task.md").read_text(encoding="utf-8")
+    assert "/workspace/public_spec.json" not in updated
+    assert "/opt/bench" not in updated
+    assert updated.count("/workspace/inputs/public/public_spec.json") == 2
+    assert "/workspace/candidate.json" in updated and "/workspace/candidates/" in updated
+
+    # --hf-cache-dir without --baselines-dir resolves tests/_verifier_refs/baseline.json automatically.
+    hf_cache = tmp_path / "hf_cache"
+    ref_dir = hf_cache / "final/tasks/D919/tests/_verifier_refs"
+    ref_dir.mkdir(parents=True)
+    (ref_dir / "baseline.json").write_text(json.dumps({"x": [1, 2]}), encoding="utf-8")
+    resolved = sync_mod.resolve_baseline_path("D919", baselines_dir=None, hf_cache_dir=hf_cache)
+    assert resolved == ref_dir / "baseline.json"
+    embedded, mode = sync_mod.detect_baseline_embedding(pub, resolved)
+    assert embedded is True and mode == "exact_dict"
+
