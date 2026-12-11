@@ -20,6 +20,7 @@ Covers:
 from __future__ import annotations
 
 import argparse
+import base64
 import importlib.util
 import json
 import os
@@ -57,15 +58,19 @@ from ldm_tts.harness import (
 )
 from ldm_tts.harness.mcp import ResolvedHarnessMcpConfig
 from ldm_tts.harness.pi import PiGuestRuntime, PiHarnessConfig
-from ldm_tts.harness.protocol import HARNESS_PROTOCOL_VERSION
+from ldm_tts.harness.protocol import HARNESS_PROTOCOL_VERSION, HarnessToolRequest
 from ldm_tts.harness.research_runtime import write_fork_provenance
 from ldm_tts.harness.runtime import RUNTIME_CONFIG_ENV, YAML_SANDBOX_ENV
+from ldm_tts.harness.tool_host import RemoteToolHost
 from ldm_tts.optimization import BOObservation, BOPrediction
 from ldm_tts.pilot_evaluation import execution as pilot_execution
 from ldm_tts.sandbox import (
+    ExecResult,
     FakeSandboxProvider,
     LedgerProvider,
     SandboxCreateError,
+    SandboxSpec,
+    TaskLayout,
     load_runtime_config,
 )
 from ldm_tts.sandbox.ledger import reap as reap_ledger
@@ -1785,3 +1790,151 @@ def test_docker_sandbox_e2e_real_pi_sidecar_nucleobench_1plus3_compiled_policy(
         server.server_close()
         created_sids = _ledger_created_sids(ledger_path)
         assert _docker_containers_alive(created_sids) == []
+
+
+# ---------------------------------------------------------------------------
+# 4. Cross-package unity light check & RemoteToolHost fast-path regression
+# ---------------------------------------------------------------------------
+
+
+def test_unified_ldm_rl_sandbox_identity_and_resolve_layout_compat(tmp_path: Path) -> None:
+    """When ldm_rl is installed, verify shared sandbox identity and resolve_layout compatibility."""
+    pytest.importorskip("ldm_rl")
+
+    import ldm_rl.sandbox.config as rl_sandbox_config
+    import ldm_rl.sandbox.delta as rl_delta
+    import ldm_rl.sandbox.layout as rl_layout
+    import ldm_tts.sandbox.delta as tts_delta
+    import ldm_tts.sandbox.layout as tts_layout
+
+    assert rl_delta is tts_delta
+    assert rl_layout is tts_layout
+    assert rl_layout.TaskLayout is TaskLayout
+
+    deploy = {
+        "sandbox": {
+            "providers": {
+                "cloud": {"type": "delta_cli"},
+                "local": {"type": "docker"},
+            }
+        }
+    }
+    delta_layout = rl_sandbox_config.resolve_layout(deploy, "cloud")
+    docker_layout = rl_sandbox_config.resolve_layout(deploy, "local")
+    assert delta_layout["user"] == "ldmagent" and delta_layout["readonly"] == "permissions"
+    assert docker_layout["user"] == "root" and docker_layout["readonly"] == "bind_mount"
+
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "state.json").write_text('{"round": 0}\n', encoding="utf-8")
+
+    fake = FakeSandboxProvider()
+    try:
+        sid_delta = fake.create(SandboxSpec("fake-agent", 1, "1Gi"))
+        assert TaskLayout.apply(fake, sid_delta, layout=delta_layout, workspace_seed=None, inputs=inputs) == delta_layout
+        sid_docker = fake.create(SandboxSpec("fake-agent", 1, "1Gi"))
+        assert (
+            TaskLayout.apply(fake, sid_docker, layout=docker_layout, workspace_seed=None, inputs=inputs)
+            == docker_layout
+        )
+    finally:
+        fake.close()
+
+
+def test_remote_tool_host_short_file_rpcs_fast_path_vs_bash_cancel_passthrough(tmp_path: Path) -> None:
+    """Guard DC10+DC11 contract: short file RPCs omit cancel with timeout_sec=60; bash forwards cancel."""
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = artifact_root / "sessions" / "research_01" / "workspace"
+    (ws / ".ldm-resources").mkdir(parents=True, exist_ok=True)
+    (ws / ".web-evidence").mkdir(parents=True, exist_ok=True)
+
+    host = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=pid),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False},
+        artifact_root=artifact_root,
+    )
+    try:
+        host(
+            HarnessToolRequest(
+                profile_id="research_01",
+                turn_id="turn_01",
+                op="open",
+                args={"workspace": "sessions/research_01/workspace"},
+                cancelled=threading.Event(),
+            )
+        )
+
+        orig_exec = provider.exec
+        recorded: list[dict[str, Any]] = []
+
+        def spy_exec(
+            sandbox_id: str,
+            command: str,
+            *,
+            timeout_sec: float,
+            **kwargs: Any,
+        ) -> ExecResult:
+            recorded.append(
+                {
+                    "timeout_sec": timeout_sec,
+                    "has_cancel": "cancel" in kwargs,
+                    "cancel": kwargs.get("cancel"),
+                }
+            )
+            return orig_exec(sandbox_id, command, timeout_sec=timeout_sec, **kwargs)
+
+        provider.exec = spy_exec  # type: ignore[method-assign]
+
+        payload_bytes = b"fast-path-payload\n"
+        payload_b64 = base64.b64encode(payload_bytes).decode("ascii")
+        short_ops: list[tuple[str, dict[str, Any]]] = [
+            ("mkdir", {"path": "/workspace/fast_check"}),
+            ("write_file", {"path": "/workspace/fast_check/sample.txt", "dataBase64": payload_b64}),
+            ("read_file", {"path": "/workspace/fast_check/sample.txt"}),
+            ("stat", {"path": "/workspace/fast_check/sample.txt"}),
+            ("access", {"path": "/workspace/fast_check/sample.txt"}),
+        ]
+        results: dict[str, dict[str, Any]] = {}
+        for op, args in short_ops:
+            recorded.clear()
+            results[op] = host(
+                HarnessToolRequest(
+                    profile_id="research_01",
+                    turn_id="turn_01",
+                    op=op,
+                    args=args,
+                    cancelled=threading.Event(),
+                )
+            )
+            assert len(recorded) == 1, f"expected single exec for {op}"
+            assert recorded[0]["timeout_sec"] == 60
+            assert recorded[0]["has_cancel"] is False
+            assert recorded[0]["cancel"] is None
+
+        assert base64.b64decode(results["read_file"]["dataBase64"]) == payload_bytes
+        assert results["stat"]["type"] == "file"
+        assert results["stat"]["size"] == len(payload_bytes)
+        assert results["stat"]["realpath"] == "/workspace/fast_check/sample.txt"
+
+        recorded.clear()
+        bash_cancel = threading.Event()
+        exec_res = host(
+            HarnessToolRequest(
+                profile_id="research_01",
+                turn_id="turn_01",
+                op="exec",
+                args={"command": "printf ok-bash", "cwd": "/workspace", "timeoutSec": 25},
+                cancelled=bash_cancel,
+            )
+        )
+        assert exec_res["exitCode"] == 0
+        assert base64.b64decode(exec_res["outputBase64"]) == b"ok-bash"
+        assert len(recorded) == 1
+        assert recorded[0]["timeout_sec"] == 25.0
+        assert recorded[0]["has_cancel"] is True
+        assert recorded[0]["cancel"] is bash_cancel
+    finally:
+        host.close()
+        provider.close()

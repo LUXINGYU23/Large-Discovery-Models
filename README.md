@@ -55,6 +55,7 @@ in evidence rather than model confidence alone.
 - [Config-Driven Runs](#config-driven-runs)
 - [LDM Algorithm Abstraction](#ldm-algorithm-abstraction)
 - [Agentic Research Harness](#agentic-research-harness)
+- [RL Production Control Plane](#rl-production-control-plane)
 - [Codebase Architecture](#codebase-architecture)
 - [Outputs And Logs](#outputs-and-logs)
 - [Data Collection And Augmentation](#data-collection-and-augmentation)
@@ -115,17 +116,49 @@ agent workflows cataloged under [`skills/`](skills/README.md):
 
 Tasks may replace direct proposal calls with persistent research sessions while
 keeping candidate validation, surrogate modeling, acquisition, and evaluation
-inside their task-local adapter. The optional Pi sidecar (protocol `0.5.0`)
-integrates isolated tools, web/MCP access, raw provider traces, and
-compiled-policy sessions. All six Pi tasks share `ldm_tts.harness.HarnessRuntime`,
-preserving the default local Linux Docker + `/dev/kvm` Gondolin path when
-unconfigured while supporting zero-KVM Docker and zero-Docker Delta cloud
-sandboxes via `--harness-runtime-config`, YAML `sandbox:`, or
-`LDM_HARNESS_RUNTIME_CONFIG`. Optional Pi extensions, including SoL-Pi, are
-disabled unless a task explicitly passes their configuration (and SoL-Pi is
-local Gondolin only). See the [Research Harness guide](docs/research-harness.md),
+inside their task-local adapter. The shared Pi sidecar (`harnesses/pi/`,
+protocol `0.5.0`) integrates isolated tools, web/MCP access, raw provider
+traces, compiled-policy sessions, and durable remote-sandbox recovery
+(`resumeSandboxId`, `release`, and `put_resource`). All six Pi tasks share
+`ldm_tts.harness.HarnessRuntime` over the repository's single sandbox primitive
+layer (`ldm_tts/sandbox/`), preserving the default local Linux Docker +
+`/dev/kvm` Gondolin path when unconfigured while supporting zero-KVM Docker and
+zero-Docker Delta cloud sandboxes via `--harness-runtime-config`, YAML
+`sandbox:`, or `LDM_HARNESS_RUNTIME_CONFIG`. Optional Pi extensions, including
+SoL-Pi, are disabled unless a task explicitly passes their configuration (and
+SoL-Pi is local Gondolin only). See the [Research Harness guide](docs/research-harness.md),
 [Cloud Sandbox guide](docs/cloud-sandbox.md), and
 [Pi sidecar guide](harnesses/pi/README.md).
+
+## RL Production Control Plane
+
+The repository also includes a full reinforcement-learning and cloud control
+plane under [`rl/`](rl/README.md) (`ldm_rl`, Python `>=3.12,<3.13`) built on
+the same unified LDM substrate:
+
+- **Control plane & data pipeline**: protocol-native recording gateway,
+  unified lease-based scheduler, local or generic S3-compatible object storage
+  (optional `[s3]` extra, zero vendor-specific hardcoding), SQLite or PostgreSQL
+  index and queue, Harbor/Sandbox episode runners, Docker/Sandbox scorers, TTS
+  Route B with parallel batch scoring (`_BatchEvaluator`) and `0.5.0` sidecar
+  recovery, pure-NumPy additive mixed-kernel GP, three group reward formulations
+  (`measured_attribution` with total-reward conservation checks, independent
+  `qei_single`, and marginal-gain `qei_marginal`), snapshot and four-table
+  exports, and a generic controller image
+  definition ([`rl/docker/controller/Dockerfile`](rl/docker/controller/Dockerfile)).
+- **Zero-duplication shared layers**: `ldm_rl` installs the root package as an
+  editable path dependency and reuses the single repository-wide
+  `ldm_tts/sandbox/` primitive layer directly through `sys.modules` module
+  aliases in `rl/src/ldm_rl/sandbox/` (with provider-aware layout normalization
+  via `ldm_rl.sandbox.config.resolve_layout()`), the shared root
+  `harnesses/pi/` (`0.5.0`) sidecar and
+  [`harnesses/pi/Dockerfile.pinned`](harnesses/pi/Dockerfile.pinned), and the
+  unified root remote runner ([`scripts/remote_run.sh`](scripts/remote_run.sh)
+  via the thin [`rl/scripts/remote_run.sh`](rl/scripts/remote_run.sh) wrapper).
+
+See the [RL quick start](rl/README.md), [RL documentation map](rl/docs/index.md),
+[RL architecture](rl/docs/architecture.md), and
+[RL cloud runbook](rl/docs/runbook/cloud.md).
 
 ## The Research Loop
 
@@ -636,13 +669,14 @@ tasks; only the surrogate/posterior adapter remains domain-specific.
 
 ## Codebase Architecture
 
-The codebase has five layers:
+The codebase is organized as one unified LDM repository with six layers:
 
 | Layer | Where | Responsibility |
 | --- | --- | --- |
-| Shared runner | `ldm_tts.cli.runner`, `scripts/run_ldm_tts.py` | Load configs, build commands, run suites, and provide dry-runs. |
-| Shared algorithms | `ldm_tts/` | Describe task spaces, traverse proposal states, implement acquisition scoring and budgets, parse responses, and serialize traces. |
-| Research Harness | `ldm_tts.harness`, `harnesses/pi` | Run versioned persistent Agent sessions, isolated tools, task-defined provisional submissions, compiled policy artifacts, and redacted transport capture. |
+| Shared runner & remote execution | `ldm_tts.cli.runner`, `scripts/run_ldm_tts.py`, `scripts/remote_run.py` | Load configs, build commands, run suites, provide dry-runs, and execute committed snapshots on remote SSH or Delta compute targets (shared by `rl/scripts/remote_run.sh`). |
+| Shared algorithms & sandbox primitives | `ldm_tts/`, `ldm_tts/sandbox/` | Describe task spaces, traverse proposal states, implement acquisition scoring and budgets, parse responses, serialize traces, and provide the single repository-wide `SandboxProvider` / `TaskLayout` / `transfer` / `ledger` layer. |
+| Shared Research Harness | `ldm_tts.harness`, `harnesses/pi/` (`0.5.0`) | Run versioned persistent Agent sessions, isolated tools, task-defined provisional submissions, compiled policy artifacts, `0.5.0` remote-sandbox recovery, and redacted transport capture. |
+| RL control plane | `rl/` (`ldm_rl`, Python `>=3.12,<3.13`) | Coordinate protocol-native gateway recording, scheduling, local/S3 storage, SQLite/Postgres indexing, Harbor/Sandbox episodes and scoring, TTS Route B + `_BatchEvaluator`, additive GP, group rewards, and training exports while aliasing `ldm_tts/sandbox/` and reusing root `harnesses/pi/` and `scripts/remote_run.py`. |
 | Task adapters | `tasks/<task>/ldm_task/procedure.py` | Provide a thin, stable entry point for the shared runner. |
 | Task implementations | `tasks/<task>/core/` | Own prompts, direct or Harness proposal adapters, candidate and policy validation, surrogate representations, domain scoring, resume behavior, and output writing. |
 
@@ -658,14 +692,19 @@ Key shared packages:
 | `ldm_tts.engine` | Campaign orchestration, reservoir expansion, budgets, events, checkpoints, and run artifacts. |
 | `ldm_tts.transport` | Proposal transport interface, OpenAI-compatible adapter, and response parsing. |
 | `ldm_tts.harness` | Persistent research-Harness protocol (`0.5.0`), unified `HarnessRuntime`, `RemoteToolHost`, clients, profiles, generic submissions, compiled-policy control, Docker/sandbox policy execution, and lineage records. |
-| `ldm_tts.sandbox` | Lightweight `SandboxProvider` primitives (`DeltaCliSandbox`, `DockerSandbox`, `FakeSandboxProvider`), tar transfer, non-root `TaskLayout`, ledger reaping CLI, and runtime config loading. |
+| `ldm_tts.sandbox` | Repository-wide single `SandboxProvider` primitive layer (`DeltaCliSandbox`, `DockerSandbox`, `FakeSandboxProvider`), tar transfer, `TaskLayout`, ledger reaping CLI, and runtime config loading — reused directly by `ldm_rl.sandbox.*` via `sys.modules` aliases. |
 | `ldm_tts.registration` | Manifest discovery, experiment contracts, scaffolding, and generic dependency-check primitives. |
 | `ldm_tts.data` | Runtime collection, ldm-2.0 intermediate records, rendering, and expert augmentation. |
 | `ldm_tts.cli` | Configuration expansion and command-line campaign execution. |
+| `ldm_rl` (`rl/src/ldm_rl/`) | RL production control plane (gateway, scheduler, local/S3 storage, SQLite/Postgres index & queue, episodes, scorers, TTS Route B, additive GP, group rewards, snapshots, and `ldm_rl.sandbox.config.resolve_layout`). |
 
-The shared package should remain dependency-light. Heavy domain dependencies
-such as RDKit, torch, gpytorch, Vina, ReaSyn, and Absolut should stay inside
-task packages or task setup instructions.
+The shared root package (`pyproject.toml`, Python `>=3.10,<3.13`) remains
+dependency-light (`numpy`, `pyyaml`). Heavy domain dependencies such as RDKit,
+torch, gpytorch, Vina, ReaSyn, and Absolut stay inside task packages, and RL
+control-plane dependencies (`aiohttp`, `harbor`, optional `[s3]` / `[postgres]`)
+stay isolated inside [`rl/pyproject.toml`](rl/pyproject.toml) (Python
+`>=3.12,<3.13`). See [Testing and coverage](docs/testing.md) for the dual
+Python environments and remote test lanes.
 
 ## Outputs And Logs
 
