@@ -20,7 +20,7 @@ scorer:
   - D791
   - '{candidate}'
   - '{report}'
-  timeout_sec: 180
+  timeout_sec: 600
   threads: 1
 bo:
   encoder:

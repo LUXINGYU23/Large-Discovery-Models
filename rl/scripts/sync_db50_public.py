@@ -564,14 +564,14 @@ TASKS_50: list[dict[str, Any]] = [
     {
         "task_id": "D791", "source": "final51", "discipline": "DOCKSTRING JAK2/LCK",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 600,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D792", "source": "final51", "discipline": "DOCKSTRING PPAR",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 600,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
@@ -656,7 +656,7 @@ TASKS_50: list[dict[str, Any]] = [
     {
         "task_id": "D794", "source": "final51", "discipline": "ConStellaration QI",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 420,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "fourier_2d",
@@ -671,7 +671,7 @@ TASKS_50: list[dict[str, Any]] = [
     {
         "task_id": "D802", "source": "final51", "discipline": "ConStellaration MHD",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 420,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "fourier_2d",
