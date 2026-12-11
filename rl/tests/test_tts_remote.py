@@ -473,23 +473,40 @@ def test_process_transport_interrupt_reap_and_resume(tmp_path, monkeypatch):
         )
         worker.start()
         branch = run_dir / "harness/branches/round_0001"
+        expected_committed = ("research_01", "research_02", "research_03")
         deadline = time.monotonic() + 90
         committed = []
+        all_released = False
         challenge_opened = False
         while time.monotonic() < deadline:
-            committed = list((branch / "turns").glob("*/turn_committed.json"))
+            committed = [
+                branch / "turns" / f"round_0001_{profile}" / "turn_committed.json"
+                for profile in expected_committed
+                if (branch / "turns" / f"round_0001_{profile}" / "turn_committed.json").is_file()
+            ]
+            all_released = len(committed) == len(expected_committed) and all(
+                (branch / "sessions" / profile / "turns" / f"round_0001_{profile}" / "tool_rpc.jsonl").is_file()
+                and '"release"'
+                in (
+                    branch / "sessions" / profile / "turns" / f"round_0001_{profile}" / "tool_rpc.jsonl"
+                ).read_text(encoding="utf-8")
+                for profile in expected_committed
+            )
             chal_rpc = branch / "sessions/research_04/turns/round_0001_research_04/tool_rpc.jsonl"
             challenge_opened = chal_rpc.is_file() and '"open"' in chal_rpc.read_text(encoding="utf-8")
-            if committed and challenge_opened:
+            if all_released and challenge_opened:
                 break
             if worker.exitcode is not None:
                 break
             time.sleep(0.2)
-        if not (committed and challenge_opened and worker.is_alive()):
+        if not (all_released and challenge_opened and worker.is_alive()):
             if worker.is_alive():
                 worker.terminate()
                 worker.join(timeout=10)
-            pytest.fail(f"expected committed leaf and open challenge leaf before kill (committed={committed}, opened={challenge_opened})")
+            pytest.fail(
+                "expected all non-challenge leaves committed+released and challenge leaf open before kill "
+                f"(committed={committed}, all_released={all_released}, opened={challenge_opened})"
+            )
 
         committed_rpc_counts = {}
         for path in committed:
