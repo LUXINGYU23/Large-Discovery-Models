@@ -37,6 +37,8 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
                 provider.id, model.id, seed, plan_path(case_path), plan_path(profile)
             ):
                 raise ValueError("group model, seed, case or profile differs from the existing plan")
+            if not ctx.storage.exists(prefix + "/group.json"):
+                ctx.storage.put_tree(prefix, folder, plain=("group.json",))
         else:
             tasks = []
             for index in range(m):
@@ -92,8 +94,12 @@ def reconcile_groups(ctx, queue, run_id, *, close_groups=True):
         required = {"measured_attribution" if item == "measured" else item
                     for item in payload.get("reward_types", [])}
         present = {json.loads(line)["type"] for line in rewards_path.read_text().splitlines() if line.strip()} if rewards_path.exists() else set()
-        if close_path.exists() and json.loads(close_path.read_text()).get("status") == "complete" and required <= present:
-            state = "closed"
+        if close_path.exists():
+            close_status = json.loads(close_path.read_text()).get("status")
+            if close_status == "complete" and required <= present:
+                state = "closed"
+            elif close_status == "insufficient_budget":
+                state = "insufficient_budget"
         if state == "ready" and close_groups:
             queue.put([Task(f"close:{run_id}/{payload['snapshot']}/{payload['group_id']}",
                             "close", run_id, None, payload)])

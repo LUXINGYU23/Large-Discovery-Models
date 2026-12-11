@@ -1,6 +1,7 @@
 """Execution interface, local implementation and backend factory."""
 
 import json
+import os
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
@@ -91,7 +92,9 @@ class LocalDockerBackend:
             return TaskResult(task.task_id, "done", {"status": record.status, "failure": record.failure})
         if task.kind == "campaign":
             from ldm_tts.contracts.evaluation import EvaluationPaused
+            from ldm_tts.harness import HarnessInfraError
 
+            from ldm_rl.sandbox.base import SandboxError
             from ldm_rl.tts.campaign import run_tts_campaign
             from ldm_rl.tts.coordinator import MainNoBrief
 
@@ -121,17 +124,19 @@ class LocalDockerBackend:
                     return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
             try:
                 result = run_tts_campaign(case, payload["teacher"], run_dir, ctx,
-                                          seed=payload.get("seed", 0), resume=checkpoint.exists())
+                                          seed=payload.get("seed", 0),
+                                          resume=checkpoint.exists() or metadata.exists())
             except MainNoBrief:
                 with self.lock:
                     self.campaign_infra_failures.pop(task.task_id, None)
                 return TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
-            except EvaluationPaused as exc:
+            except (EvaluationPaused, HarnessInfraError, SandboxError) as exc:
                 with self.lock:
                     count = self.campaign_infra_failures.get(task.task_id, 0) + 1
                     self.campaign_infra_failures[task.task_id] = count
                 if count <= ctx.deploy["scheduler"].get("campaign_infra_retries", 3):
-                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "paused_evaluation"})
+                    failure = "paused_evaluation" if isinstance(exc, EvaluationPaused) else "infra_error"
+                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": failure})
                 return TaskResult(task.task_id, "failed", {"error": str(exc)})
             with self.lock:
                 self.campaign_infra_failures.pop(task.task_id, None)
@@ -142,6 +147,7 @@ class LocalDockerBackend:
             from ldm_rl.cases.adapter import CaseAdapter
             from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
             from ldm_rl.cli import close, reward
+            from ldm_rl.sandbox.base import SandboxError
 
             args = SimpleNamespace(**payload, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
             # One leased close task consumes one scorer slot across all local schedulers.
@@ -149,7 +155,7 @@ class LocalDockerBackend:
             adapter = CaseAdapter(case, scorer=build_scorer_runner(ctx.execution, ctx.deploy))
             try:
                 result = close(args, case, adapter)
-            except ScorerInfraError as exc:
+            except (ScorerInfraError, SandboxError) as exc:
                 with self.lock:
                     count = self.close_infra_failures.get(task.task_id, 0) + 1
                     self.close_infra_failures[task.task_id] = count
@@ -158,6 +164,8 @@ class LocalDockerBackend:
                 return TaskResult(task.task_id, "failed", {"error": str(exc)})
             with self.lock:
                 self.close_infra_failures.pop(task.task_id, None)
+            if result["status"] in ("insufficient_budget", "all_infra"):
+                return TaskResult(task.task_id, "done", {"status": result["status"], "failure": None})
             if result["status"] != "complete":
                 return TaskResult(task.task_id, "done", {"status": "pending", "failure": None})
             for kind in payload["reward_types"]:
@@ -167,11 +175,85 @@ class LocalDockerBackend:
         raise ValueError(f"unknown task kind: {task.kind}")
 
 
+def _pending_sync_sandboxes(deploy: dict) -> set[str]:
+    data_root = deploy.get("data_root")
+    if not data_root:
+        return set()
+    campaigns_root = Path(data_root) / "campaigns"
+    if not campaigns_root.is_dir():
+        return set()
+    preserved: set[str] = set()
+    for path in campaigns_root.rglob("tool_backend.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        sid = payload.get("sandboxId") or payload.get("sandbox_id")
+        if (
+            isinstance(sid, str)
+            and sid
+            and payload.get("synced") is False
+            and payload.get("released") is not True
+        ):
+            preserved.add(sid)
+    return preserved
+
+
 def reap_sandboxes(deploy: dict, *, all_hosts: bool = False) -> list[str]:
     config = load_sandbox_config(deploy)
-    ledger = config.get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl"
+    ledger = Path(config.get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl")
     providers = {name: build_provider(name, deploy) for name in config.get("providers", {})}
-    return reap(ledger, providers, all_hosts=all_hosts)
+    preserved = _pending_sync_sandboxes(deploy)
+    if not preserved:
+        return reap(ledger, providers, all_hosts=all_hosts)
+    if not ledger.exists():
+        return []
+    live: dict[tuple[str, str], dict] = {}
+    for line in ledger.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        identity = (str(event["provider"]), str(event["sandbox_id"]))
+        if event["event"] == "create":
+            live[identity] = event
+        elif event["event"] == "kill":
+            live.pop(identity, None)
+    if not any(sid in preserved for _, sid in live):
+        return reap(ledger, providers, all_hosts=all_hosts)
+    from ldm_rl.sandbox import ledger as ledger_mod
+
+    killed: list[str] = []
+    host = ledger_mod._current_host()
+    for (name, sid), event in live.items():
+        if sid in preserved:
+            continue
+        entry_host = event.get("host", host)
+        same_host = entry_host == host
+        if not all_hosts and not same_host:
+            continue
+        if same_host:
+            try:
+                os.kill(int(event["pid"]), 0)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                continue
+            else:
+                continue
+        providers[name].kill(sid)
+        ledger_mod.append(
+            ledger,
+            "kill",
+            sid,
+            name,
+            key=str(event.get("key", "")),
+            owner=str(event.get("owner", "")),
+            pid=int(event["pid"]),
+        )
+        killed.append(sid)
+    return killed
 
 
 class SandboxBackend(LocalDockerBackend):
