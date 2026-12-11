@@ -174,3 +174,49 @@ def test_private_scorer_details_are_not_returned_publicly(adapter, monkeypatch):
 def test_unsupported_backend_is_rejected(adapter):
     with pytest.raises(ValueError, match="unsupported case backend"):
         CaseAdapter(replace(adapter.case, backend="unsupported"))
+
+
+def test_admit_propagates_os_error_and_rejects_invalid_utf8(adapter, tmp_path):
+    missing = tmp_path / "unsynced.json"
+    with pytest.raises(FileNotFoundError):
+        adapter.admit([missing], [])
+    bad_utf8 = tmp_path / "binary.json"
+    bad_utf8.write_bytes(b"\xff\xfe\x00")
+    assert adapter.admit([bad_utf8], []) == [{"canonical_id": None, "reason": "invalid_candidate_file"}]
+
+
+def test_fit_gp_rejects_invalid_candidate_with_value_error(adapter):
+    records = [{
+        "candidate_id": "bad",
+        "candidate": "ldm-artifact-v1:" + "0" * 64,
+        "status": "succeeded",
+        "metrics": {"objective": 1.0},
+    }]
+    with pytest.raises(ValueError, match="invalid candidate payload"):
+        adapter.fit_gp(records)
+
+
+def test_adapter_preserves_hybrid_gp_selector_across_fit_and_select(adapter):
+    from ldm_rl.cases.gp import AdditiveGPSurrogate, HybridGPSelector
+
+    adapter.selector = HybridGPSelector(
+        objective_name=adapter.case.metric,
+        direction=adapter.case.direction,
+        categorical_dims=[0],
+        continuous_dims=range(1, adapter.encoder.dimension),
+        feature_version=adapter.encoder.version,
+        pool_size=16,
+        seed=0,
+        beta=1.0,
+        min_training_observations=2,
+    )
+    records = [
+        {"candidate": candidate(0.5), "status": "succeeded", "metrics": {"objective": 1.0}},
+        {"candidate": candidate(1.5), "status": "succeeded", "metrics": {"objective": 2.0}},
+    ]
+    selected = adapter.select([candidate(0.6), candidate(1.1), candidate(1.6)], records)
+    assert len(selected) == 2
+    assert isinstance(adapter.selector.gp, AdditiveGPSurrogate)
+    assert adapter.selector.gp.ready
+    snap = adapter.gp_snapshot()
+    assert snap["available"] and snap["kernel"]["type"] == "additive"

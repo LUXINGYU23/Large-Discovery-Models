@@ -129,7 +129,7 @@ class CaseAdapter:
         for file in files:
             try:
                 candidate = self._candidate(Path(file))
-            except (OSError, UnicodeError):
+            except UnicodeError:
                 candidate = None
             if candidate is None or isinstance(candidate, CandidateRejection):
                 results.append({"canonical_id": None, "reason": "invalid_candidate_file"})
@@ -152,6 +152,11 @@ class CaseAdapter:
             if item["status"] != "succeeded":
                 continue
             candidate = self._candidate(item["candidate"])
+            if isinstance(candidate, CandidateRejection):
+                detail = f"{candidate.reason}: {candidate.message}" if candidate.message else candidate.reason
+                raise ValueError(
+                    f"invalid candidate payload in observation {item.get('candidate_id')!r}: {detail}"
+                )
             history.append(
                 BOObservation(
                     candidate_id=candidate.candidate_id,
@@ -163,6 +168,8 @@ class CaseAdapter:
 
     def fit_selector(self, history):
         self.selector.fit(history)
+        if hasattr(self.selector.gp, "snapshot_fields"):
+            return
         gp = self.case.bo["gp"]
         self.selector.gp = RBFGPSurrogate(
             self.selector.history,
