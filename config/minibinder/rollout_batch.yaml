@@ -1,0 +1,31 @@
+name: minibinder_remaining_rounds_C32
+task: minibinder
+algorithm: sequence_bo
+mode: simulated_assays
+description: Real ipSAE and hidden PRODIGY; C32 paired rollout with +0.1 expected hit gate.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: gp-icm-c32-hit01-seed42
+  out-dir: runs/minibinder-c32-hit01
+  seed: 42
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-search: sequence
+  bo-acquisition-optimizer: discrete_local
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds_batch
+  rollout-utility: purified_hit_fraction
+  batch-oracle-count: 100
+  batch-gain-threshold-hits: 0.1
+  bo-final-policy: hit_probability
+  bo-hit-kd-nm: 100
+  bo-prior-binding-probability: 0.1
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-cost: 1
+  quantitative-cost: 4000
+  compute-ceiling: 100000
+  bo-compute-workers: 6
+  bo-refit-every: 32
+  schedule: config/minibinder/six_round_schedule.json

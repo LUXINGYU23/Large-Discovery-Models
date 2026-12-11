@@ -1,0 +1,21 @@
+name: minibinder_batch32_compute_decision
+task: minibinder
+algorithm: sequence_bo
+mode: offline_diagnostic
+args:
+  method: sequence_bo
+  backend: mock
+  bo-diagnostic: batch_compute
+  out-dir: runs/minibinder-batch32-diagnostic
+  rollout-utility: purified_hit_fraction
+  compute-acquisition: mfkg
+  batch-oracle-count: 100
+  batch-oracle-workers: 1
+  bo-acquisition-optimizer: discrete_local
+  batch-gain-threshold-hits: 0
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  bo-prior-binding-probability: 0.1
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-final-policy: pessimistic_hit
+  seed: 42

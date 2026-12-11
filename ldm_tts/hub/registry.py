@@ -9,9 +9,10 @@ class TaskRegistration:
     version: str
     adapter: Any
     evaluations: tuple[dict, ...]
+    tools: tuple[dict, ...] = ()
 
     def describe(self):
-        return {"task": self.task, "version": self.version, "evaluations": list(self.evaluations),
+        return {"task": self.task, "version": self.version, "evaluations": list(self.evaluations), "tools": list(self.tools),
                 "providers": sorted(self.adapter.PROVIDERS)}
 
 

@@ -24,7 +24,7 @@ class SequenceModels(unittest.TestCase):
         }
 
     def test_variable_length_and_local_covariances(self):
-        for name in ("kmer", "embedding_rbf", "kmer_tk", "embedding_tk"):
+        for name in ("kmer", "embedding_rbf", "kmer_tk", "embedding_tk", "subsequence"):
             with self.subTest(name=name):
                 kernel = SequenceKernel(name, self.features)
                 matrix = kernel.matrix(self.sequences, self.sequences)
@@ -86,6 +86,14 @@ class SequenceModels(unittest.TestCase):
         plus = interval_likelihood(args[0] + 1e-4, *args[1:])[0]
         minus = interval_likelihood(args[0] - 1e-4, *args[1:])[0]
         np.testing.assert_allclose(gradient, (plus - minus) / 2e-4, rtol=1e-6)
+
+    def test_an_all_negative_round_with_a_failed_compute_still_fits(self):
+        scores = {self.short: .3, self.variant: .6}
+        observations = [Datum(sequence, FAST, 0) for sequence in scores]
+        model = MixedSequenceGP("shared", SequenceKernel("kmer", {}), scores).fit(observations)
+        for channel in (FAST, AFFINITY):
+            means, variances = model.predict(self.sequences, channel)
+            self.assertTrue(np.isfinite(means).all() and (variances > 0).all())
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from experiment_service import ExperimentService, AttemptStatus, ExecutorCapabil
 from experiment_service.service import Problem, canonical, digest, ID_PATTERN
 from .schema import SCHEMA
 from .workflow import delivery, destination, describe, todos
+from .local_compute import LocalCompute
 
 
 def preset(name="live"):
@@ -77,6 +78,15 @@ class RoutedExecutor:
                                             "receipt": json.loads(row["body"]), "received_at": row["received_at"]})
         job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (binding["job_id"],))
         cfg = route["config"]
+        local = hub.local_oracle if route["provider"] in hub.adapter.PRIVATE_ORACLE_PROVIDERS else (
+            hub.local_compute if route["provider"] in hub.adapter.STRUCTURE_PROVIDERS else None)
+        if local is not None and not job["result"] and not job["failure"]:
+            update = local.poll(hub, job["id"], hub.get(ref)["spec"], route)
+            if update is None:
+                return AttemptStatus.active("computing")
+            if "failure" in update:
+                return AttemptStatus.failed(update["failure"], update["message"])
+            job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (binding["job_id"],))
         if not job["result"] and not job["failure"]:
             if cfg.get("timeout_s") and time.time()-job["created_at"] >= cfg["timeout_s"] and job["due"] > time.time():
                 with hub.store.tx() as db:
@@ -98,12 +108,13 @@ class RoutedExecutor:
                            (canonical(result) if result is not None else None, "execution_error" if failure else None, job["id"]))
             job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (job["id"],))
         if job["failure"]:
-            return AttemptStatus.failed(job["failure"], "simulated evaluation failure")
+            return AttemptStatus.failed(job["failure"], "evaluation failed; see the worker log")
         output = json.loads(job["result"])
         provenance = hub.provenance(ref)
         if self.kind == hub.adapter.COMPUTE:
             return AttemptStatus.succeeded({**output, "provenance": provenance, "execution_id": job["id"],
-                                            "elapsed_s": max(0, job["due"]-job["created_at"])})
+                                            "elapsed_s": 0 if provenance["cache_hit"] else output.get(
+                                                "elapsed_s", max(0, job["due"]-job["created_at"]))})
         spec = hub.get(ref)["spec"]
         receipt = hub.adapter.receipt(ref, spec, output, provenance)
         return AttemptStatus.succeeded({"sample_id": ref, "source": "mock", "receipt": receipt,
@@ -119,17 +130,20 @@ class RoutedExecutor:
 
 
 class HubService(ExperimentService):
-    def __init__(self, data_dir, *, compute_workers=4):
+    def __init__(self, data_dir, *, compute_workers=4, external_workers=None):
         from .registry import installed_tasks
         self.tasks = installed_tasks()
         self.adapter = hub_adapter = self.tasks["minibinder"].adapter
         self.data_dir = Path(data_dir).resolve()
+        self.local_compute = LocalCompute(self.data_dir / "compute")
+        self.local_oracle = LocalCompute(self.data_dir / "oracle-private",
+                                         shared_artifacts=self.local_compute.artifacts)
         self.admission_lock = threading.RLock()
         self.canceled = set()
         executors = [RoutedExecutor(self, hub_adapter.COMPUTE, "compute"),
                      RoutedExecutor(self, hub_adapter.KIND, "external")]
         super().__init__(self.data_dir / "hub.sqlite3", executors,
-                         pools={"compute": compute_workers, "external": None},
+                         pools={"compute": compute_workers, "external": external_workers},
                          max_queued_per_campaign=None, max_infra_retries=3)
         with self.store.lock:
             self.store.db.executescript(SCHEMA)
@@ -137,6 +151,8 @@ class HubService(ExperimentService):
             db.execute("INSERT OR IGNORE INTO hub_settings VALUES('mock_enabled','false')")
         if not self.store.row("SELECT version FROM hub_routes LIMIT 1"):
             self.apply_routes(preset())
+        from . import tools
+        tools.recover(self)
 
     def audit(self, event, body, db=None):
         if db is None:
@@ -162,7 +178,7 @@ class HubService(ExperimentService):
         enabled = config.get("mock_enabled", self.mock_enabled())
         if type(enabled) is not bool:
             raise ValueError("mock_enabled must be boolean")
-        normalized, seen = [], set()
+        normalized, seen, oracle_protocols = [], set(), {}
         for raw in config["routes"]:
             if not isinstance(raw, dict) or raw.keys() - {"evaluation", "target", "provider", "config", "delivery", "destination", "feedback_source", "result_unit"}:
                 raise ValueError("unknown route fields")
@@ -180,11 +196,20 @@ class HubService(ExperimentService):
             if row["feedback_source"] not in {"external", "simulated"}:
                 raise ValueError("feedback_source must be external or simulated")
             self.adapter.validate_route(row)
+            if row["provider"] == self.adapter.ROSETTA:
+                config = row["config"]
+                protocol = (config["fingerprint"], config["rosetta_seed"])
+                if oracle_protocols.setdefault(row["target"], protocol) != protocol:
+                    raise ValueError("simulated assays for a target must share the Rosetta scoring protocol")
             key = (row["evaluation"], row["target"])
             if key in seen:
                 raise ValueError("ambiguous duplicate route")
             seen.add(key)
             normalized.append(row)
+        hidden_targets = {row["target"] for row in normalized if row["provider"] == self.adapter.HIDDEN_PRODIGY}
+        if hidden_targets and any(row["evaluation"] == self.adapter.AFFINITY and row["provider"] != "unconfigured"
+                                  and (row["target"] == "*" or row["target"] in hidden_targets) for row in normalized):
+            raise ValueError("a hidden PRODIGY target cannot expose a public affinity tool route")
         return {"routes": normalized, "mock_enabled": enabled}
 
     def apply_routes(self, config):
@@ -216,12 +241,21 @@ class HubService(ExperimentService):
         if not isinstance(sid, str) or not ID_PATTERN.fullmatch(sid) or sid.endswith(".compute"):
             raise ValueError("invalid session id (suffix .compute is reserved)")
         directory = Path(body["run_dir"]).resolve()
-        if not directory.is_dir():
+        if not directory.is_dir() or directory.is_relative_to(self.local_oracle.directory):
             raise ValueError("run_dir must be an existing local directory")
         method = body.get("method", "external")
         config = body.get("config", {})
         if not isinstance(method, str) or not isinstance(config, dict):
             raise ValueError("invalid session metadata")
+        compute_budget = config.get("compute_screen_budget")
+        if compute_budget is not None and (type(compute_budget) is not int or compute_budget < 1):
+            raise ValueError("compute_screen_budget must be a positive integer")
+        search_plan = config.get("compute_search_plan")
+        if search_plan is not None and (compute_budget is None or not isinstance(search_plan, list) or not search_plan or
+                any(not isinstance(row, dict) or row.keys() != {"batches", "size"} or
+                    any(type(value) is not int or value < 1 for value in row.values()) or
+                    row["batches"] * row["size"] > compute_budget for row in search_plan)):
+            raise ValueError("compute_search_plan must fit the registered screening budget")
         requirements = body.get("requirements")
         if requirements is not None:
             report = self.check_capabilities(requirements)
@@ -232,6 +266,11 @@ class HubService(ExperimentService):
             old = db.execute("SELECT * FROM hub_sessions WHERE id=?", (sid,)).fetchone()
             if old and (old["run_dir"] != str(directory) or old["method"] != method):
                 raise Problem(409, "Session identity already registered")
+            if old:
+                previous = json.loads(old["config"])
+                if any(key in config and previous.get(key) != config[key]
+                       for key in ("compute_screen_budget", "compute_search_plan")):
+                    raise Problem(409, "Compute screening budget is already frozen")
             db.execute("INSERT OR IGNORE INTO hub_sessions(id,method,run_dir,config,created_at) VALUES(?,?,?,?,?)",
                        (sid, method, str(directory), canonical(config), time.time()))
         return self.session(sid)
@@ -260,7 +299,7 @@ class HubService(ExperimentService):
                 else:
                     try:
                         route = self.resolve_route(definitions[name]["kind"],
-                                                   {"target_construct_id": target, "assay": name})
+                                                   {"target_construct_id": target, "assay": name, "evaluation": name})
                         row.update(available=True, provider=route["provider"], is_mock=route["is_mock"])
                     except Problem as exc:
                         row["reason"] = str(exc)
@@ -270,13 +309,21 @@ class HubService(ExperimentService):
                 "ready": all(r["available"] for r in rows if r["required"])}
 
     def session(self, sid):
+        if '::' in sid:
+            from .sources import sessions
+            for row in sessions(self):
+                if row['id'] == sid:
+                    return row
+            raise Problem(404, 'Linked session not found')
         row = self.store.row("SELECT * FROM hub_sessions WHERE id=?", (sid,))
         if row is None:
             raise Problem(404, "Session not found")
         return {**row, "config": json.loads(row["config"]), "summary": json.loads(row["summary"])}
 
-    def sessions(self):
-        return [self.session(r["id"]) for r in self.store.rows("SELECT id FROM hub_sessions ORDER BY created_at")]
+    def sessions(self, *, local_only=False):
+        from .sources import sessions
+        local = [self.session(r["id"]) for r in self.store.rows("SELECT id FROM hub_sessions ORDER BY created_at")]
+        return local if local_only else local + sessions(self)
 
     def binding(self, eid):
         row = self.store.row("SELECT * FROM hub_bindings WHERE experiment_id=?", (eid,))
@@ -288,7 +335,7 @@ class HubService(ExperimentService):
         b = self.binding(eid)
         return {**b["route"], "execution_id": b["job_id"], "cache_hit": bool(b["cache_hit"])}
 
-    def submit(self, experiment_id, body):
+    def submit(self, experiment_id, body, *, frozen_route=None):
         # Admission and route changes serialize, while ES owns its original wire request/digest.
         with self.admission_lock:
             if self.store.row("SELECT experiment_id FROM experiments WHERE experiment_id=?", (experiment_id,)):
@@ -302,7 +349,9 @@ class HubService(ExperimentService):
                 raise Problem(422, str(exc)) from exc
             campaign = body.get("campaign_id", "")
             sid = campaign.removesuffix(".compute") if kind == self.adapter.COMPUTE else campaign
-            self.session(sid)
+            session = self.session(sid)
+            if session.get('read_only'):
+                raise Problem(409, 'Linked sessions are read-only')
             if kind == self.adapter.COMPUTE and campaign != sid + ".compute":
                 raise Problem(422, "Compute uses the session's .compute channel")
             old = self.store.row("SELECT * FROM hub_bindings WHERE experiment_id=?", (experiment_id,))
@@ -310,7 +359,14 @@ class HubService(ExperimentService):
             if old and old["body_digest"] != identity:
                 raise Problem(409, "Request conflicts with durable routing reservation")
             if old is None:
-                route = self.resolve_route(kind, spec)
+                route = frozen_route if frozen_route is not None else self.resolve_route(kind, spec)
+                if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.SCORE:
+                    self.check_screen_budget(session, spec)
+                if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.AFFINITY:
+                    structure = self.structure_owner(sid, spec["structure_id"])
+                    if (any(spec[k] != structure[k] for k in ("sequence", "target_construct_id"))
+                            or structure["is_mock"] != route["is_mock"]):
+                        raise Problem(422, "Structure does not match the candidate, target and route source")
                 route["design_sources"] = self.design_sources(sid, spec["sequence"]) if kind != self.adapter.COMPUTE else []
                 with self.store.tx() as db:
                     db.execute("INSERT INTO hub_bindings(experiment_id,session_id,body_digest,route) VALUES(?,?,?,?)",
@@ -322,6 +378,39 @@ class HubService(ExperimentService):
                     with self.store.tx() as db:
                         db.execute("DELETE FROM hub_bindings WHERE experiment_id=?", (experiment_id,))
                 raise
+
+    def check_screen_budget(self, session, spec):
+        config = session["config"]
+        budget = config.get("compute_screen_budget")
+        if budget is None:
+            return
+        if plan := config.get("compute_search_plan"):
+            if not 1 <= spec["round"] <= len(plan):
+                raise Problem(422, "Compute search round outside the frozen plan")
+            phase = plan[spec["round"] - 1]
+            budget = phase["batches"] * phase["size"]
+        target = config.get("requirements", {}).get("target") or config.get("target")
+        if target and spec["target_construct_id"] != target:
+            raise Problem(422, "Compute screening must use the registered target")
+        rows = self.store.rows(
+            "SELECT DISTINCT upper(trim(json_extract(e.spec,'$.sequence'))) AS sequence "
+            "FROM experiments e JOIN hub_bindings b USING(experiment_id) "
+            "WHERE b.session_id=? AND e.kind=? AND json_extract(e.spec,'$.round')=? "
+            "AND coalesce(json_extract(e.spec,'$.evaluation'),'compute.score')='compute.score'",
+            (session["id"], self.adapter.COMPUTE, spec["round"]))
+        if len(rows) >= budget and not any(r["sequence"] == spec["sequence"].strip().upper() for r in rows):
+            raise Problem(429, f"Round {spec['round']} compute screening budget exhausted ({budget} distinct sequences)")
+
+    def structure_owner(self, sid, structure_id):
+        row = self.store.row(
+            "SELECT e.spec,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) "
+            "WHERE b.session_id=? AND e.state='SUCCEEDED' AND json_extract(e.result,'$.structure_id')=? "
+            "AND coalesce(json_extract(e.spec,'$.evaluation'),'compute.score') IN ('compute.structure','compute.score') "
+            "ORDER BY e.seq LIMIT 1", (sid, structure_id),
+        )
+        if row is None:
+            raise Problem(422, "Structure ID is not available to this session")
+        return {**json.loads(row["spec"]), "is_mock": json.loads(row["route"])["is_mock"]}
 
     def design_sources(self, sid, sequence):
         sources = {}
@@ -340,9 +429,13 @@ class HubService(ExperimentService):
             if session_id is not None and row["session_id"] != session_id:
                 continue
             items.append(self.request_detail(row['experiment_id']))
-        return items
+        from .sources import requests
+        return items + requests(self, session_id)
 
     def request_detail(self, eid):
+        if '::' in eid:
+            from .sources import detail
+            return detail(self,eid)
         resource = self.get(eid)
         binding = self.binding(eid)
         receipt = (resource.get('result') or {}).get('receipt') or {}
@@ -368,4 +461,4 @@ class HubService(ExperimentService):
 
     def health(self):
         return {"name": "LDM Hub", "mock_enabled": self.mock_enabled(), "sessions": len(self.sessions()),
-                "compute_workers": self.pools["compute"], "external_capacity": None}
+                "compute_workers": self.pools["compute"], "external_capacity": self.pools["external"]}

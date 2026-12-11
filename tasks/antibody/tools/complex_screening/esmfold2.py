@@ -8,7 +8,17 @@ from pathlib import Path
 import time
 
 
-def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200, target_chain=None, target_msa=None):
+def load_model(model_dir, gpu):
+    os.environ.update(CUDA_VISIBLE_DEVICES=str(gpu), ESMCFOLD_CCD_PATH=str(model_dir / 'ccd.pkl'), HF_HUB_OFFLINE='1')
+    from esm.models.esmfold2 import EsmFold2Model
+
+    model = EsmFold2Model.from_pretrained(str(model_dir), local_files_only=True).to('cuda').eval()
+    model.set_kernel_backend(None)
+    return model
+
+
+def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200, target_chain=None, target_msa=None,
+            *, model_loader=load_model):
     source, output, model_dir = map(lambda x: Path(x).absolute(), (input_path, output, model_dir))
     cases = json.loads(source.read_text())
     if not isinstance(cases, list) or len(cases) != 1:
@@ -53,18 +63,16 @@ def predict(input_path, output, model_dir, gpu, seed=19, loops=20, steps=200, ta
         raise ValueError('Validated native API requires esm==3.5.0')
     output.mkdir(parents=True,exist_ok=True)
     (output/'input.json').write_text(json.dumps(cases,indent=2)+'\n')
-    os.environ.update(CUDA_VISIBLE_DEVICES=str(gpu), ESMCFOLD_CCD_PATH=str(model_dir/'ccd.pkl'), HF_HUB_OFFLINE='1')
     record=dict(tool='esmfold2',status='running',seed=seed,loops=loops,sampling_steps=steps,
         samples=1,msa=msa_record,kernel_backend=None,hard_filter_eligible=False,
         input_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),model_dir=str(model_dir),
         model_index_sha256=hashlib.sha256((model_dir/'model.safetensors.index.json').read_bytes()).hexdigest())
     start=time.monotonic()
     try:
+        model = model_loader(model_dir, gpu)
         import torch
         import numpy as np
-        from esm.models.esmfold2 import EsmFold2Model, ESMFold2InputBuilder, ProteinInput, StructurePredictionInput
-        model=EsmFold2Model.from_pretrained(str(model_dir),local_files_only=True).to('cuda').eval()
-        model.set_kernel_backend(None)
+        from esm.models.esmfold2 import ESMFold2InputBuilder, ProteinInput, StructurePredictionInput
         spi=StructurePredictionInput(sequences=[ProteinInput(id=i,sequence=s,msa=msa if i==target_chain else None) for i,s in proteins])
         with torch.inference_mode():
             result=ESMFold2InputBuilder().fold(model,spi,num_loops=loops,num_sampling_steps=steps,num_diffusion_samples=1,seed=seed)

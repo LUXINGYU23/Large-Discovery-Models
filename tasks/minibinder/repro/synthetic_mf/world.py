@@ -20,6 +20,8 @@ SCENARIOS = {
     "fast_misleading": (0.8, -0.6),
 }
 VERSION = "synthetic-minibinder-v1"
+V2_SCENARIOS = ("moderate", "proxy_bias")
+PKD_MEASUREMENT_NOISE = 0.2
 
 
 @dataclass(frozen=True)
@@ -104,15 +106,18 @@ class MockOracle:
         rho = SCENARIOS[self.scenario][0]
         return float(rho * h + np.sqrt(1 - rho ** 2) * bias + self.random(sequence, "compute").normal(0, 0.25))
 
-    def measurement(self, sequence, assay):
+    def fast_logit(self, sequence):
+        h, (_, bias) = self.latents(sequence)
+        rho = SCENARIOS[self.scenario][1]
+        return -0.5 + 2 * (rho * h + np.sqrt(1 - rho ** 2) * bias)
+
+    def measurement(self, sequence, assay, *, fast_logit_offset=0.0):
         if assay == FAST:
-            h, (_, bias) = self.latents(sequence)
-            rho = SCENARIOS[self.scenario][1]
-            probability = expit(-0.5 + 2 * (rho * h + np.sqrt(1 - rho ** 2) * bias))
+            probability = expit(self.fast_logit(sequence) + fast_logit_offset)
             return {"binding_detected": bool(self.random(sequence, "fast").random() < probability)}
         if assay != AFFINITY:
             raise ValueError("unsupported mock assay")
-        pkd = self.reference(sequence) + self.random(sequence, "quantitative").normal(0, 0.2)
+        pkd = self.reference(sequence) + self.random(sequence, "quantitative").normal(0, PKD_MEASUREMENT_NOISE)
         bound = float(np.clip(pkd, 5.5, 8.5))
         return {"kd": {"value": 10 ** (9 - bound), "unit": "nM",
                        "relation": "gt" if pkd < 5.5 else "lt" if pkd > 8.5 else "eq"}}
@@ -130,12 +135,61 @@ class MockOracle:
                 "details": {"oracle": self.version}}
 
 
+class MockOracleV2(MockOracle):
+    """Bounded synthetic truth with epistasis missed by the computational proxy."""
+
+    def __init__(self, seed, scenario, *, pkd_center=0.0, pkd_scale=1.0):
+        if scenario not in V2_SCENARIOS:
+            raise ValueError(f"unknown v2 synthetic scenario: {scenario}")
+        super().__init__(seed, "positive")
+        self.scenario = scenario
+        self.pkd_center, self.pkd_scale = pkd_center, pkd_scale
+        rng = np.random.default_rng(seed + 182041)
+        self.positions = np.array([rng.choice(32, size=3, replace=False) for _ in range(24)])
+        self.epistasis = rng.uniform(-1, 1, size=(24, 20, 20, 20))
+
+    @property
+    def version(self):
+        return f"synthetic-minibinder-v2:{self.seed}:{self.scenario}"
+
+    @lru_cache(maxsize=8192)
+    def signals(self, sequence):
+        h, (bias, sample) = self.latents(sequence)
+        residues = np.array([AA_INDEX[symbol] for symbol in canonical_sequence(sequence)])
+        a, b, c = residues[self.positions * len(residues) // 32].T
+        epistasis = np.tanh(np.sqrt(3 / 24) * self.epistasis[np.arange(24), a, b, c].sum())
+        composition = np.tanh(h / 2)
+        return 0.35 * composition + 0.65 * epistasis, composition, np.tanh(bias / 2), np.tanh(sample)
+
+    def reference(self, sequence):
+        return float(7 + self.pkd_scale * (self.signals(sequence)[0] - self.pkd_center))
+
+    def compute(self, sequence):
+        if self.random(sequence, "missing").random() < 0.2:
+            return None
+        hidden, composition, bias, _ = self.signals(sequence)
+        score = 0.30 * hidden + 0.25 * composition + 0.45 * bias
+        if self.scenario == "proxy_bias":
+            # Beyond the proxy's reliable range, its own bias can reward weak candidates.
+            score += 0.80 * max(bias - 0.32, 0) * (1 - hidden)
+        return float(score + self.random(sequence, "compute").normal(0, 0.10))
+
+    def fast_logit(self, sequence):
+        return 1.5 * (self.reference(sequence) - 7) + self.signals(sequence)[3]
+
+
+def oracle_from_config(seed, scenario, world=None):
+    if world is None:
+        return MockOracle(seed, scenario)
+    return MockOracleV2(seed, scenario, pkd_center=world["pkd_center"], pkd_scale=world["pkd_scale"])
+
+
 def fast_provider(config):
-    oracle = MockOracle(int(config.get("seed", 42)), str(config.get("scenario", "positive")))
+    oracle = oracle_from_config(int(config.get("seed", 42)), str(config.get("scenario", "positive")), config.get("mock_world"))
     public_id = str(config.get("public_config_id", f"{VERSION}:fast"))
     return (lambda spec, *, job_id: oracle.fast_score(spec, job_id=job_id, public_config_id=public_id)), public_id
 
 
 def reference_provider(config):
-    oracle = MockOracle(int(config.get("seed", 42)), str(config.get("scenario", "positive")))
+    oracle = oracle_from_config(int(config.get("seed", 42)), str(config.get("scenario", "positive")), config.get("mock_world"))
     return lambda spec: oracle.reference(spec["sequence"])

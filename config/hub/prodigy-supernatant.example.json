@@ -1,0 +1,9 @@
+{
+  "mock_enabled": true,
+  "routes": [
+    {"target": "example-construct-v1", "evaluation": "compute.structure", "provider": "local.structure", "result_unit": "structure", "config": {"profile": "/path/to/construct-profile.json"}},
+    {"target": "example-construct-v1", "evaluation": "compute.score", "provider": "local.ipsae", "result_unit": "ipSAE", "config": {"profile": "/path/to/construct-profile.json"}},
+    {"target": "example-construct-v1", "evaluation": "supernatant_binding", "provider": "mock.prodigy", "result_unit": "boolean", "config": {"profile": "/path/to/construct-profile.json", "seed": 42, "tau": 6.0, "s": 0.5}},
+    {"target": "example-construct-v1", "evaluation": "purified_affinity", "provider": "mock.prodigy", "result_unit": "M", "config": {"profile": "/path/to/construct-profile.json", "seed": 42}}
+  ]
+}

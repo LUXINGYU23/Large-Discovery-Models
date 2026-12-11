@@ -1,5 +1,7 @@
 {
   "routes": [
+    {"evaluation": "compute.structure", "provider": "mock.structure", "result_unit": "structure"},
+    {"evaluation": "compute.affinity_prediction", "provider": "mock.affinity", "result_unit": "M"},
     {
       "evaluation": "compute.score",
       "provider": "mock.compute",

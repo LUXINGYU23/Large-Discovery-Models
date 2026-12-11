@@ -11,7 +11,7 @@ BASE = """WITH metadata AS (
  json_extract(e.spec,'$.round') AS round,
  json_extract(e.spec,'$.target_construct_id') AS target,
  json_extract(e.spec,'$.conditions') AS conditions,
- coalesce(json_extract(e.spec,'$.assay'),'compute.score') AS evaluation,
+ coalesce(json_extract(e.spec,'$.assay'),json_extract(e.spec,'$.evaluation'),'compute.score') AS evaluation,
  coalesce(json_extract(b.route,'$.delivery'),CASE WHEN json_extract(b.route,'$.provider') LIKE 'manual.%' THEN 'manual' ELSE 'automatic' END) AS delivery,
  coalesce(json_extract(b.route,'$.destination'),json_extract(b.route,'$.provider')) AS destination,
  json_extract(b.route,'$.is_mock') AS is_mock,
@@ -64,6 +64,9 @@ def filters(q):
 
 
 def requests(hub, q):
+    from . import sources
+    if sources.records(hub):
+        return sources.summary_requests(hub,q)
     where, args = filters(q)
     limit = min(100, max(1, int(q.get('limit', 50))))
     cursor = max(0, int(q.get('cursor') or 0))
@@ -83,7 +86,9 @@ def sessions(hub):
                       'state': heart.get('state', config.get('launch_state', 'registered')),
                       'round': heart.get('round'), 'pending': heart.get('pending'),
                       'budget': heart.get('budget'), 'stale': summary.get('stale', True),
-                      'consumed': len(summary.get('ingested_ids', []))})
+                      'read_only':row.get('read_only',False),'source_id':row.get('source_id'),
+                      'source_error':summary.get('source_error'),
+                      'consumed': len(summary['ingested_ids']) if 'ingested_ids' in summary else None})
     return items
 
 

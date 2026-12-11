@@ -45,7 +45,7 @@ class MockAgentPanel:
         frozen = self.tools.frozen(number)
         if frozen is not None:
             return frozen
-        observed = self.history()
+        observed = self.round_history(number) if getattr(self, "round_history", None) else self.history()
         settled = [{"id": obs.candidate_id, "receipt": obs.evaluation.metadata.get("receipt")}
                    for obs in observed if obs.candidate.payload["round"] < number]
         self.trace({"event": "round_context", "round": number, "feedback": settled})
@@ -59,7 +59,7 @@ class MockAgentPanel:
             anchor_round = next(i for i, (kind, _) in enumerate(self.tools.schedule.rounds, 1) if kind == AFFINITY)
             anchors = self.tools.catalog(anchor_round)
             scored["jobs"].extend(self.call("simulate_binding", candidate_ids=[c["candidate_id"] for c in anchors])["jobs"])
-        jobs = [row["job_id"] for row in scored["jobs"]]
+        jobs = [row["job_id"] for row in scored["jobs"] if row.get("admitted", True)]
         # Shared Hub queues may contain several sessions' entire candidate panels.
         deadline = time.monotonic() + self.simulation_wait_seconds
         while any(row["status"] == "pending" for row in scored["jobs"]):
@@ -77,7 +77,8 @@ class MockAgentPanel:
             observed_scores = {item["candidate_id"]: item["compute_score"] for item in scored["jobs"]
                                if item["status"] == "completed"}
             quota = self.tools.schedule.rounds[number - 1][1]
-            choices = sorted(current, key=lambda row: -observed_scores.get(row["candidate_id"], float("-inf")))[:quota]
+            backups = min(8, len(current) - quota) if getattr(self.tools, "allow_backups", False) else 0
+            choices = sorted(current, key=lambda row: -observed_scores.get(row["candidate_id"], float("-inf")))[:quota + backups]
             selected = [row["candidate_id"] for row in choices]
             self.call("submit_designs", round=number, candidate_ids=selected)
         frozen = self.tools.freeze(number)

@@ -37,7 +37,7 @@ def describe(hub, row):
     accepted = row.get("accepted_at", time.time())
     if isinstance(accepted, str):
         accepted = datetime.fromisoformat(accepted.replace("Z", "+00:00")).timestamp()
-    return {"evaluation": row["spec"].get("assay", "compute.score"), "delivery": method,
+    return {"evaluation": hub.adapter.evaluation(row["kind"], row["spec"]), "delivery": method,
             "destination": destination(route), "state": state, "waiting_for": waiting,
             "batch_id": link["id"] if link else None, "consumption": consumption,
             "age_s": max(0, time.time()-accepted)}
@@ -47,6 +47,8 @@ def todos(hub):
     from .handoff import batch
     groups = {}
     for row in hub.requests():
+        if row.get('read_only'):
+            continue
         w, spec = row["workflow"], row["spec"]
         if w["waiting_for"] != "administrator_selection":
             continue

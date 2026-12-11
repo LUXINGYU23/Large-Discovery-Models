@@ -1,4 +1,132 @@
-const pages=[['overview','总览'],['sessions','Sessions'],['requests','评估请求'],['todos','管理员待办'],['batches','交接清单'],['imports','结果导入'],['compare','对比分析'],['routes','路由与执行器']];
+/* Receipt-only comparison. Selection and colors survive polling and navigation. */
+const comparisonState={selected:new Set(),colors:new Map(),search:'',target:'',best:false,summary:[],groups:[],version:0};
+const comparisonPalette=['#1769aa','#c44420','#00856a','#853fba','#b07a00','#bd337a','#007f99','#5c641c','#584baf','#70452e'];
+function comparisonColor(id){const s=comparisonState;if(!s.colors.has(id)){const n=s.colors.size;s.colors.set(id,comparisonPalette[n]||`hsl(${(n*137.5)%360} 65% 36%)`);}return s.colors.get(id);}
+function comparisonSessions(){return [...new Set(comparisonState.summary.map(g=>g.session_id))].sort();}
+function visibleComparisonSessions(){const s=comparisonState;return comparisonSessions().filter(id=>id.toLowerCase().includes(s.search.toLowerCase())&&(!s.target||s.summary.some(g=>g.session_id===id&&g.target===s.target)));}
+async function openComparison(){
+ const s=comparisonState;
+ $('#content').innerHTML=`<div class="comparison-page">${panel('选择比较 Session',`<div class="row"><label>搜索 Session<input id="compare-search" value="${esc(s.search)}" placeholder="名称包含"></label><label>靶点<select id="compare-target"><option value="">全部靶点</option></select></label><button id="compare-all" class="secondary">全选筛选结果</button><button id="compare-clear" class="secondary">清空选择</button><button id="compare-refresh">立即刷新</button><small id="compare-updated" role="status">读取中</small></div><div id="compare-choices" class="compare-choices"></div><div class="row compare-options"><label><input type="checkbox" id="compare-best" ${s.best?'checked':''}> 显示批末累计最低精确 Kd</label><span id="compare-selected-count"></span></div>`)}<div id="compare-legend" class="compare-legend"></div><div id="compare-charts" class="comparison-grid"></div><div id="compare-table"></div></div>`;
+ $('#compare-search').oninput=e=>{s.search=e.target.value;drawComparisonChoices();};
+ $('#compare-target').onchange=e=>{s.target=e.target.value;drawComparisonChoices();drawComparison();};
+ $('#compare-all').onclick=safe(async()=>{visibleComparisonSessions().forEach(id=>s.selected.add(id));drawComparisonChoices();await refreshComparison();});
+ $('#compare-clear').onclick=safe(async()=>{s.selected.clear();drawComparisonChoices();await refreshComparison();});
+ $('#compare-refresh').onclick=safe(refreshComparison);
+ $('#compare-best').onchange=e=>{s.best=e.target.checked;drawComparison();};
+ await refreshComparison();
+}
+async function refreshComparison(){
+ const s=comparisonState,version=++s.version;
+ const catalog=await api('comparisons?view=summary');
+ if(version!==s.version||page!=='compare'||!$('#compare-choices'))return;
+ s.summary=catalog.groups;
+ comparisonSessions().forEach(comparisonColor);
+ const target=$('#compare-target'),targets=[...new Set(s.summary.map(g=>g.target))].sort();
+ target.innerHTML='<option value="">全部靶点</option>'+targets.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');target.value=s.target;
+ drawComparisonChoices();
+ let data=await api('comparisons?view=rounds&sessions='+encodeURIComponent(JSON.stringify([...s.selected])));
+ // Older live Hubs can serve the new static UI without restarting active experiments.
+ if(data.generated_at===undefined)data=await legacyComparisonRounds([...s.selected]);
+ if(version!==s.version||page!=='compare'||!$('#compare-charts'))return;
+ s.groups=data.groups;
+ drawComparison();
+ $('#compare-updated').textContent='更新于 '+new Date(data.generated_at*1000).toLocaleTimeString()+' · 每 5 秒刷新';
+}
+function drawComparisonChoices(){
+ const s=comparisonState,node=$('#compare-choices');if(!node)return;
+ const scroll=node.scrollTop;
+ node.innerHTML=visibleComparisonSessions().map(id=>`<label class="compare-choice"><input type="checkbox" data-compare-session="${esc(id)}" ${s.selected.has(id)?'checked':''}><svg class="compare-swatch" width="12" height="12"><rect width="12" height="12" rx="3" fill="${comparisonColor(id)}"/></svg><span>${esc(id)}</span></label>`).join('')||'<small>没有匹配的 Session。</small>';
+ node.scrollTop=scroll;
+ node.querySelectorAll('[data-compare-session]').forEach(input=>input.onchange=safe(async()=>{if(input.checked)s.selected.add(input.dataset.compareSession);else s.selected.delete(input.dataset.compareSession);await refreshComparison();}));
+ $('#compare-selected-count').textContent=`已选择 ${s.selected.size} 个 Session`;
+}
+function drawComparison(){
+ const expanded=new Set([...document.querySelectorAll('[data-compare-facet] details[open]')].map(n=>n.closest('[data-compare-facet]').dataset.compareFacet));
+ const scrollY=window.scrollY, plotScroll=new Map([...document.querySelectorAll('[data-compare-facet]')].map(n=>[n.dataset.compareFacet,n.querySelector('.compare-plot').scrollLeft]));
+ const s=comparisonState,groups=s.groups.filter(g=>s.selected.has(g.session_id)&&(!s.target||g.target===s.target));
+ const ids=[...new Set(groups.map(g=>g.session_id))].sort();
+ $('#compare-charts').classList.toggle('many-sessions',ids.length>2);
+ $('#compare-legend').innerHTML=ids.map(id=>`<span><svg class="compare-swatch" width="12" height="12"><rect width="12" height="12" rx="3" fill="${comparisonColor(id)}"/></svg>${esc(id)}</span>`).join('');
+ const facets=new Map();for(const g of groups){if(!facets.has(g.facet_id))facets.set(g.facet_id,[]);facets.get(g.facet_id).push(g);}
+ const ordered=[...facets.values()].sort((a,b)=>a[0].evaluation===b[0].evaluation?a[0].facet_id.localeCompare(b[0].facet_id):(a[0].evaluation==='supernatant_binding'?-1:1));
+ $('#compare-charts').innerHTML=ordered.map(gs=>{gs.sort((a,b)=>a.session_id.localeCompare(b.session_id));const g=gs[0],fast=g.evaluation==='supernatant_binding';return `<section class="panel compare-panel" data-compare-facet="${esc(g.facet_id)}"><h2>${fast?'A · 逐轮上清命中率':'B · 逐轮纯化定量 Kd'}</h2><p class="muted compare-protocol">${esc(g.target)} · ${g.is_mock?'模拟回执':'外部回执'} · ${esc(g.provider)} ${esc(g.provider_version)} · 协议 ${g.facet_id.slice(-6)}</p><div class="compare-plot">${comparisonPlot(gs,fast)}</div><p class="compare-caption">${fast?'柱高为阳性数 / 有效二元回执数；待返回与失败不计入分母。':'圆点：精确值；▼ / ▲：低于 / 高于界限；竖线：区间。短横线为精确值中位数，悬停查看完整回执。'}</p><details ${expanded.has(g.facet_id)?'open':''}><summary>逐轮计数与检测条件</summary>${comparisonRoundTable(gs)}<pre>${esc(pretty({conditions:g.conditions,provider:g.provider,version:g.provider_version,source:g.measurement_source,protocol:g.facet_id}))}</pre></details></section>`;}).join('')||'<div class="panel compare-empty">'+(s.selected.size?'所选 Session 在当前靶点下尚无实验请求。':'请勾选需要比较的 Session。')+'</div>';
+ document.querySelectorAll('[data-compare-facet]').forEach(n=>{n.querySelector('.compare-plot').scrollLeft=plotScroll.get(n.dataset.compareFacet)||0;});
+ const summaries=s.summary.filter(g=>s.selected.has(g.session_id)&&(!s.target||g.target===s.target));
+ $('#compare-table').innerHTML=summaries.length?panel('请求与测量汇总',table(['Session','评估 / 来源','已完成请求','有效独立测量','待返回','失败','缓存命中'],summaries.map(g=>tr([esc(g.session_id),esc(g.evaluation)+' '+source(g),g.requests-g.pending,g.valid,g.pending,g.failed,g.cache_hits])))):'';
+ window.scrollTo({top:scrollY,behavior:'instant'});
+}
+function comparisonRoundTable(gs){return table(['Session','轮次','阳性 / 有效','精确 / 界限','待回 / 失败','重复引用'],gs.flatMap(g=>Object.entries(g.rounds).sort((a,b)=>+a[0]-b[0]).map(([r,v])=>tr([esc(g.session_id),r,g.evaluation==='supernatant_binding'?`${v.positive} / ${v.valid}`:v.valid,`${v.exact} / ${v.bounded}`,`${v.pending} / ${v.failed}`,v.duplicates]))));}
+function comparisonHash(text){let h=2166136261;for(const c of String(text)){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;}
+async function legacyComparisonRounds(ids){
+ const responses=await Promise.all(ids.map(id=>api('requests?session_id='+encodeURIComponent(id))));
+ return projectComparisonReceipts(responses.flatMap(r=>r.items));
+}
+function projectComparisonReceipts(rows){
+ const stable=v=>Array.isArray(v)?v.map(stable):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
+ const groups=new Map(),units={M:1e9,mM:1e6,uM:1e3,nM:1,pM:1e-3,fM:1e-6};
+ for(const row of rows){
+  const spec=row.spec,assay=spec.assay;if(!['supernatant_binding','purified_affinity'].includes(assay))continue;
+  const receipt=row.result?.receipt||{},prov=receipt.details?.hub||row.provenance;
+  const protocol=Object.fromEntries(['provider','provider_version','config','is_mock','measurement_source','destination','result_unit'].map(k=>[k,prov[k]??null]));
+  const key=JSON.stringify(stable([spec.target_construct_id,spec.conditions??null,assay,protocol])),groupKey=key+'\n'+row.session_id;
+  if(!groups.has(groupKey))groups.set(groupKey,{facet_id:'legacy-'+comparisonHash(key).toString(16),session_id:row.session_id,target:spec.target_construct_id,evaluation:assay,conditions:spec.conditions??null,provider:prov.provider,provider_version:prov.provider_version,is_mock:prov.is_mock||false,measurement_source:prov.measurement_source??null,rounds:{},measurements:[],seen:new Set()});
+  const g=groups.get(groupKey),r=String(spec.round);
+  const count=g.rounds[r]??={requests:0,valid:0,positive:0,pending:0,failed:0,duplicates:0,exact:0,bounded:0};count.requests++;
+  if(['QUEUED','RUNNING'].includes(row.state)){count.pending++;continue;}
+  if(row.state!=='SUCCEEDED'||receipt.outcome!=='valid'){count.failed++;continue;}
+  const mid=prov.measurement_id||row.experiment_id;if(g.seen.has(mid)){count.duplicates++;continue;}g.seen.add(mid);count.valid++;
+  const item={measurement_id:mid,experiment_id:row.experiment_id,candidate_id:spec.candidate_id,sample_id:receipt.sample_id,sequence:spec.sequence,round:spec.round,state:row.state,outcome:receipt.outcome};
+  if(assay==='supernatant_binding'){item.binding_detected=receipt.measurement.binding_detected;count.positive+=Number(item.binding_detected);}
+  else{const kd=receipt.measurement.kd;item.kd=kd;item.kd_nm={relation:kd.relation,unit:'nM'};for(const k of ['value','lower','upper'])if(k in kd)item.kd_nm[k]=kd[k]*units[kd.unit];count[kd.relation==='eq'?'exact':'bounded']++;}
+  g.measurements.push(item);
+ }
+ return {groups:[...groups.values()].map(({seen,...g})=>g),generated_at:Date.now()/1000};
+}
+function comparisonMedian(values){const v=[...values].sort((a,b)=>a-b),i=Math.floor(v.length/2);return v.length%2?v[i]:(v[i-1]+v[i])/2;}
+function comparisonNumber(v){if(v===0)return "0";return v>=10000||v<.01?v.toExponential(1):Number(v.toPrecision(3)).toString();}
+function comparisonPlot(gs,fast){
+ const rounds=[...new Set(gs.flatMap(g=>Object.keys(g.rounds)))].map(Number).sort((a,b)=>a-b);
+ if(!rounds.length)return '<p>暂无结果。</p>';
+ const width=Math.max(590,rounds.length*gs.length*76+90),height=360,left=66,right=20,top=30,bottom=68,plotH=height-top-bottom,plotW=width-left-right;
+ const perRound=plotW/rounds.length,perSession=perRound/gs.length;
+ const all=gs.flatMap(g=>g.measurements),kdValues=all.flatMap(m=>m.kd_nm?[m.kd_nm.value,m.kd_nm.lower,m.kd_nm.upper].filter(v=>v>0):[]);
+ let lo=fast?0:kdValues.length?Math.floor(Math.log10(Math.min(...kdValues))):0,hi=fast?100:kdValues.length?Math.ceil(Math.log10(Math.max(...kdValues))):3;
+ if(hi===lo){lo-=.5;hi+=.5;}
+ const y=v=>top+plotH*(1-((fast?v:Math.log10(v))-lo)/(hi-lo));
+ const center=(ri,si)=>left+perRound*ri+perSession*(si+.5);
+ let out=`<svg class="comparison-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${fast?'逐轮上清阳性率':'逐轮纯化定量散点'}"><text x="${left}" y="16" class="axis-title">${fast?'阳性率（%）':'Kd（nM，对数轴，越低越好）'}</text>`;
+ const ticks=fast?[0,25,50,75,100]:Array.from({length:Math.floor(hi-lo)+1},(_,i)=>lo+i).filter((_,i)=>i%Math.max(1,Math.ceil((hi-lo)/6))===0).map(v=>10**v);
+ for(const t of ticks){const yy=y(t);out+=`<line class="compare-gridline" x1="${left}" y1="${yy}" x2="${width-right}" y2="${yy}"/><text x="${left-8}" y="${yy+4}" text-anchor="end">${comparisonNumber(t)}</text>`;}
+ rounds.forEach((r,ri)=>{
+  out+=`<text x="${left+perRound*(ri+.5)}" y="${height-7}" text-anchor="middle">第 ${r} 轮</text>`;
+  if(ri)out+=`<line class="compare-divider" x1="${left+perRound*ri}" y1="${top}" x2="${left+perRound*ri}" y2="${top+plotH}"/>`;
+  gs.forEach((g,si)=>{
+   const x=center(ri,si),color=comparisonColor(g.session_id),count=g.rounds[r];
+   if(!count){out+=`<text x="${x}" y="${top+plotH-8}" text-anchor="middle">—</text>`;return;}
+   const title=esc(`${g.session_id} · 第 ${r} 轮 · 阳性 ${count.positive} / 有效 ${count.valid} · 待回 ${count.pending} · 失败 ${count.failed}`);
+   if(fast){
+    if(count.valid){const v=count.positive/count.valid*100,yy=y(v);out+=`<rect class="compare-bar" x="${x-perSession*.29}" y="${yy}" width="${perSession*.58}" height="${Math.max(.8,y(0)-yy)}" fill="${color}"><title>${title}</title></rect><text x="${x}" y="${yy-7}" fill="${color}" text-anchor="middle">${count.positive}/${count.valid}</text>`;}
+    else out+=`<text x="${x}" y="${top+plotH-8}" text-anchor="middle">暂无结果</text>`;
+   }else{
+    const samples=g.measurements.filter(m=>m.round===r),exact=samples.filter(m=>m.kd_nm.relation==='eq').map(m=>m.kd_nm.value);
+    for(const m of samples){const kd=m.kd_nm,xx=x+((comparisonHash(m.measurement_id)%10001)/10000-.5)*perSession*.65;
+     const tooltip=esc(`${g.session_id} · 第 ${r} 轮\n候选 ${m.candidate_id}\n样品 ${m.sample_id}\n实验 ${m.experiment_id}\n${m.sequence}\nKd ${JSON.stringify(m.kd)}`);
+     out+=`<g class="compare-sample" fill="${color}" stroke="${color}"><title>${tooltip}</title>`;
+     if(kd.relation==='interval'){out+=`<path d="M${xx},${y(kd.lower)} V${y(kd.upper)} M${xx-3},${y(kd.lower)} h6 M${xx-3},${y(kd.upper)} h6" fill="none" stroke-width="2"/>`;}
+     else{const yy=y(kd.value);if(kd.relation==='eq')out+=`<circle cx="${xx}" cy="${yy}" r="3.3" stroke="none" opacity=".72"/>`;else{const dir=['lt','le'].includes(kd.relation)?1:-1;out+=`<path d="M${xx},${yy+dir*5} L${xx-4},${yy-dir*3} L${xx+4},${yy-dir*3} Z" stroke="none"/>`;}}
+     out+='</g>';
+    }
+    if(exact.length){const median=comparisonMedian(exact);out+=`<path d="M${x-perSession*.24},${y(median)} h${perSession*.48}" stroke="${color}" stroke-width="3"><title>${esc(g.session_id)} · 精确值中位数 ${comparisonNumber(median)} nM</title></path>`;}
+    if(!samples.length)out+=`<text x="${x}" y="${top+plotH-8}" text-anchor="middle">暂无结果</text>`;
+   }
+   out+=`<text class="compare-count" x="${x}" y="${height-47}" text-anchor="middle" fill="${color}">${fast?`有效 ${count.valid}`:`${count.exact} 精 · ${count.bounded} 界`}</text><text class="compare-count" x="${x}" y="${height-31}" text-anchor="middle">${count.pending?`待回 ${count.pending} · `:''}失败 ${count.failed}</text>`;
+  });
+ });
+ if(!fast&&comparisonState.best){gs.forEach(g=>{let best=Infinity,path='',started=false;rounds.forEach((r,ri)=>{const values=g.measurements.filter(m=>m.round===r&&m.kd_nm.relation==='eq').map(m=>m.kd_nm.value);best=Math.min(best,...values);if(Number.isFinite(best)){const xx=left+perRound*ri,yy=y(best);path+=started?` V${yy}`:`M${xx},${yy}`;path+=` H${xx+perRound}`;started=true;}});out+=`<path class="compare-best-line" d="${path}" stroke="${comparisonColor(g.session_id)}" stroke-width="2" fill="none" stroke-dasharray="6 3"><title>${esc(g.session_id)} · 批末累计最低精确 Kd</title></path>`;});}
+ return out+'</svg>';
+}
+
+const pages=[['overview','总览'],['sessions','Sessions'],['requests','评估请求'],['tools','工具请求'],['todos','管理员待办'],['batches','交接清单'],['imports','结果导入'],['compare','对比分析'],['routes','路由与执行器']];
 let rendering=false, epoch=0, readController=new AbortController();
 const pageCursors={}, groupPages=new Map(), selectedGroups=new Map(), excluded=new Set();
 let previewToken=null;
@@ -31,8 +159,19 @@ async function render(){const mine=++epoch;readController.abort();readController
  $('#content').innerHTML='<p class="muted">正在读取页面摘要…</p>';await views[page]();
  }finally{if(mine===epoch||!authenticated){rendering=false;document.body.dataset.loading='false';}}}
 const views={
-async overview(){const r=await api('overview');if(page!=='overview')return;$('#content').innerHTML='<div class="cards">'+[['Sessions',r.sessions.length],['待交接',r.states.pending_handoff||0],['等待反馈',r.states.awaiting_feedback||0],['交接清单',r.batches]].map(([n,v])=>`<div class="card"><span>${n}</span><div class="number">${v}</div></div>`).join('')+'</div>'+panel('管理员待办',`<p>${r.pending_selection} 个请求待整理 · ${r.pending_send} 份清单待交出</p><button id="open-todos">进入管理员待办</button>`)+panel('运行中的发现流程',table(['Session / 方法','状态 / 轮次','已消费反馈'],r.sessions.map(x=>tr([esc(x.id)+'<br>'+esc(x.method),esc(x.state)+' · '+esc(x.round??'—')+(x.stale?' · 心跳陈旧':''),x.consumed]))));$('#open-todos').onclick=()=>{page='todos';safe(render)();};},
-async sessions(){const s=await api('sessions?view=summary');$('#content').innerHTML=panel('创建 Session',`<p class="muted">从预设创建；外部 session 也可以通过 --hub-url 自动注册。停止不撤销已经交接的实验。</p><div class="row"><label>名称<input id="new-id" value="run-${Date.now().toString(36)}"></label><label>预设<select id="new-preset">${Object.entries(s.presets).map(([k,v])=>`<option value="${k}">${esc({'mock-ldm':'脚本化 LDM 流程','mock-pure':'脚本化直接选择','candidate-panel':'候选清单任务'}[k]||v)}</option>`).join('')}</select></label><label>模型与任务配置<select id="new-profile">${(s.profiles||[]).filter(p=>!p.error).map(p=>`<option value="${esc(p.id)}">${esc(p.id)} · ${esc(p.model)}</option>`).join('')}</select></label><label>轮数<input id="new-rounds" type="number" value="2" min="1"></label><label>每轮实验数<input id="new-quota" type="number" value="4" min="1"></label></div><div class="row"><label>靶标<input id="new-target" value="hub-demo-target"></label><label>候选文件（panel 模式）<input id="new-candidates"></label><label>计划文件（panel 模式）<input id="new-schedule"></label><button id="create-session">创建</button></div>`)+panel('Sessions',table(['名称','方法 / 管理方式','状态','操作'],s.items.map(x=>tr([`<button class="link" data-session="${esc(x.id)}">${esc(x.id)}</button>`,esc(x.method)+'<br>'+ (x.managed?'Hub 创建':'外部注册'),esc(x.state),x.managed?`<button class="secondary" data-stop="${esc(x.id)}">请求停止</button>${x.method.startsWith('llm-')?` <button class="secondary" data-resume="${esc(x.id)}">恢复</button>`:''}`:'—']))))+'<div id="session-detail"></div>';$('#create-session').onclick=async()=>{try{await api('sessions/create',{id:$('#new-id').value,preset:$('#new-preset').value,profile:$('#new-profile').value,rounds:+$('#new-rounds').value,quota:+$('#new-quota').value,pool_size:Math.max(12,+$('#new-quota').value*2),target:$('#new-target').value,candidates:$('#new-candidates').value,schedule:$('#new-schedule').value});notice('Session 已创建');await views.sessions();}catch(e){notice(e.message,true);}};document.querySelectorAll('[data-stop]').forEach(b=>b.onclick=async()=>{try{await api(`sessions/${b.dataset.stop}/stop`,{});notice('已请求停止；实验记录保留');}catch(e){notice(e.message,true);}});document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=safe(async()=>{await api(`sessions/${b.dataset.resume}/resume`,{});notice('Session 已恢复');await views.sessions();}));document.querySelectorAll('[data-session]').forEach(b=>b.onclick=()=>showSession(b.dataset.session));},
+async tools(){
+ const available=await api('tools');if(page!=='tools')return;
+ $('#content').innerHTML=panel('工具请求',`<div class="row">
+ <label>Session<input id="tools-session"></label>
+ <label>工具<select id="tools-tool"><option value="">全部</option>${available.items.map(x=>`<option value="${esc(x.name)}">${esc(x.name)}</option>`).join('')}</select></label>
+ <label>状态<select id="tools-status"><option value="">全部</option><option value="queued">排队</option><option value="running">运行中</option><option value="completed">已完成</option><option value="partial">部分完成</option><option value="failed">失败</option></select></label>
+ <label>执行来源<select id="tools-source"><option value="">全部</option><option value="real">实际计算</option><option value="mock">Mock</option><option value="mixed">混合</option></select></label>
+ </div><div id="tools-list"></div><div id="tools-pager"></div>`)+`<div id="tools-detail"></div>`;
+ for(const key of ['session','tool','status','source'])$('#tools-'+key).onchange=safe(()=>refreshTools('0'));
+ await refreshTools('0');
+},
+async overview(){const r=await api('overview');if(page!=='overview')return;$('#content').innerHTML='<div class="cards">'+[['Sessions',r.sessions.length],['待交接',r.states.pending_handoff||0],['等待反馈',r.states.awaiting_feedback||0],['交接清单',r.batches]].map(([n,v])=>`<div class="card"><span>${n}</span><div class="number">${v}</div></div>`).join('')+'</div>'+panel('管理员待办',`<p>${r.pending_selection} 个请求待整理 · ${r.pending_send} 份清单待交出</p><button id="open-todos">进入管理员待办</button>`)+panel('发现流程与历史记录',table(['Session / 方法','状态 / 轮次','已消费反馈'],r.sessions.map(x=>tr([esc(x.id)+'<br>'+esc(x.method),esc(x.state)+' · '+esc(x.round??'—')+(x.stale?' · 心跳陈旧':''),x.consumed??'未知']))));$('#open-todos').onclick=()=>{page='todos';safe(render)();};},
+async sessions(){const s=await api('sessions?view=summary');$('#content').innerHTML=panel('创建 Session',`<p class="muted">从预设创建；外部 session 也可以通过 --hub-url 自动注册。停止不撤销已经交接的实验。</p><div class="row"><label>名称<input id="new-id" value="run-${Date.now().toString(36)}"></label><label>预设<select id="new-preset">${Object.entries(s.presets).map(([k,v])=>`<option value="${k}">${esc({'mock-ldm':'脚本化 LDM 流程','mock-pure':'脚本化直接选择','candidate-panel':'候选清单任务'}[k]||v)}</option>`).join('')}</select></label><label>模型与任务配置<select id="new-profile">${(s.profiles||[]).filter(p=>!p.error).map(p=>`<option value="${esc(p.id)}">${esc(p.id)} · ${esc(p.model)}</option>`).join('')}</select></label><label>轮数<input id="new-rounds" type="number" value="2" min="1"></label><label>每轮实验数<input id="new-quota" type="number" value="4" min="1"></label></div><div class="row"><label>靶标<input id="new-target" value="hub-demo-target"></label><label>候选文件（panel 模式）<input id="new-candidates"></label><label>计划文件（panel 模式）<input id="new-schedule"></label><button id="create-session">创建</button></div>`)+panel('Sessions',table(['名称','方法 / 管理方式','状态','操作'],s.items.map(x=>tr([`<button class="link" data-session="${esc(x.id)}">${esc(x.id)}</button>`,esc(x.method)+'<br>'+ (x.read_only?'只读链接 · '+esc(x.source_id):(x.managed?'Hub 创建':'外部注册')),esc(x.state),x.managed?`<button class="secondary" data-stop="${esc(x.id)}">请求停止</button>${x.method.startsWith('llm-')?` <button class="secondary" data-resume="${esc(x.id)}">恢复</button>`:''}`:'—']))))+'<div id="session-detail"></div>';$('#create-session').onclick=async()=>{try{await api('sessions/create',{id:$('#new-id').value,preset:$('#new-preset').value,profile:$('#new-profile').value,rounds:+$('#new-rounds').value,quota:+$('#new-quota').value,pool_size:Math.max(12,+$('#new-quota').value*2),target:$('#new-target').value,candidates:$('#new-candidates').value,schedule:$('#new-schedule').value});notice('Session 已创建');await views.sessions();}catch(e){notice(e.message,true);}};document.querySelectorAll('[data-stop]').forEach(b=>b.onclick=async()=>{try{await api(`sessions/${b.dataset.stop}/stop`,{});notice('已请求停止；实验记录保留');}catch(e){notice(e.message,true);}});document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=safe(async()=>{await api(`sessions/${b.dataset.resume}/resume`,{});notice('Session 已恢复');await views.sessions();}));document.querySelectorAll('[data-session]').forEach(b=>b.onclick=()=>showSession(b.dataset.session));},
 async requests(){
   $('#content').innerHTML=panel('评估请求总账',`<p class="muted">评价类型、交接方式和流程状态分别记录。已反馈不等于评价结果为阳性。</p><div class="row"><label>Session<input id="request-session"></label><label>交接方式<select id="request-delivery"><option value="">全部</option><option value="manual">管理员手工交接</option><option value="automatic">Hub 自动提交</option></select></label><label>流程状态<select id="request-state"><option value="">全部</option>${Object.entries(stateNames).map(([v,n])=>`<option value="${v}">${n}</option>`).join('')}</select></label><label>评价<input id="request-evaluation"></label><label>执行目标<input id="request-destination"></label></div><div id="request-table"></div><div id="request-pager"></div><div id="request-detail"></div>`);
   for(const node of document.querySelectorAll('[id^="request-"]'))if(node.matches('input,select'))node.oninput=debounce(()=>refreshRequests(''));
@@ -53,16 +192,7 @@ async batches(){
   await refreshBatches();
 },
 async imports(){const b=await api('batches?view=summary');$('#content').innerHTML=panel('导入评价结果',`<div class="row"><label>交接清单<input id="import-batch" list="batch-options"><datalist id="batch-options">${b.items.map(x=>`<option value="${esc(x.id)}">`).join('')}</datalist></label><label>CSV 文件<input type="file" id="import-file" accept=".csv"></label><label>报告引用<input id="report" value="CRO import"></label></div><label>CSV 内容</label><textarea id="csv" placeholder="粘贴 CSV 或选择文件"></textarea><details><summary>自定义列映射（JSON，可选）</summary><textarea id="mapping"></textarea></details><div class="row"><button id="preview-import">校验预览</button><button id="commit-import" disabled>确认导入</button></div><pre id="import-result">尚未校验</pre>`);$('#import-file').onchange=async e=>{$('#csv').value=await e.target.files[0].text();$('#commit-import').disabled=true;};const payload=()=>({batch_id:$('#import-batch').value,text:$('#csv').value,report_ref:$('#report').value,column_map:$('#mapping').value?JSON.parse($('#mapping').value):null});$('#preview-import').onclick=async()=>{try{importPreview=payload();const r=await api('imports/preview',importPreview);$('#import-result').textContent=pretty(r);$('#commit-import').disabled=!r.valid;}catch(e){notice(e.message,true);}};$('#commit-import').onclick=async()=>{try{if(pretty(payload())!==pretty(importPreview))throw Error('内容已变化，请重新预览');const r=await api('imports/commit',importPreview);$('#import-result').textContent=pretty(r);$('#commit-import').disabled=true;notice(r.committed?'结果已保存，等待 session 消费':'校验失败',!r.committed);}catch(e){notice(e.message,true);}};},
-async compare(){
-  const r=await api('comparisons?view=summary');
-  $('#content').innerHTML=panel('Session 结果比较',`<p class="muted">按靶标、条件、执行器配置及外部 / 模拟来源分组。上下界单独列出，不当作精确 Kd。</p><div class="row"><label>Session<input id="compare-session" placeholder="名称包含"></label><label>靶标<select id="compare-target"><option value="">全部</option>${[...new Set(r.groups.map(g=>g.target))].map(t=>`<option>${esc(t)}</option>`).join('')}</select></label><label>评价<select id="compare-evaluation"><option value="">全部</option>${[...new Set(r.groups.map(g=>g.evaluation))].map(t=>`<option>${esc(t)}</option>`).join('')}</select></label><label>来源<select id="compare-source"><option value="">全部</option><option value="mock">模拟结果</option><option value="real">真实</option></select></label><button id="compare-filter">筛选</button></div><div id="compare-table"></div>`)+ '<div id="compare-charts"></div>';
-  function draw(){
-    const groups=r.groups.filter(g=>g.session_id.includes($('#compare-session').value)&&(!$('#compare-target').value||g.target===$('#compare-target').value)&&(!$('#compare-evaluation').value||g.evaluation===$('#compare-evaluation').value)&&(!$('#compare-source').value||g.is_mock===($('#compare-source').value==='mock')));
-    $('#compare-table').innerHTML=table(['Session / 来源','评价 / 执行器','有效 / 待返回 / 失败','共享请求 / 独立测量','指标'],groups.map(g=>tr([esc(g.session_id)+'<br>'+source(g),esc(g.evaluation)+'<br>'+esc(g.provider),`${g.valid} / ${g.pending} / ${g.failed}`,`${g.shared} / ${g.unique_measurements}`,g.evaluation==='compute.score'?`${g.physical_executions} 次关联执行，${g.cache_hits} 次缓存命中`:g.positive_rate===null?`${g.exact_kd_count} 个精确 Kd，${g.bounded_kd_count} 个界限值`:(100*g.positive_rate).toFixed(1)+'% 阳性'])));
-    $('#compare-charts').innerHTML=groups.map(g=>panel(esc(g.session_id)+' · '+esc(g.evaluation)+' · '+(g.is_mock?'模拟结果':'外部结果'),barChart(g)+`<details><summary>条件、结果与统计</summary><pre>${esc(pretty(g))}</pre></details>`)).join('')||'<p>当前筛选没有可比较的结果。</p>';
-  }
-  $('#compare-filter').onclick=draw;draw();
-},
+async compare(){ await openComparison(); },
 async routes(){
   const [r,t]=await Promise.all([api('routes'),api('tasks')]);
   $('#content').innerHTML=panel('路由与执行器',`<p>配置版本 ${r.version}。通过配置文件统一设置评价路由和执行参数。</p>`+table(['评价','靶标','交接方式','执行目标','执行器'],r.routes.map(x=>tr([esc(x.evaluation),esc(x.target),x.delivery==='manual'?'管理员手工交接':'Hub 自动提交',esc(x.destination||x.provider),esc(x.provider)])))+`<label>选择配置文件<input id="config-file" type="file" accept=".json"></label><div class="row"><button id="validate-route" disabled>校验配置</button><button id="apply-route" disabled>应用配置</button></div><pre id="route-result">尚未选择配置文件</pre>`)+panel('任务评价能力',`<pre>${esc(pretty(t.items))}</pre>`);
@@ -72,27 +202,33 @@ async routes(){
   $('#apply-route').onclick=async()=>{try{if(validated!==pretty(config))throw Error('请先校验配置');await api('routes/apply',config);notice('新配置已应用，仅影响后续请求');await views.routes();}catch(e){notice(e.message,true);}};
 }
 };
-function barChart(g){const values=[['有效',g.valid],['待返回',g.pending],['失败',g.failed],['缺失评分',g.missing]];const max=Math.max(1,...values.map(x=>x[1]));let svg=`<svg class="chart" viewBox="0 0 600 150" role="img" aria-label="评估结果数量">`;values.forEach(([n,v],i)=>{svg+=`<text x="0" y="${i*34+20}">${n}</text><rect x="85" y="${i*34+4}" width="${v/max*440}" height="22" rx="3"/><text x="${95+v/max*440}" y="${i*34+20}">${v}</text>`;});return svg+'</svg>'+metricCharts(g);}
-function metricCharts(g){
-  let out=`<p class="muted">靶标 ${esc(g.target)} · 执行器 v${esc(g.provider_version)} · ${g.requests} 次请求 · ${g.unique_measurements} 个独立测量 · ${g.cache_hits} 次缓存命中</p>`;
-  const rates=[['结合阳性率',g.positive_rate],['请求失败率',g.failure_rate]].filter(x=>x[1]!==null);
-  if(rates.length){out+='<svg class="chart" viewBox="0 0 600 85" role="img" aria-label="阳性率与失败率">';rates.forEach(([n,v],i)=>{out+=`<text x="0" y="${i*35+20}">${n}</text><rect x="110" y="${i*35+4}" width="${v*380}" height="22" rx="3"/><text x="${120+v*380}" y="${i*35+20}">${(100*v).toFixed(1)}%</text>`;});out+='</svg>';}
-  if(g.exact_kd_count){const bins=g.kd_histogram,max=Math.max(1,...bins.map(b=>b.count));out+='<h3>精确 Kd 分布（log₁₀ M）</h3><svg class="chart" viewBox="0 0 600 160">';bins.forEach((b,i)=>{const x=40+i*500/bins.length;out+=`<rect x="${x}" y="${120-b.count/max*90}" width="${Math.max(2,450/bins.length)}" height="${b.count/max*90}"/><text x="${x}" y="145">${b.log10_molar}</text><text x="${x}" y="${115-b.count/max*90}">${b.count}</text>`;});out+=`</svg><p>精确值 ${g.exact_kd_count} 个；界限值 ${g.bounded_kd_count} 个，单独统计。</p>`;out+=trendChart(Object.entries(g.rounds).map(([r,v])=>[+r,-Math.log10(v)]),'逐轮最佳精确 Kd（−log₁₀ M）');}else if(g.evaluation==='purified_affinity'){out+=`<p>尚无精确 Kd；界限值 ${g.bounded_kd_count} 个。</p>`;}
-  const binary=Object.entries(g.binding_rounds||{}).map(([r,v])=>[+r,v.positive/v.valid*100]);
-  if(binary.length)out+=trendChart(binary,'逐轮结合阳性率（%，同条件的独立测量）');
-  return out;
-}
-function trendChart(points,title){
-  points.sort((a,b)=>a[0]-b[0]);if(!points.length)return '';
-  const xs=points.map(p=>p[0]),ys=points.map(p=>p[1]),xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys)-.5,ymax=Math.max(...ys)+.5;
-  const xy=points.map(([x,y])=>[60+(x-xmin)/Math.max(1,xmax-xmin)*450,135-(y-ymin)/(ymax-ymin)*100]);
-  let out=`<h3>${title}</h3><svg class="chart" viewBox="0 0 600 180" role="img" aria-label="${title}"><polyline points="${xy.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#407b60" stroke-width="2"/>`;
-  xy.forEach(([x,y],i)=>{out+=`<circle cx="${x}" cy="${y}" r="4"/><text x="${x}" y="${y-12}" text-anchor="middle">${ys[i].toFixed(2)}</text><text x="${x}" y="165" text-anchor="middle">第 ${xs[i]} 轮</text>`;});
-  return out+'</svg>';
-}
-async function showSession(id){try{activeSession=id;const s=await api('sessions/'+id);$('#session-detail').innerHTML=panel(esc(id),`<pre>${esc(pretty(s))}</pre><button id="load-artifacts">按需浏览对话、分支及产物</button><div id="artifacts"></div><pre id="artifact-text"></pre>`);$('#load-artifacts').onclick=async()=>{try{const r=await api(`sessions/${id}/artifacts`);$('#artifacts').innerHTML=r.items.map(x=>`<p><button class="link" data-artifact="${esc(x.path)}">${esc(x.path)}</button> <small>${x.size} bytes</small></p>`).join('')||'暂无记录';document.querySelectorAll('[data-artifact]').forEach(b=>b.onclick=async()=>{try{await showArtifact(id,b.dataset.artifact,0);}catch(e){notice(e.message,true);}});}catch(e){notice(e.message,true);}};}catch(e){notice(e.message,true);}}
+async function showSession(id){try{activeSession=id;const s=await api('sessions/'+id);$('#session-detail').innerHTML=panel(esc(id),`<div class="row"><span>工具调用 ${s.tool_accounting.requests}</span><span>实际执行 ${s.tool_accounting.executions}</span><span>缓存命中 ${s.tool_accounting.cache_hits}</span><span>失败或不可用 ${s.tool_accounting.failures}</span></div><pre>${esc(pretty(s))}</pre><button id="load-artifacts">按需浏览对话、分支及产物</button><div id="artifacts"></div><pre id="artifact-text"></pre>`);$('#load-artifacts').onclick=async()=>{try{const r=await api(`sessions/${id}/artifacts`);$('#artifacts').innerHTML=r.items.map(x=>`<p><button class="link" data-artifact="${esc(x.path)}">${esc(x.path)}</button> <small>${x.size} bytes</small></p>`).join('')||'暂无记录';document.querySelectorAll('[data-artifact]').forEach(b=>b.onclick=async()=>{try{await showArtifact(id,b.dataset.artifact,0);}catch(e){notice(e.message,true);}});}catch(e){notice(e.message,true);}};}catch(e){notice(e.message,true);}}
 safe(render)();
-async function tick(){try{if(!rendering&&authenticated&&!document.hidden){if(page==='overview')await views.overview();else if(page==='todos')await refreshTodos();else if(page==='requests')await refreshRequests();else if(page==='batches')await refreshBatches();}}catch(e){if(e.name!=='AbortError')$('#connection').textContent='连接中断；保留当前选择';}finally{setTimeout(tick,5000);}}
+async function tick(){try{if(!rendering&&authenticated&&!document.hidden){if(page==='overview')await views.overview();else if(page==='todos')await refreshTodos();else if(page==='requests')await refreshRequests();else if(page==='tools')await refreshTools();else if(page==='batches')await refreshBatches();else if(page==='compare')await refreshComparison();}}catch(e){if(e.name!=='AbortError')$('#connection').textContent='连接中断；保留当前选择';}finally{setTimeout(tick,5000);}}
+
+let toolVersion=0;
+async function refreshTools(cursor){
+ const version=++toolVersion;
+ if(cursor!==undefined)pageCursors.tools=cursor;
+ const q={cursor:pageCursors.tools||'0',session_id:$('#tools-session').value};
+ for(const key of ['tool','status','source'])q[key]=$('#tools-'+key).value;
+ const result=await api('tool-requests?'+new URLSearchParams(q));
+ if(page!=='tools'||version!==toolVersion)return;
+ const show={queued:'排队',running:'运行中',completed:'已完成',partial:'部分完成',failed:'失败',pending:'等待'};
+ $('#tools-list').innerHTML=table(['工具 / 请求','Session','来源','提交时间','状态 / 进度','耗时','缓存命中'],
+ result.items.map(x=>tr([`<button class="link" data-tool-detail="${esc(x.id)}">${esc(x.tool)}</button><br><small>${esc(x.id)}</small>`,
+ esc(x.session_id),esc(x.source),new Date(x.created_at*1000).toLocaleString(),
+ `${show[x.status]||esc(x.status)} · ${x.completed}/${x.candidates}${x.failures?' · '+x.failures+' 项失败或不可用':''}`,
+ `${x.elapsed_s.toFixed(1)} 秒`,x.cache_hits])));
+ pager('#tools-pager',result,refreshTools);
+ document.querySelectorAll('[data-tool-detail]').forEach(button=>button.onclick=safe(async()=>{
+ const id=button.dataset.toolDetail, result=await api('tool-requests/'+encodeURIComponent(id));
+ if(page==='tools')$('#tools-detail').innerHTML=panel(esc(id),table(['候选','状态','产物与关联评估','结果或错误'],
+ result.jobs.map(job=>tr([esc(job.candidate_id),show[job.status]||esc(job.status),
+ [job.structure_id,job.artifact_ref,job.report_ref,job.evaluation_ref].filter(Boolean).map(esc).join('<br>'),
+ `<pre>${esc(pretty(job.error??job.affinity_prediction??job.compute_score??job.physical_executions??''))}</pre>`]))));
+ }));
+}
 setTimeout(tick,5000);
 
 async function showArtifact(id,path,offset){

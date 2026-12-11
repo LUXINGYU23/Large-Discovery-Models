@@ -9,7 +9,10 @@ from experiment_service.service import canonical
 
 
 def collect(hub):
-    for session in hub.sessions():
+    for session in hub.sessions(local_only=True):
+        # Durable terminal evidence survives removal of run directories/processes.
+        if session['summary'].get('hub-status.json',{}).get('state') in {'completed','stopped','failed'}:
+            continue
         root = Path(session["run_dir"])
         summary = {"collected_at": time.time(), "available": root.is_dir()}
         for name in ("hub-status.json", "summary.json", "status.json", "budget.json"):
@@ -27,18 +30,29 @@ def collect(hub):
             except sqlite3.Error:
                 summary["controller_unavailable"] = True
         heart = summary.get("hub-status.json", {})
+        if not controller.is_file() and heart.get("method") == "sequence_bo":
+            identifiers = heart.get("ingested_ids", [])
+            if isinstance(identifiers, list) and all(isinstance(item, str) for item in identifiers):
+                summary["ingested_ids"] = identifiers
         summary["stale"] = heart.get("state") not in {"completed", "stopped", "failed"} and time.time()-heart.get("updated_at", 0) > 20
         with hub.store.tx() as db:
             db.execute("UPDATE hub_sessions SET summary=? WHERE id=?", (canonical(summary), session["id"]))
 
 
 def artifacts(hub, sid, *, path=None, offset=0, limit=200):
+    if hub.session(sid).get('read_only'):
+        if path is not None:
+            raise ValueError('Linked history exposes database records only, not arbitrary source files')
+        return {'items':[], 'read_only':True}
     root = Path(hub.session(sid)["run_dir"]).resolve()
+    private = hub.local_oracle.directory
     if path is None:
         allowed = {".json", ".jsonl", ".txt", ".log", ".csv", ".md"}
         items = []
         for item in root.rglob("*"):
-            if item.is_file() and item.suffix in allowed and item.resolve().is_relative_to(root):
+            resolved = item.resolve()
+            if (item.is_file() and item.suffix in allowed and resolved.is_relative_to(root)
+                    and not resolved.is_relative_to(private)):
                 relative = item.relative_to(root).as_posix()
                 if any(word in relative.lower() for word in ("credential", "secret", ".env", "token")):
                     continue
@@ -47,7 +61,7 @@ def artifacts(hub, sid, *, path=None, offset=0, limit=200):
                     break
         return {"items": items}
     resolved = (root/path).resolve()
-    if not resolved.is_relative_to(root) or not resolved.is_file():
+    if not resolved.is_relative_to(root) or resolved.is_relative_to(private) or not resolved.is_file():
         raise ValueError("artifact must be a file inside the registered run directory")
     if resolved.suffix not in {".json", ".jsonl", ".txt", ".log", ".csv", ".md"} or \
             any(word in str(path).lower() for word in ("credential", "secret", ".env", "token")):
@@ -66,7 +80,10 @@ def artifacts(hub, sid, *, path=None, offset=0, limit=200):
 def comparisons(hub, *, summary=False):
     from tasks.minibinder.feedback.contracts import MOLAR
     groups = {}
+    excluded = {s['id'] for s in hub.sessions() if s['config'].get('exclude_comparison')} if hasattr(hub,'sessions') else set()
     for row in hub.requests():
+        if row['session_id'] in excluded:
+            continue
         spec, provenance = row["spec"], row["provenance"]
         result = row.get("result") or {}
         receipt = result.get("receipt") or {}

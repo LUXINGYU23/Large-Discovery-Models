@@ -29,6 +29,15 @@ def main(argv=None):
     serve.add_argument("--tls-key")
     serve.add_argument("--config", type=Path, help="versioned routing and evaluation configuration")
     sessions = sub.add_parser("sessions").add_subparsers(dest="action", required=True)
+    sources = sub.add_parser('sources',help='Link compatible historical Hub databases read-only').add_subparsers(dest='action',required=True)
+    sources.add_parser('list')
+    for name in ('show','unlink'):
+        sources.add_parser(name).add_argument('id')
+    link = sources.add_parser('link')
+    link.add_argument('id')
+    link.add_argument('--db',required=True,help='absolute database path on the Hub server')
+    link.add_argument('--session',action='append',default=[],help='repeat to select sessions; omitted means all')
+    link.add_argument('--state',choices=('completed','stopped','failed'),help='explicit historical state when source lacks terminal evidence')
     sessions.add_parser("list")
     for name in ("show", "stop", 'resume'):
         sessions.add_parser(name).add_argument("id")
@@ -115,6 +124,15 @@ def main(argv=None):
     if c == "demo":
         from .demo import run
         result = run(args.data_dir, args.path)
+    elif c == 'sources':
+        if a=='list':
+            result=client.request('GET','/api/v1/sources')
+        elif a=='link':
+            result=client.request('PUT',f'/api/v1/sources/{args.id}',{'db':args.db,'sessions':args.session,'state':args.state})
+        elif a=='unlink':
+            result=client.request('POST',f'/api/v1/sources/{args.id}/unlink',{})
+        else:
+            result=client.request('GET',f'/api/v1/sources/{args.id}')
     elif c == "sessions":
         if a == "list":
             result = client.request("GET", "/api/v1/sessions")

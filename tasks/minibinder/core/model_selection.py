@@ -25,6 +25,8 @@ class ModelSettings:
     transfer: tuple = (0.5, 0.5, 0.5)
     affinity_noise: float = 0.5
     compute_noise: float = 0.5
+    use_compute_score: bool = True
+    fantasy_group: int = 1
 
     @classmethod
     def load(cls, path):
@@ -34,6 +36,10 @@ class ModelSettings:
         settings = asdict(cls(**body))
         if settings["model"] not in MODELS or settings["kernel"] not in KERNELS:
             raise ValueError(f"model must be one of {MODELS} and kernel one of {KERNELS}")
+        if type(settings["use_compute_score"]) is not bool:
+            raise ValueError("use_compute_score must be boolean")
+        if type(settings["fantasy_group"]) is not int or settings["fantasy_group"] < 1:
+            raise ValueError("fantasy_group must be a positive integer")
         sizes = settings["kmer_sizes"]
         if (not isinstance(sizes, (list, tuple)) or not sizes or
                 any(type(size) is not int or not 1 <= size <= 40 for size in sizes) or len(set(sizes)) != len(sizes)):
@@ -67,6 +73,7 @@ class ModelSelector:
         self.gp = MixedSequenceGP(settings.model, kernel, scores, transfer=settings.transfer,
                                   affinity_noise=settings.affinity_noise, compute_noise=settings.compute_noise)
         self.history = None
+        self.round_history = None
         self.cache_key = None
 
     def select(self, view, candidates, seed):
@@ -98,13 +105,16 @@ class ModelSelector:
             "affinity_cold_start": row["assay"] == AFFINITY and self.counts[AFFINITY] == 0,
         })
 
-    def rank(self, candidates, assay, round_number):
-        history = [obs for obs in self.history() if obs.candidate.payload["round"] < round_number]
+    def rank(self, candidates, assay, round_number, *, include_backups=False):
+        history = (self.round_history(round_number) if self.round_history is not None else
+                   [obs for obs in self.history() if obs.candidate.payload["round"] < round_number])
         data = [datum for obs in history if (datum := assay_datum(obs)) is not None]
         counts = Counter(row.channel for row in data)
         self.available_scores = {x: row.compute_score for x, row in self.features.items() if row.compute_score is not None}
         if self.score_snapshot is not None:
             self.available_scores.update(self.score_snapshot(round_number))
+        if not self.settings.use_compute_score:
+            self.available_scores = {}
         self.gp.set_scores(self.available_scores)
         self.counts = {FAST: counts[FAST], AFFINITY: counts[AFFINITY],
                        "censored_affinity": sum(row.value is None for row in data),
@@ -112,7 +122,7 @@ class ModelSelector:
         self.gp.fit(data)
         self.active_policy = "ucb"
         if self.fast_policy is not None:
-            self.plan(candidates, assay, round_number)
+            self.plan(candidates, assay, round_number, include_backups=include_backups)
             return
         means, variances = self.gp.predict([c.payload["sequence"] for c in candidates], assay)
         stds = np.sqrt(variances)
@@ -124,7 +134,7 @@ class ModelSelector:
         self.predictions = {candidate.candidate_id: (float(score), float(mean), float(std))
                             for candidate, score, mean, std in zip(candidates, scores, means, stds)}
 
-    def plan(self, candidates, assay, round_number):
+    def plan(self, candidates, assay, round_number, *, include_backups=False):
         affinity_rounds = [i for i, (kind, _) in enumerate(self.schedule.rounds, 1) if kind == AFFINITY]
         future_rounds = [i for i in affinity_rounds if i > round_number]
         anchors, anchor_quota = [], 0
@@ -141,8 +151,9 @@ class ModelSelector:
         sequences = [c.payload["sequence"] for c in candidates]
         families = [self.features[x].scaffold_id if x in self.features and self.features[x].scaffold_id else x
                     for x in sequences]
-        batch = plan_batch(self.gp, sequences, assay, self.schedule.rounds[round_number - 1][1],
+        quota = len(candidates) if include_backups else self.schedule.rounds[round_number - 1][1]
+        batch = plan_batch(self.gp, sequences, assay, quota,
                            policy=self.active_policy, beta=self.settings.beta, anchors=anchors,
-                           anchor_quota=anchor_quota, families=families)
+                           anchor_quota=anchor_quota, families=families, fantasy_group=self.settings.fantasy_group)
         self.predictions = {candidates[row.index].candidate_id: (row.score, row.mean, row.std) for row in batch}
         self.plan_order = {key: rank for rank, key in enumerate(self.predictions)}

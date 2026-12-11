@@ -36,9 +36,14 @@ export default function register(pi) {
       {type: "array", minItems: 1, items: candidate}],
     ["simulate_binding", "Submit or reuse a compute-only binding-score job for each registered candidate.",
       "candidate_ids", idList],
+    ["predict_complex", "Predict a complex for registered candidates and get its reusable structure ID.",
+      "candidate_ids", idList],
+    ["predict_affinity", "Estimate affinity on registered structures. This is a computational prediction.",
+      "structure_ids", idList],
     ["simulation_status", "Read compute-job status and available auxiliary scores.", "job_ids", idList],
   ];
   for (const [name, description, key, schema] of tools) {
+    if (process.env.MINIBINDER_MOCK_SEARCH === "1" && ["predict_complex", "predict_affinity"].includes(name)) continue;
     pi.registerTool({name, label: name, description, parameters: {type: "object", additionalProperties: false,
       properties: {[key]: schema}, required: [key]}, execute: (_id, args) => invoke(name, args)});
   }

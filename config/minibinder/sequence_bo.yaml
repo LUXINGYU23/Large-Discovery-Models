@@ -1,0 +1,19 @@
+name: minibinder_sequence_bo
+task: minibinder
+algorithm: sequence_bo
+mode: simulated_assays
+description: Scheduled sequence BO with synthetic feedback or installed Hub ipSAE and hidden PRODIGY routes.
+args:
+  method: sequence_bo
+  backend: mock
+  campaign-id: minibinder-sequence-bo
+  out-dir: runs/minibinder-sequence-bo
+  seed: 42
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-search: sequence
+  compute-policy: adaptive
+  compute-acquisition: local
+  compute-ceiling: 100000
+  information-threshold: 0.025
+  schedule: config/minibinder/six_round_schedule.json

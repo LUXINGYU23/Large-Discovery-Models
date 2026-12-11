@@ -1,0 +1,239 @@
+"""Online C32 decisions; shared finite rollout and durable Hub request reconciliation."""
+import json
+import math
+import os
+import time
+
+import numpy as np
+import torch
+
+from ldm_tts.engine.run_store import atomic_json_write
+from . import batch_rollout as light
+from .adaptive_sequence_bo import assay_history_row
+from .policy_simulation import FrozenPosterior
+from .priors import sequence_prior_means
+from .rollout import GaussianState, select_batch
+from .schedule import FAST, AFFINITY
+from .sequence_search import SequenceRepresentation, SequenceCovariance
+from ..repro.synthetic_mf.numeric_information_gp import fit, inputs
+
+VERSION = 'online-c32-purified-hits-v1'
+
+
+def decision_summary(values, threshold):
+    values = np.asarray(values, dtype=float)
+    if len(values) < 2 or not np.isfinite(values).all():
+        raise ValueError('finite paired estimates required')
+    mean = float(values.mean())
+    se = float(values.std(ddof=1) / math.sqrt(len(values)))
+    lo, hi = mean-1.96*se, mean+1.96*se
+    return dict(mean_gain_hits=mean, paired_se_hits=se, interval95_hits=[lo, hi],
+                gain_fraction=mean/96, denominator=96, threshold_hits=threshold,
+                execute=mean > threshold, uncertain=lo <= threshold <= hi,
+                decision='execute' if mean > threshold else 'gain_not_above_threshold',
+                unit='additional purified hits per whole C32 batch', paths=len(values))
+
+
+def fit_posterior(sequences, history, rep, args):
+    # Deterministic cumulative refit also makes crash recovery reproducible.
+    torch.manual_seed(args.seed)
+    vectors = torch.stack([rep.hard(s) for s in sequences])
+    gp = fit(history, args.bo_components, args.bo_fit_steps,
+             initial_corr=args.bo_prior_correlation,
+             base_kernels=[SequenceCovariance(rep, 2**q) for q in range(args.bo_components)],
+             inducing_sites=vectors[torch.linspace(0, len(vectors)-1, min(12, len(vectors))).long()],
+             input_values=vectors, channel_means=sequence_prior_means(args), target_sd=.2,
+             prior_matrix=args.bo_prior_matrix)
+    with torch.no_grad():
+        gp(inputs(vectors[:1], 0, vector=True))
+    return FrozenPosterior(gp)
+
+
+def choose_wet(posterior, rep, support, seen, number, args, quota=32):
+    """Identical finite policy to the rollout, including no fantasy for final hit probability."""
+    n = len(support)
+    mean, covariance = light.joint(posterior, rep, support+support, [1]*n+[2]*n)
+    channel = 1 if number <= 3 else 2
+    blocked = {i for i, s in enumerate(support) if s in seen[channel]}
+    ids = select_batch(GaussianState(mean, covariance), n, channel, quota, blocked,
+                       final=number == 6, group=args.bo_wet_group,
+                       final_policy=args.bo_final_policy, hit_pkd=7.,
+                       pessimistic_quantile=args.bo_pessimistic_quantile)
+    return [support[i] for i in ids]
+
+
+def reconcile(current, kind, oracle, save, ingest):
+    """Persist the whole list before this call. PUT retries have deterministic IDs.
+
+    All IDs are submitted before collecting, allowing Hub workers to run in parallel.
+    A crash between PUT and saving its ID is harmless. Ingest and checkpoint are
+    atomic at the client; re-collecting a receipt cannot duplicate a history row.
+    """
+    batch = current[kind]
+    evaluation = 'compute.score' if kind == 'pending_c' else current['assay']
+    for sequence in batch['sequences']:
+        if sequence not in batch['ids']:
+            batch['ids'][sequence] = oracle.submit(sequence, evaluation)
+            save()
+    for sequence in batch['sequences']:
+        if sequence in batch['results']:
+            continue
+        result = oracle.collect(batch['ids'][sequence], sequence, evaluation)
+        ingest(sequence, result, batch['ids'][sequence])
+        batch['results'][sequence] = result
+        save()
+
+
+def run(args, schedule, initial, oracle, features=None):
+    if not hasattr(oracle, 'submit') or not hasattr(oracle, 'collect'):
+        raise ValueError('C32 online requires a durable submit/collect evaluation provider')
+    if tuple(schedule.rounds) != ((FAST, 32),)*3+((AFFINITY, 32),)*3:
+        raise ValueError('C32 utility requires six rounds of 32')
+    path = args.out_dir / 'sequence-bo-progress.json'
+    rep = SequenceRepresentation(args.bo_kernel, features, args.model_cache, args.encoder_device)
+    if path.exists():
+        state = json.loads(path.read_text(encoding='utf-8'))
+        if state.get('version') != VERSION:
+            raise ValueError('cannot resume a different decision implementation')
+    else:
+        state = dict(version=VERSION, completed_rounds=[], current=None, history=[],
+                     sequences=list(dict.fromkeys(r.sequence for r in initial if r.round == 1)),
+                     compute_attempts=0, model_version=0, target_value_scale='absolute_pKd',
+                     compute_stop_rule='remaining_rounds_batch', decision_version=VERSION,
+                     search='discrete_local', started_at=time.time(),
+                     features={s:dict(scaffold_id=f.scaffold_id, alignment=f.alignment)
+                               for s, f in rep.features.items()})
+    if not state['sequences']:
+        raise ValueError('initial sequences required')
+    emit = getattr(args, 'bo_event_log', lambda *a, **k: None)
+
+    def save():
+        state['updated_at'] = time.time()
+        for attempt in range(6):
+            try:
+                atomic_json_write(path, state)
+                break
+            except PermissionError:
+                if os.name != 'nt' or attempt == 5:
+                    raise
+                time.sleep(.05*(attempt+1))
+        if hasattr(args, 'bo_status'):
+            args.bo_status.update(round=(state['current'] or {}).get('round', len(state['completed_rounds'])),
+                                  compute_attempts=state['compute_attempts'],
+                                  ingested_ids=[r['id'] for r in getattr(oracle, 'receipts', [])])
+
+    def add(sequence, channel, result):
+        if sequence not in state['sequences']:
+            state['sequences'].append(sequence)
+        i = state['sequences'].index(sequence)
+        if result is not None:
+            row = ([i, 0, result, -math.inf, math.inf] if channel == 0 else
+                   assay_history_row(i, sequence, FAST if channel == 1 else AFFINITY, result))
+            state['history'].append(row)
+
+    def seen_sets():
+        result = {0:set(), 1:set(), 2:set()}
+        for r in state['completed_rounds'] + ([state['current']] if state['current'] else []):
+            result[0].update(c['sequence'] for c in r['calls'])
+            result[1 if r['assay'] == FAST else 2].update(w['sequence'] for w in r['wet'])
+        return result
+
+    def refit(number):
+        t = time.monotonic()
+        posterior = fit_posterior(state['sequences'], state['history'], rep, args)
+        state['model_version'] += 1
+        emit('refit', round=number, model_version=state['model_version'],
+             training_counts={str(c):sum(r[1] == c for r in state['history']) for c in range(3)},
+             correlations=posterior.model.correlations(),
+             covariance=posterior.model.covariance_diagnostics(),
+             compute_attempts=state['compute_attempts'], elapsed_s=time.monotonic()-t)
+        return posterior
+
+    save()
+    while len(state['completed_rounds']) < len(schedule.rounds):
+        number = len(state['completed_rounds'])+1
+        assay, quota = schedule.rounds[number-1]
+        oracle.begin_round(number)
+        if state['current'] is None:
+            state['current'] = dict(round=number, assay=assay, calls=[], wet=[], decisions=[], phase='compute')
+            save()
+        current = state['current']
+        if current['phase'] == 'compute_wait':
+            def ingest_c(sequence, score, request_id):
+                add(sequence, 0, score)
+                state['compute_attempts'] += 1
+                current['calls'].append(dict(sequence=sequence, score=score, request_id=request_id,
+                                             decision_index=len(current['decisions'])))
+            reconcile(current, 'pending_c', oracle, save, ingest_c)
+            current['phase'] = 'compute'
+            del current['pending_c']
+            save()
+            # Start a fresh decision only after all 32 results (including failures) arrive.
+            continue
+        if current['phase'] == 'compute':
+            posterior = refit(number)
+            seen = seen_sets()
+            seed = args.seed*1000000+number*10000+len(current['decisions'])*100
+            remaining = args.compute_ceiling-state['compute_attempts']
+            if remaining < 32:
+                decision = dict(execute=False, decision='compute_protection_ceiling',
+                                mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits)
+                support = light.representatives(posterior, rep, state['sequences'], [], [], args, seed, size=512)
+            else:
+                t = time.monotonic()
+                batch, records, search, proposals = light.kg_batch(
+                    posterior, rep, state['sequences'], seen[0], args, seed)
+                if len(set(batch)) != 32 or set(batch) & seen[0]:
+                    raise ValueError('C32 must contain 32 new distinct computation requests')
+                search_s = time.monotonic()-t
+                t = time.monotonic()
+                support = light.representatives(posterior, rep, state['sequences'], batch, proposals, args, seed+1, size=512)
+                support_s = time.monotonic()-t
+                t = time.monotonic()
+                artifact = args.out_dir / 'c32' / f'round-{number}-decision-{len(current["decisions"])+1:04d}.json'
+                try:
+                    problem = light.build_problem(posterior, rep, support, batch, seen, number, args)
+                    paths, elapsed = light.bounded_evaluate(problem, args.batch_oracle_count, seed+2,
+                                                           deadline_seconds=60-(time.monotonic()-t))
+                    decision = decision_summary([p['gain_hits'] for p in paths], args.batch_gain_threshold_hits)
+                    atomic_json_write(artifact, dict(support=support, c32=batch, selection=records, search=search,
+                                                     paths=paths, decision=decision))
+                except TimeoutError as exc:
+                    decision = dict(execute=False, decision='time_protection_not_convergence',
+                                    mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits,
+                                    error=str(exc))
+                    atomic_json_write(artifact, dict(support=support, c32=batch, decision=decision))
+                decision.update(c32=batch, estimate_s=time.monotonic()-t, search_s=search_s,
+                                support_s=support_s, artifact=str(artifact), model_version=state['model_version'])
+            current['decisions'].append(decision)
+            current['support'] = support
+            emit('batch_compute_decision', round=number, compute_attempts=state['compute_attempts'], **decision)
+            print(f"round {number} | C32 gain={decision['mean_gain_hits']} | threshold={args.batch_gain_threshold_hits} | {decision['decision']}", flush=True)
+            if decision['execute']:
+                current['phase'] = 'compute_wait'
+                current['pending_c'] = dict(sequences=decision['c32'], ids={}, results={})
+                save()  # Entire accepted batch exists before any Hub submission.
+                continue
+            current['stop'] = decision['decision']
+            chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
+            current['pending_wet'] = dict(sequences=chosen, ids={}, results={})
+            current['phase'] = 'wet_wait'
+            current['final_policy'] = args.bo_final_policy if number == 6 else None
+            current['final_fantasy'] = None if args.bo_final_policy == 'hit_probability' else args.bo_final_policy
+            save()
+            emit('wet_submitted', round=number, assay=assay, count=len(chosen),
+                 compute_attempts=state['compute_attempts'], final_policy=current['final_policy'])
+        if current['phase'] == 'wet_wait':
+            def ingest_wet(sequence, measurement, request_id):
+                add(sequence, 1 if assay == FAST else 2, measurement)
+                current['wet'].append(dict(sequence=sequence, measurement=measurement, request_id=request_id))
+            reconcile(current, 'pending_wet', oracle, save, ingest_wet)
+            current['phase'] = 'completed'
+            del current['pending_wet']
+            state['completed_rounds'].append(current)
+            state['current'] = None
+            save()
+            print(f"round {number} completed: {len(current['calls'])} calculations; {len(current['wet'])} assays", flush=True)
+    return dict(seed=args.seed, policy=args.compute_policy, compute_attempts=state['compute_attempts'],
+                rounds=state['completed_rounds'], sequence_count=len(state['sequences']),
+                search='discrete_local', decision_version=VERSION, elapsed_s=time.time()-state['started_at'])

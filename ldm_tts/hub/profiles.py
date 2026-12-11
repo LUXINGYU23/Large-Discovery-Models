@@ -25,6 +25,17 @@ def read_profile(directory, name, *, preflight=False):
             raise ValueError(f'profile {key} must be a positive integer')
     if data.get('max_calls_per_turn') is not None and (type(data['max_calls_per_turn']) is not int or data['max_calls_per_turn']<1):
         raise ValueError('max_calls_per_turn must be a positive integer')
+    budget = data.get("compute_screen_budget")
+    if budget is not None and (type(budget) is not int or budget < 1):
+        raise ValueError("compute_screen_budget must be a positive integer")
+    if "screened_handoff" in data:
+        from tasks.minibinder.feedback.contracts import validate_method_name
+        handoff = data["screened_handoff"]
+        if (budget is None or not isinstance(handoff, dict) or set(handoff) != {"directory", "methods"}
+                or not isinstance(handoff["directory"], str) or not Path(handoff["directory"]).is_absolute()
+                or not isinstance(handoff["methods"], list) or len(handoff["methods"]) != 3
+                or len({validate_method_name(method) for method in handoff["methods"]}) != 3):
+            raise ValueError("screened_handoff requires an absolute directory, three methods and a compute budget")
     if data.get('api_key'):
         raise ValueError('use api_key_env or api_key_file, not inline credentials')
     if preflight:

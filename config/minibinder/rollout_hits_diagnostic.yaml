@@ -1,0 +1,25 @@
+name: minibinder_purified_hits_diagnostic
+task: minibinder
+algorithm: sequence_bo
+mode: offline_diagnostic
+description: Public posterior diagnostics of three-round purified hit fraction; no Hub requests.
+args:
+  method: sequence_bo
+  backend: prodigy
+  bo-diagnostic: rollout
+  rollout-utility: purified_hit_fraction
+  rollout-horizons: [remaining_rounds]
+  rollout-sizes: [256, 512, 1024]
+  rollout-paths: [8, 32, 128]
+  bo-final-policy: pessimistic_hit
+  bo-hit-kd-nm: 100
+  bo-pessimistic-quantile: 0.1
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-fit-steps: 80
+  bo-prior-correlation: 0.1
+  bo-prior-pkd: 6
+  bo-prior-binding-probability: 0.1
+  compute-cost: 1
+  quantitative-cost: 4000
+  seed: 42

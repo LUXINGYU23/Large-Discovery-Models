@@ -5,9 +5,10 @@ import os
 import threading
 import time
 from contextlib import ExitStack
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
+from ldm_tts.async_runtime.wire import digest
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import (HarnessClient, HarnessProfile, HarnessSubmissionContract,
     HarnessSubmissionValidation, HarnessSubmissionError, HarnessTurn, HarnessLimits,
@@ -19,14 +20,41 @@ from ldm_tts.harness.research_runtime import ResearchCoordinator, main_research_
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
 from ldm_tts.hub.profiles import credential
 from ldm_tts.hub.client import SessionStopped
+from .compute_search import ComputeSearch
 from .protocol import make_candidate
+
+
+def validate_shortlist(request, catalog, count, *, previously_assayed=None, max_attempts):
+    def retry(code, message):
+        return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', code, message),))
+
+    chosen = request.submission.get('candidate_ids')
+    if not isinstance(chosen, list) or len(chosen) != count or any(not isinstance(cid, str) for cid in chosen):
+        return retry('invalid_candidates', f'submit exactly {count} candidate IDs')
+    missing = [cid for cid in dict.fromkeys(chosen) if cid not in catalog]
+    if missing:
+        return retry('invalid_candidates', f'register these IDs in the active round before submission: {", ".join(missing)}')
+
+    seen = set(previously_assayed or ())
+    collisions = []
+    for cid in chosen:
+        sequence = catalog[cid]['sequence']
+        if sequence in seen:
+            collisions.append(cid)
+        seen.add(sequence)
+    if collisions:
+        if previously_assayed is None or request.attempt_index < max_attempts:
+            return retry('repeated_sequences', f'replace repeated sequences at IDs: {", ".join(collisions)}')
+        return HarnessSubmissionValidation('accept', receipt='Accepted as repeat assays: ' + ', '.join(collisions))
+    return HarnessSubmissionValidation('accept')
 
 
 class CallBudget:
     """Durable authorization before each provider call, including retries and recovery."""
-    def __init__(self,path,maximum,seconds,*,rounds=1,per_turn=None):
+    def __init__(self,path,maximum,seconds,*,rounds=1,per_turn=None,active_only=False):
         self.path,self.maximum,self.seconds=path,maximum,seconds
         self.rounds,self.per_turn=rounds,per_turn
+        self.active_only=active_only
         self.lock=threading.RLock()
         self.state=json.loads(path.read_text()) if path.exists() else {'started_at':time.time(),'calls':{}}
         atomic_json_write(path,self.state)
@@ -51,7 +79,24 @@ class CallBudget:
 
     @property
     def expired(self):
+        if self.active_only:
+            since = self.state.get("active_since")
+            return since is not None and self.state.get("active_seconds", 0) + time.time() - since >= self.seconds
         return time.time()-self.state['started_at']>=self.seconds
+
+    def start_research(self):
+        if self.active_only:
+            with self.lock:
+                self.state.setdefault("active_since", time.time())
+                atomic_json_write(self.path, self.state)
+
+    def finish_research(self):
+        if self.active_only:
+            with self.lock:
+                since = self.state.pop("active_since", None)
+                if since is not None:
+                    self.state["active_seconds"] = self.state.get("active_seconds", 0) + time.time() - since
+                    atomic_json_write(self.path, self.state)
 
 
 class RealAgentPanel:
@@ -62,10 +107,18 @@ class RealAgentPanel:
         from .simulation_bridge import simulation_socket
         self.args,self.tools,self.directory,self.selector=args,tools,directory,selector
         self.profile=json.loads(args.agent_profile.read_text())
+        self.optional_public_compute = self.profile.get("optional_public_compute", False)
+        self.allow_assay_repeats = self.optional_public_compute and args.llm_agent == 'pure'
+        plan = getattr(args, "search_plan", None)
+        self.compute_search = (ComputeSearch(directory / "compute-search.json", plan, tools,
+                                            require_score=getattr(args, "require_scored_search", False))
+                               if plan else None)
+        self.compute_checkpoint = None
         self.root=directory/'research'
         self.root.mkdir(parents=True,exist_ok=True)
         self.budget=CallBudget(directory/'llm-budget.json',self.profile['max_provider_calls'],self.profile['wall_time_seconds'],
-                              rounds=len(tools.schedule.rounds),per_turn=self.profile.get('max_calls_per_turn'))
+                              rounds=len(tools.schedule.rounds),per_turn=self.profile.get('max_calls_per_turn'),
+                              active_only=bool(getattr(args, "compute_screen_budget", None)))
         self.history=None
         self.active=[]
         self.lock=threading.RLock()
@@ -108,11 +161,18 @@ class RealAgentPanel:
     def dispatch(self,name,arguments):
         with self.lock:
             self.check()
+            if self.compute_search or self.optional_public_compute:
+                if name not in {'register_candidates', 'simulate_binding', 'simulation_status'}:
+                    raise ValueError('only public ipSAE scoring is available in this benchmark')
+                if self.compute_search and name == 'simulate_binding':
+                    self.compute_search.authorize(self.number, arguments['candidate_ids'], through=self.compute_checkpoint)
             if name=='register_candidates':
                 rows=arguments['candidates']
                 if any(r.get('round')!=self.number for r in rows):
                     raise ValueError('register candidates only for the active research round')
-                previous={r['sequence'] for r in self.tools.state['candidates'].values() if r['round']!=self.number}
+                previous = set() if self.allow_assay_repeats else {
+                    r['sequence'] for r in self.tools.state['candidates'].values() if r['round'] != self.number
+                }
                 for row in rows:
                     candidate=make_candidate(row['candidate_id'],row['sequence'],self.tools.target,self.number,
                                              assay=self.tools.schedule.assay(self.number))
@@ -120,27 +180,41 @@ class RealAgentPanel:
                         raise ValueError('sequence already belongs to an earlier round')
                 if len(self.tools.catalog(self.number))+len(rows)>self.profile.get('max_candidates_per_round',1000):
                     raise ValueError('candidate registration budget exceeded')
-            if name not in {'register_candidates','simulate_binding','simulation_status'}:
+            if name not in {'register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity'}:
                 raise ValueError('tool not available to research Agent')
             result=self.tools.dispatch(name,arguments)
             # Brief coalescing avoids spending another LLM call just to poll a fast evaluation.
             # Longer computations retain the same asynchronous jobs and status tool.
-            if name=='simulate_binding':
+            if name in {'simulate_binding','predict_complex','predict_affinity'}:
                 deadline=time.monotonic()+2
                 while any(r['status']=='pending' for r in result['jobs']) and time.monotonic()<deadline:
                     time.sleep(.1)
-                    result=self.tools.status([r['job_id'] for r in result['jobs']])
+                    pending = [r['job_id'] for r in result['jobs'] if r['status']=='pending']
+                    updates = {r['job_id']: r for r in self.tools.status(pending)['jobs']}
+                    result['jobs'] = [updates.get(r['job_id'],r) for r in result['jobs']]
+            if self.compute_search:
+                result['compute_search_progress'] = self.compute_search.progress(self.number)
+                result['compute_search_progress']['checkpoint_target'] = self.compute_checkpoint
             with (self.directory/'agent-tools.jsonl').open('a',encoding='utf-8') as f:
                 f.write(json.dumps({'round':self.number,'tool':name,'arguments':arguments,'result':result})+'\n')
             return result
 
     def make_profiles(self,root,ids):
         root.mkdir(parents=True,exist_ok=True)
+        tools = ('The score and assay feedback are synthetic. Use the prescribed compute batches and wait '
+                 'for each batch before proposing the next one. ' if self.compute_search else
+                 'Use predict_complex to request a structure and predict_affinity to inspect its predicted affinity. '
+                 'Batch all candidates in one registration and one scoring call. Avoid repeated optimization within a turn. ')
+        if self.optional_public_compute:
+            tools = ('The assay feedback is simulated. Calling simulate_binding for public ipSAE is optional. '
+                     'Choose whether, when and for how many candidates to request it. '
+                     'You may submit candidates that have no public score. ')
         instructions=('Design valid 40-100 amino-acid single-chain minibinders. Follow the task context. '
-            'Register new candidates, use simulate_binding and simulation_status as needed. '
+            'Register candidates before using tools or submitting them. '
+            + tools +
+            'Use simulation_status for pending tool jobs. '
             'Computational scores are auxiliary evidence, never real assays. Do not infer unobserved truth. '
             'Finish by calling submit_designs with candidate_ids. Respect required candidate count and round. '
-            'Batch all candidates in one registration and one scoring call. Avoid repeated optimization within a turn. '
             'The task instructions are already provided; do not reread them from files. '
             'Preserve distinct hypotheses and use the returned experimental feedback. '+self.profile['task_description'])
         (root/'agent.md').write_text(instructions,encoding='utf-8')
@@ -149,10 +223,19 @@ class RealAgentPanel:
     def client(self,root,profiles,contract,sources=None):
         p=self.profile
         extension=Path(__file__).parents[1]/'resources/harness/simulation.mjs'
-        tool_names=('register_candidates','simulate_binding','simulation_status')
+        tool_names=('register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity')
         budgets={'web_search':0,'web_fetch':0,'read':8,'write':8,'bash':8,
-                 'register_candidates':8,'simulate_binding':8,'simulation_status':16}
+                 'register_candidates':8,'simulate_binding':8,'simulation_status':16,
+                 'predict_complex':8,'predict_affinity':8}
         budgets.update(p.get('tool_budgets',{}))
+        if self.compute_search or self.optional_public_compute:
+            tool_names = tool_names[:3]
+            budgets.pop('predict_complex', None)
+            budgets.pop('predict_affinity', None)
+        if self.compute_search:
+            batches = max(phase['batches'] for phase in self.compute_search.plan)
+            budgets.update(register_candidates=batches + 8, simulate_binding=batches + 8,
+                           simulation_status=2 * batches + 8)
         config=PiHarnessConfig(artifact_root=Path('/artifacts'),profiles=profiles,campaign_id=self.args.campaign_id,
             task_id='minibinder',case_id=self.tools.target,seed=self.args.seed,submission_contract=contract,
             base_url=p['base_url'],model=p['model'],guest_runtime=PiGuestRuntime(**p['guest_runtime']),
@@ -162,7 +245,8 @@ class RealAgentPanel:
             provider_request_body={'max_output_tokens':p['max_output_tokens']},fork_sources=sources or {})
         command=pi_sidecar_command(root,p['sidecar_image'],cache_root=Path(p['cache_root']),
             mounts=((extension.parent,'/task_tools',True),(self.socket.parent,'/worker',False)),
-            environment={'MINIBINDER_SIM_SOCKET':'/worker/simulation.sock'})
+            environment={'MINIBINDER_SIM_SOCKET':'/worker/simulation.sock',
+                         **({'MINIBINDER_MOCK_SEARCH':'1'} if self.compute_search or self.optional_public_compute else {})})
         client=HarnessClient(command,api_key=credential(p),config=config,response_timeout_seconds=p['turn_seconds']+60)
         with self.clients_lock:
             self.active.append(client)
@@ -183,6 +267,13 @@ class RealAgentPanel:
             return self.tools.frozen(number)
         self.number,self.busy=number,True
         try:
+            submissions = self.directory / f"round-{number}-agent-submissions.json"
+            if submissions.is_file() and (self.allow_assay_repeats or getattr(self.args, "compute_screen_budget", None)):
+                records = json.loads(submissions.read_text(encoding="utf-8"))
+                chosen = self.submitted_ids(records)
+                self.budget.finish_research()
+                return self.freeze_proposals(number, chosen)
+            self.budget.start_research()
             return self.research(number)
         except Exception as exc:
             if (self.directory/'hub-stop.json').exists():
@@ -191,22 +282,41 @@ class RealAgentPanel:
                 raise RuntimeError('LLM research-stage budget exhausted; records preserved, no scripted fallback') from exc
             raise
         finally:
+            self.budget.finish_research()
             self.busy=False
             with self.clients_lock:
                 self.active=[]
 
     def research(self,number):
         self.check()
+        observed = self.round_history(number) if getattr(self, "round_history", None) else self.history()
         history=[{'candidate_id':o.candidate_id,'sequence':o.candidate.payload['sequence'],
                   'round':o.candidate.payload['round'],'receipt':o.evaluation.metadata.get('receipt')}
-                 for o in self.history() if o.candidate.payload['round']<number]
+                 for o in observed if o.candidate.payload['round']<number]
         context={'task':self.profile['task_description'],'target':self.tools.target,'round':number,
                  'assay':self.tools.schedule.assay(number),'feedback':history,
                  'reference_candidates':self.profile.get('reference_candidates',[]),
                  'registered_candidates':self.tools.catalog(number),
+                 'compute_screen_budget':getattr(self.args, 'compute_screen_budget', None),
                  'provider_requests_per_round':self.profile['max_provider_calls']//len(self.tools.schedule.rounds),
                  'provider_requests_per_turn':self.profile.get('max_calls_per_turn'),
                  'instructions':'Use register_candidates before querying scores. Batch required candidates in one registration and one scoring call, then submit_designs; do not keep searching after receiving scores. Use unique IDs prefixed by your role and round. No future assay results are available.'}
+        if self.compute_search:
+            pool = self.compute_search.public_catalog(number, (row['sequence'] for row in history))
+            scores = self.tools.training_scores(number - 1)
+            context.update(compute_search=self.compute_search.plan[number - 1],
+                           previous_compute_candidates=[{**row, 'compute_score': scores.get(row['sequence'])} for row in pool.values()],
+                           instructions=('Complete scheduled compute batches with new registered sequences. '
+                                         'Wait for results between batches and use them to propose the next. '
+                                         'Follow the checkpoint target for this turn. '
+                                         'A missing compute score still consumes one scheduled attempt.'))
+        elif self.optional_public_compute:
+            context.update(instructions=('Use distinct sequences and prefer sequences not previously sent to this assay. '
+                                         'A sequence from another assay may be used. If validation flags duplicates, '
+                                         'register replacements and resubmit them. '
+                                         'Public ipSAE is optional, including for submitted candidates. '
+                                         'You can request it when it would change a decision, or submit without using it.'),
+                           previous_compute_candidates=self.tools.training_scores(number - 1))
         # Freeze turn inputs on disk so an interrupted turn has exactly the same input digest.
         context_path=self.directory/f'round-{number}-agent-context.json'
         if context_path.exists():
@@ -215,16 +325,19 @@ class RealAgentPanel:
             atomic_json_write(context_path,context)
         quota=self.tools.schedule.rounds[number-1][1]
         pure=self.args.llm_agent=='pure'
-        count=quota if pure else max(quota,self.profile['candidates_per_branch'])
+        backups = min(8, self.args.compute_screen_budget - quota) if pure and self.tools.allow_backups else 0
+        count=quota + backups if pure else max(quota,self.profile['candidates_per_branch'])
+        max_attempts = 16 if self.compute_search else 3
         contract=HarnessSubmissionContract('minibinder_designs','submit_designs',{
             'type':'object','additionalProperties':False,'required':['candidate_ids'],
-            'properties':{'candidate_ids':{'type':'array','minItems':count,'maxItems':count,
-                                         'items':{'type':'string'}}}},max_validation_attempts=3)
-        ids=('researcher',) if pure else tuple(f'proposal_{i}' for i in range(4))
+            'properties':{'candidate_ids':{'type':'array','minItems':0 if self.compute_search else count,'maxItems':count,
+                                         'items':{'type':'string'}}}},max_validation_attempts=max_attempts)
+        direct = pure
+        ids=('researcher',) if direct else tuple(f'proposal_{i}' for i in range(4))
         profiles=self.make_profiles(self.root,ids)
         prepared=coordinator=None
-        root=self.root/'direct' if pure else self.root
-        if pure:
+        root=self.root/'direct' if direct else self.root
+        if direct:
             profiles=self.make_profiles(root,ids)
             sources={}
         else:
@@ -244,32 +357,99 @@ class RealAgentPanel:
             cursor=sources[role].history_cursor if sources else len([r for r in history if r['round']<number-1])
             turns.append(HarnessTurn(role,f'{role}_round_{number:04d}',number,cursor,len(history),
                 canonical_sha256(history[cursor:]),json.dumps({**context,'role':role,'required_count':count,
-                'branch_guidance':prepared['branch_instructions'][role] if prepared else 'Directly select the best assay candidates.'})))
+                'branch_guidance':prepared['branch_instructions'][role] if prepared else
+                f'Rank your candidates in submission order. The first {quota} are primary and the remaining {backups} are backups.'})))
+
+        previously_assayed = (self.previously_assayed(number) if self.allow_assay_repeats else None)
 
         def validate(request):
-            try:
-                chosen=request.submission['candidate_ids']
-                if len(chosen)!=count or len(set(chosen))!=count:
-                    raise ValueError(f'submit exactly {count} distinct candidate IDs')
-                catalog={r['candidate_id']:r for r in self.tools.catalog(number)}
-                if any(i not in catalog for i in chosen):
-                    raise ValueError('submit only candidates registered in this round')
-                if len({catalog[i]['sequence'] for i in chosen})!=count:
-                    raise ValueError('submitted sequences must be distinct')
-                return HarnessSubmissionValidation('accept')
-            except (ValueError,KeyError,TypeError) as e:
-                return HarnessSubmissionValidation('retry',(HarnessSubmissionError('/candidate_ids','invalid_candidates',str(e)),))
+            if self.compute_search:
+                if not self.compute_search.ready(number):
+                    progress = self.compute_search.progress(number)
+                    return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', 'invalid_candidates',
+                        f'compute batches admitted {progress["batches_admitted"]}/{progress["batches_required"]}; '
+                        'continue simulation until all batches settle'),))
+                catalog = self.compute_search.public_catalog(number, (row['sequence'] for row in history))
+            else:
+                catalog = {row['candidate_id']: row for row in self.tools.catalog(number)}
+            return validate_shortlist(request, catalog, count, previously_assayed=previously_assayed,
+                                      max_attempts=max_attempts)
         with self.client(root,profiles,contract,sources) as client:
-            results=client.run_turn(tuple(turns),submission_validator=validate,provider_authorizer=self.authorize,
-                                    recovery_timeout_seconds=0)
+            if self.compute_search:
+                results = self.search_checkpoints(client, turns[0], context, count, validate)
+            else:
+                results=client.run_turn(tuple(turns),submission_validator=validate,provider_authorizer=self.authorize,
+                                        recovery_timeout_seconds=0)
         if any(r.submission_status!='accepted' for r in results):
-            raise ValueError('research Agent did not submit valid candidates')
-        chosen=list(dict.fromkeys(i for r in results for i in r.submission['candidate_ids']))
+            progress = self.compute_search.progress(number) if self.compute_search else None
+            raise ValueError(f'research Agent did not submit valid candidates (compute progress {progress})'
+                             if progress is not None else 'research Agent did not submit valid candidates')
+        records = [asdict(r) for r in results]
+        chosen = self.submitted_ids(records)
         if coordinator:
             coordinator.commit(prepared,{r.profile_id:asdict(r) for r in results},
                 {r.profile_id:tuple(self.tools.state['candidates'][i]['sequence'] for i in r.submission['candidate_ids']) for r in results},
                 proposals=[{'profile_id':r.profile_id,'candidate_ids':r.submission['candidate_ids']} for r in results])
-        atomic_json_write(self.directory/f'round-{number}-agent-submissions.json',[asdict(r) for r in results])
+        atomic_json_write(self.directory/f'round-{number}-agent-submissions.json', records)
+        self.budget.finish_research()
+        return self.freeze_proposals(number, chosen)
+
+    def submitted_ids(self, records):
+        chosen = [cid for row in records for cid in row['submission']['candidate_ids']]
+        return chosen if self.allow_assay_repeats else list(dict.fromkeys(chosen))
+
+    def previously_assayed(self, number):
+        assay = self.tools.schedule.assay(number)
+        return {o.candidate.payload['sequence'] for o in self.history()
+                if o.candidate.payload['round'] < number and o.candidate.payload['assay'] == assay}
+
+    def search_checkpoints(self, client, turn, context, quota, final_validator):
+        """Commit short compute turns while keeping the same persistent Pi session."""
+        total = self.compute_search.plan[self.number - 1]['batches']
+        stride = max(phase['batches'] for phase in self.compute_search.plan) + 1
+        base = (self.number - 1) * stride
+        targets = [*range(8, total, 8), total]
+        for index, target in enumerate(targets, 1):
+            self.compute_checkpoint = target
+            message = (f'Complete compute batches through batch {target} of {total}. '
+                       'Read compute_search_progress from the tools. Once this checkpoint is reached, '
+                       'call submit_designs with an empty candidate_ids list to continue the search. '
+                       'This checkpoint does not send anything to the assay. Do not rescore a sequence that '
+                       'has already been evaluated, even with a different ID. If a batch is rejected, '
+                       'keep the other unscored IDs and replace only the IDs named in the error.')
+            if index == 1:
+                message = json.dumps({**context, 'checkpoint_instructions': message})
+            subturn = replace(turn, turn_id=f'researcher_checkpoint_{target:03d}_round_{self.number:04d}',
+                              round_index=base + index, message=message)
+
+            def validate(request):
+                if not request.submission['candidate_ids'] and self.compute_search.checkpoint_ready(self.number, target):
+                    return HarnessSubmissionValidation('accept')
+                progress = self.compute_search.progress(self.number)
+                return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', 'checkpoint_pending',
+                    f'Checkpoint needs {target} settled batches; {progress["batches_admitted"]} admitted. '
+                    'Finish this checkpoint and submit an empty list.'),))
+
+            result, = client.run_turn((subturn,), submission_validator=validate, provider_authorizer=self.authorize)
+            if result.submission_status != 'accepted':
+                raise ValueError(f'Pure Harness did not complete compute checkpoint {target}/{total} in round {self.number}')
+            turn = replace(turn, history_from_seq=turn.history_to_seq, history_digest=canonical_sha256([]))
+
+        eligible = self.compute_search.public_catalog(self.number, (row['sequence'] for row in context['feedback']))
+        # Persist the final prompt so retry uses the same scored reservoir and input digest.
+        path = self.directory / f'round-{self.number}-shortlist-context.json'
+        if path.is_file():
+            shortlist_context = json.loads(path.read_text(encoding='utf-8'))
+        else:
+            shortlist_context = {'round': self.number, 'assay': context['assay'], 'eligible_candidate_ids': list(eligible),
+                                 'instructions': f'All compute batches are complete. Submit exactly {quota} distinct '
+                                                 'assay candidate IDs from the eligible list, using the public scores and prior feedback.'}
+            atomic_json_write(path, shortlist_context)
+        final = replace(turn, turn_id=f'researcher_shortlist_round_{self.number:04d}',
+                        round_index=base + len(targets) + 1, message=json.dumps(shortlist_context))
+        return client.run_turn((final,), submission_validator=final_validator, provider_authorizer=self.authorize)
+
+    def freeze_proposals(self, number, chosen):
         # Drain accepted compute requests before freezing a coherent scoring snapshot.
         with self.lock:
             jobs=[eid for eid,cid in self.tools.state['jobs'].items() if self.tools.state['candidates'][cid]['round']==number]
@@ -279,16 +459,38 @@ class RealAgentPanel:
             if time.monotonic()>deadline:
                 raise TimeoutError('compute queue still pending; resume the session to reuse requests')
             time.sleep(.5)
-        if pure:
-            return self.tools.freeze(number,selected_ids=chosen)
+        pool = None
+        if self.compute_search:
+            if not self.compute_search.ready(number):
+                raise ValueError('compute search is incomplete')
+            observed = (obs.candidate.payload['sequence'] for obs in self.history()
+                        if obs.candidate.payload['round'] < number)
+            catalog = self.compute_search.public_catalog(number, observed)
+            pool = [catalog[cid] for cid in chosen]
+        if self.args.llm_agent == "pure":
+            return self.tools.freeze(number, selected_ids=chosen, candidate_pool=pool,
+                                     allow_repeats=self.allow_assay_repeats)
         # Restrict the LDM reservoir to accepted branch submissions, deduplicated by sequence.
-        return self.tools.freeze(number,reservoir_ids=chosen)
+        return self.tools.freeze(number, reservoir_ids=chosen, candidate_pool=pool)
 
     def propose(self,view):
         number=self.tools.schedule.next_round(view.budget.upper)
         frozen=self.prepare(number)
-        return tuple(make_candidate(r['candidate_id'],r['sequence'],self.tools.target,number,
-                                    assay=self.tools.schedule.assay(number)) for r in frozen['candidates'])
+        assay = self.tools.schedule.assay(number)
+        if not self.allow_assay_repeats:
+            return tuple(make_candidate(row['candidate_id'], row['sequence'], self.tools.target, number, assay=assay)
+                         for row in frozen['candidates'])
+        seen = self.previously_assayed(number)
+        candidates = []
+        for slot, row in enumerate(frozen['candidates'], 1):
+            sequence = row['sequence']
+            repeat_id = f'round-{number}-slot-{slot}' if sequence in seen else None
+            seen.add(sequence)
+            candidate = make_candidate(row['candidate_id'], sequence, self.tools.target, number,
+                                       assay=assay, repeat_id=repeat_id)
+            key = digest([self.tools.target, sequence, assay, repeat_id])
+            candidates.append(replace(candidate, canonical_key=key))
+        return tuple(candidates)
 
     def while_waiting(self,view):
         self.check()

@@ -24,6 +24,7 @@ ldm-hub = "ldm_tts.hub.__main__:main"
 
 [project.optional-dependencies]
 hub = ["scipy>=1.10"]
+hub-structure = ["scipy>=1.10", "biopython>=1.80"]
 
 [dependency-groups]
 dev = [
@@ -40,6 +41,11 @@ packages = ["ldm_tts"]
 "experiment_service" = "experiment_service"
 "tasks/__init__.py" = "tasks/__init__.py"
 "tasks/minibinder" = "tasks/minibinder"
+"tasks/antibody/__init__.py" = "tasks/antibody/__init__.py"
+"tasks/antibody/tools/__init__.py" = "tasks/antibody/tools/__init__.py"
+"tasks/antibody/tools/complex_screening/__init__.py" = "tasks/antibody/tools/complex_screening/__init__.py"
+"tasks/antibody/tools/complex_screening/esmfold2.py" = "tasks/antibody/tools/complex_screening/esmfold2.py"
+"tasks/antibody/tools/complex_screening/esmfold2_pae.py" = "tasks/antibody/tools/complex_screening/esmfold2_pae.py"
 "config/minibinder/model_shared.json" = "ldm_tts/hub/presets/model_shared.json"
 
 [tool.hatch.build.targets.sdist]
@@ -51,6 +57,14 @@ include = [
     "/experiment_service",
     "/tasks/__init__.py",
     "/tasks/minibinder",
+    "/tasks/antibody/__init__.py",
+    "/tasks/antibody/tools/__init__.py",
+    "/tasks/antibody/tools/complex_screening/__init__.py",
+    "/tasks/antibody/tools/complex_screening/esmfold2.py",
+    "/tasks/antibody/tools/complex_screening/esmfold2_pae.py",
+    "/config/hub/structure-tools.example.json",
+    "/config/hub/rosetta-simulation.example.json",
+    "/config/hub/prodigy-supernatant.example.json",
     "/config/minibinder/model_shared.json",
     "/pyproject.toml",
 ]

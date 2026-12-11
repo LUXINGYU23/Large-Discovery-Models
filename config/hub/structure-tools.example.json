@@ -1,0 +1,10 @@
+{
+  "routes": [
+    {"target": "example-construct-v1", "evaluation": "compute.structure", "provider": "local.structure", "result_unit": "structure", "config": {"profile": "/path/to/construct-profile.json"}},
+    {"target": "example-construct-v1", "evaluation": "compute.affinity_prediction", "provider": "local.structure", "result_unit": "M", "config": {"profile": "/path/to/construct-profile.json"}},
+    {"target": "example-construct-v1", "evaluation": "compute.score", "provider": "local.structure", "result_unit": "ipSAE", "config": {"profile": "/path/to/construct-profile.json"}},
+    {"target": "*", "evaluation": "supernatant_binding", "provider": "manual.cro"},
+    {"target": "*", "evaluation": "purified_affinity", "provider": "manual.cro"}
+  ],
+  "mock_enabled": false
+}

@@ -23,7 +23,7 @@ from .schedule import AFFINITY, Schedule
 
 def candidate_panel(args, schedule=None):
     schedule = schedule or Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
-    modeled = args.model_config is not None or args.mock_agent is not None
+    modeled = args.model_config is not None or args.mock_agent is not None or getattr(args, "handoff_dir", None) is not None
     if args.candidates:
         rows = json.loads(args.candidates.read_text(encoding="utf-8"))
         if not isinstance(rows, list):
@@ -66,9 +66,10 @@ class AssayRounds:
     name = "fixed_assay_rounds"
     version = "1"
 
-    def __init__(self, schedule, *, round_panel_path=None):
+    def __init__(self, schedule, *, round_panel_path=None, handoff=None):
         self.schedule = schedule
         self.round_panel_path = round_panel_path
+        self.handoff = handoff
 
     def decide(self, view):
         if view.outstanding and view.budget.upper in self.schedule.boundaries:
@@ -77,6 +78,10 @@ class AssayRounds:
             next_round = self.schedule.next_round(view.budget.upper)
             if next_round <= len(self.schedule.rounds) and not self.round_panel_path(next_round).is_file():
                 return PacingDecision("wait", "awaiting_next_round_panel")
+        if self.handoff is not None:
+            next_round = self.schedule.next_round(view.budget.upper)
+            if next_round <= len(self.schedule.rounds) and not self.handoff.ready(view, next_round):
+                return PacingDecision("wait", "awaiting_method_shortlists")
         return PacingDecision("dispatch")
 
 
@@ -149,6 +154,13 @@ def run(args, task_spec):
     if real_agent=='pure' and args.model_config:
         raise ValueError('Pure Agent does not use GP selection')
     hub_url = getattr(args, "hub_url", None)
+    screen_budget = getattr(args, "compute_screen_budget", None)
+    handoff_dir = getattr(args, "handoff_dir", None)
+    handoff_methods = getattr(args, "handoff_methods", None)
+    if screen_budget is not None and (not hub_url or screen_budget <= 0):
+        raise ValueError("--compute-screen-budget requires Hub and a positive number")
+    if bool(handoff_dir) != bool(handoff_methods) or (handoff_dir and screen_budget is None):
+        raise ValueError("screened handoff requires --handoff-dir, --handoff-methods and --compute-screen-budget")
     if args.dashboard_port is not None:
         raise ValueError("The live dashboard is independent: start python -m ldm_tts.hub serve")
     if hub_url and (args.fast_provider or args.embedded):
@@ -159,14 +171,29 @@ def run(args, task_spec):
         raise ValueError("the scripted agent requires the mock callback service")
     if args.mock_agent == "pure" and (args.fast_acquisition or args.model_config):
         raise ValueError("the pure agent submits its shortlist directly")
-    fast_policy = args.fast_acquisition or ("kg" if args.mock_agent == "ldm" else None)
+    fast_policy = args.fast_acquisition or ("positivity" if screen_budget and args.model_config else
+                                            "kg" if args.mock_agent == "ldm" else None)
     if fast_policy and args.model_config is None:
         raise ValueError("scheduled acquisition requires --model-config")
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
+    search_plan = getattr(args, "compute_search_plan", None)
+    if search_plan:
+        from .compute_search import read_search_plan
+
+        if real_agent != 'pure' or not screen_budget or handoff_dir:
+            raise ValueError("compute search requires a standalone Pure Harness with simulated assays and a compute budget")
+        search_plan = read_search_plan(search_plan, schedule)
+        if screen_budget != max(row["batches"] * row["size"] for row in search_plan):
+            raise ValueError("compute-screen-budget must match the largest search phase")
+        args.search_plan = search_plan
+    if handoff_dir and screen_budget < max(quota for _, quota in schedule.rounds):
+        raise ValueError("screened handoff compute budget must cover each assay quota")
+    if screen_budget and getattr(args, "simulation_wait_seconds", None) is None:
+        args.simulation_wait_seconds = max(300, screen_budget * 200)
     round_dir = args.candidates.resolve() if args.candidates and args.candidates.is_dir() else None
     panel_method = None
     if round_dir is not None:
-        if args.model_config is not None or args.mock_agent is not None:
+        if args.model_config is not None or args.mock_agent is not None or handoff_dir is not None:
             raise ValueError("per-round --candidates directories are for externally reconciled fixed panels")
         if not args.panel_method:
             raise ValueError("per-round --candidates directories require --panel-method")
@@ -187,6 +214,12 @@ def run(args, task_spec):
                  "panel_digest": digest([c.to_dict() for c in panel]), "per_round": args.per_round}
     if args.schedule:
         extra["schedule"] = schedule.to_json()
+    if screen_budget is not None:
+        extra["compute_screen_budget"] = screen_budget
+    if search_plan:
+        extra["compute_search_plan"] = search_plan
+    if handoff_dir:
+        extra["handoff"] = {"directory": str(handoff_dir.resolve()), "methods": sorted(handoff_methods)}
     selector = None
     if args.features and not args.model_config:
         raise ValueError("--features requires --model-config")
@@ -197,8 +230,15 @@ def run(args, task_spec):
         settings = ModelSettings.load(args.model_config)
         features, source = load_features(args.features, {c.payload["sequence"] for c in panel},
                                          fixture=args.backend != "wet" and not args.mock_agent and not args.fast_provider and args.candidates is None)
+        if screen_budget and any(row.compute_score is not None for row in features.values()):
+            raise ValueError("screened Hub campaigns require compute observations from the frozen Hub scoring protocol")
         selector = ModelSelector(settings, features, panel, schedule=schedule, fast_policy=fast_policy)
-        extra.update(model=asdict(settings), features_source=source,
+        model_config = asdict(settings)
+        if settings.use_compute_score:
+            model_config.pop("use_compute_score")
+        if settings.fantasy_group == 1:
+            model_config.pop("fantasy_group")
+        extra.update(model=model_config, features_source=source,
                      features_digest=digest({key: asdict(value) for key, value in features.items()}))
     if fast_policy:
         extra["fast_acquisition"] = fast_policy
@@ -242,9 +282,26 @@ def run(args, task_spec):
         from ldm_tts.hub.client import HubClient
         from ..hub_adapter import requirements
         hub_client = HubClient(hub_url, reconnect_seconds=30)
+        if search_plan:
+            routes = hub_client.request("GET", "/api/v1/routes")
+            allowed = {row["evaluation"]: row for row in routes["routes"]
+                       if row["target"] == args.target_construct}
+            synthetic = (args.target_construct.startswith("synthetic-search-")
+                         and allowed.get("compute.score", {}).get("provider") == "mock.compute"
+                         and all(allowed.get(assay, {}).get("provider") == "mock.lab" for assay, _ in schedule.rounds))
+            score = allowed.get("compute.score", {})
+            structural = score.get("provider") == "local.ipsae" and all(
+                allowed.get(assay, {}).get("provider") == "mock.prodigy"
+                and allowed[assay]["config"].get("require_cached_structure")
+                and allowed[assay]["config"]["fingerprint"] == score["config"]["fingerprint"]
+                for assay, _ in schedule.rounds
+            )
+            if not routes["mock_enabled"] or not (synthetic or structural):
+                raise ValueError("compute search requires explicit synthetic routes or ipSAE with private PRODIGY assays")
+            args.require_scored_search = structural
         hub_client.request("POST", "/api/v1/sessions/register", {"id": args.campaign_id,
             "method": getattr(args, "method", "external"), "run_dir": str(directory), "config": extra,
-            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or selector or real_agent))})
+            "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or selector or real_agent or screen_budget))})
         context = nullcontext({"es_url": hub_url, "backend": args.backend})
     else:
         context = serve(directory, args.backend) if args.embedded else nullcontext(endpoints(directory))
@@ -255,14 +312,15 @@ def run(args, task_spec):
             raise ValueError("the service backend does not match the campaign")
         agent = None
         simulation = None
+        handoff = None
         round_panel = RoundDirPanel(round_dir, panel_method, args.target_construct, schedule) if round_dir is not None else None
         proposer = round_panel if round_panel is not None else AssayPanel(panel, schedule)
-        if fast_provider is not None or (hub_url and (args.mock_agent or selector is not None or real_agent)):
+        if fast_provider is not None or (hub_url and (args.mock_agent or selector is not None or real_agent or screen_budget)):
             if hub_url:
                 from ldm_tts.hub.client import SimulationTools
                 simulation = stack.enter_context(SimulationTools(directory / "hub-tools.json", client=hub_client,
                     session_id=args.campaign_id, target=args.target_construct, schedule=schedule,
-                    allow_shortlist=args.mock_agent == "pure" or real_agent=='pure'))
+                    allow_shortlist=args.mock_agent == "pure" or real_agent=='pure', allow_backups=bool(handoff_dir)))
             else:
                 from ..feedback.fast_cache import SimulationTools
                 fast_evaluate, fast_config_id = fast_provider
@@ -273,11 +331,14 @@ def run(args, task_spec):
                 ))
             if real_agent:
                 from .real_agent import RealAgentPanel
+                if search_plan:
+                    simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
+                                          "round": c.payload["round"]} for c in panel])
                 agent=RealAgentPanel(args,simulation,directory,selector)
                 stack.callback(agent.close)
                 proposer=agent
                 if selector is not None:
-                    selector.score_snapshot=lambda number: simulation.frozen(number)['scores']
+                    selector.score_snapshot = simulation.training_scores
             elif args.mock_agent:
                 from ..repro.synthetic_mf.agent import MockAgentPanel
                 if hub_url:
@@ -291,37 +352,80 @@ def run(args, task_spec):
                                        simulation_wait_seconds=getattr(args, "simulation_wait_seconds", 300))
                 proposer = agent
                 if selector is not None:
-                    selector.score_snapshot = lambda number: simulation.frozen(number)["scores"]
-            elif selector is not None:
+                    selector.score_snapshot = (simulation.training_scores if hub_url else
+                                               lambda number: simulation.frozen(number)["scores"])
+            elif selector is not None or screen_budget:
                 simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
                                       "round": c.payload["round"]} for c in panel])
 
                 def score_round(number):
                     frozen = simulation.frozen(number)
-                    if frozen is not None:
-                        return frozen["scores"]
-                    ids = [row["candidate_id"] for row in simulation.catalog(number)]
-                    if ids:
-                        jobs = [row["job_id"] for row in simulation.submit(ids)["jobs"]]
-                        while any(row["status"] == "pending" for row in simulation.status(jobs)["jobs"]):
-                            time.sleep(0.02)
-                    return simulation.freeze(number)["scores"]
+                    if frozen is None:
+                        unique = {}
+                        for row in simulation.catalog(number):
+                            unique.setdefault(row["sequence"], row["candidate_id"])
+                        ids = list(unique.values())[:screen_budget]
+                        if ids:
+                            jobs = [row["job_id"] for row in simulation.submit(ids)["jobs"]]
+                            deadline = time.monotonic() + args.simulation_wait_seconds
+                            while any(row["status"] == "pending" for row in simulation.status(jobs)["jobs"]):
+                                if time.monotonic() >= deadline:
+                                    raise TimeoutError("compute queue still pending; resume to reuse requests")
+                                time.sleep(0.1)
+                        frozen = simulation.freeze(number)
+                    return simulation.training_scores(number) if hub_url else frozen["scores"]
 
-                selector.score_snapshot = score_round
+                if selector is not None:
+                    selector.score_snapshot = score_round
+        if handoff_dir:
+            from .screening import ScreenedHandoff
+
+            def rank_handoff(candidates, number):
+                assay = schedule.assay(number)
+                scores = score_round(number) if agent is None else simulation.training_scores(number)
+                diagnostics = {"round": number, "assay": assay, "compute_observations": len(scores),
+                               "scoring_snapshot": simulation.frozen(number),
+                               "assay_options": {c.candidate_id: {k: c.payload[k] for k in ("conditions", "repeat_id")
+                                                                    if k in c.payload} for c in candidates}}
+                if selector is not None:
+                    selector.rank(candidates, assay, number, include_backups=True)
+                    if selector.plan_order:
+                        candidates = sorted(candidates, key=lambda c: selector.plan_order[c.candidate_id])
+                    else:
+                        candidates = sorted(candidates, key=lambda c: -selector.predictions[c.candidate_id][0])
+                    diagnostics.update(acquisition=selector.active_policy, training_counts=selector.counts,
+                                       predictions=selector.predictions)
+                return [{k: c.payload[k] for k in ("candidate_id", "sequence", "round")} for c in candidates], diagnostics
+
+            approved = RoundDirPanel(handoff_dir / "approved", args.method, args.target_construct, schedule)
+            handoff = ScreenedHandoff(handoff_dir, args.method, handoff_methods, args.target_construct,
+                                     schedule, screen_budget, proposer.propose, rank_handoff, approved)
+            proposer = handoff
         with Controller(
             directory / "controller.sqlite3", config,
             codec=AssayCodec(), client=ESClient(urls["es_url"],
                 token=hub_client.token if hub_client else os.environ.get(TOKEN_VAR), timeout=3,
                 transport=UrllibTransport(ca_file=os.environ.get("LDM_HUB_CA_FILE")) if hub_client else None),
             proposer=proposer,
-            pacing=AssayRounds(schedule, round_panel_path=round_panel.panel_path if round_panel is not None else None),
-            selector=selector,
+            pacing=AssayRounds(schedule, round_panel_path=round_panel.panel_path if round_panel is not None else None,
+                               handoff=handoff),
+            selector=None if handoff else selector,
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
             if selector is not None:
                 selector.history = controller.observations
             if agent is not None:
                 agent.history = controller.observations
+            if screen_budget is not None:
+                from .screening import frozen_round_history
+
+                def round_history(number):
+                    return frozen_round_history(directory, controller.observations, number)
+
+                if selector is not None:
+                    selector.round_history = round_history
+                if agent is not None:
+                    agent.round_history = round_history
             atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
             deadline = None if args.wait_seconds is None else time.monotonic() + args.wait_seconds
             next_heartbeat = 0

@@ -2,12 +2,13 @@
 
 from collections import Counter
 from functools import lru_cache
+from itertools import combinations
 
 import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.spatial.distance import cdist
 
-KERNELS = ("kmer", "embedding_rbf", "kmer_tk", "embedding_tk")
+KERNELS = ("kmer", "embedding_rbf", "kmer_tk", "embedding_tk", "subsequence")
 
 
 class SequenceKernel:
@@ -20,7 +21,16 @@ class SequenceKernel:
 
     @lru_cache(maxsize=8192)
     def kmer_vector(self, sequence):
-        counts = Counter(sequence[i:i + k] for k in self.kmer_sizes for i in range(len(sequence) - k + 1))
+        if self.name == "subsequence":
+            counts = Counter()
+            for i, residue in enumerate(sequence):
+                tail = sequence[i + 1:i + 6]
+                for k in self.kmer_sizes:
+                    for indexes in combinations(range(len(tail)), k - 1):
+                        word = residue + "".join(tail[j] for j in indexes)
+                        counts[word] += 0.5 ** (indexes[-1] + 2 - k) if indexes else 1.0
+        else:
+            counts = Counter(sequence[i:i + k] for k in self.kmer_sizes for i in range(len(sequence) - k + 1))
         norm = sum(value ** 2 for value in counts.values()) ** 0.5
         return {word: value / norm for word, value in counts.items()}
 
@@ -48,15 +58,21 @@ class SequenceKernel:
             result = (matrix[:len(left)] @ matrix[len(left):].T).toarray()
         if self.name.endswith("_tk"):
             # A product of categorical kernels within each scaffold, plus the global kernel.
-            for i, x in enumerate(left):
-                fx = self.features.get(x)
-                if fx is None or fx.scaffold_id is None:
-                    continue
-                for j, y in enumerate(right):
-                    fy = self.features.get(y)
-                    if fy is not None and fx.scaffold_id == fy.scaffold_id:
-                        change = sum(a != b for a, b in zip(fx.alignment, fy.alignment)) / len(fx.alignment)
-                        result[i, j] += self.local_weight * np.exp(-change / self.lengthscale)
+            groups = []
+            for sequences in (left, right):
+                by_scaffold = {}
+                for index, sequence in enumerate(sequences):
+                    feature = self.features.get(sequence)
+                    if feature is not None and feature.scaffold_id is not None:
+                        by_scaffold.setdefault(feature.scaffold_id, []).append((index, feature.alignment))
+                groups.append(by_scaffold)
+            for scaffold in groups[0].keys() & groups[1].keys():
+                i, xs = zip(*groups[0][scaffold])
+                j, ys = zip(*groups[1][scaffold])
+                x = np.array([list(sequence) for sequence in xs])
+                y = np.array([list(sequence) for sequence in ys])
+                change = (x[:, None, :] != y[None, :, :]).mean(axis=2)
+                result[np.ix_(i, j)] += self.local_weight * np.exp(-change / self.lengthscale)
         return result
 
     def diagonal(self, sequences):

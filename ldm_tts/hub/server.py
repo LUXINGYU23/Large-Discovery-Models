@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from experiment_service.server import _Handler, ExperimentHTTPServer
 from experiment_service.service import Problem
-from . import handoff, launcher, monitor, presentation
+from . import comparison, handoff, launcher, monitor, presentation, tools, sources
 from .service import HubService
 from .settings import public_origin as normalize_origin
 
@@ -107,6 +107,15 @@ class Handler(_Handler):
     def manage(self, method, p, q, body):
         hub = self.server.service
         get, post = method == "GET", method == "POST"
+        if p == ['sources'] and get:
+            return {'items':[sources.show(hub,r['id']) for r in sources.records(hub)]}
+        if len(p)==2 and p[0]=='sources':
+            if get:
+                return sources.show(hub,p[1])
+            if method=='PUT':
+                return sources.link(hub,p[1],body)
+        if len(p)==3 and p[0]=='sources' and p[2]=='unlink' and post:
+            return sources.unlink(hub,p[1])
         if p == ["health"] and get:
             return hub.health()
         if p == ['overview'] and get:
@@ -119,6 +128,15 @@ class Handler(_Handler):
             return {"items": [task.describe() for task in hub.tasks.values()], "routes": hub.routes()}
         if p == ["tasks", "check"] and post:
             return hub.check_capabilities(body)
+        if p == ["tools"] and get:
+            return tools.declarations(hub)
+        if p == ["tool-requests"] and get:
+            return tools.listing(hub, q)
+        if len(p) == 2 and p[0] == "tool-requests":
+            if get:
+                return tools.detail(hub, p[1])
+            if method == "PUT":
+                return tools.submit(hub, p[1], body)
         if p == ["sessions"] and get:
             from .profiles import list_profiles
             return {"items": presentation.sessions(hub) if q.get('view')=='summary' else hub.sessions(), "presets": launcher.PRESETS,'profiles':list_profiles(hub)}
@@ -135,7 +153,7 @@ class Handler(_Handler):
                 return launcher.create(hub, body, self.server.url, self.server.token)
         if p[0] == "sessions" and len(p) >= 2:
             if len(p) == 2 and get:
-                return hub.session(p[1])
+                return {**hub.session(p[1]), "tool_accounting": tools.session_stats(hub, p[1])}
             if p[2:] == ["stop"] and post:
                 return launcher.stop(hub, p[1])
             if p[2:] == ['resume'] and post:
@@ -187,17 +205,19 @@ class Handler(_Handler):
         if p in (["imports", "preview"], ["imports", "commit"]) and post:
             return handoff.import_results(hub, body, commit=p[-1] == "commit")
         if p == ["comparisons"] and get:
+            if q.get('view') == 'rounds':
+                return comparison.rounds(hub, json.loads(q.get('sessions', '[]')))
             return monitor.comparisons(hub, summary=q.get('view')=='summary')
         raise Problem(404, "Management operation not found")
 
 
 @contextmanager
 def running(data_dir, *, host="127.0.0.1", port=0, token=None, compute_workers=4, cert=None, key=None,
-            public_origin=None, require_local_auth=False):
+            public_origin=None, require_local_auth=False, external_workers=None):
     public_origin = normalize_origin(public_origin)
     if (host not in {"127.0.0.1", "localhost"} or public_origin) and not token:
         raise ValueError("A credential is required for network or public dashboard access")
-    hub = HubService(data_dir, compute_workers=compute_workers)
+    hub = HubService(data_dir, compute_workers=compute_workers, external_workers=external_workers)
     hub.children = {}
     try:
         server = HubHTTPServer(hub, host, port, token)

@@ -1,0 +1,20 @@
+name: minibinder_final_policy_compare
+task: minibinder
+algorithm: sequence_bo
+mode: offline_diagnostic
+args:
+  method: sequence_bo
+  backend: prodigy
+  bo-diagnostic: final_policy_freeze
+  rollout-snapshot: output/final-policy/before-round6.json
+  out-dir: output/final-policy-real-20261210
+  target-construct: il7ra-7opb-public-benchmark-v1
+  seed: 42
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  bo-prior-binding-probability: 0.1
+  bo-final-policy: pessimistic_hit
+  bo-restarts: 4
+  bo-maxiter: 30
+  bo-fit-steps: 80

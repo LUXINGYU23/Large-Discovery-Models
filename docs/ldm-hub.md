@@ -7,12 +7,12 @@ LDM Hub 独立于 LDM session 运行，统一接收计算评分和实验测量�
 Hub 与 CLI 部署在 **LDM 真正运行的设备** 上；管理员 SSH 登录该设备操作，个人电脑只通过浏览器访问公网看板。第一版对接该设备上的 `minibinder`：40–100 个标准氨基酸的单链候选、结合二分类及带界限的 Kd。它不等同于完整 VH/VL 抗体设计工具。候选生成、GP 和采集函数仍由任务负责。
 
 - 多 session 注册、基于预设创建、摘要监控及按需过程浏览。
-- 计算与湿实验共用 `/v1/experiments`，分开执行通道与预算。
-- `mock.compute`、`mock.lab`、`manual.external`（兼容 `manual.cro`） 执行器；`unconfigured` 表示真实计算尚未配置。
+- Campaign 的计算评分与湿实验共用 `/v1/experiments`，分开执行通道与预算。Agent 的批量工具调用通过 `/api/v1/tool-requests` 进入同一执行队列。
+- 执行器包括本机 `local.structure`、mock 与人工外部回填。安装模型并应用对应靶点的路由后可启用真实计算。
 - 任意数量实验交接，可选共测去重和 96 孔分板；不固定三方法、32 个或六轮。
 - 路由、模拟配置、执行来源、结果导入均由平台控制；没有专用 Mock 按钮或开关命令。
 
-真实结构预测／对接、远程 worker、多任务通用部署尚未实现。演示是工程闭环验证，不代表真实抗体结合成功。
+本机结构计算支持 ESMFold2、ipSAE、PRODIGY 和 Rosetta 模拟实验。执行进程由 Hub 在本机启动。
 
 ```mermaid
 flowchart LR
@@ -122,16 +122,207 @@ ldm-hub routes show
 
 session 注册不安装执行代码。模块、命令和远程服务必须在 Hub 部署端配置，不能由 session 上传后直接执行。评价物理含义变化时需区分指标或版本，不能只换后端而混用分数。
 
-这与 Agent 工具注册是两层：task 在自己的 harness 中注册 `simulate_binding(candidate_ids)` 等工具及其说明；工具客户端把调用转成评价请求。Hub 不生成 Agent 提示词，也不根据执行器名称给 Agent 增加工具。`submit_designs` 仍负责候选选择，控制器再提交实验请求。
+Task 在 harness 中注册工具及说明。客户端解析已登记候选的 ID，通过 Hub 发起工具请求，再用 `simulation_status(job_ids)` 查询异步结果。`submit_designs` 用于候选选择，控制器随后提交实验请求。
 
 ```mermaid
 flowchart LR
   T[Task 注册 Agent 工具] --> C[Task 客户端：候选＋评价类型＋靶标]
-  C --> H[Hub 校验任务评价契约]
+  C --> H[Hub 记录工具请求并校验任务契约]
   H --> R[按平台路由选择执行器]
   R --> F[统一状态／结果／来源]
   F --> P[Task 解析后交给 Agent 或控制器]
 ```
+
+### 工具请求 API
+
+| 接口 | 用途 |
+|---|---|
+| `GET /api/v1/tools` | 列出已安装 task 声明的工具与对应计算类型。靶点路由可用性查 `POST /api/v1/tasks/check` |
+| `PUT /api/v1/tool-requests/{id}` | 提交一个批次。同 ID、同请求体重试返回原记录。请求体冲突返回 409 |
+| `GET /api/v1/tool-requests` | 列出摘要，支持 `session_id`、`tool`、`status`、`source`、`limit`、`cursor` |
+| `GET /api/v1/tool-requests/{id}` | 读取按提交顺序排列的候选状态、错误、产物和关联评估 |
+
+例如，向 Hub 提交 `predict_complex` 或 `simulate_binding` 时，请求体为 `{"session_id":"research-a","tool":"predict_complex","arguments":{"candidates":[...]}}`。候选项包含 `candidate_id`、`sequence`、`round`。用 `predict_affinity` 时，参数用 `{"structure_ids":[...]}`，每个结构 ID 必须来自当前 session 的已完成请求。有效批次中各候选独立完成，单项失败保留在原批次。
+
+| Agent 工具 | 执行 | 结果用途 |
+|---|---|---|
+| `predict_complex` | ESMFold2 | 结构 ID 与 CIF 引用 |
+| `predict_affinity` | 在已有复合物上运行 PRODIGY | 预测 Kd（M）、`delta_g_kcal_mol`、温度和报告引用，作为 Agent 证据 |
+| `simulate_binding` | 正式 `compute.score`，复用同协议结构或先跑 ESMFold2，再跑 ipSAE | 冻结时将 `max.ipSAE` 写入 GP 评分快照，保留原始分项 |
+
+Campaign 直接提交 `compute.score` 时也走同一正式计算路由。两种结构相关工具产物由 Agent 查询，湿实验纯化 Kd 由独立的实验回执提交。
+
+看板的 **工具请求** 页每 5 秒刷新摘要，点击一批再读取逐项详情。Session 详情显示工具请求数、涉及的实际执行数、缓存命中与失败／不可用数。工具请求按批次计数，候选复用已有任务或阶段产物时记为命中。实际执行按执行 ID 去重，同一个物理步骤被结构预测、PRODIGY 和正式评分引用时，只计一次。报告及结构引用相对于 Hub 数据目录的 `compute/artifacts/`。
+
+### 配置本机结构计算
+
+在 Hub 环境安装 `Large-Discovery-Models[hub-structure]`。ESMFold2 使用已安装的独立 GPU 环境，PRODIGY 可使用独立 CPU 环境。复制 [路由模板](../config/hub/structure-tools.example.json)，把三个计算路由的 `target` 和 `config.profile` 指向同一个部署配置，再执行 `ldm-hub routes validate` 和 `ldm-hub routes apply`。一个 GPU 使用一个计算 worker 时，用 `ldm-hub serve --compute-workers 1 ...`。
+
+部署配置由管理员保存在服务器。用实际路径和已确认的靶点构建体替换以下示例值。
+
+```json
+{
+  "target": "example-construct-v1",
+  "target_sequence": "<canonical target construct sequence>",
+  "python": "/path/to/esmfold2/bin/python",
+  "model_dir": "/path/to/esmfold2/checkpoint",
+  "model_version": "<installed checkpoint release>",
+  "gpu": 0,
+  "ipsae_script": "/path/to/ipsae.py",
+  "prodigy": "/path/to/prodigy/bin/prodigy",
+  "prodigy_version": "2.5.1"
+}
+```
+
+可选字段包括 `target_msa`、`seed`、`loops`、`steps`、`pae_cutoff`、`distance_cutoff`、`temperature_c`、`fold_timeout_s`。结构缓存以靶点、序列、模型标识、预测参数和输入资产摘要为键。界面评分参数与 PRODIGY 温度分别影响各自结果缓存。更新配置时使用新文件并重新应用路由，让已经受理的工作仍能读取原配置。配置文件、模型和产物都保存在仓库外。
+
+用已有、双链的 ESMFold2 原生输入复现实机验收。A 链是与部署配置一致的靶点，B 链是已知参考 minibinder。
+
+```bash
+python -m tasks.minibinder.repro.accept_hub_structure_tools \
+  --profile /path/to/construct-profile.json \
+  --fixture /path/to/validated-complex-input.json \
+  --out /path/to/new-acceptance-run
+```
+
+加 `--score-first` 验证冷缓存时直接提交 `compute.score`。两个顺序各用新目录。验收记录保存在 `acceptance.json`，包含 Hub 请求 ID、逐步骤执行 ID、评分报告及快照检查结果。
+
+H20 隔离验收使用 [PDB 7OPB 的人 IL7R 参考复合物](https://www.rcsb.org/structure/7OPB)、GPU 4、单计算 worker 和两个逻辑 CPU。两次都用 seed 43、20 loops、200 sampling steps。每次分别执行一次 ESMFold2、ipSAE、PRODIGY，三条工具记录共命中两次已有结构。GP 快照各含一条与原始评分报告一致的 ipSAE。
+
+| 调用顺序 | ESMFold2 | ipSAE | PRODIGY 预测 Kd | 账目（请求／执行／缓存／失败） |
+|---|---:|---:|---:|---:|
+| 先预测结构，再预测亲和力和正式评分 | 168.5 秒 | 0.805835 | 3.2 µM | 3／3／2／0 |
+| 冷缓存先正式评分，再查询结构和预测亲和力 | 154.0 秒 | 0.806068 | 3.2 µM | 3／3／2／0 |
+
+两次独立 GPU 推断的 ipSAE 相差约 0.00023。同一次运行内，三个工具引用同一份结构。H20 原始记录位于 `/Aidata/shared/ldm/antibody-poc/runs/hub-tools-i3eQWH/{smoke,score-first}/acceptance.json`。
+
+看板验收用 51 条 mock 请求连接本地 HTTP 服务，在 DOM 中核对首页 50 条、次页 1 条、详情按需读取、来源筛选和 5 秒刷新。真实浏览器的渲染验收受当前测试环境限制。
+
+### Rosetta 隐藏 oracle
+
+在 H20 上部署官方 Rosetta 3.15 Linux amd64 单进程镜像，按用户确认的非商业用途运行。Docker 使用服务器配置的镜像源并校验内容摘要。无法直接获取时，从团队授权的内部机器传入同一镜像，校验传输包 SHA256 和镜像版本后导入。 [官方镜像](https://hub.docker.com/layers/rosettacommons/rosetta/serial-v3.15/images/sha256-588a22e88da87790b44f3ef640072b1562b9605faa5f1b8435a7b4584f206064) · [许可](https://docs.rosettacommons.org/docs/latest/LICENSE)
+
+```bash
+image=docker.io/rosettacommons/rosetta@sha256:588a22e88da87790b44f3ef640072b1562b9605faa5f1b8435a7b4584f206064
+docker pull --platform linux/amd64 "$image"
+docker image inspect "$image"
+```
+
+从 [Rosetta 模拟路线模板](../config/hub/rosetta-simulation.example.json) 复制配置，替换靶点 ID 和结构配置文件路径。用 `ldm-hub routes validate` 和 `ldm-hub routes apply` 应用。结构预测、正式 ipSAE、辅助 PRODIGY 各有独立路由，两个实验项目可配置 `mock.rosetta`。旧的 `local.structure` 计算路由继续可用。模拟配置需要 `mock_enabled: true`，真实 CRO 配置使用人工回填路由。
+
+Rosetta 从 ESMFold2 缓存取复合物，校验 A/B 链与序列，再运行一轮带起始坐标约束的 FastRelax 和 ref2015 InterfaceAnalyzer。`dG_separated` 的单位是 REU，越低越好。相同结构字节、镜像、精修协议与 Rosetta 种子共用一份分数。一个 worker 串行执行 Rosetta 作业，每个容器限两个逻辑 CPU 的算力。
+
+模拟回执使用 `energy_center_reu` 和 `energy_scale_reu` 转换能量。初始默认值为 −20 和 10 REU，用于工程验收。上清回执以 logistic 概率采样布尔标签，定量回执用带噪的模拟 pKd 生成浓度或检测界限。回执标记为模拟来源，同一请求重试返回原回执。正式对照前用独立开发数据冻结转换参数。
+
+Rosetta 原始 REU、精修结构和执行日志存放在 Hub 数据目录的 `oracle-private/`，管理员通过 SSH 查看。看板和 Agent 查询只返回模拟回执及复用状态。GP 的计算评分通道仍读取正式 ipSAE。
+
+用已有 ESMFold2 阶段的 `completed.json` 带入缓存，启动一个新目录运行三路验收。
+
+```bash
+python -m tasks.minibinder.repro.accept_rosetta_oracle \
+  --profile /path/to/construct-profile.json \
+  --fixture /path/to/validated-complex-input.json \
+  --fold-manifest /path/to/existing/esmfold2/completed.json \
+  --routes config/hub/rosetta-simulation.example.json \
+  --out /path/to/new-rosetta-acceptance
+```
+
+验收用同一参考候选走两个实验项目，检查隐藏分缓存复用。正式实验仍由 Campaign 管理轮次、配额和两阶段候选互斥。
+
+### PRODIGY 模拟上清定性
+
+用一个新 Hub 数据目录加载 [隐藏 PRODIGY 路由模板](../config/hub/prodigy-supernatant.example.json)，填入靶点 ID 和已部署的结构配置。`compute.score` 继续提供可见 ipSAE。`supernatant_binding` 走 `mock.prodigy`，同一靶点关闭公开亲和力路由。需要复用已有结果时，仅从其他运行带入 ESMFold2 结构缓存。
+
+设 `q = −log10(Kd / 1 M)`，检出概率为 `sigmoid((q − tau) / s)`。模板的 `tau=6`、`s=0.5` 用于链路验收，对 100 nM、1 µM、10 µM 给出约 88%、50%、12% 的检出概率。模拟器用种子、靶点、规范序列、上清检测项和可选 `repeat_id` 固定抽样。同一条件下，各方法对同一序列收到一致反馈。可选的 `expression_fail_rate` 和 `qc_fail_rate` 默认均为 0，失败使用原有实验状态。
+
+Hub 返回模拟来源及 `binding_detected`。原始预测 `Kd`、`delta_g_kcal_mol`、检出概率和执行回执由管理员在 `oracle-private/artifacts/` 查看。改变 `tau` 或 `s` 可复用原亲和力分。正式模拟先固定 `s`，再对独立开发集执行和正式实验相同的计算粗筛。在筛后拟送上清的名单上，求使平均检出概率达到 15% 的 `tau`，将 10–20% 作为预期阳性率范围。冻结参数后用独立候选验收，报告每轮和各随机种子的实际阳性率。较宽的灰区用同样方法重新校准，以便在接近的平均阳性率下比较。7OPB 单结构验收只验证结果回流，无法确定项目的 `tau`。
+
+```bash
+python -m tasks.minibinder.repro.accept_prodigy_supernatant \
+  --profile /path/to/construct-profile.json \
+  --fixture /path/to/validated-complex-input.json \
+  --fold-manifest /path/to/existing/esmfold2/completed.json \
+  --routes config/hub/prodigy-supernatant.example.json \
+  --out /path/to/new-acceptance-run
+```
+
+H20 工程验收使用 7OPB 已有参考结构。标准 runner 的 LDM 与固定候选对照各入库一条模拟上清回执。同一序列跨方法的标签一致，附加重放请求复用原结果。两组及重放检查共执行一次隐藏 PRODIGY，LDM 快照只收到了 ipSAE。公开验收记录在 `/Aidata/shared/ldm/antibody-poc/runs/hub-hidden-prodigy-elo1y9/smoke-fixed/acceptance.json`。
+
+### 隐藏 PRODIGY 六轮结构评分对照
+
+人工选阈值前，用 `python -m tasks.minibinder.repro.prodigy_distribution run` 在独立目录跑一批固定的 100 条。传入结构 profile、候选面板和已有计算缓存目录，默认 `--fold-workers-per-gpu 6`，以重复的 `--cpu-set` 为各 worker 指定 CPU。Hub 一次登记整批 ipSAE 请求，常驻 worker 复用已加载的模型。PRODIGY 只读已完成的结构并保存到私有记录。用该模块的 `render` 子命令生成分布图、逐条评分表和阈值预览。该批次在产出数据后结束，由实验负责人选定阈值。
+
+```bash
+python -m tasks.minibinder.repro.prodigy_distribution run \
+  --structure-profile "$STRUCTURE_PROFILE" --panel "$DEV_POOL" \
+  --cache-from "$PREVIOUS_COMPUTE_ARTIFACTS" --out "$CALIBRATION_PANEL_DIR" \
+  --fold-workers-per-gpu 6 \
+  --cpu-set "$CPU_SET_0" --cpu-set "$CPU_SET_1" --cpu-set "$CPU_SET_2" \
+  --cpu-set "$CPU_SET_3" --cpu-set "$CPU_SET_4" --cpu-set "$CPU_SET_5"
+python -m tasks.minibinder.repro.prodigy_distribution render \
+  --report "$CALIBRATION_PANEL_DIR/distribution.json" --out "$FIGURE_DIR"
+```
+
+#### 六轮对照与历史自动校准入口
+
+人工设置的 `log_kd_window` 使用隐藏 PRODIGY 的预测 Kd。在以 nM 表示的 Kd 上，10 nM 及以下返回 100% 的模拟检出概率，100 nM 及以上返回 0%，两者之间按对数插值。实验回执只回流抽样后的布尔结果。seed 42 的单种子对照可用 `prodigy_benchmark run --binding-window-nm 100 10 --seeds 42 --warmup 8 --between 4 --compute-batch 8 --quota 32`，并提供 `--calibration-panel` 排除已参与制定规则的序列。单卡运行时加 `--fold-workers-per-gpu 6` 和六个 `--cpu-set`。脚本 GP 固定 224 次公开计算请求。Pure DeepSeek 自行决定是否查 ipSAE，Hub 可为其未公开评分的送测候选在后台准备结构。每组固定 192 条模拟送测。运行目录保存规则、每组实际工具用量、各轮请求耗时，以及可传给 `search_report` 的 `report-plots.json`。
+
+同一预测复合物的 ipSAE 是公开计算分，PRODIGY 只对模拟送测的候选生成隐藏参考。前三轮回传上清布尔结果，后三轮回传定量亲和力。定量回执在原始预测 pKd 上加标准差为 0.2 的高斯噪声，再按约 3.16 nM–3.16 µM 的范围返回数值或检测界限。两种回执共享原始评分缓存。同一个靶点和种子下，同一序列在不同方法中的模拟反馈一致。
+
+正式入口以同一份结构 profile 配置 `local.ipsae` 和两条 `mock.prodigy` 路由。送测候选须有公开 ipSAE 计算结果，实验评分复用已保存的结构。运行期间公开接口只返回模拟回执。评测程序结束配对后从 `hub/oracle-private/` 读取原始分。绘图数据只含模拟读数及按轮聚合的隐藏分指标。
+
+候选文件为含 `candidate_id` 和 `sequence` 的 JSON 数组，可以加 `family`。开发、验证和实验初始池分开。下方旧自动校准入口对开发及验证候选各计算 256 条 ipSAE，取前 32 条做隐藏评分。开发名单校准到 15% 模拟期望阳性率，验证通过 10–20% 才允许六轮。校准与正式运行都需使用同一结构 profile。
+
+```bash
+python -m tasks.minibinder.repro.prodigy_benchmark pilot \
+  --structure-profile "$STRUCTURE_PROFILE" --initial-pool "$INITIAL_POOL" --out "$PILOT_DIR"
+python -m tasks.minibinder.repro.prodigy_benchmark calibrate \
+  --structure-profile "$STRUCTURE_PROFILE" --development "$DEV_POOL" \
+  --validation "$VALIDATION_POOL" --out "$CALIBRATION_DIR"
+python -m tasks.minibinder.repro.prodigy_benchmark run \
+  --structure-profile "$STRUCTURE_PROFILE" --calibration "$CALIBRATION_DIR/calibration.json" \
+  --initial-pool "$INITIAL_POOL" --profile-dir "$HUB_PROFILE_DIR" --profile "$DEEPSEEK_PROFILE" \
+  --seeds 42 43 44 --out "$RUN_DIR"
+python -m tasks.minibinder.repro.synthetic_mf.search_report \
+  --report "$RUN_DIR/report-plots.json" --out "$FIGURE_DIR"
+```
+
+六轮默认每方法、每种子 416 次公开计算尝试和 192 次模拟送测。脚本 GP 和 Pure DeepSeek 在同一 Hub 上运行。上清使用模拟回执阳性率和基于隐藏分的期望阳性率。定量显示各轮回执散点、批末累计最低 Kd 和只测到界限的比例，同时汇总原始预测 Kd 的达标数。此前使用 `MockOracleV2` 的合成对照见 [合成实验报告](minibinder-heterogeneous-fidelity-mock-report.md#8-mock-v2-的校准与区分度)。
+
+本次公开结构基准使用 IL‑7Rα。开发、验证和初始池分别从 32、32、31 条不同的已发表候选出发。保留序列并加入用于搜索的变体，保证三份名单没有重复序列。没有载入公开湿实验标签。[候选来源](https://github.com/adaptyvbio/rfdiff_il7ra/tree/4ecf4f5b731b0d6d57ff85e6a4c9c652ad4abd40/original_data) · [参考复合物](https://www.rcsb.org/structure/7OPB)
+
+H20 冷缓存小试两条序列分别耗时约 137 秒和 132 秒，隐藏 PRODIGY 回执各约 2.6 秒。上清返回阳性，定量返回约 582 nM 的模拟读数。完整校准及六轮运行保存在 `/Aidata/shared/ldm/antibody-poc/runs/minibinder-prodigy-20261208-nyEtjP/`。
+
+### 六轮计算粗筛与合单
+
+用 [六轮检测计划](../config/minibinder/six_round_schedule.json)、公开 `compute.score` 的 ipSAE 路由和 CRO 实验路由。三组给标准 runner 设置同一 `--compute-screen-budget 64`、同一 `--handoff-dir` 和同一组 `--handoff-methods llm-ldm llm-pure third`，各进程的 `--method` 对应自己的组名。该上限按每轮不同序列的正式计算请求计，缓存复用和失败作业分别记账。正式使用前以项目靶点的吞吐小试冻结预算。
+
+- LDM 配置 `--model-config config/minibinder/model_shared.json`。上清轮默认按阳性概率组批，定量前两轮按 UCB，最后一轮按预测均值。模型使用同一评分协议的历轮及当前 ipSAE，计算失败保存在快照的 `unavailable` 字段。
+- Pure Agent 用 `--llm-agent pure` 提交有序主名单和备选。第三组可用 `--candidates` 提供其按偏好排序的候选面板。已有 Hub 管理的真实 Agent 也可在运行 profile 中配置 `compute_screen_budget` 和 `screened_handoff`，后者包含绝对 `directory` 与三组 `methods`。
+- runner 为每轮写入 `round-N-feedback.json`，记录进入本次决策的实验观测 ID。各组的短名单与决策记录位于共享目录的 `shortlists/`。三组齐备后在 `approved/` 发布跨组和跨轮去重后的名单，优先从各组自己的备选补齐。任一组备选不足时，该轮暂停在合单前。名单发布后，CRO 管理员仍通过 Hub 的实验交接功能操作。
+- 六轮受限 session 的 Agent 时间预算累计研究时段，单独记录队列等待和湿实验等待。64 条规模的默认评分等待上限为 3 小时 33 分；可按实测吞吐用 `--simulation-wait-seconds` 调整。
+
+用 compute-only 准备会话在等待 CRO 时预计算备选，或用三份实际项目候选面板做 64×3 吞吐小试。每组使用独立的准备会话和输出目录，Hub 会按同一序列与协议复用缓存。将同一候选面板用于后续设计会话即可重新读取这些计算产物。
+
+```bash
+python -m tasks.minibinder.repro.prepare_screening \
+  --hub-url "$LDM_HUB_URL" --target "$TARGET_CONSTRUCT" \
+  --session-id "$PREP_SESSION" --out "$PREP_DIR" \
+  --panel "$CANDIDATE_PANEL" --schedule config/minibinder/six_round_schedule.json \
+  --round 1 --budget 64
+```
+
+固定池消融先用种子生成 12 个不同长度的序列原型，再对原型做随机位点替换。六轮候选在启动时一次性生成，两组每轮共享同一批候选。GP 根据已回反馈从中选点。这个对照测的是固定候选池上的多保真选点，Agent 扩池和依据反馈生成新序列需要另行验证。`use_compute_score=false` 只关闭公开连续分进入 GP，其他反馈与选点口径一致。
+
+合成上清默认以 15% 为校准目标。用 12 个独立开发种子，按每轮相同的候选池大小和配额取公开计算分最高的一批，在这些候选上拟合二元检测的 logit 偏移。两组和所有评估种子共用偏移及确定性抽样规则。每组、每轮的实际命中数由选点和回执决定。该设置只作用于这个 benchmark 的合成上清，保持合成定量反馈不变。
+
+```bash
+python -m tasks.minibinder.repro.synthetic_mf.screening \
+  --out /path/to/new-screening-run --pool-size 64 --quota 32 --seed 42 \
+  --target-supernatant-rate 0.15
+```
+
+H20 隔离验收用合成反馈跑了六轮完整合单。三组每轮各 32 条，共 576 条不同序列，各组回流 192 条有效模拟观测。另用 7OPB 缓存复核了 compute-only 入口及隐藏 PRODIGY 上清回执。合单验收记录见 `/Aidata/shared/ldm/antibody-poc/runs/hub-screening-fSEFzf/handoff-acceptance.json`。
 
 外部 runner 和 Hub 创建入口都提交 `requirements`：task、版本、靶标、必需／可选评价。`POST /api/v1/tasks/check` 返回每项是否可用及原因。新 session 缺少必需路由时拒绝启动；可选能力不阻塞。查询不会触发实验或冻结路由；每次真正提交仍重新校验并冻结当前路由。已注册 session 恢复不因新路由关闭而丢失旧反馈，新请求则遵守新配置。仅登记旧目录用于监控时可以不声明评价需求。
 
@@ -212,11 +403,22 @@ python scripts/accept_hub_admin.py --cli "$(command -v ldm-hub)" --data-dir /pat
 
 Hub 数据库拥有执行和交接记录；session 控制器拥有搜索历史。计算并发通过 `--compute-workers` 配置，外部等待不占计算容量。缓存按候选、靶标、评价、provider 版本、参数、接收目标、单位和模拟配置隔离；逻辑请求与物理执行分别统计。冻结评分不包含未完成任务，也不混合不兼容配置。
 
-看板按 session、靶标、条件、执行器及来源分组比较，展示有效数、缺失、失败、阳性率、Kd 和迭代结果。界限值不当作精确值，共享测量不当作独立重复。摘要每 5 秒读取；对话与分支只在打开时读取注册目录内的文本。
+看板的「对比分析」页先勾选需要比较的 Session，支持搜索、按靶点筛选、全选筛选结果和清空。首次进入不自动选中所有实验。每个 Session 使用固定颜色，所选实验按相同靶点、检测条件、执行器版本与配置、反馈来源分面展示，避免混合不同评分协议。
+
+- **逐轮上清命中率**：每轮按 Session 并排画柱，纵轴固定 0–100%，标注阳性数／有效二元回执数。待返回和质控失败分别列出，不计入分母。尚无有效回执显示「暂无结果」。
+- **逐轮纯化定量散点**：每轮一个散点组，使用公开纯化回执中的 Kd，统一换算为 nM，并采用对数轴。圆点为精确值，向下／向上三角表示低于／高于检测界限，竖线表示双侧区间。短横线是精确值中位数，悬停可查看序列、样品、实验 ID 和原始单位及关系符。可勾选「显示批末累计最低精确 Kd」叠加批末阶梯线；此项默认关闭。
+
+状态数量集中放入紧凑表格，逐轮计数和检测条件可展开。图表高度约 360 px，宽屏并排、笔记本窄屏或较多 Session 时上下排列，密集图可横向滚动。页面每 5 秒更新，也可点击「立即刷新」；刷新保留 Session 勾选、筛选、图例颜色、展开状态和滚动位置。隐藏 PRODIGY 原始分与检出概率不进入图表。
+
+同一个独立测量被多个请求引用时只绘制一次。同序列的真实重复测量，只要测量 ID 不同就分别保留；跨检测项目的测量也分别记录。图中的模拟与外部回执明确标注，不能将模拟 Kd 解读为湿实验实测。
 
 ### 页面元数据与按需加载
 
-浏览器总览使用 `/api/v1/overview`。请求、待办、session 和清单列表使用 `view=summary`，不传序列、原始结果、执行记录或清单映射；请求列表默认 50 条，最大 100 条，服务端筛选并返回 `next_cursor`。完整单条记录由 `/api/v1/requests/<id>` 按需读取。图表使用 `/api/v1/comparisons?view=summary` 的聚合计数、Kd 分箱和轮次统计，不传逐测量数值数组。
+浏览器总览使用 `/api/v1/overview`。请求、待办、session 和清单列表使用 `view=summary`，不传序列、原始结果、执行记录或清单映射；请求列表默认 50 条，最大 100 条，服务端筛选并返回 `next_cursor`。完整单条记录由 `/api/v1/requests/<id>` 按需读取。对比页的目录及紧凑总表仍使用 `/api/v1/comparisons?view=summary`；勾选之后才读取 `/api/v1/comparisons?view=rounds&sessions=<URL编码的JSON字符串数组>`。例如 `sessions=["gp-icm-local-seed42"]`。新增视图返回所选 Session 的逐轮计数、测量标识、序列、公开回执和 nM 换算值，保留旧汇总接口不变。
+
+为更新正在执行实验的旧 Hub，新页面可识别尚未支持 `view=rounds` 的服务，临时使用既有 `/api/v1/requests?session_id=…` 只读接口投影相同统计。这样可先替换静态页面，运行中的实验和 worker 无需重启；下次服务加载新版后自动使用专用明细接口。兼容路径仅查询选中的 Session，浏览器和服务端投影有一致性测试。
+
+比较页验收入口为 `scripts/check_hub_comparison.py`。使用 `uv run --no-project --with playwright python scripts/check_hub_comparison.py --output output/hub-comparison/fixture-ui` 检查双 Session 示例、上下界、区间、失败、待回、5 秒刷新、勾选与展开状态保留及宽屏／笔记本截图。可追加 `--requests <公开requests快照.json> --legacy` 验证已有回执和旧服务兼容路径。测试使用本地隔离只读服务，不发起评估。
 
 待办分组只返回分组信息和数量，展开才读取当前页候选标识。跨页选择可使用分组 key、单条 ID 和排除 ID。`handoffs/preview-summary` 在服务端解析并冻结选择，返回计数和 `preview_token`；`handoffs/export-summary` 确认同一选择后形成清单。预览之后新增请求不加入该清单，选择改变必须重新预览。完整序列与映射只在下载 CSV／manifest 时传输。旧 CLI／完整 API 保持兼容。
 
@@ -225,6 +427,59 @@ Hub 数据库拥有执行和交接记录；session 控制器拥有搜索历史�
 `tests/test_hub.py` 覆盖路由、缓存、任意数量交接、部分回传、冲突拒绝及恢复。旧 Unix socket 测试在 Linux 运行。Windows 测试用短临时目录，避免系统临时目录超过传统路径长度限制。
 
 验收区分软件流程与科学效果：模拟流程不构成湿实验有效性证据；真实计算 provider 未配置时明确显示未配置。公网入口、凭证和实际设备可达性须在部署时另行验证。
+
+## 用 CLI 链接历史数据库
+
+Hub 可以只读链接服务器任意目录下、具有兼容 Experiment Service / Hub 表结构的 SQLite 数据库。路径在 **Hub 所在服务器**解析，不是上传 CLI 机器的文件。不启动原 session、模型或 worker，不重放请求。
+
+```bash
+ldm-hub --url http://127.0.0.1:46151 sources link deepseek \
+  --db /absolute/path/to/results/hub/hub.sqlite3 \
+  --session private_prodigy-42-pure --state completed
+ldm-hub --url http://127.0.0.1:46151 sources list
+ldm-hub --url http://127.0.0.1:46151 sources show deepseek
+ldm-hub --url http://127.0.0.1:46151 sources unlink deepseek
+```
+
+`python -m ldm_tts.hub` 与 `ldm-hub` 等价。H20 另提供 `/Aidata/shared/ldm/antibody-poc/services/ldm-hub/ldm-hub` 包装命令，已设置环境与源码路径。
+
+- `--session` 可重复，省略时链接库内全部 session。`--state` 可省略，默认使用数据库已有状态；缺少终态证据时显示历史状态未知，可由操作者声明 `completed`、`stopped` 或 `failed`。没有进程或没有待评请求不等于完成。
+- API：`PUT /api/v1/sources/{name}`，请求体为 `{"db":"/absolute/path/hub.sqlite3","sessions":["session-id"],"state":"completed"}`；查询为 `GET /api/v1/sources`、`GET /api/v1/sources/{name}`；解除为 `POST /api/v1/sources/{name}/unlink`。
+- 相同来源和配置重复链接幂等；同一数据库不能用多个别名重复计数，变更配置先解除再链接。来源注册保存在当前 Hub 数据库，重启后仍可查询。解除仅删除链接，不删除源文件。
+- 看板 ID 为 `来源::原SessionID`，请求 ID 同样区分来源。Session、公开请求详情和对比页均可读取链接记录。链接不暴露源目录文件或隐藏 oracle 数据，不允许给历史 session 发新实验或工具任务。
+- 使用 SQLite `mode=ro` 事务快照，支持源库 WAL；源文件缺失、权限不足或表结构不兼容时明确报错，不显示成零结果。链接本身不复制或修改源数据库。
+- 已保存的完成／停止／失败状态不依赖心跳或 `run_dir` 是否存在。反馈消费只按已有入库证据计数，缺少证据显示“未知”。
+- 对比按评分协议分面。存在协议内容 `fingerprint` 时忽略 profile 文件的物理路径，仍保留指纹、检测参数和种子；文件迁移不会把相同实验分成两个图。
+
+### 2026-12-10 H20 验收
+
+共享服务迁入 `/Aidata/shared/ldm/antibody-poc/services/ldm-hub/`，数据库为 `data/hub.sqlite3`。源码、评分 profile、初始候选及服务配置独立于旧实验目录。端口仍为 `46151`，通过 SSH 隧道访问 `http://127.0.0.1:46151/`。
+
+DeepSeek 只读来源为：
+
+```text
+/Aidata/shared/ldm/antibody-poc/runs/minibinder-prodigy-20261208-nyEtjP/pure-seed42-repeat-PTPbzJ/results/hub/hub.sqlite3
+```
+
+已核对 DeepSeek 的 192 条模拟湿实验、32 条计算请求，以及共享库中 KG256 的 192 条模拟湿实验、256 条计算请求。两组进入同一上清／纯化比较面板；DeepSeek 源库 SHA256 在链接前后不变。KG256 原始 run 目录按要求删除，公开回执与完成状态仍保存在共享数据库。旧 GP、MES 和前瞻记录标记已停止，默认不列入比较目录。
+
+迁移后保留 2,900 条原有成功记录。服务目录保存 `migration.json`、`history-acceptance.json`、`cleanup-manifest.json`、`source-hashes.json`。清理删除 7 个旧目录，没有建立旧 run 归档；共享结构缓存和 DeepSeek 原目录保留。
+
+新版 `gp-icm-rollout-pessimistic-hit-seed42` 从原初始化开始，不导入旧训练历史：剩余轮次前瞻、256 次计算上限，第六轮按 100 nM 达标概率逐条选择，以 0.1 分位悲观 fantasy 组批。DeepSeek 不重跑。
+
+本次 34 项 Hub、历史链接、比较页、工具路由与最后一批策略测试通过。真实页面在 1680 px 与 1366 px 宽度下检查了勾选、手动刷新、累计最低精确 Kd 和横向溢出。下图为链接历史数据后的实时页面；不是重跑 DeepSeek 的结果。
+
+![历史 DeepSeek 与 KG256 同图比较](../assets/hub-history-comparison.png)
+
+`tests/test_hub_sources.py` 覆盖幂等、路径验证、命名空间、分页、只读拒绝发单、重启恢复、缺失源报错、终态持久化及协议迁移。真实看板的只读 UI 检查：
+
+```bash
+uv run --no-project --with playwright python scripts/check_hub_comparison.py \
+  --url http://127.0.0.1:46151 \
+  --session deepseek::private_prodigy-42-pure \
+  --session gp-icm-mfkg-v2-c4000-budget256-seed42 \
+  --output output/hub-history-ui
+```
 
 ## 长期通用评估服务设计（后续建设）
 

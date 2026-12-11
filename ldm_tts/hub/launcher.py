@@ -141,6 +141,13 @@ def create_real(hub,body,url,token,root):
         args+=['--model-config',str(root/'model.json')]
     config={'managed':True,'preset':preset,'profile':body['profile'],'command':args,
             'launch_state':'prepared','requirements':required}
+    if (budget := profile.get("compute_screen_budget")) is not None:
+        args += ["--compute-screen-budget", str(budget)]
+        config["compute_screen_budget"] = budget
+    if handoff := profile.get("screened_handoff"):
+        if preset not in handoff["methods"] or budget < max(q for _, q in schedule.rounds):
+            raise ValueError("screened handoff must include this method and cover each assay quota")
+        args += ["--handoff-dir", handoff["directory"], "--handoff-methods", *handoff["methods"]]
     hub.register_session({'id':sid,'method':preset,'run_dir':str(root),'requirements':required,'config':config})
     return spawn_real(hub,sid,root,config,token)
 

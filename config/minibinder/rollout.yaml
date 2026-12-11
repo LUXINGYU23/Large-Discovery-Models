@@ -1,0 +1,26 @@
+name: minibinder_remaining_rounds
+task: minibinder
+algorithm: sequence_bo
+mode: simulated_assays
+description: KG roots with remaining-round policy rollout and a per-computation pKd cost gate.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: gp-icm-kg-rollout-seed42
+  out-dir: runs/minibinder-kg-rollout
+  seed: 42
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-search: sequence
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds
+  rollout-cost-threshold: 0.01
+  rollout-stop-sizes: [512, 1024]
+  rollout-stop-paths: [32, 128, 512]
+  compute-cost: 1
+  quantitative-cost: 4000
+  compute-ceiling: 256
+  bo-compute-workers: 6
+  bo-refit-every: 8
+  schedule: config/minibinder/six_round_schedule.json

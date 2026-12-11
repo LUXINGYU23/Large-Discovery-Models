@@ -1,0 +1,24 @@
+name: minibinder_real_compute_history_replay
+task: minibinder
+algorithm: sequence_bo
+mode: offline_diagnostic
+args:
+  method: sequence_bo
+  backend: mock
+  bo-diagnostic: compute_replay
+  out-dir: runs/minibinder-real-compute-replay
+  rollout-snapshot:
+    - ../../output/rollout-hits-acceptance/snapshots/S1.json
+    - ../../output/final-policy/before-round6.json
+  rollout-utility: purified_hit_fraction
+  compute-acquisition: mfkg
+  bo-acquisition-optimizer: discrete_local
+  batch-oracle-count: 100
+  replay-replicates: 2
+  replay-compute-counts: [0, 32, 64, 96, 128, 160, 192, 224, 256]
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  bo-prior-binding-probability: 0.1
+  bo-kernel: kmer_tk
+  bo-components: 1
+  bo-final-policy: pessimistic_hit
+  seed: 42

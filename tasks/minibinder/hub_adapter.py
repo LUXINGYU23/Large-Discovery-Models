@@ -6,12 +6,22 @@ from functools import lru_cache
 from hashlib import sha256
 import math
 import random
+from experiment_service.service import digest
 
 from .core.protocol import KIND, validate_spec
-from .feedback.contracts import canonical_sequence, validate_receipt, ASSAYS
+from .feedback.contracts import ASSAYS, FAST, canonical_sequence, validate_receipt
+from .prodigy_oracle import PROVIDER as HIDDEN_PRODIGY
+from .rosetta_oracle import PROVIDER as ROSETTA
+from .structure_provider import PROVIDERS as STRUCTURE_PROVIDERS
 
 COMPUTE = "minibinder.compute"
-PROVIDERS = {"mock.compute", "mock.lab", "manual.cro", "manual.external", "unconfigured"}
+STRUCTURE = "compute.structure"
+AFFINITY = "compute.affinity_prediction"
+SCORE = "compute.score"
+COMPUTE_TYPES = {SCORE, STRUCTURE, AFFINITY}
+PROVIDERS = {"mock.compute", "mock.structure", "mock.affinity", "mock.lab",
+             *STRUCTURE_PROVIDERS, ROSETTA, HIDDEN_PRODIGY, "manual.cro", "manual.external", "unconfigured"}
+PRIVATE_ORACLE_PROVIDERS = {ROSETTA, HIDDEN_PRODIGY}
 
 
 def requirements(target, schedule, *, compute=False):
@@ -27,17 +37,68 @@ def registration():
               "target_construct_id": "string", "round": "positive integer",
               "conditions": "optional named scalars", "repeat_id": "optional string"}
     return TaskRegistration("minibinder", "1", sys.modules[__name__], (
-        {"evaluation": "compute.score", "kind": COMPUTE, "input": inputs,
+        {"evaluation": SCORE, "kind": COMPUTE, "input": inputs,
          "output": {"compute_score": "finite number or unavailable", "direction": "maximize", "unit": "provider-defined"}},
+        {"evaluation": STRUCTURE, "kind": COMPUTE, "input": inputs,
+         "output": {"structure_id": "artifact identity", "artifact_ref": "result reference"}},
+        {"evaluation": AFFINITY, "kind": COMPUTE, "input": {**inputs, "structure_id": "artifact identity"},
+         "output": {"affinity_prediction": "predicted KD (M), delta G and temperature"}},
         {"evaluation": ASSAYS[0], "kind": KIND, "input": inputs,
          "output": {"binding_detected": "boolean", "direction": "maximize", "failure": "typed assay outcome"}},
         {"evaluation": ASSAYS[1], "kind": KIND, "input": inputs,
          "output": {"kd": "positive molar concentration with eq/lt/le/gt/ge/interval", "direction": "minimize"}},
+    ), tools=(
+        {"name": "predict_complex", "evaluation": STRUCTURE, "input": "candidates"},
+        {"name": "predict_affinity", "evaluation": AFFINITY, "input": "structure_ids"},
+        {"name": "simulate_binding", "evaluation": SCORE, "input": "candidates"},
     ))
 
 
 def evaluation(kind, spec):
-    return "compute.score" if kind == COMPUTE else spec["assay"]
+    return spec.get("evaluation", SCORE) if kind == COMPUTE else spec["assay"]
+
+
+def tool_evaluations(session, declaration, arguments, structure_lookup):
+    """Translate a Minibinder tool call into one routed evaluation per item."""
+    key = declaration["input"]
+    if not isinstance(arguments, dict) or set(arguments) != {key}:
+        raise ValueError(f"tool requires {key}")
+    items = arguments[key]
+    if not isinstance(items, list) or not 1 <= len(items) <= 1000:
+        raise ValueError(f"{key} must contain between 1 and 1000 items")
+    config = session["config"]
+    target = config.get("requirements", {}).get("target") or config.get("target")
+    if not isinstance(target, str) or not target:
+        raise ValueError("session must declare a target construct")
+    campaign = session["id"] + ".compute"
+    operation = declaration["evaluation"]
+    used = set()
+    for item in items:
+        required_mock = None
+        if key == "structure_ids":
+            if not isinstance(item, str):
+                raise ValueError("structure IDs must be strings")
+            owner = structure_lookup(item)
+            if owner["target_construct_id"] != target:
+                raise ValueError("structure does not match the session target")
+            spec = {k: owner[k] for k in ("candidate_id", "sequence", "round")}
+            spec["structure_id"] = item
+            required_mock = owner["is_mock"]
+        else:
+            if not isinstance(item, dict) or set(item) != {"candidate_id", "sequence", "round"}:
+                raise ValueError("candidate requires candidate_id, sequence and round")
+            spec = {**item, "sequence": canonical_sequence(item["sequence"])}
+        if operation != SCORE:
+            spec["evaluation"] = operation
+        key_id = spec.get("structure_id", spec["candidate_id"])
+        if not isinstance(key_id, str) or key_id in used:
+            raise ValueError("tool items must have unique IDs")
+        used.add(key_id)
+        # The direct Campaign client uses the same stable identity for formal scoring.
+        eid = campaign + "." + digest([spec["candidate_id"], spec])[7:31]
+        spec["target_construct_id"] = target
+        validate(COMPUTE, spec)
+        yield eid, {"campaign_id": campaign, "kind": COMPUTE, "kind_version": "1", "spec": spec}, required_mock
 
 
 def validate(kind, spec):
@@ -45,12 +106,23 @@ def validate(kind, spec):
         raise ValueError("spec must be an object")
     allowed = {"candidate_id", "sequence", "target_construct_id", "round", "assay",
                "conditions", "repeat_id"}
+    if kind == COMPUTE:
+        allowed |= {"evaluation", "structure_id"}
     if spec.keys() - allowed:
         raise ValueError("unknown candidate fields")
     base = dict(spec)
     if kind == COMPUTE:
         if "assay" in base:
             raise ValueError("compute requests do not contain an assay")
+        operation = base.pop("evaluation", SCORE)
+        structure = base.pop("structure_id", None)
+        if operation not in COMPUTE_TYPES:
+            raise ValueError("unknown compute evaluation")
+        if operation == AFFINITY:
+            if not isinstance(structure, str) or len(structure) != 64 or any(c not in "0123456789abcdef" for c in structure):
+                raise ValueError("affinity requests require a registered structure ID")
+        elif "structure_id" in spec:
+            raise ValueError("only affinity requests use a structure ID")
         base["assay"] = ASSAYS[0]
     elif kind != KIND:
         raise ValueError("unsupported task kind")
@@ -64,11 +136,28 @@ def validate(kind, spec):
 
 
 def validate_route(row):
-    if row["evaluation"] not in {"compute.score", *ASSAYS}:
+    if row["evaluation"] not in {*COMPUTE_TYPES, *ASSAYS}:
         raise ValueError("unknown evaluation")
     provider = row["provider"]
     if provider not in PROVIDERS:
         raise ValueError("provider is not installed")
+    if provider in STRUCTURE_PROVIDERS:
+        from .structure_provider import validate_route as validate_structure_route
+        validate_structure_route(row)
+        return
+    if provider == ROSETTA:
+        from .rosetta_oracle import validate_route as validate_rosetta_route
+        validate_rosetta_route(row)
+        return
+    if provider == HIDDEN_PRODIGY:
+        from .prodigy_oracle import validate_route as validate_prodigy_route
+        validate_prodigy_route(row)
+        return
+    tool_provider = {"mock.structure": STRUCTURE, "mock.affinity": AFFINITY}
+    if provider in tool_provider and row["evaluation"] != tool_provider[provider]:
+        raise ValueError("mock provider is incompatible with the computation")
+    if row["evaluation"] in {STRUCTURE, AFFINITY} and provider not in {*tool_provider, "unconfigured"}:
+        raise ValueError("use an installed structure or affinity provider")
     if provider == "mock.compute" and row["evaluation"] != "compute.score":
         raise ValueError("compute provider requires compute.score")
     if provider == "mock.compute" and row.get("result_unit", "synthetic_score") != "synthetic_score":
@@ -83,14 +172,31 @@ def validate_route(row):
     cfg = row.get("config", {})
     allowed = {"seed", "scenario", "delay_min_s", "delay_max_s", "failure_rate", "missing_rate",
                "expression_fail_rate", "qc_fail_rate", "not_quantifiable_rate", "interval_rate", "transient_failures", "timeout_s"}
+    if provider == "mock.lab" and row["evaluation"] == FAST:
+        allowed.add("fast_logit_offset")
+    if provider in {"mock.compute", "mock.lab"}:
+        allowed.add("mock_world")
     if not isinstance(cfg, dict) or cfg.keys() - allowed:
         raise ValueError("unknown provider configuration")
     if type(cfg.get("seed", 42)) is not int:
         raise ValueError("seed must be an integer")
-    if cfg.get("scenario", "positive") not in {"positive", "unrelated", "compute_misleading", "fast_misleading"}:
+    synthetic_world = cfg.get("mock_world")
+    scenarios = {"positive", "unrelated", "compute_misleading", "fast_misleading"}
+    if "mock_world" in cfg:
+        if (not isinstance(synthetic_world, dict) or synthetic_world.keys() != {"version", "pkd_center", "pkd_scale"}
+                or synthetic_world["version"] != 2
+                or any(type(synthetic_world[k]) not in (int, float) or not math.isfinite(synthetic_world[k])
+                       for k in ("pkd_center", "pkd_scale")) or synthetic_world["pkd_scale"] <= 0):
+            raise ValueError("invalid v2 mock_world configuration")
+        scenarios = {"moderate", "proxy_bias"}
+    if cfg.get("scenario", "positive") not in scenarios:
         raise ValueError("unknown synthetic scenario")
     for key, value in cfg.items():
-        if key in {"seed", "scenario"}:
+        if key in {"seed", "scenario", "mock_world"}:
+            continue
+        if key == "fast_logit_offset":
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("fast_logit_offset must be finite")
             continue
         if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
             raise ValueError(f"{key} must be finite and nonnegative")
@@ -106,15 +212,27 @@ def draw(spec, cfg, label):
 
 
 @lru_cache(maxsize=16)
-def world(seed, scenario):
-    from .repro.synthetic_mf.world import MockOracle
-    return MockOracle(seed, scenario)
+def world(seed, scenario, pkd_center=None, pkd_scale=None):
+    from .repro.synthetic_mf.world import oracle_from_config
+    config = None if pkd_center is None else {"pkd_center": pkd_center, "pkd_scale": pkd_scale}
+    return oracle_from_config(seed, scenario, config)
 
 
 def mock_result(spec, route):
     """Public observations only: never return the latent reference score."""
     cfg = route["config"]
-    oracle = world(cfg.get("seed", 42), cfg.get("scenario", "positive"))
+    synthetic = cfg.get("mock_world", {})
+    oracle = world(cfg.get("seed", 42), cfg.get("scenario", "positive"),
+                   synthetic.get("pkd_center"), synthetic.get("pkd_scale"))
+    if route["provider"] == "mock.structure":
+        material = f"{cfg.get('seed', 42)}:{spec['target_construct_id']}:{spec['sequence']}"
+        return {"status": "completed", "structure_id": sha256(material.encode()).hexdigest()}
+    if route["provider"] == "mock.affinity":
+        if draw(spec, cfg, "missing").random() < cfg.get("missing_rate", 0):
+            return {"status": "unavailable"}
+        return {"status": "completed", "structure_id": spec["structure_id"], "affinity_prediction": {
+            "method": "mock", "kd_molar": 1e-8, "delta_g_kcal_mol": -10.9, "temperature_c": 25.0,
+        }}
     if route["provider"] == "mock.compute":
         value = oracle.compute(spec["sequence"])
         if draw(spec, cfg, "missing").random() < cfg.get("missing_rate", 0):
@@ -127,7 +245,8 @@ def mock_result(spec, route):
         return {"outcome": "qc_failed", "reason": "simulated quality-control failure"}
     if spec["assay"] == ASSAYS[1] and draw(spec, cfg, "quantify").random() < cfg.get("not_quantifiable_rate", 0):
         return {"outcome": "not_quantifiable", "reason": "simulated measurement outside quantifiable range"}
-    measurement = oracle.measurement(spec["sequence"], spec["assay"])
+    measurement = oracle.measurement(spec["sequence"], spec["assay"],
+                                     fast_logit_offset=cfg.get("fast_logit_offset", 0.0))
     # Replicates vary observation noise while retries replay the same sample.
     if spec.get("repeat_id") and "kd" in measurement and measurement["kd"]["relation"] == "eq":
         measurement["kd"]["value"] *= draw(spec, cfg, "replicate").uniform(.9, 1.1)
