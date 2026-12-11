@@ -58,7 +58,10 @@ elif command == "logs":
             print('data: {"type":"complete","finished":true,"exit_code":0}', flush=True)
             sys.exit(0)
     else:
-        data = {"finished": True, "exit_code": 0, "stdout_tail": '{"rc": 23, "out": 4, "err": 0}\\n'}
+        if mode == "bg_timeout":
+            data = {"finished": True, "exit_code": -1, "status": "timeout"}
+        else:
+            data = {"finished": True, "exit_code": 0, "stdout_tail": '{"rc": 23, "out": 4, "err": 0}\\n'}
 elif command == "cancel":
     data = {"cancelled": True}
 elif command == "read":
@@ -126,7 +129,8 @@ def test_executable_cli_protocol(cli):
     assert "--shared-workspace=false" in create
     assert create[create.index("--idempotency-key") + 1] == "same-key"
     assert all("--log-file" not in args for args in calls)
-    assert any(args[1] == "run-bg" and "--cancel-on-timeout" in args for args in calls)
+    assert any(args[1] == "run-bg" and "--wait" not in args for args in calls)
+    assert any(args[1] == "logs" and "--stream" not in args for args in calls)
     assert any(args[1] == "stat" for args in calls)
     assert calls[-1][1] == "kill"
 
@@ -163,10 +167,6 @@ def test_executable_cli_cancel_terminates_child_and_cancels_remote(cli):
     )
 
 
-@pytest.mark.skipif(
-    not hasattr(DeltaCliSandbox, "_call_retry"),
-    reason="requires DC10 network retry upgrade in ldm_tts.sandbox.delta",
-)
 def test_transient_network_retries_and_post_connect_unknown(monkeypatch, tmp_path):
     provider = DeltaCliSandbox()
     monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", lambda _: None)
@@ -213,10 +213,6 @@ def test_transient_network_retries_and_post_connect_unknown(monkeypatch, tmp_pat
     ]
 
 
-@pytest.mark.skipif(
-    not hasattr(DeltaCliSandbox, "_call_retry"),
-    reason="requires DC10 inline exec output upgrade in ldm_tts.sandbox.delta",
-)
 def test_exec_inlines_small_output_without_read(monkeypatch):
     import base64
 

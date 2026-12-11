@@ -62,9 +62,18 @@ def test_exec_results(monkeypatch, tmp_path):
     reply = response(8, data={"exit_code": -1}, error={"type": "command_failed"})
     result = p.exec("sid", "sleep 3", timeout_sec=3)
     assert result.timed_out and result.exit_code is None and result.stdout == b"x"
-    reply = response(11, error={"type": "timeout"})
+    bg_replies = iter([
+        response(data={"execution_id": "exec-61"}),
+        response(data={"finished": True, "exit_code": -1, "status": "timeout"}),
+    ])
+    def bg_call(args, **kwargs):
+        calls.append(args)
+        return next(bg_replies)
+    monkeypatch.setattr(p, "_call", bg_call)
     assert p.exec("sid", "sleep 61", timeout_sec=61).timed_out
-    assert calls[-1][0] == "run-bg" and "--cancel-on-timeout" in calls[-1]
+    assert calls[-2][0] == "run-bg" and "--wait" not in calls[-2]
+    assert calls[-1][0] == "logs"
+    monkeypatch.setattr(p, "_call", call)
     reply = response(13, error={"type": "unknown_execution_state"})
     with pytest.raises(SandboxUnknownState):
         p.exec("sid", "true", timeout_sec=1)
@@ -245,11 +254,22 @@ def test_read_stat_errors(monkeypatch, tmp_path, reply, exception):
     assert target.read_bytes() == b"prior"
 
 
-@pytest.mark.parametrize("error_type", ["sandbox_not_found", "not_found"])
-def test_read_sandbox_gone_propagates(monkeypatch, tmp_path, error_type):
+@pytest.mark.parametrize("error", [
+    {"type": "sandbox_not_found"},
+    {"type": "not_found", "code": "sandbox_not_found"},
+    {"type": "not_found", "message": "sandbox sid not found"},
+])
+def test_read_sandbox_gone_propagates(monkeypatch, tmp_path, error):
     provider = DeltaCliSandbox()
-    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": error_type}))
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error=error))
     with pytest.raises(SandboxGone):
+        provider.read("sid", "/path", tmp_path / "target")
+
+
+def test_read_missing_file_raises_file_not_found(monkeypatch, tmp_path):
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: response(5, error={"type": "not_found"}))
+    with pytest.raises(FileNotFoundError):
         provider.read("sid", "/path", tmp_path / "target")
 
 
