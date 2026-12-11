@@ -222,3 +222,57 @@ def test_transfer_error_paths_and_platform_excludes(tmp_path: Path) -> None:
             put_tree(provider, sid, src, "/workspace/tree")
     finally:
         provider.close()
+
+
+def test_transfer_short_timeout_and_optional_dir_cleanup_flags(tmp_path: Path) -> None:
+    provider = FakeSandboxProvider()
+    try:
+        sid = provider.create(SandboxSpec("fake", 1, "1Gi"))
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "a.txt").write_text("alpha", encoding="utf-8")
+
+        recorded: list[tuple[str, float, Any]] = []
+        orig_exec = provider.exec
+
+        def spy_exec(s: str, cmd: str, *, timeout_sec: float, cancel: Any = None) -> ExecResult:
+            recorded.append((cmd, timeout_sec, cancel))
+            return orig_exec(s, cmd, timeout_sec=timeout_sec, cancel=cancel)
+
+        provider.exec = spy_exec  # type: ignore[method-assign]
+
+        # Default put_tree runs mkdir -p /ldm/transfer + unpack with timeout_sec=60 and cancel=None.
+        put_tree(provider, sid, src, "/workspace/t1")
+        assert len(recorded) == 2
+        assert recorded[0][0] == "mkdir -p /ldm/transfer"
+        assert all(t == 60 and c is None for _, t, c in recorded)
+
+        # ensure_transfer_dir=False skips the separate mkdir -p /ldm/transfer RPC.
+        recorded.clear()
+        put_tree(provider, sid, src, "/workspace/t2", ensure_transfer_dir=False)
+        assert len(recorded) == 1
+        assert "tar -xzf" in recorded[0][0]
+        assert recorded[0][1] == 60 and recorded[0][2] is None
+        assert (provider.sandboxes[sid] / "workspace" / "t2" / "a.txt").read_text(encoding="utf-8") == "alpha"
+
+        # get_tree default cleanup=True runs pack + rm -f with timeout_sec=60.
+        recorded.clear()
+        out1 = tmp_path / "out1"
+        get_tree(provider, sid, "/workspace/t2", out1)
+        assert len(recorded) == 2
+        assert recorded[1][0].startswith("rm -f /ldm/transfer/")
+        assert all(t == 60 and c is None for _, t, c in recorded)
+        assert (out1 / "a.txt").read_text(encoding="utf-8") == "alpha"
+        assert list((provider.sandboxes[sid] / "ldm" / "transfer").iterdir()) == []
+
+        # get_tree cleanup=False skips trailing rm -f RPC.
+        recorded.clear()
+        out2 = tmp_path / "out2"
+        get_tree(provider, sid, "/workspace/t2", out2, cleanup=False)
+        assert len(recorded) == 1
+        assert "tar -czf" in recorded[0][0]
+        assert recorded[0][1] == 60 and recorded[0][2] is None
+        assert (out2 / "a.txt").read_text(encoding="utf-8") == "alpha"
+        assert len(list((provider.sandboxes[sid] / "ldm" / "transfer").iterdir())) == 1
+    finally:
+        provider.close()

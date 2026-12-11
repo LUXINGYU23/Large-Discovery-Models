@@ -22,8 +22,8 @@ from .base import (
 _HAS_DATA_FILTER = hasattr(tarfile, "data_filter") and hasattr(tarfile, "FilterError")
 
 
-def _exec(p: SandboxProvider, sid: str, command: str) -> None:
-    result = p.exec(sid, command, timeout_sec=600)
+def _exec(p: SandboxProvider, sid: str, command: str, *, timeout_sec: float = 60) -> None:
+    result = p.exec(sid, command, timeout_sec=timeout_sec)
     if result.timed_out or result.exit_code != 0:
         detail = result.stderr.decode(errors="replace").strip()
         if result.timed_out:
@@ -76,6 +76,7 @@ def put_tree(
     *,
     owner: str | None = None,
     mode: str | None = None,
+    ensure_transfer_dir: bool = True,
 ) -> None:
     local_path = Path(local_dir)
     if not local_path.is_dir():
@@ -88,7 +89,8 @@ def put_tree(
                 tar.add(local_path, arcname=".", recursive=True)
         except (OSError, tarfile.TarError) as exc:
             raise SandboxTransferError(f"failed to pack {local_path}: {exc}") from exc
-        _exec(p, sid, "mkdir -p /ldm/transfer")
+        if ensure_transfer_dir:
+            _exec(p, sid, "mkdir -p /ldm/transfer")
         try:
             p.write(sid, remote_tar, archive)
         except (SandboxGone, SandboxUnknownState, SandboxTransferError):
@@ -113,6 +115,7 @@ def get_tree(
     local_dir: Path,
     *,
     exclude: Sequence[str] = (),
+    cleanup: bool = True,
 ) -> dict[str, Any]:
     remote_tar = f"/ldm/transfer/{uuid.uuid4().hex}.tar.gz"
     exclusions = " ".join(f"--exclude={shlex.quote(x)}" for x in exclude)
@@ -137,11 +140,12 @@ def get_tree(
         except SandboxError as exc:
             raise SandboxTransferError(str(exc)) from exc
         finally:
-            try:
-                _exec(p, sid, f"rm -f {shlex.quote(remote_tar)}")
-            except Exception:
-                if read_ok:
-                    raise
+            if cleanup:
+                try:
+                    _exec(p, sid, f"rm -f {shlex.quote(remote_tar)}")
+                except Exception:
+                    if read_ok:
+                        raise
         files = 0
         size = 0
         skipped: list[str] = []
