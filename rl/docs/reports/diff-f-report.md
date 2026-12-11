@@ -1,0 +1,11 @@
+# Diff F: reasoning text and replay
+
+This compares existing DeepSeek Responses recordings only; no provider calls were made for this report. These are development black-box runs, not a claim about other providers or student endpoints.
+
+| | Episode | TTS |
+| --- | --- | --- |
+| Response plaintext | D035 recorded `reasoning_text`; FLOW2 has extracted reasoning in 433 of 618 successful calls. | FLOW2 has extracted reasoning in 474 of 582 calls. |
+| Replay | D035 reports 9/9 with a next request replayed verbatim. In FLOW2, 385 reasoning-bearing calls have a following request, and all 385 replay the text verbatim; 48 have no following request. | In FLOW2, 464 reasoning-bearing calls have a following request: 456 replay verbatim in the immediately following provider request. Of the eight exceptions, three normal calls are followed by internal compaction requests; their text reappears in the next normal conversation request. Five are themselves compaction calls whose reasoning is not replayed in the next normal conversation request. Ten have no following request. |
+| Form | Responses `reasoning` items contain `content` parts of type `reasoning_text`; the next request carries the plaintext in `reasoning` input items. | The same `reasoning` input item / `content` / `reasoning_text` form occurs in the next conversation request, alongside fields including `encrypted_content`; replay behavior differs for the internal compaction calls noted above. |
+
+Episode D035 is documented in the project decisions; [flow-validation-report.md](flow-validation-report.md) describes the earlier three-round integration run. FLOW2 recordings are under `<DATA_ROOT>/runs/flow2-cee4a3d/`: `episodes/flow/` for Episode and `campaigns/dev_d085/flow/harness/` for TTS. The TTS count uses the physical successful calls in `tts_export_fixcalls/calls.jsonl`; the following request is the next provider request in the same turn, or the next main turn. The Episode count uses the next proxy request in the same episode, including retries. Equality means every extracted reasoning string occurs verbatim in the next request's `reasoning` input items. The observations support the same plaintext replay form for ordinary conversation, not identical handling of internal compaction requests. Training supervision and compaction policy remain to be agreed with the training side.
