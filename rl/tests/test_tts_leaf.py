@@ -326,3 +326,14 @@ def test_harness_infra_error_classifies_uncommitted_leaf_without_affecting_commi
     write_json(turn_root(tmp_path, profile="leaf_c", turn="turn_c") / "tool_backend.json", {"synced": True})
     res_c = classify_leaf(tmp_path, "leaf_c", "turn_c", infra_exc)
     assert (res_c.status, res_c.failure) == ("policy_failure", "timeout")
+
+
+def test_empty_turn_artifacts_on_sidecar_crash_classified_as_env_error(tmp_path):
+    result = classify_leaf(
+        tmp_path,
+        "leaf_a",
+        "turn_a",
+        "harness sidecar exited before declaring a release version",
+    )
+    assert (result.status, result.failure) == ("infra_failure", "env_error")
+    assert result.submission == []

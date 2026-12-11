@@ -1201,3 +1201,255 @@ def test_expander_propagates_harness_infra_error_without_finalizing_leaves(tmp_p
         ("research_03", "ok", None),
         ("research_04", "infra_failure", "env_error"),
     ]
+
+
+def test_close_unregisters_preserved_sid_from_atexit_cleanup_and_cross_provider_release_appends_kill(tmp_path):
+    from ldm_rl.sandbox import base as sb_base
+    from ldm_rl.sandbox.ledger import reap
+
+    provider = FakeSandboxProvider()
+    ledger_path = tmp_path / "ledger.jsonl"
+    tracked1 = LedgerProvider(provider, "fake", ledger_path, owner="proc1")
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01")
+
+    host1 = RemoteToolHost(
+        tracked1,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"k-{pid}"),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+    )
+    try:
+        sid = host1(_req(
+            "research_01",
+            "open",
+            {"workspace": "sessions/research_01/workspace", "readOnly": []},
+            turn_id="turn_01",
+        ))["sandboxId"]
+        host1(_req(
+            "research_01",
+            "write_file",
+            {"path": "/workspace/saved.txt", "dataBase64": base64.b64encode(b"keep-across-exit").decode("ascii")},
+            turn_id="turn_01",
+        ))
+        assert (id(tracked1), sid) in sb_base._live
+
+        # close() preserves pending-sync sid AND unregisters it from process-exit cleanup.
+        host1.close()
+        assert sid in provider.sandboxes
+        assert (id(tracked1), sid) not in sb_base._live
+        assert (id(provider), sid) not in sb_base._live
+
+        # Trigger process-exit cleanup drain explicitly: preserved sid must survive with no kill event.
+        sb_base.cleanup(shutdown=False)
+        assert sid in provider.sandboxes
+        events_before = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+        assert [(e["event"], e["sandbox_id"]) for e in events_before] == [("create", sid)]
+
+        # Fresh LedgerProvider instance (empty .keys) syncs and releases sid, appending "kill" to the ledger.
+        tracked2 = LedgerProvider(provider, "fake", ledger_path, owner="proc2")
+        assert sid not in tracked2.keys
+        host2 = RemoteToolHost(
+            tracked2,
+            lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"k2-{pid}"),
+            {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+            artifact_root=artifact_root,
+        )
+        try:
+            host2(_req("research_01", "sync", {"turnId": "turn_01", "resumeSandboxId": sid}, turn_id="turn_01"))
+            assert (ws / "saved.txt").read_text(encoding="utf-8") == "keep-across-exit"
+            assert host2(_req("research_01", "release", {"turnId": "turn_01"}, turn_id="turn_01")) == {"released": True}
+            assert sid not in provider.sandboxes
+            # Second release is idempotent and does not append a duplicate kill.
+            assert host2(_req("research_01", "release", {"turnId": "turn_01"}, turn_id="turn_01")) == {"released": False}
+        finally:
+            host2.close()
+
+        events_after = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+        assert [(e["event"], e["sandbox_id"]) for e in events_after] == [("create", sid), ("kill", sid)]
+        assert reap(ledger_path, {"fake": provider}) == []
+    finally:
+        provider.close()
+
+
+def test_remote_tool_host_rejects_stale_turn_sync_across_active_session_and_restart(tmp_path):
+    provider = FakeSandboxProvider()
+    artifact_root = tmp_path / "artifacts"
+    ws = _make_workspace(artifact_root, "research_01")
+
+    host1 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"a-{pid}"),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+    )
+    host2 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"b-{pid}"),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+    )
+    host3 = RemoteToolHost(
+        provider,
+        lambda pid: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"c-{pid}"),
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=artifact_root,
+    )
+    try:
+        # Turn A opens SID_A, writes content A, and closes host1 without sync (SID_A preserved).
+        sid_a = host1(_req(
+            "research_01",
+            "open",
+            {"workspace": "sessions/research_01/workspace", "readOnly": []},
+            turn_id="turn_A",
+        ))["sandboxId"]
+        host1(_req(
+            "research_01",
+            "write_file",
+            {"path": "/workspace/note.txt", "dataBase64": base64.b64encode(b"content-A").decode("ascii")},
+            turn_id="turn_A",
+        ))
+        host1.close()
+        assert sid_a in provider.sandboxes
+
+        # Host2 advances the same profile to turn B, writes content B, and syncs B.
+        host2(_req(
+            "research_01",
+            "open",
+            {"workspace": "sessions/research_01/workspace", "readOnly": []},
+            turn_id="turn_B",
+        ))
+        host2(_req(
+            "research_01",
+            "write_file",
+            {"path": "/workspace/note.txt", "dataBase64": base64.b64encode(b"content-B").decode("ascii")},
+            turn_id="turn_B",
+        ))
+        host2(_req("research_01", "sync", {}, turn_id="turn_B"))
+        assert (ws / "note.txt").read_text(encoding="utf-8") == "content-B"
+
+        # 1. Stale sync(turn_A, SID_A) while turn_B is active in host2 must fail with ESTALE.
+        with pytest.raises(HarnessToolError) as exc_active:
+            host2(_req("research_01", "sync", {"turnId": "turn_A", "resumeSandboxId": sid_a}, turn_id="turn_A"))
+        assert exc_active.value.code == "ESTALE"
+        assert (ws / "note.txt").read_text(encoding="utf-8") == "content-B"
+
+        # 2. Even after turn_B is released and a fresh host3 has empty _sessions, stale sync(turn_A, SID_A) fails ESTALE.
+        assert host2(_req("research_01", "release", {"turnId": "turn_B"}, turn_id="turn_B")) == {"released": True}
+        with pytest.raises(HarnessToolError) as exc_restarted:
+            host3(_req("research_01", "sync", {"turnId": "turn_A", "resumeSandboxId": sid_a}, turn_id="turn_A"))
+        assert exc_restarted.value.code == "ESTALE"
+        assert (ws / "note.txt").read_text(encoding="utf-8") == "content-B"
+
+        # Clean up SID_A explicitly.
+        assert host3(_req("research_01", "release", {"resumeSandboxId": sid_a}, turn_id="turn_A")) == {"released": True}
+        assert provider.sandboxes == {}
+    finally:
+        host3.close()
+        host2.close()
+        host1.close()
+        provider.close()
+
+
+def test_expander_sidecar_startup_failure_raises_infra_error_without_committing_round(tmp_path, monkeypatch):
+    from ldm_tts.engine.expansion import ExpansionRequest
+    from ldm_tts.harness import HarnessError
+
+    import ldm_rl.tts.expander as expander_module
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    profiles = [SimpleNamespace(profile_id=f"research_{i:02d}") for i in range(1, 5)]
+    root = tmp_path / "harness/branches/round_0001"
+    assignments = [{"profile_id": p.profile_id, "parent_id": "main_0001"} for p in profiles]
+    prepared = {
+        "root": root,
+        "sources": {p.profile_id: SimpleNamespace(history_cursor=0) for p in profiles},
+        "plan": {"assignments": assignments},
+    }
+
+    class FailingStartClient:
+        def __enter__(self):
+            raise HarnessError("harness sidecar exited before declaring a release version")
+
+        def __exit__(self, *exc):
+            return False
+
+    fake_runtime = SimpleNamespace(run_dir=tmp_path, case=case, client=lambda *args, **kwargs: FailingStartClient())
+    committed = []
+    coordinator = SimpleNamespace(
+        profiles=profiles,
+        prepare=lambda *args: prepared,
+        commit=lambda *args: committed.append(True),
+    )
+    monkeypatch.setattr(expander_module, "TeacherCoordinator", lambda _: coordinator)
+
+    expander = expander_module.TeacherTreeExpander(fake_runtime, CaseAdapter(case))
+    with pytest.raises(HarnessInfraError, match="exited before declaring a release version") as exc_info:
+        expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
+
+    assert not (root / "leaves.json").exists()
+    assert committed == []
+    assert [(r.status, r.failure) for r in exc_info.value.leaf_results] == [("infra_failure", "env_error")] * 4
+
+
+def test_batch_evaluator_receipt_write_oserror_pauses_without_recording_failed_scores(tmp_path, monkeypatch):
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    case = replace(case, bo={**case.bo, "selector": {**case.bo["selector"], "k": 2}}, campaign={**case.campaign, "rounds": 1})
+    adapter = CaseAdapter(case)
+    base = {
+        "model_weights": [1, 1, 1], "model_share": 1.0, "memory": 1, "penetration": 1,
+        "surface_share": 0, "mix": 1, "wind_power": 1, "strat": 1, "mix_depth": 1, "weather": 0,
+    }
+    candidates = [
+        json.dumps({**base, "model_share": 1.0}, separators=(",", ":")),
+        json.dumps({**base, "model_share": 1.5}, separators=(",", ":")),
+    ]
+
+    def fake_evaluate(candidate):
+        score = 0.25 if candidate.payload == candidates[0] else 0.75
+        pub = {"status": "succeeded", "reason": None, "metrics": {"objective": score}}
+        return pub, {"status": "succeeded", "metrics": {"objective": score}, "public_receipt": pub}
+
+    adapter.evaluate = fake_evaluate
+
+    class StaticExpander:
+        def expand(self, request):
+            return ExpansionResult(proposals=tuple(RawProposal(p, "tts_leaf") for p in candidates))
+
+    run_dir = tmp_path / "run"
+    ev = campaign_module._BatchEvaluator(adapter, run_dir, max_workers=2)
+    budget = CampaignBudget(rounds=1, reservoir_size=4, batch_size=2, target_observations=2, max_empty_reservoir_rounds=1)
+    recipe = CampaignRecipe(
+        task_spec=adapter.task_spec(bo_pool_size=4, seed=0),
+        expander=StaticExpander(),
+        candidate_domain=adapter.domain,
+        evaluator=ev,
+        selector=campaign_module._Selector(adapter),
+        surrogate_encoder=adapter.encoder,
+    )
+
+    orig_open = Path.open
+    fail_receipt_write = [True]
+
+    def flaky_open(self, mode="r", *args, **kwargs):
+        if fail_receipt_write[0] and "a" in mode and self.name == "r1.jsonl" and self.parent.name == "receipts":
+            raise OSError("simulated disk full on receipt append")
+        return orig_open(self, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", flaky_open)
+    with pytest.raises(EvaluationPaused, match="simulated disk full"):
+        run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=False), recipe)
+
+    checkpoint = json.loads((run_dir / "checkpoint.json").read_text(encoding="utf-8"))
+    assert checkpoint["state"]["next_round"] == 0
+    assert checkpoint["state"]["observations"] == []
+
+    # Clear I/O fault and resume: both candidates succeed with real metrics and valid receipts.
+    fail_receipt_write[0] = False
+    result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=True), recipe)
+    assert result.engine.state.next_round == 1
+    assert len(result.engine.state.observations) == 2
+    assert all(obs.evaluation.succeeded for obs in result.engine.state.observations)
+    assert sorted(obs.metrics["objective"] for obs in result.engine.state.observations) == [0.25, 0.75]
+    receipt_rows = [json.loads(line) for line in (run_dir / "receipts/r1.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(receipt_rows) == 2

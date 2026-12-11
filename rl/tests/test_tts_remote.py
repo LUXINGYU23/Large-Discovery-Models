@@ -1361,3 +1361,262 @@ def test_process_transport_sync_failure_preserves_sandbox_and_recovers_without_e
         gateway.terminate()
         upstream.join(timeout=10)
         gateway.join(timeout=10)
+
+
+def _sync_fail_exit_worker(
+    case,
+    run_dir: Path,
+    root: Path,
+    deploy: dict,
+    providers: dict,
+    sb_root: Path,
+    result_queue,
+):
+    ledger_path = Path(deploy["sandbox"]["ledger"])
+    fake_sb = SharedRootFakeSandbox(sb_root, platform_uid="u77")
+    leaf4_sids: list[str] = []
+    orig_create = fake_sb.create
+    orig_read = fake_sb.read
+
+    def tracking_create(spec):
+        sid = orig_create(spec)
+        if "research_04" in spec.key:
+            leaf4_sids.append(sid)
+        return sid
+
+    def fail_leaf4_sync(sid, remote_path, target):
+        if sid in leaf4_sids and remote_path.startswith("/ldm/transfer/"):
+            raise SandboxTransferError("injected cross-process sync failure")
+        return orig_read(sid, remote_path, target)
+
+    fake_sb.create = tracking_create
+    fake_sb.read = fail_leaf4_sync
+
+    tracked = LedgerProvider(fake_sb, "fake", ledger_path, owner="proc1")
+    scorer, _ = _make_fake_scorer(0.5)
+    campaign_module.build_provider = lambda name, d: tracked
+    campaign_module.build_scorer_runner = lambda execution, d: scorer
+    profile = load_profile()
+    profile["limits"]["wall_time_sec"] = 120
+    profile["nudge"]["max"] = 0
+    campaign_module.load_profile = lambda: profile
+    ctx = SimpleNamespace(
+        data_root=root,
+        providers=providers,
+        gateway_url=deploy["gateway"]["url"],
+        deploy=deploy,
+        storage=LocalStorage(root),
+        index=SqliteIndex(root / "index/ldmrl.sqlite"),
+        execution=Execution(tts_sidecar="process", tts_tools="remote", profile="cpu"),
+    )
+    try:
+        run_tts_campaign(case, "fake/fake", run_dir, ctx)
+    except HarnessInfraError:
+        result_queue.put({"raised": True, "leaf4_sids": list(leaf4_sids)})
+        return
+    result_queue.put({"raised": False, "leaf4_sids": list(leaf4_sids)})
+
+
+def test_process_transport_cross_process_exit_preserves_sid_and_resync_releases_with_ledger_kill(
+    tmp_path, monkeypatch
+):
+    """HIGH 1 + MEDIUM 1: normal Python process exit preserves pending-sync SID; fresh LedgerProvider records kill."""
+    harness_dir = _ensure_sidecar_dist()
+    root = tmp_path / "data"
+    root.mkdir()
+    sb_root = tmp_path / "sb_root"
+    up_port, gw_port = _free_port(), _free_port()
+    providers = _build_remote_providers(up_port)
+    gw_url = f"http://127.0.0.1:{gw_port}"
+
+    recovery = multiprocessing.Value("b", False)
+    upstream = multiprocessing.Process(target=_remote_fake_upstream, args=(up_port, "", recovery))
+    gateway = multiprocessing.Process(
+        target=_gateway_proc,
+        args=(providers, root, gw_port),
+        kwargs={"advertised_url": gw_url},
+    )
+    upstream.start()
+    gateway.start()
+    try:
+        _wait_port(up_port)
+        _wait_port(gw_port)
+
+        ledger_path = root / "sandbox/ledger.jsonl"
+        deploy = {
+            "data_root": str(root),
+            "gateway": {"url": gw_url, "local_url": gw_url},
+            "sandbox": {
+                "providers": {"fake": {"type": "delta_cli"}},
+                "profiles": {"cpu": {"provider": "fake", "cpu": 2, "memory": "4Gi"}},
+                "ledger": str(ledger_path),
+            },
+            "tts": {
+                "sidecar": {"transport": "process", "harness_dir": str(harness_dir), "node": "node"},
+                "tool_backend": "remote",
+            },
+        }
+        case = _build_remote_case(rounds=1, k=1)
+        run_dir = root / "campaigns" / case.case_id / "cross_proc_sync"
+        result_queue = multiprocessing.Queue()
+        worker = multiprocessing.Process(
+            target=_sync_fail_exit_worker,
+            args=(case, run_dir, root, deploy, providers, sb_root, result_queue),
+        )
+        worker.start()
+        worker.join(timeout=120)
+        assert worker.exitcode == 0
+        outcome = result_queue.get(timeout=5)
+        assert outcome["raised"] is True
+        assert len(outcome["leaf4_sids"]) == 1
+        leaf4_sid = outcome["leaf4_sids"][0]
+
+        # After normal Python exit (including atexit cleanup), leaf4_sid MUST still exist on disk and in ledger!
+        branch = run_dir / "harness/branches/round_0001"
+        leaf4_turn = branch / "sessions/research_04/turns/round_0001_research_04"
+        assert (leaf4_turn / "submission.json").is_file()
+        assert json.loads((leaf4_turn / "tool_backend.json").read_text(encoding="utf-8"))["synced"] is False
+        assert (sb_root / leaf4_sid / "workspace" / "candidate.json").is_file()
+        expected_bytes = (sb_root / leaf4_sid / "workspace" / "candidate.json").read_bytes()
+        assert _ledger_unpaired(ledger_path) == {leaf4_sid}
+        gw_calls_before = len((run_dir / "gateway/index.jsonl").read_text(encoding="utf-8").splitlines())
+
+        # Fresh process/provider + fresh LedgerProvider (empty .keys) resumes via sync(resumeSandboxId) + release.
+        resume_sb = SharedRootFakeSandbox(sb_root, platform_uid="u77")
+        resume_sb.sandboxes[leaf4_sid] = sb_root / leaf4_sid
+        tracked2 = LedgerProvider(resume_sb, "fake", ledger_path, owner="proc2")
+        assert leaf4_sid not in tracked2.keys
+        scorer, _ = _make_fake_scorer(0.5)
+        monkeypatch.setattr(campaign_module, "build_provider", lambda name, d: tracked2)
+        monkeypatch.setattr(campaign_module, "build_scorer_runner", lambda execution, d: scorer)
+        profile = load_profile()
+        profile["limits"]["wall_time_sec"] = 120
+        profile["nudge"]["max"] = 0
+        monkeypatch.setattr(campaign_module, "load_profile", lambda: profile)
+
+        ctx = SimpleNamespace(
+            data_root=root,
+            providers=providers,
+            gateway_url=gw_url,
+            deploy=deploy,
+            storage=LocalStorage(root),
+            index=SqliteIndex(root / "index/ldmrl.sqlite"),
+            execution=Execution(tts_sidecar="process", tts_tools="remote", profile="cpu"),
+        )
+        result = run_tts_campaign(case, "fake/fake", run_dir, ctx, resume=True)
+        assert result.engine.state.next_round == 1
+
+        leaf4_commit = json.loads(
+            (branch / "turns/round_0001_research_04/turn_committed.json").read_text(encoding="utf-8")
+        )
+        assert (branch / leaf4_commit["submittedArtifacts"][0]["snapshotPath"]).read_bytes() == expected_bytes
+        assert (branch / "sessions/research_04/workspace/candidate.json").read_bytes() == expected_bytes
+        gw_calls_after = len((run_dir / "gateway/index.jsonl").read_text(encoding="utf-8").splitlines())
+        assert gw_calls_after == gw_calls_before
+
+        # Sandbox is destroyed AND fresh LedgerProvider appended "kill" so reap sees 0 uncollected sandboxes.
+        assert not (sb_root / leaf4_sid).exists()
+        assert _ledger_unpaired(ledger_path) == set()
+        assert reap(ledger_path, {"fake": resume_sb}) == []
+    finally:
+        upstream.terminate()
+        gateway.terminate()
+        upstream.join(timeout=10)
+        gateway.join(timeout=10)
+
+
+def test_process_transport_branch_sidecar_crash_before_ready_does_not_complete_round_and_resumes(
+    tmp_path, monkeypatch
+):
+    """HIGH 2: branch sidecar exiting before ready raises HarnessInfraError, never completes round, and resumes cleanly."""
+    harness_dir = _ensure_sidecar_dist()
+    root = tmp_path / "data"
+    root.mkdir()
+    up_port, gw_port = _free_port(), _free_port()
+    providers = _build_remote_providers(up_port)
+    gw_url = f"http://127.0.0.1:{gw_port}"
+
+    crash_script = tmp_path / "crash_sidecar.js"
+    crash_script.write_text("process.exit(1);\n", encoding="utf-8")
+
+    recovery = multiprocessing.Value("b", False)
+    upstream = multiprocessing.Process(target=_remote_fake_upstream, args=(up_port, "", recovery))
+    gateway = multiprocessing.Process(
+        target=_gateway_proc,
+        args=(providers, root, gw_port),
+        kwargs={"advertised_url": gw_url},
+    )
+    upstream.start()
+    gateway.start()
+    try:
+        _wait_port(up_port)
+        _wait_port(gw_port)
+
+        fake_sb = SharedRootFakeSandbox(tmp_path / "sb_root", platform_uid="u77")
+        scorer, _ = _make_fake_scorer(0.5)
+        monkeypatch.setattr(campaign_module, "build_provider", lambda name, d: fake_sb)
+        monkeypatch.setattr(campaign_module, "build_scorer_runner", lambda execution, d: scorer)
+        profile = load_profile()
+        profile["limits"]["wall_time_sec"] = 120
+        profile["nudge"]["max"] = 0
+        monkeypatch.setattr(campaign_module, "load_profile", lambda: profile)
+
+        # Crash only the branch pool sidecar (not main_research) on first run.
+        crash_branches = [True]
+        orig_command = transport_module.ProcessTransport.command
+
+        def flaky_branch_command(self, artifact_root, *, inputs, agents_file):
+            cmd = orig_command(self, artifact_root, inputs=inputs, agents_file=agents_file)
+            if crash_branches[0] and "branches" in str(artifact_root):
+                return [self.node, str(crash_script)]
+            return cmd
+
+        monkeypatch.setattr(transport_module.ProcessTransport, "command", flaky_branch_command)
+
+        deploy = {
+            "data_root": str(root),
+            "gateway": {"url": gw_url, "local_url": gw_url},
+            "sandbox": {
+                "providers": {"fake": {"type": "delta_cli"}},
+                "profiles": {"cpu": {"provider": "fake", "cpu": 2, "memory": "4Gi"}},
+            },
+            "tts": {
+                "sidecar": {"transport": "process", "harness_dir": str(harness_dir), "node": "node"},
+                "tool_backend": "remote",
+            },
+        }
+        case = _build_remote_case(rounds=1, k=1)
+        run_dir = root / "campaigns" / case.case_id / "branch_crash"
+        ctx = SimpleNamespace(
+            data_root=root,
+            providers=providers,
+            gateway_url=gw_url,
+            deploy=deploy,
+            storage=LocalStorage(root),
+            index=SqliteIndex(root / "index/ldmrl.sqlite"),
+            execution=Execution(tts_sidecar="process", tts_tools="remote", profile="cpu"),
+        )
+
+        with pytest.raises(HarnessInfraError):
+            run_tts_campaign(case, "fake/fake", run_dir, ctx)
+
+        meta_after_crash = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+        assert meta_after_crash["state"] != "completed"
+        assert meta_after_crash["next_round"] == 0
+        branch = run_dir / "harness/branches/round_0001"
+        assert not (branch / "leaves.json").exists()
+
+        # Restore healthy branch sidecar and resume: main replays, branch runs, round completes with 1 observation.
+        crash_branches[0] = False
+        result = run_tts_campaign(case, "fake/fake", run_dir, ctx, resume=True)
+        assert result.engine.state.next_round == 1
+        assert len(result.engine.state.observations) == 1
+        leaves = json.loads((branch / "leaves.json").read_text(encoding="utf-8"))["leaves"]
+        assert len(leaves) == 4 and all(leaf["status"] == "ok" for leaf in leaves)
+        assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["state"] == "completed"
+        assert fake_sb.sandboxes == {}
+    finally:
+        upstream.terminate()
+        gateway.terminate()
+        upstream.join(timeout=10)
+        gateway.join(timeout=10)

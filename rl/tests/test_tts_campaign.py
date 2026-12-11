@@ -386,6 +386,78 @@ def test_expander_preserves_leaf_submissions_and_admission(tmp_path, monkeypatch
     assert (root / "leaves.json").read_bytes() == persisted
 
 
+def test_empty_pool_final_round_creates_receipts_file_for_export(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from ldm_tts.engine.expansion import ExpansionRequest
+
+    import ldm_rl.tts.expander as module
+    from ldm_rl.cases.adapter import CaseAdapter
+    from ldm_rl.tts.leaf import LeafResult
+
+    case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
+    profiles = [SimpleNamespace(profile_id=f"research_{i:02d}") for i in range(1, 5)]
+    run_dir = tmp_path / "run"
+    root = run_dir / "harness/branches/round_0001"
+    assignments = [{"profile_id": p.profile_id, "parent_id": "main_0001"} for p in profiles]
+    prepared = {
+        "root": root,
+        "sources": {p.profile_id: SimpleNamespace(history_cursor=0) for p in profiles},
+        "plan": {"assignments": assignments},
+    }
+    for profile in profiles:
+        path = root / "sessions" / profile.profile_id / "turns" / f"round_0001_{profile.profile_id}" / "bad.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("{invalid json", encoding="utf-8")
+    client = SimpleNamespace(
+        config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=1)),
+        run_turn=lambda *args, **kwargs: None,
+    )
+    fake_runtime = SimpleNamespace(run_dir=run_dir, case=case, client=lambda *args, **kwargs: nullcontext(client))
+    coordinator = SimpleNamespace(
+        profiles=profiles,
+        prepare=lambda *args: prepared,
+        commit=lambda *args: None,
+    )
+    monkeypatch.setattr(module, "TeacherCoordinator", lambda _: coordinator)
+    monkeypatch.setattr(module, "classify_leaf", lambda _, profile, turn, error: LeafResult(
+        profile, turn, "ok", None, False,
+        [{"ordinal": 0, "relative_path": "candidate.json", "file": "bad.json", "size_bytes": 13}],
+    ))
+    expander = module.TeacherTreeExpander(fake_runtime, CaseAdapter(case))
+    result = expander.expand(ExpansionRequest(round_idx=0, reservoir_size=16))
+    assert result.proposals == ()
+    assert (run_dir / "receipts/r1.jsonl").is_file()
+    assert (run_dir / "receipts/r1.jsonl").read_text(encoding="utf-8") == ""
+    assert not (run_dir / "receipts/r0.jsonl").exists()
+
+    # Export rounds table and verify exported receipts_path exists on disk.
+    (run_dir / "run.json").write_text(json.dumps({
+        "case_id": case.case_id, "case_version": case.version, "profile_version": "v1",
+        "selector": case.bo["selector"],
+    }), encoding="utf-8")
+    (run_dir / "events.jsonl").write_text(
+        json.dumps({"iteration": 0, "event_type": "reservoir_built", "payload": {"candidate_ids": []}}) + "\n",
+        encoding="utf-8",
+    )
+    main_commit = run_dir / "harness/main/turns/main_round_0001/turn_committed.json"
+    main_commit.parent.mkdir(parents=True, exist_ok=True)
+    main_commit.write_text(json.dumps({"submissionStatus": "accepted", "replayed": False}), encoding="utf-8")
+    (root / "fork-plan.json").write_text(json.dumps({
+        "main_nodes": [{"node_id": "main_0001", "parent_id": None}],
+        "assignments": assignments,
+        "incumbent": None,
+    }), encoding="utf-8")
+    out_dir = tmp_path / "export"
+    export_tts_tree(run_dir, out_dir, data_root=tmp_path)
+    rounds_rows = [json.loads(line) for line in (out_dir / "rounds.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rounds_rows) == 1
+    assert rounds_rows[0]["pool"] == []
+    assert rounds_rows[0]["selected"] == []
+    assert (tmp_path / rounds_rows[0]["receipts_path"]).is_file()
+    assert (tmp_path / rounds_rows[0]["receipts_path"]).read_text(encoding="utf-8") == ""
+
+
 def test_snapshot_externalizes_large_and_bundle_candidates(tmp_path, monkeypatch):
     import base64
 
