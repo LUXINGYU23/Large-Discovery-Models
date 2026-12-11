@@ -158,3 +158,21 @@ def test_preserves_upstream_numeric_parser(monkeypatch, tmp_path, parser):
     config = {"adapter": "score_grade_dict", "input_parser": parser,
               "valid_key": "valid", "objective_key": "objective"}
     assert grade.score_one(config, candidate, tmp_path)["status"] == "succeeded"
+
+
+def test_cached_payloads_match_rewrite_manifest():
+    root = Path("/Aidata/shared/xingyulu/ldm-rl/cache/hf_db50_97314680/final/tasks")
+    if not root.is_dir():
+        pytest.skip("optional pinned H20 cache is not present")
+    tasks = json.loads((DB50 / "scorer_manifest.json").read_text())["tasks"]
+    for task, config in tasks.items():
+        payload = root / task / "tests/verifier_env/payload"
+        assert payload.is_dir(), task
+        declared = {(item["file"], item["from"]) for item in config["path_rewrites"]}
+        found = set()
+        for file in payload.rglob("*.py"):
+            text = file.read_text(encoding="utf-8")
+            for prefix in ("/opt/bench", "/grade", "/opt/models"):
+                if prefix in text:
+                    found.add((str(file.relative_to(payload)), prefix))
+        assert found == declared, task
