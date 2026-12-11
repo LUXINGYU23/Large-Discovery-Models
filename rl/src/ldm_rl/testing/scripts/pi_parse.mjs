@@ -1,8 +1,14 @@
-// Run from rl/ after installing harnesses/pi dependencies.
-import { pathToFileURL } from 'node:url';
+// Run from rl/ after installing harnesses/pi or tools/pi_normalize dependencies.
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
-const { stream } = await import(pathToFileURL(resolve('../harnesses/pi/node_modules/@earendil-works/pi-ai/dist/compat.js')));
+const compatCandidates = [
+  resolve('../harnesses/pi/node_modules/@earendil-works/pi-ai/dist/compat.js'),
+  resolve('tools/pi_normalize/node_modules/@earendil-works/pi-ai/dist/compat.js'),
+];
+const compatPath = compatCandidates.find(existsSync) ?? compatCandidates[0];
+const { stream } = await import(pathToFileURL(compatPath));
 const [api, baseUrl] = process.argv.slice(2);
 const model = {
   id: 'fake', name: 'fake', api, provider: 'fake', baseUrl,
