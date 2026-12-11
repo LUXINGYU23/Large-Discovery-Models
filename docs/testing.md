@@ -8,8 +8,21 @@ uv sync --locked --group dev
 uv run --locked python scripts/validate_tasks.py
 ```
 
-The repository has separate test lanes because the task packages use different
-Python and scientific dependency stacks.
+The repository has separate test lanes because the root package, the `rl/`
+control plane, and the task packages use different Python and scientific
+dependency stacks:
+
+- **Root repository (`pyproject.toml`)**: Python `>=3.10,<3.13` with
+  lightweight core dependencies (`numpy`, `pyyaml`); remote runner
+  `./scripts/remote_run.sh`.
+- **RL subproject (`rl/pyproject.toml`)**: Python `>=3.12,<3.13` depending on
+  the root package via an editable path dependency, with optional extras
+  (`--extra s3` for generic S3-compatible storage and `--extra postgres` for
+  PostgreSQL index/queue); remote runner `./rl/scripts/remote_run.sh` (a thin
+  wrapper delegating to root `scripts/remote_run.sh` with
+  `--remote h20-rl --project rl --workdir rl` by default).
+- **Task packages (`tasks/<task>/pyproject.toml`)**: isolated task-specific
+  scientific environments.
 
 Coverage commands use `pytest-cov`. It is declared by the root and each
 task-specific development group.
@@ -47,13 +60,16 @@ npm --prefix harnesses/pi test
 npm --prefix harnesses/pi run typecheck -- --noUnusedLocals --noUnusedParameters
 ```
 
-`tests/test_cloud_sandbox_e2e.py` provides both permanent zero-Docker end-to-end
+`tests/test_cloud_sandbox_e2e.py` provides permanent zero-Docker end-to-end
 regression tests (real NucleoBench `sequence_context.mjs` + `compile_candidate_panel`,
 1+3 fork inheritance of `.ldm-resources/` and `.web-evidence/`,
 `SandboxPolicyExecutor` executing real `harnesses/pi/policy_runner.py`,
-`PolicyInfraError` / `HarnessInfraError` abort-and-resume, and local Gondolin
-zero-regression checks) and an opt-in real `DockerSandbox` + real Pi sidecar
-test gated by `LDM_E2E_DOCKER_SMOKE=1` and `LDM_SANDBOX_DOCKER_IMAGE`:
+`PolicyInfraError` / `HarnessInfraError` abort-and-resume, local Gondolin
+zero-regression checks, `RemoteToolHost` short-RPC fast-path vs `bash` cancel
+passthrough, and an `importorskip("ldm_rl")` cross-package identity and
+`resolve_layout` compatibility check) plus an opt-in real `DockerSandbox` +
+real Pi sidecar test gated by `LDM_E2E_DOCKER_SMOKE=1` and
+`LDM_SANDBOX_DOCKER_IMAGE`:
 
 ```bash
 LDM_E2E_DOCKER_SMOKE=1 LDM_SANDBOX_DOCKER_IMAGE=<local-root-python-numpy-image> \
@@ -90,27 +106,67 @@ execution but does not satisfy local Gondolin tests that initialize Pi sessions.
 Missing guest, upstream or real-model assets must be reported separately from
 mock test passes.
 
-### Remote Test Execution (`scripts/remote_run.sh`)
+## RL Control Plane (`rl/`)
+
+The [`rl/`](../rl/README.md) subproject uses Python `>=3.12,<3.13`
+([`rl/pyproject.toml`](../rl/pyproject.toml)) and shares the repository's
+single `ldm_tts/sandbox/` primitive layer, root `harnesses/pi/` (`0.5.0`)
+sidecar, and root `scripts/remote_run.py` runner. Install Node.js dependencies
+for both `harnesses/pi` and `rl/tools/pi_normalize` when running Pi replay or
+sidecar recovery tests:
+
+```bash
+# Run the full RL suite on the configured RL compute host (Python 3.12 + [s3] extra)
+./rl/scripts/remote_run.sh --worktree . --slot my-rl --extra s3 -- bash -lc '
+  set -euo pipefail
+  npm --prefix ../harnesses/pi ci
+  npm --prefix ../harnesses/pi run build
+  npm --prefix tools/pi_normalize ci
+  python -m pytest -q tests/
+'
+
+# Cross-package architecture invariants + shared cloud sandbox E2E under Python 3.12
+./rl/scripts/remote_run.sh --worktree . --slot my-unified --extra s3 -- \
+  python -m pytest -v tests/test_unified_architecture.py ../tests/test_cloud_sandbox_e2e.py
+```
+
+`rl/tests/test_unified_architecture.py` asserts strict `sys.modules` module and
+symbol identity between `ldm_rl.sandbox.*` and `ldm_tts.sandbox.*`, transparent
+monkeypatching across packages, zero duplicate remote runner or sidecar
+Dockerfiles, repository exclusion invariants, and lossless
+`ldm_rl.sandbox.config.resolve_layout()` compatibility with
+`ldm_tts.sandbox.layout.TaskLayout`. See the [RL testing guide](../rl/docs/dev/testing.md)
+for scripted upstreams, fault injection, wire replay, and real-Docker / cloud
+smoke lanes.
+
+### Remote Test Execution (`scripts/remote_run.sh` & `rl/scripts/remote_run.sh`)
 
 To execute tests on a remote SSH compute host or inside a Delta cloud sandbox
 without running heavy workloads locally, copy
-[`config/remote.example.yaml`](../config/remote.example.yaml) to
-`~/.config/ldm/remote.yaml` (or pass `--remote-config FILE`) and run:
+[`config/remote.example.yaml`](../config/remote.example.yaml) (and/or
+[`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml) for the
+`h20-rl` Python 3.12 target) to `~/.config/ldm/remote.yaml` (or pass
+`--remote-config FILE`) and run:
 
 ```bash
 ./scripts/remote_run.sh --worktree . --slot my-slot -- \
   python -m pytest -q --cov=ldm_tts --cov-branch --cov-fail-under=80 tests/
+./rl/scripts/remote_run.sh --worktree . --slot my-rl-slot --extra s3 -- \
+  python -m pytest -q tests/
 ./scripts/remote_run.sh --worktree . --slot my-reasyn --project tasks/reasyn -- \
   python -m pytest -q tasks/reasyn/tests
 ./scripts/remote_run.sh --worktree . --slot my-delta --remote delta-cpu --no-venv -- \
   python3 --version
 ```
 
-`scripts/remote_run.py` automatically injects `LDM_PILOT_EVALUATION_COMMIT` for
-archived snapshots without `.git`. When running manually outside `remote_run.sh`,
-use an isolated copy, a short `TMPDIR` for Unix sockets, distinct image tags,
-and explicit `LDM_PILOT_EVALUATION_COMMIT`. Never change an old experiment's
-identity or checkpoint to test a new implementation. See
+`scripts/remote_run.py` automatically injects both `LDM_PILOT_EVALUATION_COMMIT`
+and `LDM_RL_COMMIT` for archived snapshots without `.git`, supports `--project`,
+`--workdir`, and repeatable `--extra` flags for `uv sync`, and adds
+`<snapshot>/<project>/src` plus target `extra_pythonpath` entries to
+`PYTHONPATH`. When running manually outside `remote_run.sh`, use an isolated
+copy, a short `TMPDIR` for Unix sockets, distinct image tags, and explicit
+`LDM_PILOT_EVALUATION_COMMIT`. Never change an old experiment's identity or
+checkpoint to test a new implementation. See
 [Cloud Sandbox And Unified Harness Runtime](cloud-sandbox.md) for full details.
 
 ## Antibody

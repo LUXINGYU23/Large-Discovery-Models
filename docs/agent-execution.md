@@ -32,8 +32,13 @@ tasks.<task_id>.ldm_task.procedure:main
 ```
 
 Task implementations belong in `tasks/<task>/core/`; shared proposal search,
-acquisition, response parsing, task-space types, and trajectory helpers belong
-in `ldm_tts/`. Do not reintroduce task-local copies of shared search methods.
+acquisition, response parsing, task-space types, trajectory helpers, harness
+runtime, and the repository's single sandbox primitive layer (`ldm_tts/sandbox/`)
+belong in `ldm_tts/`. The RL production control plane lives in [`rl/`](../rl/README.md)
+(`ldm_rl`, Python `>=3.12,<3.13`) and directly reuses `ldm_tts/sandbox/` (via
+`sys.modules` aliases), root `harnesses/pi/` (`0.5.0`), and root
+`scripts/remote_run.py` (via `rl/scripts/remote_run.sh`). Do not reintroduce
+task-local or `rl/`-local copies of shared search or sandbox primitives.
 
 ## 3. First Inspection
 
@@ -379,5 +384,8 @@ Operational rules for cloud sandboxes (full details in [cloud-sandbox.md](cloud-
   find <campaign_run_dir> -name sandbox_ledger.jsonl -exec \
     python -m ldm_tts.sandbox reap --ledger {} --config <runtime.yaml> \;
   ```
-- Run heavy tests on remote SSH hosts or Delta cloud sandboxes with `./scripts/remote_run.sh` (configured via `config/remote.example.yaml`).
+- Run heavy tests on remote SSH hosts or Delta cloud sandboxes using the unified remote runner:
+  - Root (`pyproject.toml`, Python `>=3.10,<3.13`): `./scripts/remote_run.sh` (configured via [`config/remote.example.yaml`](../config/remote.example.yaml)).
+  - RL control plane (`rl/pyproject.toml`, Python `>=3.12,<3.13`, optional `--extra s3` / `--extra postgres`): `./rl/scripts/remote_run.sh` (thin wrapper delegating to root `scripts/remote_run.sh` with `--remote h20-rl --project rl --workdir rl`; see [`rl/config/remote.example.yaml`](../rl/config/remote.example.yaml) and [RL testing guide](../rl/docs/dev/testing.md)).
+- For RL cloud deployments (controller/agent/scorer sandboxes, `resolve_layout()` normalization, `sandbox_expose` gateway, generic S3-compatible storage, and `rl/docker/controller/Dockerfile`), follow the [RL cloud runbook](../rl/docs/runbook/cloud.md) and [RL sandbox configuration](../rl/docs/config/sandbox.md).
 - Validate a cloud sandbox configuration without spending LLM API credits via `python scripts/smoke_cloud_sandbox.py --runtime-config <runtime.yaml>`.
