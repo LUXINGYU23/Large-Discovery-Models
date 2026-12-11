@@ -442,6 +442,15 @@ def test_resolve_layout_defaults_overrides_and_validation(tmp_path):
     assert resolve_layout({}, provider=delta_obj) == expected_delta
     assert resolve_layout({}, provider=wrapped_delta) == expected_delta
 
+    # Reloading ldm_rl.sandbox.delta keeps instance-based DeltaCliSandbox detection working.
+    import importlib
+
+    import ldm_rl.sandbox.delta as delta_mod
+
+    reloaded = importlib.reload(delta_mod)
+    assert reloaded is sys.modules["ldm_tts.sandbox.delta"]
+    assert resolve_layout({}, provider=reloaded.DeltaCliSandbox()) == expected_delta
+
     # Sandbox layout + profile_layout overlay fills missing hide_platform_dirs consistently.
     deploy_partial = {
         "sandbox": {

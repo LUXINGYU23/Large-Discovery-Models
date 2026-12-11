@@ -1,5 +1,6 @@
 """Sandbox deployment configuration."""
 
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,7 +82,8 @@ def _is_delta_provider(
             return True
     if provider is not None:
         inner = getattr(provider, "provider", provider)
-        if isinstance(inner, DeltaCliSandbox):
+        delta_cls = getattr(sys.modules.get("ldm_tts.sandbox.delta"), "DeltaCliSandbox", DeltaCliSandbox)
+        if isinstance(inner, (DeltaCliSandbox, delta_cls)):
             return True
     return False
 
