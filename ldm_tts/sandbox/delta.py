@@ -6,6 +6,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -215,16 +216,46 @@ class DeltaCliSandbox:
         raise SandboxError(str(error) or f"sandbox CLI exited {rc}")
 
     @staticmethod
-    def _sandbox_missing(result: dict[str, Any]) -> bool:
-        error = result.get("error") or {}
-        details = error.get("details") or {}
-        data = result.get("data") or {}
-        return (
-            error.get("type") == "sandbox_not_found"
-            or error.get("code") == "sandbox_not_found"
-            or details.get("error_code") == "sandbox_not_found"
-            or data.get("error_code") == "sandbox_not_found"
-        )
+    def _sandbox_missing(result: dict[str, Any], *, path: str | None = None) -> bool:
+        error = result.get("error") if isinstance(result.get("error"), dict) else {}
+        details = error.get("details") if isinstance(error.get("details"), dict) else {}
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        gone_codes = {"sandbox_not_found", "sandbox_already_gone", "already_gone"}
+        for field in (
+            error.get("type"),
+            error.get("code"),
+            details.get("error_code"),
+            details.get("code"),
+            data.get("error_code"),
+            data.get("reason"),
+        ):
+            if isinstance(field, str) and field.lower() in gone_codes:
+                return True
+        if data.get("already_gone") is True:
+            return True
+        for text in (error.get("message"), details.get("message")):
+            if isinstance(text, str) and text:
+                cleaned = text.replace(path, "") if path else text
+                if re.search(r"\bsandbox\b", cleaned, re.IGNORECASE):
+                    return True
+        return False
+
+    @staticmethod
+    def _execution_already_finished(result: dict[str, Any]) -> bool:
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        error = result.get("error") if isinstance(result.get("error"), dict) else {}
+        details = error.get("details") if isinstance(error.get("details"), dict) else {}
+        if data.get("already_finished") is True or data.get("finished") is True or data.get("running") is False:
+            return True
+        codes = {
+            str(error.get("code") or "").lower(),
+            str(details.get("error_code") or "").lower(),
+            str(data.get("error_code") or "").lower(),
+        }
+        if codes & {"execution_already_finished", "already_finished", "execution_completed", "execution_not_running"}:
+            return True
+        message = str(error.get("message") or "").lower()
+        return any(token in message for token in ("already finished", "already completed", "not running"))
 
     def create(self, spec: SandboxSpec) -> str:
         if not begin_create():
@@ -346,17 +377,23 @@ class DeltaCliSandbox:
         return str(self._check(rc, result)["path"])
 
     def _cancel_execution(self, sandbox_id: str, execution_id: str) -> None:
-        rc, result = self._call_retry(
-            ["cancel", sandbox_id, "--execution-id", execution_id],
-            timeout=30,
-        )
+        try:
+            rc, result = self._call_retry(
+                ["cancel", sandbox_id, "--execution-id", execution_id],
+                timeout=30,
+            )
+        except (SandboxGone, SandboxUnknownState):
+            raise
+        except SandboxError as exc:
+            raise SandboxUnknownState(f"failed to confirm remote cancel: {exc}") from exc
         if rc == 0 and result.get("ok"):
             return
         if self._sandbox_missing(result):
             raise SandboxGone(str(result.get("error") or result))
+        if not self._is_network_error(rc, result) and self._execution_already_finished(result):
+            return
         error = result.get("error") or {}
-        if rc == 13 or error.get("type") == "unknown_execution_state":
-            raise SandboxUnknownState(str(error))
+        raise SandboxUnknownState(str(error) or f"failed to confirm remote cancel (exit {rc})")
 
     def _stream_execution(
         self,
@@ -460,11 +497,11 @@ class DeltaCliSandbox:
         execution_id: str,
         *,
         deadline: float,
-        cancel: threading.Event,
+        cancel: threading.Event | None,
     ) -> tuple[bool, dict[str, Any]]:
-        """Reconcile a background execution via snapshot polling after stream drop."""
+        """Reconcile a background execution via snapshot polling."""
         while True:
-            if cancel.is_set():
+            if cancel is not None and cancel.is_set():
                 self._cancel_execution(sandbox_id, execution_id)
                 return True, {}
             remaining = deadline - time.monotonic()
@@ -486,9 +523,12 @@ class DeltaCliSandbox:
             data = self._check(rc, result)
             if data.get("finished") is True or data.get("running") is False:
                 return False, data
-            if cancel.wait(timeout=0.5):
-                self._cancel_execution(sandbox_id, execution_id)
-                return True, {}
+            if cancel is not None:
+                if cancel.wait(timeout=0.5):
+                    self._cancel_execution(sandbox_id, execution_id)
+                    return True, {}
+            else:
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
 
     def _read_fallback_summary(
         self,
@@ -608,10 +648,10 @@ class DeltaCliSandbox:
         path: str,
         *,
         timeout_sec: float,
-        cancel: threading.Event,
+        cancel: threading.Event | None,
         start: float,
     ) -> ExecResult:
-        if cancel.is_set():
+        if cancel is not None and cancel.is_set():
             return ExecResult(None, b"", b"", False, time.monotonic() - start)
         submit_args: list[object] = [
             "run-bg",
@@ -640,19 +680,22 @@ class DeltaCliSandbox:
         if not isinstance(execution_id, str) or not execution_id:
             raise SandboxUnknownState("run-bg did not return execution_id")
 
-        if cancel.is_set():
+        if cancel is not None and cancel.is_set():
             self._cancel_execution(sandbox_id, execution_id)
             return ExecResult(None, b"", b"", False, time.monotonic() - start)
 
         deadline = start + timeout_sec + 60.0
-        cancelled, complete, streamed_stdout, _stream_rc = self._stream_execution(
-            sandbox_id,
-            execution_id,
-            deadline=deadline,
-            cancel=cancel,
-        )
-        if cancelled:
-            return ExecResult(None, b"", b"", False, time.monotonic() - start)
+        complete: dict[str, Any] | None = None
+        streamed_stdout = ""
+        if cancel is not None:
+            cancelled, complete, streamed_stdout, _stream_rc = self._stream_execution(
+                sandbox_id,
+                execution_id,
+                deadline=deadline,
+                cancel=cancel,
+            )
+            if cancelled:
+                return ExecResult(None, b"", b"", False, time.monotonic() - start)
 
         if complete is None:
             cancelled, complete = self._poll_execution(
@@ -721,7 +764,7 @@ class DeltaCliSandbox:
             f'"$rc" "$os" "$es" "$ob" "$eb" >{q}/summary; '
             f"cat {q}/summary"
         )
-        if cancel is not None:
+        if cancel is not None or timeout_sec > 60:
             return self._exec_cancellable(
                 sandbox_id,
                 shell,
@@ -732,7 +775,7 @@ class DeltaCliSandbox:
             )
 
         args: list[object] = [
-            "run" if timeout_sec <= 60 else "run-bg",
+            "run",
             sandbox_id,
             "--command",
             shell,
@@ -741,8 +784,6 @@ class DeltaCliSandbox:
             "--format",
             "json",
         ]
-        if timeout_sec > 60:
-            args += ["--wait", "--cancel-on-timeout"]
         rc, result = self._call_retry(
             args,
             timeout=timeout_sec + 60,
@@ -800,13 +841,21 @@ class DeltaCliSandbox:
             )
             if rc == 12:
                 raise SandboxTransferError(str(result.get("error")))
+            error = result.get("error") if isinstance(result.get("error"), dict) else {}
+            if not (result.get("ok") and rc == 0):
+                if rc == 13 or error.get("type") == "unknown_execution_state":
+                    raise SandboxUnknownState(str(error))
+                if self._sandbox_missing(result, path=path):
+                    raise SandboxGone(str(error))
+                if rc == 5 or error.get("type") == "not_found":
+                    raise FileNotFoundError(path)
             data = self._check(rc, result)
             if data.get("size") == 0 and not data.get("digest_verified"):
                 stat_rc, stat_result = self._call_retry(["stat", sandbox_id, "--path", path])
-                stat_error = stat_result.get("error") or {}
+                stat_error = stat_result.get("error") if isinstance(stat_result.get("error"), dict) else {}
                 if stat_rc == 13 or stat_error.get("type") == "unknown_execution_state":
                     raise SandboxUnknownState(str(stat_error))
-                if self._sandbox_missing(stat_result):
+                if self._sandbox_missing(stat_result, path=path):
                     raise SandboxGone(str(stat_error))
                 if stat_rc == 5 and stat_error.get("type") == "not_found":
                     raise SandboxTransferError(f"remote path not found: {path}")
