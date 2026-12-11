@@ -4,6 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libope
 RUN python -m venv /opt/venvs/simsopt && /opt/venvs/simsopt/bin/pip install --no-cache-dir -i "$UV_INDEX_URL" numpy==2.2.6 scipy==1.15.3 simsopt==1.11.1
 RUN python -m venv /opt/venvs/vmec && /opt/venvs/vmec/bin/pip install --no-cache-dir -i "$UV_INDEX_URL" constellaration==0.4.0 vmecpp==0.5.4 booz_xform==0.0.9
 RUN python -m venv /opt/venvs/invrs && /opt/venvs/invrs/bin/pip install --no-cache-dir -i "$UV_INDEX_URL" invrs-gym==1.6.2 fmmax==1.7.1 imageruler==0.3.0 ceviche==0.1.3 ceviche-challenges==1.0.2 agjax==0.3.7 totypes==0.9.1 jax==0.10.2 jaxlib==0.10.2 numpy==2.2.6 scipy==1.15.3
+RUN /opt/venvs/invrs/bin/python -c "import invrs_gym, fmmax, imageruler, ceviche_challenges, jax; print('invrs-gym verifier OK', jax.__version__)" && chmod -R a+rX /opt/venvs/invrs
 COPY tasks/ /opt/db_tasks/
 COPY scorer_manifest.json /opt/bench/scorer_manifest.json
 COPY ldm_grade.py /opt/bench/ldm_grade.py

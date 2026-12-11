@@ -8,7 +8,9 @@
       "valid_key": null,
       "objective_key": "guaranteed_gain_W_m2",
       "direction": "maximize",
-      "env": {},
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
       "path_rewrites": [],
       "oracle_anchors": {
         "baseline_objective": -13.42859347,
@@ -25,7 +27,9 @@
       "valid_key": "valid",
       "objective_key": "objective",
       "direction": "maximize",
-      "env": {},
+      "env": {
+        "OPENBLAS_CORETYPE": "Haswell"
+      },
       "path_rewrites": [],
       "oracle_anchors": {
         "baseline_objective": 0.3325824521,
@@ -112,7 +116,8 @@
       "direction": "maximize",
       "env": {
         "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
-        "XTBHOME": "/opt/chem"
+        "XTBHOME": "/opt/chem",
+        "OPENBLAS_CORETYPE": "Haswell"
       },
       "path_rewrites": [],
       "oracle_anchors": {
@@ -132,7 +137,8 @@
       "direction": "maximize",
       "env": {
         "PATH": "/opt/chem/bin:/usr/local/bin:/usr/bin:/bin",
-        "XTBHOME": "/opt/chem"
+        "XTBHOME": "/opt/chem",
+        "OPENBLAS_CORETYPE": "Haswell"
       },
       "path_rewrites": [],
       "oracle_anchors": {
