@@ -8,6 +8,7 @@ import pytest
 
 from tasks.minibinder.bo.policies import batch_search as bs, portfolio as p
 from tasks.minibinder.bo.runtime import research as runtime
+from tasks.minibinder.bo.settings import ExperimentSettings
 from tasks.minibinder.core.schedule import Schedule, FAST, AFFINITY
 from tasks.minibinder.ldm_task.procedure import parse_args
 from tasks.minibinder.research.evidence import public_history, recommendation
@@ -43,9 +44,10 @@ def test_public_evidence_never_exposes_evaluator():
     encoded = json.dumps(value).lower()
     assert all(word not in encoded for word in ('mock','prodigy','simulated','binding_probability','oracle'))
     assert value[1]['measurement']['kd']['relation'] == 'le'
-    advice = recommendation(dict(selected_sequences=[sequence(1)], mean_gain_hits=-.2,
-                                oracle='secret', raw_score=12, artifact='/oracle/private.json'))
-    assert 'oracle' not in json.dumps(advice) and advice['mean_gain_hits'] == -.2
+    advice = recommendation(dict(selected_sequences=[sequence(1)], mean_gain_hits=-.2, confirmed=True,
+                                oracle='secret', raw_score=12, artifact='/oracle/private.json'),
+                            compute=True, settings=ExperimentSettings())
+    assert 'oracle' not in json.dumps(advice) and advice['compute_gain_hits'] == -.2
     text = Path('tasks/minibinder/resources/harness/skills/minibinder-research/SKILL.md').read_text(encoding='utf-8')
     assert not any(word in text.lower() for word in ('prodigy','mock','simulated assay','模拟'))
 
@@ -127,11 +129,136 @@ def test_research_six_round_resume_and_main_override(tmp_path, monkeypatch):
     assert result['compute_attempts'] == 64 and len(hub.jobs) == 256
     assert [len(r['wet']) for r in result['rounds']] == [32]*6
     assert [len(r['calls']) for r in result['rounds']] == [32,32,0,0,0,0]
-    assert any(r['phase']=='compute_review' and r['recommendation']['mean_gain_hits']<0 for r in contexts)
+    reviews = [r for r in contexts if r['phase']=='compute_review']
+    assert [r['round'] for r in reviews] == list(range(1, 7))
+    assert reviews[0]['recommendation']['compute_gain_hits'] < 0
+    assert all(r['recommendation']['status']=='insufficient_budget' for r in reviews[2:])
+    assert sum(r['phase']=='target_review' for r in contexts) == 1
     assert any(r['round'] == 2 and r['history'] for r in contexts)
     prior = len(contexts), len(decisions), hub.count
     runtime.run(args, schedule, initial, hub, researcher=researcher, optimizer=select)
     assert (len(contexts), len(decisions), hub.count) == prior
+
+
+def test_review_then_compute_then_wet_one_pool_each_round(tmp_path, monkeypatch):
+    args = options(tmp_path)
+    args.compute_ceiling = 100000
+    hub = Hub(crash=False)
+    submit = hub.submit
+    submitted, events, pools = [], [], {}
+    def track(s, e):
+        submitted.append((hub.number, e))
+        return submit(s, e)
+    hub.submit = track
+    collect = hub.collect
+    hub.collect = lambda k,s,e: None if e == 'compute.score' else collect(k,s,e)
+    review = dict(status='reviewed', facts=[dict(claim='background', source='https://example.org/paper')],
+                  data=[], hypotheses=['uncertain'])
+    class Agent(FixtureResearcher):
+        def decide(self, c):
+            phase, n = c['phase'], c['round']
+            events.append((n, phase))
+            if phase == 'target_review':
+                assert not submitted and not c['history']
+                return dict(action='submit_target_review', reason='read sources', review=review)
+            if phase == 'plan':
+                assert c['allowed_actions'] == ['prepare_pool']
+            if phase == 'compute_review':
+                assert not any(i == n for i, _ in submitted)
+                assert c['recommendation']['kind'] == 'compute_advice'
+                return dict(action='execute_compute' if n in (2,6) else 'skip_compute', reason='explicit choice')
+            if phase == 'wet_review':
+                assert c['recommendation']['kind'] == 'wet_recommendation'
+                assert 'suggested_threshold_hits' not in c['recommendation']
+                if n in (2,6):
+                    assert c['compute_results'] == dict(valid=0, failed=32)
+                if n == 2 and events.count((2, phase)) == 1:
+                    return dict(action='research_wet', reason='expand again')
+            return super().decide(c)
+
+        def expand(self, c):
+            assert c['target_review'] == review
+            rows = super().expand(c)
+            pools[c['round']] = tuple(r['sequence'] for r in rows)
+            return rows
+
+    monkeypatch.setattr(runtime, 'fit_posterior', lambda *a: object())
+    def select(ctx, args):
+        assert pools[ctx.round] == ctx.candidates == ctx.representers
+        assert len(ctx.observations) == (ctx.round-1)*32  # no review or failed score leakage
+        return dict(selected_sequences=ctx.candidates[:32], confirmed=True,
+                    decision='advisory', mean_gain_hits=.2)
+    result = runtime.run(args, Schedule(((FAST,32),)*3+((AFFINITY,32),)*3), [], hub,
+                         researcher=Agent(42), optimizer=select)
+    assert result['target_review'] == review
+    assert [n for n,p in events if p == 'compute_review'] == list(range(1,7))
+    assert [n for n,e in submitted if e == 'compute.score'] == [2]*32+[6]*32
+    assert len(submitted) == 256
+
+
+def test_compute_timeout_and_insufficient_pool(tmp_path, monkeypatch):
+    args = options(tmp_path)
+    monkeypatch.setattr(runtime, 'fit_posterior', lambda *a: object())
+    class Agent(FixtureResearcher):
+        def expand(self, context):
+            return [dict(sequence=sequence(i)) for i in range(32)]
+    def select(ctx, args):
+        if ctx.channel == 0 and ctx.round == 1:
+            raise TimeoutError
+        if ctx.channel == 0:
+            return dict(selected_sequences=ctx.candidates, confirmed=False, decision='unconfirmed')
+        return dict(selected_sequences=ctx.candidates, confirmed=True, decision='terminal_probability')
+    result = runtime.run(args, Schedule(((FAST,32),(AFFINITY,32))), [], Hub(crash=False),
+                         researcher=Agent(42), optimizer=select)
+    assert result['compute_attempts'] == 0
+    assert result['rounds'][0]['compute_advice']['status'] == 'timeout'
+    assert result['rounds'][0]['compute_advice']['compute_gain_hits'] is None
+    assert result['rounds'][1]['compute_advice']['status'] == 'unconfirmed'
+    args.bo_compute_batch_size = 64
+    args.out_dir = tmp_path/'larger'
+    result = runtime.run(args, Schedule(((FAST,32),(AFFINITY,32))), [], Hub(crash=False),
+                         researcher=Agent(42), optimizer=select)
+    assert all(r['compute_advice']['status'] == 'insufficient_candidates' for r in result['rounds'])
+
+
+@pytest.mark.parametrize('gain', [-.12, .57])
+def test_r4_wet_comparisons_cannot_be_used_as_compute_advice(gain):
+    from tasks.minibinder.research.harness import action_validation
+    record = dict(mean_gain_hits=gain, selected_gain_hits=max(0,gain), confirmed=True,
+                  decision='keep_baseline' if gain<0 else 'replace_baseline')
+    wet = recommendation(record, compute=False, settings=ExperimentSettings())
+    assert wet['challenger_gain_hits'] == gain and wet['comparison'] == 'challenger_vs_baseline'
+    assert not {'mean_gain_hits','compute_gain_hits','suggested_threshold_hits'} & wet.keys()
+    for action in ('research_wet','consider_compute'):
+        assert action_validation(dict(action=action,reason='too early'), 'plan').decision == 'retry'
+    assert action_validation(dict(action='execute_compute', reason='late'), 'wet_review').decision == 'retry'
+
+
+def test_target_review_sources_and_status():
+    from tasks.minibinder.research.harness import action_validation
+    review = dict(status='reviewed', facts=[dict(claim='evidence',source='file:///private')],
+                  data=[dict(claim='missing')], hypotheses=['test'])
+    value = dict(action='submit_target_review',reason='review',review=review)
+    errors = action_validation(value, 'target_review', web_enabled=False).errors
+    assert {e.path for e in errors} == {'/review/facts/0/source','/review/data/0/source','/review/status'}
+    review.update(status='unavailable', facts=[], data=[])
+    assert action_validation(value, 'target_review', web_enabled=False).decision == 'accept'
+
+
+def test_collect_new_candidate_after_restart_without_resubmission(tmp_path):
+    from threading import Lock
+    from tasks.minibinder.bo.runtime.feedback import StructureFeedback
+    adapter = object.__new__(StructureFeedback)
+    adapter.args = SimpleNamespace(out_dir=tmp_path,simulation_wait_seconds=5)
+    adapter.rows, adapter.receipts, adapter.receipt_lock = [], [], Lock()
+    adapter.routes = {'compute.score':{'provider':'fixture'}}
+    adapter.begin_round(2)
+    candidate_id = adapter._row(sequence(10)).candidate_id
+    adapter.begin_round(2)
+    assert not adapter.by_sequence
+    adapter.detail = lambda _: dict(state='FAILED',provenance=adapter.routes['compute.score'])
+    assert adapter.collect('frozen-id', sequence(10),'compute.score') is None
+    assert adapter.receipts[0]['candidate_id'] == candidate_id
 
 
 def test_no_Gp_batch_replacement_by_main():
@@ -150,11 +277,17 @@ def test_timeout_publishes_unconfirmed_baseline_not_zero_gain():
     assert progress[0]['mean_gain_hits'] is None and not progress[0]['confirmed']
 
 
-def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypatch):
+@pytest.mark.parametrize('web_enabled', [True, False])
+def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypatch,web_enabled):
     from tasks.minibinder.research import harness as h
     args=options(tmp_path)
     args.agent_profile=tmp_path/'provider.json'
-    args.agent_profile.write_text(json.dumps(dict(research_task={'target':'IL7RA','description':'design binders'},
+    if web_enabled:
+        monkeypatch.setenv('DEEPSEEK_API_KEY','fixture-web-secret')
+    else:
+        monkeypatch.delenv('DEEPSEEK_API_KEY', raising=False)
+    args.agent_profile.write_text(json.dumps(dict(research_task={'target':'IL7RA','description':'design binders',
+        'target_sequence':'private-input','construct':'private-construct'},
         max_provider_calls=1000,wall_time_seconds=3600,turn_seconds=180,research_tool_budgets={'bash':48},
         base_url='https://provider.invalid/v1',model='test',thinking='off',max_output_tokens=4096,
         sidecar_image='test-sidecar',cache_root=str(tmp_path/'cache'),
@@ -172,14 +305,30 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
         def __exit__(self,*args):pass
         def run_turn(self,turns,**kw):
             captured['turns']=turns
-            value=dict(action='research_wet',reason='use current laboratory evidence')
+            value=dict(action='prepare_pool',reason='use current laboratory evidence')
+            if json.loads(turns[0].message)['phase']=='target_review':
+                value=dict(action='submit_target_review',reason='no sources',
+                           review=dict(status='no_sources' if web_enabled else 'unavailable',
+                                       facts=[],data=[],hypotheses=[]))
             request=SimpleNamespace(submission=value)
             assert kw['submission_validator'](request).decision=='accept'
             return [SimpleNamespace(submission_status='accepted',submission=value)]
     monkeypatch.setattr(h,'HarnessClient',Client)
     researcher=h.PiResearcher(args)
-    value=researcher.decide(dict(decision_id='epoch_00000',epoch=1,round=1,phase='plan',history=[]))
-    assert value['action']=='research_wet'
+    researcher.decide(dict(decision_id='epoch_00000',epoch=1,round=1,phase='target_review',history=[]))
+    root = researcher.root/'tree/main'
+    public = json.loads((root/'public-context.json').read_text())
+    assert public['web_enabled'] is web_enabled
+    assert public['task']['accession'] == 'not provided'
+    assert public['task']['target_sequence'] == 'private-input'
+    assert 'private-' not in captured['turns'][0].message
+    assert 'fixture-web-secret' not in json.dumps(public)
+    budgets = captured['config'].limits.tool_call_budgets
+    assert bool(budgets['web_search']) == bool(budgets['web_fetch']) == web_enabled
+    value=researcher.decide(dict(decision_id='epoch_00001',epoch=2,round=1,phase='plan',history=[]))
+    assert not json.loads((root/'public-context.json').read_text())['web_enabled']
+    assert captured['config'].limits.tool_call_budgets == budgets
+    assert value['action']=='prepare_pool'
     config=captured['config']
     assert config.profiles[0].skill_dirs and config.profiles[0].skill_dir_sha256
     assert config.submission_contract.tool_name=='submit_research_action'
@@ -195,6 +344,12 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     first=config.profiles
     assert researcher.main_profiles(researcher.root/'tree/main')==first
     assert len({h.action_contract(phase).sha256 for phase in h.ACTIONS})==1
+    branch_root = tmp_path/'branch'
+    researcher.client(branch_root, researcher.profiles(branch_root,h.ROLES), h.action_contract('plan'),
+                      public_context={'phase':'target_review'})
+    assert not json.loads((branch_root/'public-context.json').read_text())['web_enabled']
+    assert captured['config'].limits.tool_call_budgets['web_search'] == 0
+    assert captured['config'].limits.tool_call_budgets['web_fetch'] == 0
 
 
 def test_main_brief_uses_stable_action_contract(tmp_path):

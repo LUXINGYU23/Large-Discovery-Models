@@ -33,12 +33,25 @@ def public_history(state):
     return records
 
 
-def recommendation(record, threshold=.1, settings=None):
-    from tasks.minibinder.bo.settings import ExperimentSettings
-    settings = settings or ExperimentSettings()
-    fields = ('selected_sequences', 'selected_policy', 'confirmed', 'decision', 'mean_gain_hits',
-              'paired_se_hits', 'interval95_hits', 'time_protection', 'screen_paths', 'selected_gain_hits')
+def recommendation(record, *, compute, settings):
+    """Only the host's raw decision log uses the optimizer's generic gain field."""
+    fields = ('selected_sequences', 'selected_policy', 'confirmed', 'decision',
+              'paired_se_hits', 'interval95_hits', 'time_protection', 'screen_paths')
     output = {k: record[k] for k in fields if k in record}
+    gain = record.get('mean_gain_hits') if record.get('confirmed') else None
+    status = record.get('unavailable_reason')
+    if not status and gain is None:
+        status = ('no_comparison' if record['decision'] == 'terminal_probability' else
+                  'timeout' if record.get('time_protection') else 'unconfirmed')
     output.update(utility='additional hits across scheduled purified rounds', hit_kd_nm=settings.hit_kd_nm,
-                  suggested_threshold_hits=threshold, experimental_slot_count=settings.purified_slots)
+                  status=status or 'available', experimental_slot_count=settings.purified_slots)
+    if compute:
+        output.update(kind='compute_advice', comparison='compute_batch_vs_no_compute',
+                      compute_gain_hits=gain, suggested_threshold_hits=settings.gain_threshold_hits,
+                      suggested_execute=None if gain is None else gain > settings.gain_threshold_hits,
+                      executable=bool(record.get('selected_sequences')) and status is None)
+    else:
+        output.update(kind='wet_recommendation', comparison='challenger_vs_baseline' if
+                      status != 'no_comparison' else None, challenger_gain_hits=gain,
+                      selected_gain_hits=record.get('selected_gain_hits'))
     return output

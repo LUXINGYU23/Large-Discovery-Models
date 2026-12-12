@@ -92,10 +92,14 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 历史结果不重新标记成新方法。portfolio 的已完成实验代码保存在本次第一笔提交 `f6cc5b35`，报告见 [portfolio 结果](../../docs/minibinder-portfolio-rollout-report.md)。此前方法的精确旧入口与配置也可从该提交复现；本分支的历史目录用于保留模型/数值诊断，不保留旧在线服务兼容层。
 
 
-## Research Loop：主 Agent、研究分支和 GP（2026-12-11）
+## Research Loop：主 Agent、研究分支和 GP（2026-12-12）
 
-新配置为 `config/minibinder/research.yaml`，仍由标准 runner 启动。主 Agent 先决定是否考虑
-追加计算；四个研究分支扩充候选，GP 搜索 C32 并提供前瞻建议，主 Agent 决定执行或跳过。
+配置为 `config/minibinder/research.yaml`，由标准 runner 启动。首轮前主会话完成一次
+`target_review`。随后每轮主会话先提出研究方向，四个分支扩池。候选冻结后，GP 给出
+计算建议，主会话在 `compute_review` 决定执行或跳过。第六轮也有这个机会。
+每轮最多执行一批计算。回执返回后基于同一池更新湿实验名单，跳过时直接从该池选点。
+再次扩池不重置已使用的计算机会。新运行使用 `research-agent-gp-batches-v2`，旧记录可查，
+不能直接用新版续跑 v1 的中途状态。
 `+0.1` 是整批预计新增纯化命中条数的建议，不是主 Agent 的硬门控。实验轮次与预算仍由宿主控制。
 湿实验名单由 GP 冻结，主 Agent 可以要求重新扩池，不能提交替换序列绕过选点。
 
@@ -120,8 +124,10 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 `mean_gain_hits` 是被复核名单相对参照的增益；`selected_gain_hits` 是最终采用名单的增益，
 湿实验复核失败、保留原名单时后者为 0。末轮直接取达标概率 top-32，无 fantasy。
 候选编码、后验构造和选点在 60 秒子进程期限内；超时优先返回已保存的原名单，
-无复核时标记 `time_protection_unconfirmed`、收益为空。若连合法基准名单都未能构造，
-显式失败并保留状态，不编造一个随机名单或零收益。非法数值与协方差错误仍报错。
+无复核时标记 `time_protection_unconfirmed`、收益为空。计算建议不可用时显示
+`timeout`、`insufficient_budget`、`insufficient_candidates` 或 `unconfirmed`，
+仅允许跳过。实际计算失败计入 `compute_results.failed`，缺失分不参与拟合。
+若湿实验连合法基准名单都未能构造，显式失败并保留状态。非法数值与协方差错误仍报错。
 
 ### Agent 可见信息和工具
 
@@ -130,7 +136,15 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 质量状态；**skill、提示词和公开回执均不透露模拟来源、隐藏打分器或检测模型**。
 宿主日志和报告保留真实后端来源，不把模拟结果对用户报告成真实湿实验。
 
-主会话用 `submit_research_action` 选择考虑计算、执行、跳过、重新扩池或接受 GP 湿实验名单。
+主会话用 `submit_research_action` 提交以下决定。工具和提示只展示当前阶段的比较对象。
+
+| 阶段 | 可选动作 | 返回信息 |
+|---|---|---|
+| 启动调研 | `submit_target_review` | 文献事实、已有数据各附来源 URL，假设单列 |
+| 每轮计划 | `prepare_pool` | 给研究分支的方向，尚无计算建议 |
+| 计算建议 | `execute_compute` / `skip_compute` | `compute_advice.compute_gain_hits` 比较追加一批计算与直接送测 |
+| 湿实验名单 | `accept_wet` / `research_wet` | `wet_recommendation.challenger_gain_hits` 比较备选与原湿实验名单，末轮直接推荐 |
+
 同一提交协议也承载 `research_brief`，由适配层交给 ResearchCoordinator；协议和主会话指令哈希
 跨阶段保持固定，宿主按阶段校验允许的动作，避免持久会话初始化身份发生变化。
 这是分阶段工具协议：提交动作即结束当前 turn，宿主持久化动作后执行，完成后用新证据续接同一主会话。
@@ -145,6 +159,9 @@ hypothesis_id、modification、evidence、artifact_refs，碰撞退回原分支�
 {
   "research_task": {
     "target": "团队确认的靶点名称",
+    "accession": "公开数据库编号，可省略",
+    "target_sequence": "团队提供的序列",
+    "construct": "团队提供的构建体说明",
     "description": "构建体、序列、实验条件和设计要求；仅包含给研究者的任务信息"
   }
 }
@@ -153,9 +170,17 @@ hypothesis_id、modification、evidence、artifact_refs，碰撞退回原分支�
 旧 profile 的 task_description 可能暴露后端实现，因此不自动复制到 research_task。
 API 凭据继续由原 credential 配置读取，不写入任务描述。
 128 条带元数据的候选文件可能超过短响应限制。profile 可设置 `max_output_tokens`，并用
-`research_tool_budgets` 指定正整数 `read`／`write`／`bash` 上限（例如各 48）；网络工具仍关闭。
+`research_tool_budgets` 指定正整数 `read`／`write`／`bash` 上限（例如各 48）。
+
+首次启动时从宿主环境读取 Pi 检索专用的 `DEEPSEEK_API_KEY`，仅主会话启动调研阶段
+可用 `web_search`（4 次）和 `web_fetch`（8 次）。检索只用公开名称或编号。
+未提供编号时标记 `not provided`。未配置检索凭据时标记 `unavailable`，
+与检索后未找到资料的 `no_sources` 分开。检索开关在新会话首次初始化时固定。
+摘要保存在 `research-progress.json` 的 `target_review`，后续分支继承，恢复时复用。
+外部资料不写入 GP 观测，缺失引用的事实或数据须修正后再提交。
+
 分支应分块写入或用简短脚本构造其设计，提交前检查保存的 JSON 恰好包含 128 条合法、不同序列。
-单轮校验耗尽后，仅为被拒绝的分支开启最多两次补提 turn；成功分支重放已提交记录。
+单轮校验耗尽后，仅为被拒绝的分支默认开启最多三次补提 turn；成功分支重放已提交记录。
 补提 ID、历史游标和输入固定，恢复不会重复生成成功分支，也不放宽数量或去重要求。
 
 ```bash

@@ -40,10 +40,11 @@ def run_campaign(args):
                         compute_controller=args.bo_compute_controller)
     if args.bo_candidate_source == 'research':
         from ldm_tts.harness import file_sha256
+        from tasks.minibinder.bo.runtime.research import VERSION as research_version
         settings.update(research_driver=args.research_driver, candidates_per_branch=args.research_candidates_per_branch,
                         research_max_turns=args.research_max_turns,
                         agent_profile_sha256=file_sha256(args.agent_profile) if args.agent_profile else None,
-                        research_version='research-agent-gp-batches-v1')
+                        research_version=research_version)
     settings.update(quantitative_cost=args.quantitative_cost, cost_ratio=args.quantitative_cost/args.compute_cost,
                     refit_every=args.bo_refit_every, mf_samples=args.bo_mf_samples,
                     mf_quadrature=args.bo_mf_quadrature, mf_representers=args.bo_mf_representers)
@@ -81,7 +82,7 @@ def run_campaign(args):
     if synthetic:
         settings.update(mock_world=args.mock_scenario, candidates_per_round=64)
     if args.bo_candidate_source == 'research':
-        settings.update(decision_version='research-agent-gp-batches-v1',
+        settings.update(decision_version=research_version,
                         compute_threshold_role='advisory' if args.bo_compute_controller == 'agent' else 'gate',
                         screening_paths=16, independent_confirmation_paths=args.batch_oracle_count,
                         actual_evaluator_source=settings['assay_source'])

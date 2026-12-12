@@ -3,6 +3,7 @@
 Only this adapter knows Pi. Neither it nor its guests have an evaluation client.
 """
 import json
+import os
 import re
 import threading
 from dataclasses import asdict, replace
@@ -22,13 +23,15 @@ from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RE
 from ldm_tts.hub.profiles import credential
 from tasks.minibinder.core.real_agent import CallBudget
 from .expander import ROLES, inspect_candidates, validate_candidate_payload
+from .review import REVIEW, review_errors
 from tasks.minibinder.bo.settings import resolve
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST
 
 SKILLS = Path(__file__).resolve().parents[1]/'resources/harness/skills'
 ACTIONS = {
-    'plan': ('consider_compute', 'research_wet'),
-    'compute_review': ('execute_compute', 'research_compute', 'research_wet'),
+    'target_review': ('submit_target_review',),
+    'plan': ('prepare_pool',),
+    'compute_review': ('execute_compute', 'skip_compute'),
     'wet_review': ('accept_wet', 'research_wet'),
 }
 
@@ -112,6 +115,12 @@ class MainSessionClient:
         return results
 
 
+def allowed_actions(phase, advice=None):
+    if phase == 'compute_review' and advice is not None and not advice.get('executable'):
+        return ('skip_compute',)
+    return ACTIONS[phase]
+
+
 def action_contract(phase):
     # The schema is invariant across phases: persistent Harness identities hash
     # the contract. Phase-specific legality is enforced by host validators.
@@ -119,25 +128,29 @@ def action_contract(phase):
         'type': 'object', 'additionalProperties': False, 'required': ['action', 'reason'],
         'properties': {'action': {'type': 'string', 'enum': sorted({x for values in ACTIONS.values() for x in values}|{'research_brief'})},
                        'reason': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT},
-                       'brief': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT}}},
+                       'brief': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT},
+                       'review': REVIEW}},
         max_validation_attempts=3)
 
 
-def validate_action(value, phase, *, remaining=None, batch=None):
-    fields = ('reason', 'brief') if phase == 'brief' else ('reason',)
-    allowed = ('research_brief',) if phase == 'brief' else ACTIONS[phase]
+def validate_action(value, phase, *, remaining=None, batch=None, advice=None, web_enabled=None):
+    fields = {'brief': ('reason', 'brief'), 'target_review': ('reason', 'review')}.get(phase, ('reason',))
+    allowed = ('research_brief',) if phase == 'brief' else allowed_actions(phase, advice)
     errors = field_errors(value, {'action', *fields})
     if isinstance(value, dict):
         if 'action' in value and value['action'] not in allowed:
             action = repr(value['action'][:80]) if isinstance(value['action'], str) else kind(value['action'])
             errors.append(HarnessSubmissionError('/action', 'action_not_allowed',
                 f'Action {action} is unavailable in phase {phase}.', f'Choose one of {", ".join(allowed)}.'))
-        elif (value.get('action') in ('consider_compute', 'research_compute', 'execute_compute')
+        elif (value.get('action') == 'execute_compute'
               and remaining is not None and batch is not None and remaining < batch):
             errors.append(HarnessSubmissionError('/action', 'resource_compute_budget',
-                f'Only {remaining} requests remain, action requires {batch}.', 'Choose research_wet.'))
+                f'Only {remaining} requests remain, action requires {batch}.', 'Choose skip_compute.'))
         for key in fields:
             if key not in value:
+                continue
+            if key == 'review':
+                errors.extend(review_errors(value[key], web_enabled))
                 continue
             text = value[key]
             if not isinstance(text, str) or not text.strip() or len(text) > ACTION_TEXT_LIMIT:
@@ -356,10 +369,19 @@ class PiResearcher:
         self.task = self.profile.get('research_task')
         if not isinstance(self.task, dict) or not all(self.task.get(k) for k in ('target', 'description')):
             raise ValueError('research profile requires research_task.target and research_task.description')
-        if set(self.task)-{'target', 'description', 'target_sequence', 'construct', 'conditions'}:
-            raise ValueError('research_task accepts only public target, description, target_sequence, construct and conditions')
+        if set(self.task)-{'target', 'description', 'target_sequence', 'construct', 'conditions', 'accession'}:
+            raise ValueError('research_task accepts only public target, description, accession, target_sequence, construct and conditions')
+        accession = self.task.get('accession')
+        if accession is not None and not isinstance(accession, str):
+            raise ValueError('research_task.accession must be a public identifier string')
+        self.task = dict(self.task, accession=(accession or '').strip() or 'not provided')
         if any(term in json.dumps(self.task).lower() for term in ('mock', 'prodigy', 'simulated assay', '模拟实验', '模拟湿')):
             raise ValueError('research_task must contain public task inputs only, not evaluator provenance')
+        # The main profile's tool manifest must be stable across all turns and resumes.
+        web_file = self.root/'review-web.json'
+        if not web_file.exists():
+            atomic_json_write(web_file, {'enabled': bool(os.environ.get('DEEPSEEK_API_KEY', '').strip())})
+        self.web_enabled = json.loads(web_file.read_text())['enabled']
         self.budget = CallBudget(self.root/'provider-budget.json', self.profile['max_provider_calls'],
                                 self.profile['wall_time_seconds'], active_only=True)
 
@@ -399,13 +421,16 @@ class PiResearcher:
             'Maintain shared hypotheses from public experimental evidence.\n'
             'Always finish with submit_research_action, not submit_research.\n'
             'In a research brief turn submit action=research_brief with reason and brief.\n'
-            'In a decision turn submit action and reason only, using the actions allowed for the current phase.\n'
+            'In target_review include the structured review. In later decisions submit only action and reason.\n'
+            'Plan the pool first. Decide computation only in compute_review, never from a wet comparison.\n'
             'Do not replace GP experimental lists; request new research if needed.\n', encoding='utf-8')
         return (replace(profiles[0], agents_sha256=file_sha256(instructions)),)
 
     def client(self, root, profiles, contract, sources=None, public_context=None):
         p = self.profile
-        atomic_json_write(root/'public-context.json', public_context or {})
+        main = len(profiles) == 1 and profiles[0].profile_id == 'main_research'
+        atomic_json_write(root/'public-context.json', dict(public_context or {}, task=self.task,
+                          web_enabled=main and self.web_enabled and (public_context or {}).get('phase') == 'target_review'))
         extension = self.assets(root)/'research.mjs'
         tools = ('get_public_observations', 'get_gp_recommendation', 'get_research_status')
         budgets = {'read':24, 'write':24, 'bash':16, 'web_search':0, 'web_fetch':0,
@@ -415,6 +440,8 @@ class PiResearcher:
                 or any(type(value) is not int or value < 1 for value in overrides.values())):
             raise ValueError('research_tool_budgets accepts positive read/write/bash limits only')
         budgets.update(overrides)
+        if main and self.web_enabled:
+            budgets.update(web_search=4, web_fetch=8)
         config = PiHarnessConfig(artifact_root=Path('/artifacts'), profiles=profiles,
             campaign_id=self.args.campaign_id, task_id='minibinder', case_id='minibinder-research',
             seed=self.args.seed, submission_contract=contract, base_url=p['base_url'], model=p['model'],
@@ -424,8 +451,7 @@ class PiResearcher:
             limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets,
                                  bash_timeout_seconds=self.execution['bash_timeout_seconds']),
             provider_request_body={'max_output_tokens':p['max_output_tokens']}, fork_sources=sources or {})
-        # No host project/run/oracle mount, evaluation socket, Hub token or network
-        # tool extension. Guests can only submit proposals/actions to the host.
+        # Only the controlled Pi tools can browse, during the main target review.
         migration_env = {}
         if p.get('prior_sidecar_implementation_sha256'):
             migration_env = {'LDM_PI_PRIOR_IMPLEMENTATION_SHA256':p['prior_sidecar_implementation_sha256'],
@@ -435,7 +461,7 @@ class PiResearcher:
                                              (extension, '/task_tools/research.mjs', True)))
         client = HarnessClient(command, api_key=credential(p), config=config,
                                response_timeout_seconds=p['turn_seconds']+60)
-        if len(profiles) == 1 and profiles[0].profile_id == 'main_research':
+        if main:
             return MainSessionClient(client, self.root/'main-cursor.json', (public_context or {}).get('history', []), research_protocol=True)
         return client
 
@@ -456,21 +482,33 @@ class PiResearcher:
             self.check_research_budget()
             root = self.root/'tree/main'
             profiles = self.main_profiles(root)
+            phase = context['phase']
+            context['allowed_actions'] = list(allowed_actions(phase, context.get('recommendation')))
+            if phase == 'target_review':
+                # Pi Search can forward the current turn as search context. Keep
+                # sequences, construct details and internal IDs out of that turn.
+                message = dict(phase=phase, target=self.task['target'], accession=self.task['accession'],
+                    allowed_actions=context['allowed_actions'], web_enabled=self.web_enabled,
+                    instructions='Read the skill and get_research_status for full task details. Review public '
+                        'literature and databases if enabled. Cite sources separately for facts and data. '
+                        'Submit action submit_target_review, reason and review via submit_research_action.')
+            else:
+                message = dict(context, task=self.task, instructions='Read the research skill and host counts. '
+                    'Plan hypotheses over the proposal pool. Only compute_review compares computing vs skipping. '
+                    'A wet comparison concerns two wet lists only. Finish with submit_research_action. '
+                    'Explain your choice and any departure from the advisory.')
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
-                0, len(context['history']), canonical_sha256(context['history']),
-                json.dumps({**context, 'task':self.task,
-                    'allowed_actions':list(ACTIONS[context['phase']]),
-                    'instructions':'Read the research skill and authoritative experiment contract. Allocate hypotheses over the proposal pool, not wet-assay slots. Never redefine host counts. Review public evidence and GP advice; '
-                        'finish with submit_research_action. Explain your choice, including any departure from the advisory.'}))
+                0, len(context['history']), canonical_sha256(context['history']), json.dumps(message))
+            limits = dict(remaining=context.get('remaining_compute_capacity'), batch=self.settings.compute_batch,
+                          advice=context.get('recommendation'), web_enabled=self.web_enabled)
             def validate(request):
-                return action_validation(request.submission, context['phase'],
-                    remaining=context.get('remaining_compute_capacity'), batch=self.settings.compute_batch)
+                return action_validation(request.submission, phase, **limits)
             with self.client(root, profiles, action_contract(context['phase']), public_context=context) as client:
                 result, = client.run_turn((turn,), submission_validator=validate,
                     provider_authorizer=self.authorize, recovery_timeout_seconds=2*self.profile['turn_seconds'])
             if result.submission_status != 'accepted':
                 raise SubmissionIssues(result.validation_errors)
-            return validate_action(dict(result.submission), context['phase'])
+            return validate_action(dict(result.submission), phase, **limits)
         except (HarnessError, TimeoutError):
             self.check_research_budget()
             raise

@@ -18,9 +18,14 @@ from tasks.minibinder.bo.runtime.batch import fit_posterior, reconcile
 from tasks.minibinder.core.schedule import FAST, AFFINITY
 from tasks.minibinder.research.evidence import public_history, recommendation
 from tasks.minibinder.research.expander import ResearchExpander
-from tasks.minibinder.research.harness import ResearchNeedsRecovery, validate_action
+from tasks.minibinder.research.harness import ResearchNeedsRecovery, allowed_actions, validate_action
 
-VERSION = 'research-agent-gp-batches-v1'
+VERSION = 'research-agent-gp-batches-v2'
+
+
+def _compute_unavailable(reason):
+    return dict(decision='unavailable', unavailable_reason=reason, confirmed=False,
+                selected_sequences=[], mean_gain_hits=None)
 
 
 def run(args, schedule, initial, oracle, features=None, *, researcher=None, optimizer=None):
@@ -49,6 +54,9 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             from tasks.minibinder.research.harness import PiResearcher
             researcher = PiResearcher(args)
     expander = ResearchExpander(researcher)
+    task_digest = canonical_sha256(getattr(researcher, 'task', {}))
+    if state.setdefault('task_digest', task_digest) != task_digest:
+        raise ValueError('public research task changed on resume')
     optimizer = optimizer or batch_search.bounded_decide
     emit = getattr(args, 'bo_event_log', lambda *a, **kw: None)
 
@@ -117,12 +125,14 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             raise SessionStopped('Hub requested stop')
         number = len(state['completed_rounds'])+1
         assay, wet_quota = settings.rounds[number-1]
-        oracle.begin_round(number)
         if state['current'] is None:
-            state['current'] = dict(round=number, assay=assay, phase='plan', calls=[], wet=[], decisions=[])
+            phase = 'plan' if 'target_review' in state else 'target_review'
+            state['current'] = dict(round=number, assay=assay, phase=phase, calls=[], wet=[], decisions=[])
             save()
         current = state['current']
         phase = current['phase']
+        if phase != 'target_review':
+            oracle.begin_round(number)
         if phase in ('compute_wait', 'wet_wait'):
             compute = phase == 'compute_wait'
             def ingest(sequence, value, request_id):
@@ -139,7 +149,10 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             reconcile(current, key, oracle, save, ingest)
             del current[key]
             if compute:
-                current['phase'] = 'plan'
+                valid = sum(x['score'] is not None for x in current['calls'])
+                current['compute_results'] = dict(valid=valid, failed=len(current['calls'])-valid)
+                emit('research_compute_returned', round=number, **current['compute_results'])
+                current['phase'] = 'select_wet'
             else:
                 current['phase'] = 'completed'
                 state['completed_rounds'].append(current)
@@ -153,16 +166,22 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             round=number, assay=assay, phase=phase, history=public_history(state),
             remaining_compute_capacity=args.compute_ceiling-state['compute_attempts'],
             reference_sequences=state['sequences'][:64], experiment=settings.public())
-        if phase in ('plan', 'compute_review', 'wet_review'):
-            if phase.endswith('_review'):
-                context['recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits, settings)
+        if 'target_review' in state:
+            context['target_review'] = state['target_review']
+        if 'compute_results' in current:
+            context['compute_results'] = current['compute_results']
+        if phase in ('target_review', 'plan', 'compute_review', 'wet_review'):
+            if phase in ('compute_review', 'wet_review'):
+                context['recommendation'] = recommendation(current['recommendation'],
+                    compute=phase == 'compute_review', settings=settings)
                 context['candidate_version'] = current['candidate_version']
-            if args.bo_compute_controller == 'policy':
+            advice = context.get('recommendation')
+            context['allowed_actions'] = list(allowed_actions(phase, advice))
+            if args.bo_compute_controller == 'policy' and phase != 'target_review':
                 if phase == 'plan':
-                    action = 'consider_compute' if context['remaining_compute_capacity'] >= settings.compute_batch else 'research_wet'
+                    action = 'prepare_pool'
                 elif phase == 'compute_review':
-                    r = current['recommendation']
-                    action = 'execute_compute' if r.get('confirmed') and r.get('mean_gain_hits', 0) > args.batch_gain_threshold_hits else 'research_wet'
+                    action = 'execute_compute' if advice['executable'] and advice['suggested_execute'] else 'skip_compute'
                 else:
                     action = 'accept_wet'
                 answer = dict(action=action, reason='configured policy controller')
@@ -171,28 +190,32 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 if main_turns >= args.research_max_turns:
                     raise RuntimeError('research turn protection reached; no automatic experimental submission')
                 answer = freeze_call('main', context, researcher.decide)
-            validate_action(answer, phase)
+            validate_action(answer, phase, remaining=context['remaining_compute_capacity'],
+                            batch=settings.compute_batch, advice=advice)
             action = answer['action']
-            if action in ('consider_compute', 'research_compute', 'execute_compute') and context['remaining_compute_capacity'] < settings.compute_batch:
-                # Actual budget is a hard constraint; recommendations are not.
-                raise ValueError('main requested computation beyond the remaining evaluation budget')
             entry = dict(context_id=context['decision_id'], phase=phase, **answer)
             if phase == 'compute_review':
-                advice = current['recommendation']
-                recommended = (bool(advice.get('confirmed')) and advice.get('mean_gain_hits') is not None
-                               and advice['mean_gain_hits'] > args.batch_gain_threshold_hits)
-                entry.update(advisory_execute=recommended, advisory_gain_hits=advice.get('mean_gain_hits'),
-                             departs_from_advisory=(action == 'execute_compute') != recommended)
+                recommended = advice['suggested_execute']
+                entry.update(advisory_execute=recommended, advisory_gain_hits=advice['compute_gain_hits'],
+                             advisory_status=advice['status'], candidate_version=current['candidate_version'],
+                             departs_from_advisory=None if recommended is None else
+                             (action == 'execute_compute') != recommended)
             current['decisions'].append(entry)
             emit('research_main_decision', round=number, **entry)
-            if action in ('consider_compute', 'research_compute', 'research_wet'):
-                current['phase'] = 'expand_compute' if action != 'research_wet' else 'expand_wet'
+            if action == 'submit_target_review':
+                state['target_review'] = answer['review']
+                current['phase'] = 'plan'
+            elif action in ('prepare_pool', 'research_wet'):
+                current['phase'] = 'expand_wet'
+            elif action == 'skip_compute':
+                current['phase'] = 'select_wet'
             else:
                 compute = action == 'execute_compute'
                 chosen = current['recommendation']['selected_sequences']
                 channel = 0 if compute else 1 if assay == FAST else 2
                 quota = settings.compute_batch if compute else wet_quota
-                if len(chosen) != quota or len(set(chosen)) != quota or set(chosen) & seen()[channel]:
+                if (len(chosen) != quota or len(set(chosen)) != quota or set(chosen) & seen()[channel]
+                        or not set(chosen).issubset(current['support'])):
                     raise ValueError('invalid GP batch; main cannot replace selected sequences')
                 current['pending_c' if compute else 'pending_wet'] = dict(sequences=chosen, ids={}, results={},
                     candidate_version=current['candidate_version'], model_version=state['model_version'])
@@ -200,14 +223,14 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             state['epoch'] += 1
             save()
             continue
-        if phase in ('expand_compute', 'expand_wet'):
-            channel = 0 if phase == 'expand_compute' else 1 if assay == FAST else 2
+        if phase == 'expand_wet':
+            channel = 1 if assay == FAST else 2
             context.update(channel=channel, expansion_index=state['expansion_index']+1,
                            excluded=sorted(seen()[channel]))
             if current['decisions']:
                 context['research_request'] = current['decisions'][-1]['reason']
             if current.get('recommendation'):
-                context['previous_recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits, settings)
+                context['previous_recommendation'] = recommendation(current['recommendation'], compute=False, settings=settings)
             def expand(value):
                 result = expander.expand(ExpansionRequest(number, settings.pool_size, context=value))
                 proposals = [p.payload for p in result.proposals]
@@ -218,32 +241,53 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 return proposals
             rows = freeze_call('candidates', context, expand)
             support = [r['sequence'] for r in rows]
+            # Re-expansion after a completed compute batch never authorizes a second one.
             current.update(candidates=rows, support=support, candidate_version=canonical_sha256(rows),
-                           phase='select_compute' if channel == 0 else 'select_wet')
+                           phase='select_wet' if current['calls'] else 'select_compute')
             state['expansion_index'] += 1
             state['epoch'] += 1
             save()
             continue
         if phase in ('select_compute', 'select_wet'):
             channel = 0 if phase == 'select_compute' else 1 if assay == FAST else 2
-            posterior = fit_posterior(state['sequences'], state['history'], rep, args)
-            decision_context = DecisionContext(posterior, rep, tuple(state['sequences']), tuple(state['history']),
-                number, channel, seen(), args.seed+state['epoch']*100,
-                candidates=tuple(current['support']), representers=tuple(current['support']), settings=settings)
+            def select(_):
+                blocked = seen()
+                support = tuple(current['support'])
+                if channel == 0:
+                    if context['remaining_compute_capacity'] < settings.compute_batch:
+                        return _compute_unavailable('insufficient_budget')
+                    if len(set(support)-blocked[0]) < settings.compute_batch:
+                        return _compute_unavailable('insufficient_candidates')
+                posterior = fit_posterior(state['sequences'], state['history'], rep, args)
+                decision_context = DecisionContext(posterior, rep, tuple(state['sequences']), tuple(state['history']),
+                    number, channel, blocked, args.seed+state['epoch']*100,
+                    candidates=support, representers=support, settings=settings)
+                try:
+                    return optimizer(decision_context, args)
+                except TimeoutError:
+                    if channel != 0:
+                        raise
+                    return _compute_unavailable('timeout')
+
             frozen = dict(context, candidate_version=current['candidate_version'],
                           history_digest=canonical_sha256(context['history']), model_version=state['model_version']+1)
-            result = freeze_call('selection', frozen, lambda _: optimizer(decision_context, args))
+            result = freeze_call('selection', frozen, select)
             # Full provenance/diagnostics stay host-side, only evidence.recommendation
             # is included in the main's next message.
             current['recommendation'] = result
+            if channel == 0:
+                current['compute_advice'] = recommendation(result, compute=True, settings=settings)
             current['phase'] = 'compute_review' if channel == 0 else 'wet_review'
             state['model_version'] += 1
             state['epoch'] += 1
             emit('research_gp_selection', round=number, channel=channel, candidate_version=current['candidate_version'],
                  model_version=state['model_version'], selected_sequences=result['selected_sequences'],
+                 kind='compute_advice' if channel == 0 else 'wet_recommendation',
+                 unavailable_reason=result.get('unavailable_reason'),
                  mean_gain_hits=result.get('mean_gain_hits'), decision=result['decision'])
             save()
             continue
         raise ValueError('unknown research runtime phase: '+phase)
     return dict(rounds=state['completed_rounds'], compute_attempts=state['compute_attempts'],
+                target_review=state['target_review'],
                 decision_version=VERSION, elapsed_s=state.get('completed_at', state['updated_at'])-state['started_at'])

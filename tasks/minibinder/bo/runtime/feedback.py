@@ -82,13 +82,17 @@ class StructureFeedback:
             "id": self.args.campaign_id, "method": "sequence_bo", "run_dir": str(self.args.out_dir.resolve()),
             "config": settings, "requirements": requirements(self.args.target_construct, schedule, compute=True)})
 
+    def _row(self, sequence):
+        # A resumed request has a frozen ID but may have no row in the initial panel.
+        if sequence not in self.by_sequence:
+            self.by_sequence[sequence] = Row("bo-" + digest(sequence)[7:31], sequence, self.number, None)
+        return self.by_sequence[sequence]
+
     def submit(self, sequence, evaluation):
         if (self.args.out_dir / "hub-stop.json").exists():
             raise SessionStopped("Hub requested this session to stop")
         sequence = canonical_sequence(sequence)
-        if sequence not in self.by_sequence:
-            self.by_sequence[sequence] = Row("bo-" + digest(sequence)[7:31], sequence, self.number, None)
-        row = self.by_sequence[sequence]
+        row = self._row(sequence)
         compute = evaluation == "compute.score"
         sid = self.args.campaign_id
         spec = {**row.panel_row(), "target_construct_id": self.args.target_construct}
@@ -120,8 +124,9 @@ class StructureFeedback:
             raise ValueError(f"Hub scoring route changed for {eid}")
         result = record.get("result") or {}
         receipt = result.get("receipt") or {}
-        entry = {"id": eid, "candidate_id": self.by_sequence[sequence].candidate_id,
-                              "round": self.by_sequence[sequence].round, "evaluation": evaluation,
+        row = self._row(sequence)
+        entry = {"id": eid, "candidate_id": row.candidate_id,
+                              "round": row.round, "evaluation": evaluation,
                               "state": record["state"], "provider": route["provider"],
                               "execution_id": route.get("execution_id"), "cache_hit": route.get("cache_hit"),
                               "failure": record.get("failure"), "outcome": receipt.get("outcome")}

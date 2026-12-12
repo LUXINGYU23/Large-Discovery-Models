@@ -147,7 +147,7 @@ def test_budget_exhaustion_keeps_recovery_state(tmp_path, monkeypatch):
             [SimpleNamespace(sequence=sequence(i),round=1) for i in range(64)],Hub(crash=False),researcher=Researcher())
     state=json.loads((tmp_path/'research-progress.json').read_text())
     assert state['recovery']['status']=='needs_recovery'
-    assert state['current']['phase']=='plan' and state['history']==[]
+    assert state['current']['phase']=='target_review' and state['history']==[]
 
 
 def test_unknown_harness_error_is_not_retried(tmp_path):
@@ -164,13 +164,12 @@ def test_short_pool_pauses_before_freezing_without_using_budget(tmp_path):
     from test_minibinder_online_batch import Hub, sequence
     args = options(tmp_path)
     hub = Hub(crash=False)
-    class Researcher:
-        def decide(self, context):
-            return dict(action='research_wet', reason='ready')
+    from tasks.minibinder.simulation.research import FixtureResearcher
+    class Researcher(FixtureResearcher):
         def expand(self, context):
             return [dict(sequence=sequence(0))]
     with pytest.raises(ResearchNeedsRecovery, match='replenishment'):
-        research.run(args, Schedule(((FAST,32),(AFFINITY,32))), [], hub, researcher=Researcher())
+        research.run(args, Schedule(((FAST,32),(AFFINITY,32))), [], hub, researcher=Researcher(42))
     state = json.loads((tmp_path/'research-progress.json').read_text())
     assert state['recovery']['status'] == 'needs_recovery' and not hub.jobs
     decision, = (tmp_path/'research-decisions').glob('*-candidates.json')

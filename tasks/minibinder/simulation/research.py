@@ -6,7 +6,7 @@ from pathlib import Path
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import canonical_sha256
 from tasks.minibinder.research.expander import ROLES, validate_candidates
-from tasks.minibinder.bo.settings import DEFAULT_BRANCH_CANDIDATES, DEFAULT_COMPUTE_BATCH
+from tasks.minibinder.bo.settings import DEFAULT_BRANCH_CANDIDATES
 from tasks.minibinder.simulation.world import random_families
 
 
@@ -15,12 +15,14 @@ class FixtureResearcher:
         self.seed, self.per_branch = seed, per_branch
 
     def decide(self, context):
+        if context['phase'] == 'target_review':
+            return dict(action='submit_target_review', reason='offline fixture',
+                        review=dict(status='unavailable', facts=[], data=[], hypotheses=[]))
         if context['phase'] == 'plan':
-            action = 'consider_compute' if context['remaining_compute_capacity'] >= context.get('experiment', {}).get('compute_batch', DEFAULT_COMPUTE_BATCH) and not any(
-                r['round'] == context['round'] and r['evaluation'] == 'compute.score' for r in context['history']) else 'research_wet'
+            action = 'prepare_pool'
         elif context['phase'] == 'compute_review':
             # Exercise main override: fixture deliberately accepts negative advice.
-            action = 'execute_compute'
+            action = 'execute_compute' if context['recommendation']['executable'] else 'skip_compute'
         else:
             action = 'accept_wet'
         return dict(action=action, reason='offline controller fixture; not an LLM result')

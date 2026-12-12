@@ -92,12 +92,12 @@ def test_corrupt_or_malformed_file(tmp_path, body, code, needle):
 def test_action_phase_brief_budget():
     errors = action_validation(dict(action='accept_wet', reason=' ', brief='extra'), 'plan').errors
     assert {e.path for e in errors} == {'/action', '/reason', '/brief'}
-    assert any('research_wet' in e.hint for e in errors)
+    assert any('prepare_pool' in e.hint for e in errors)
     errors = action_validation(dict(action='research_brief', reason='ok', brief='a'*4097), 'brief').errors
     assert len(errors) == 1 and '4097' in errors[0].message and errors[0].path == '/brief'
-    value = dict(action='consider_compute', reason='ok')
-    assert action_validation(value, 'plan', remaining=7, batch=8).errors[0].code == 'resource_compute_budget'
-    assert action_validation(value, 'plan', remaining=8, batch=8).decision == 'accept'
+    value = dict(action='execute_compute', reason='ok')
+    assert action_validation(value, 'compute_review', remaining=7, batch=8).errors[0].code == 'resource_compute_budget'
+    assert action_validation(value, 'compute_review', remaining=8, batch=8).decision == 'accept'
 
 
 def test_id_errors_do_not_enable_repeat_exception_for_invalid_rows():
