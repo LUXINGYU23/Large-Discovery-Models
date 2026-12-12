@@ -21,7 +21,7 @@ from ldm_tts.harness.validation import SubmissionIssues, field_errors, kind, rep
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
 from ldm_tts.hub.profiles import credential
 from tasks.minibinder.core.real_agent import CallBudget
-from .expander import ROLES, validate_candidate_payload
+from .expander import ROLES, inspect_candidates, validate_candidate_payload
 from tasks.minibinder.bo.settings import resolve
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST
 
@@ -33,7 +33,9 @@ ACTIONS = {
 }
 
 DEFAULT_BASH_TIMEOUT_SECONDS = 300
-DEFAULT_BRANCH_REPAIRS = 2
+PARTIAL_AFTER_REPAIRS = 3
+DEFAULT_BRANCH_REPAIRS = PARTIAL_AFTER_REPAIRS
+SUBMISSIONS_PER_TURN = 4
 ACTION_TEXT_LIMIT = 4096
 
 
@@ -190,7 +192,8 @@ def repair_report(root, turn, detail):
 
 
 def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeout,
-                        repairs=DEFAULT_BRANCH_REPAIRS, artifact_root=None, bash_timeout_seconds=DEFAULT_BASH_TIMEOUT_SECONDS):
+                        repairs=DEFAULT_BRANCH_REPAIRS, artifact_root=None, bash_timeout_seconds=DEFAULT_BASH_TIMEOUT_SECONDS,
+                        review_rejection=None):
     """Durable per-branch repair; successful turns are replayed, never regenerated."""
     originals = {t.profile_id:t for t in turns}
     active, attempts = dict(originals), {t.profile_id:0 for t in turns}
@@ -206,8 +209,21 @@ def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeou
             results = client.run_turn(tuple(active[t.profile_id] for t in turns),
                 submission_validator=validator, provider_authorizer=authorizer,
                 recovery_timeout_seconds=recovery_timeout)
-            failed = {r.profile_id:(r.validation_errors, True)
-                      for r in results if r.submission_status != 'accepted'}
+            failed = {}
+            for result in results:
+                if result.submission_status == 'accepted':
+                    continue
+                role = result.profile_id
+                errors = result.validation_errors
+                if review_rejection is not None:
+                    # Replay retains the original native rejection. Recheck the bound snapshot,
+                    # never the mutable workspace, even for old one-line validation messages.
+                    exhausted = attempts[role] >= max(repairs, PARTIAL_AFTER_REPAIRS)
+                    review = review_rejection(result, exhausted)
+                    if review.decision == 'accept':
+                        continue
+                    errors = review.errors
+                failed[role] = (errors, True)
             if not failed:
                 if journal and journal.exists():
                     record = json.loads(journal.read_text(encoding='utf-8'))
@@ -288,14 +304,36 @@ def candidate_validator(branch_root, context, count, accepted):
             if item['sequence'] in blocked:
                 blocked[item['sequence']] = f'{channel} round {number} entry {positions[number]}'
 
-    def validate(request):
+    def validate(request, *, review=False, allow_partial=False):
         try:
-            payload = read_candidate_snapshot(request.submission, request.artifacts, branch_root)
+            if review and any(error.code.startswith(('system_', 'permission_', 'resource_'))
+                              for error in request.validation_errors):
+                return HarnessSubmissionValidation('retry', request.validation_errors)
+            artifacts = request.submitted_artifacts if review else request.artifacts
+            payload = read_candidate_snapshot(request.submission, artifacts, branch_root)
             with lock:
                 other = {r['sequence']: f'{role} row {i}' for role, rows in accepted.items()
                          if role != request.profile_id for i, r in enumerate(rows, 1)}
-                rows = validate_candidate_payload(payload, count=count, blocked=blocked,
-                                                  accepted_elsewhere=other)
+                if (review and allow_partial and isinstance(payload, dict) and set(payload) == {'candidates'}
+                        and isinstance(payload['candidates'], list)):
+                    valid, issues = inspect_candidates(payload['candidates'], count=count,
+                                                       blocked=blocked, accepted_elsewhere=other)
+                    if not valid:
+                        raise SubmissionIssues(issues)
+                    kept = valid[:count]
+                    rows = [row for _, row in kept]
+                    indices = [index for index, _ in kept]
+                    audit = dict(turn=request.turn_id, profile=request.profile_id,
+                                 native_status=request.submission_status, digest=request.submission_digest,
+                                 requested=count, submitted=len(payload['candidates']), kept_rows=indices,
+                                 dropped_rows=sorted(set(range(1,len(payload['candidates'])+1))-set(indices)),
+                                 over_quota_rows=[i for i, _ in valid[count:]], validation=report(issues))
+                    atomic_json_write(branch_root/'admissions'/f'{request.turn_id}.json', audit)
+                else:
+                    rows = validate_candidate_payload(payload, count=count, blocked=blocked,
+                                                      accepted_elsewhere=other)
+                    if review:
+                        return HarnessSubmissionValidation('retry', request.validation_errors)
                 branch = [dict(r, branch=request.profile_id) for r in rows]
                 atomic_json_write(receipt_path, {**accepted, request.profile_id: branch})
                 accepted[request.profile_id] = branch
@@ -466,7 +504,8 @@ class PiResearcher:
         contract = HarnessSubmissionContract('research_candidates', 'submit_candidates', {
             'type':'object', 'additionalProperties':False, 'required':['artifact_path'],
             'properties':{'artifact_path':{'type':'string','enum':['candidates.json']}}},
-            artifact_rules=(HarnessArtifactRule('/artifact_path', ('.json',), 2**20),), max_validation_attempts=4)
+            artifact_rules=(HarnessArtifactRule('/artifact_path', ('.json',), 2**20),),
+            max_validation_attempts=SUBMISSIONS_PER_TURN)
         count = self.settings.branch_candidates
         accepted = {}
         validate = candidate_validator(branch_root, context, count, accepted)
@@ -499,9 +538,10 @@ class PiResearcher:
                 turns[i] = replace(turn, message=old['message'])
         with self.client(branch_root, profiles, contract, prepared['sources'], public_context=dict(context, required_count=count)) as client:
             results = run_candidate_turns(client, turns, validator=validate,
+                review_rejection=lambda result, exhausted: validate(result, review=True, allow_partial=exhausted),
                 authorizer=self.authorize, recovery_timeout=2*self.profile['turn_seconds'], artifact_root=branch_root,
                 repairs=self.execution['branch_repairs'], bash_timeout_seconds=self.execution['bash_timeout_seconds'])
-        if any(r.submission_status != 'accepted' for r in results) or set(accepted) != set(ROLES):
+        if set(accepted) != set(ROLES):
             raise ValueError('research branches incomplete; resume to repair, no random replacement pool')
         items = [r for role in ROLES for r in accepted[role]]
         coordinator.commit(prepared, {r.profile_id:asdict(r) for r in results},

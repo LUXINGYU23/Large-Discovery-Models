@@ -84,19 +84,19 @@ def test_timeout_repair_budget_is_durable(tmp_path):
     kwargs=dict(validator=None,authorizer=None,recovery_timeout=0,artifact_root=tmp_path)
     first=Client()
     with pytest.raises(ResearchNeedsRecovery): run_candidate_turns(first,[turn],**kwargs)
-    assert first.ids == ['bad','bad_repair_1','bad_repair_2']
+    assert first.ids == ['bad','bad_repair_1','bad_repair_2','bad_repair_3']
     state=json.loads((tmp_path/'candidate-recovery.json').read_text())
-    assert state['status']=='needs_recovery' and state['attempts']=={'bad':2}
+    assert state['status']=='needs_recovery' and state['attempts']=={'bad':3}
     second=Client()
     with pytest.raises(ResearchNeedsRecovery): run_candidate_turns(second,[turn],**kwargs)
-    assert second.ids == ['bad_repair_2']
+    assert second.ids == ['bad_repair_3']
 
 
 def test_execution_settings_and_protocol():
     from tasks.minibinder.research.harness import execution_settings
     from ldm_tts.harness import HarnessLimits
     cfg=execution_settings({})
-    assert cfg == dict(bash_timeout_seconds=300,branch_repairs=2)
+    assert cfg == dict(bash_timeout_seconds=300,branch_repairs=3)
     assert HarnessLimits(bash_timeout_seconds=cfg['bash_timeout_seconds']).to_dict()['bashTimeoutSeconds']==300
     assert 'bashTimeoutSeconds' not in HarnessLimits().to_dict()
     for value in (0,-1,True,2.5):
@@ -156,6 +156,25 @@ def test_unknown_harness_error_is_not_retried(tmp_path):
     t=HarnessTurn('bad','bad',1,0,0,canonical_sha256([]),'{}')
     with pytest.raises(HarnessError,match='identity'):
         run_candidate_turns(Client(),[t],validator=None,authorizer=None,recovery_timeout=0,artifact_root=tmp_path)
+
+
+def test_short_pool_pauses_before_freezing_without_using_budget(tmp_path):
+    from tasks.minibinder.bo.runtime import research
+    from tasks.minibinder.research.harness import ResearchNeedsRecovery
+    from test_minibinder_online_batch import Hub, sequence
+    args = options(tmp_path)
+    hub = Hub(crash=False)
+    class Researcher:
+        def decide(self, context):
+            return dict(action='research_wet', reason='ready')
+        def expand(self, context):
+            return [dict(sequence=sequence(0))]
+    with pytest.raises(ResearchNeedsRecovery, match='replenishment'):
+        research.run(args, Schedule(((FAST,32),(AFFINITY,32))), [], hub, researcher=Researcher())
+    state = json.loads((tmp_path/'research-progress.json').read_text())
+    assert state['recovery']['status'] == 'needs_recovery' and not hub.jobs
+    decision, = (tmp_path/'research-decisions').glob('*-candidates.json')
+    assert 'result' not in json.loads(decision.read_text())
 
 
 def test_nondefault_six_round_runtime_and_recovery(tmp_path, monkeypatch):

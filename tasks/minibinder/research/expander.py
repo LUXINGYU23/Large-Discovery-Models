@@ -40,6 +40,15 @@ def validate_candidate_payload(payload, **kwargs):
 
 
 def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=()):
+    valid, errors = inspect_candidates(items, count=count, blocked=blocked,
+                                       accepted_elsewhere=accepted_elsewhere, initial_errors=initial_errors)
+    if errors:
+        raise SubmissionIssues(errors)
+    return [value for _, value in valid]
+
+
+def inspect_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=()):
+    """Return original row numbers for fully valid records, plus all diagnostics."""
     errors = list(initial_errors)
     if not isinstance(items, list):
         errors.append(HarnessSubmissionError('/candidates', 'array_required',
@@ -57,6 +66,7 @@ def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, in
     result = []
     for i, item in enumerate(items):
         label, path = f'Row {i+1}', f'/candidates/{i}'
+        before = len(errors)
         errors.extend(field_errors(item, FIELDS, path=path, label=label))
         if not isinstance(item, dict):
             continue
@@ -74,8 +84,6 @@ def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, in
             for code, source in conflicts:
                 errors.append(HarnessSubmissionError(path+'/sequence', code,
                     f'{label} sequence duplicates {source}.', 'Provide a distinct entry for this row.'))
-            first.setdefault(sequence, i+1)
-            result.append(dict(item, sequence=sequence, candidate_id='research-'+canonical_sha256(sequence)[:20]))
         if item.get('parent_sequence') is not None:
             _check_sequence(item['parent_sequence'], path+'/parent_sequence', label+' parent_sequence', errors)
         for key in ('hypothesis_id', 'modification', 'evidence'):
@@ -95,9 +103,14 @@ def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, in
                         errors.append(HarnessSubmissionError(f'{path}/artifact_refs/{j}', 'reference_type',
                             f'{label} artifact_refs entry {j+1} is {kind(ref)}, expected a string.',
                             'Provide a string reference or omit the invalid entry.'))
-    if errors:
-        raise SubmissionIssues(errors)
-    return result
+        # Report repeated exclusions too. A malformed row alone must not displace
+        # a later complete record with the same identifier during partial admission.
+        if sequence is not None and (len(errors) == before or sequence in blocked or sequence in other):
+            first.setdefault(sequence, i+1)
+        if len(errors) == before and sequence is not None:
+            result.append((i+1, dict(item, sequence=sequence,
+                                     candidate_id='research-'+canonical_sha256(sequence)[:20])))
+    return result, tuple(errors)
 
 
 class ResearchExpander:

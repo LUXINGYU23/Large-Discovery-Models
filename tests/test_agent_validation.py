@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from ldm_tts.harness import (
-    HarnessError, HarnessSubmissionRequest, HarnessSubmittedArtifact, HarnessTurn, canonical_sha256,
+    HarnessError, HarnessSubmissionError, HarnessSubmissionRequest, HarnessSubmittedArtifact, HarnessTurn, canonical_sha256,
 )
 from ldm_tts.harness.responses import _parse_submission_errors
 from ldm_tts.harness.validation import report
@@ -216,3 +216,61 @@ def test_python_pi_python_validation_roundtrip(tmp_path):
     repair = repair_report(tmp_path, turn, detail)
     saved = tmp_path/'sessions/branch/workspace'/Path(repair['full_report']).name
     assert json.loads(saved.read_text(encoding='utf-8')) == expected == detail
+
+
+def test_exhausted_branch_resumes_with_full_report_and_keeps_only_valid_rows(tmp_path):
+    context = dict(channel=2, excluded=['A'*40], history=[])
+    accepted = {}
+    validate = candidate_validator(tmp_path, context, 6, accepted)
+    original = HarnessTurn('branch','turn',1,0,0,canonical_sha256([]),'{}')
+    data = {'candidates':[dict(row('C'), evidence=''), row('C'), row('C'), row(), row('D'), None]}
+    old_error = HarnessSubmissionError('/artifact_path','invalid_candidates','old one-line failure')
+    calls = []
+
+    class Client:
+        def run_turn(self, turns, **kwargs):
+            turn, = turns
+            calls.append(turn.turn_id)
+            if turn.turn_id == 'turn_repair_3':
+                assert accepted == {}
+                report = json.loads(turn.message)['repair']['validation']
+                assert report['by_code'] == dict(nonempty_string_required=1, duplicate_row=1,
+                                                 duplicate_history=1, object_required=1)
+            request = submit(tmp_path, data, attempt=turn.round_index)
+            return [SimpleNamespace(profile_id='branch', turn_id=turn.turn_id, submission_status='rejected',
+                        submission=request.submission, submitted_artifacts=request.artifacts,
+                        validation_errors=(old_error,), submission_digest=request.digest)]
+
+    kwargs = dict(validator=validate, authorizer=None, recovery_timeout=0, artifact_root=tmp_path,
+                  review_rejection=lambda r, exhausted: validate(r, review=True, allow_partial=exhausted))
+    with pytest.raises(ResearchNeedsRecovery):
+        run_candidate_turns(Client(), [original], repairs=2, **kwargs)
+    assert calls == ['turn','turn_repair_1','turn_repair_2'] and not accepted
+    results = run_candidate_turns(Client(), [original], repairs=3, **kwargs)
+    assert calls[3:] == ['turn_repair_2','turn_repair_3']
+    assert results[0].submission_status == 'rejected'
+    assert [r['sequence'] for r in accepted['branch']] == ['C'*40, 'D'*40]
+    log = json.loads((tmp_path/'admissions/turn_repair_3.json').read_text())
+    assert log['kept_rows'] == [2, 5] and log['dropped_rows'] == [1,3,4,6]
+    assert log['validation']['total'] == 4
+    assert json.loads((tmp_path/'candidate-recovery.json').read_text())['status'] == 'completed'
+
+
+@pytest.mark.parametrize('data,code', [
+    (b'{','invalid_json'), ({'candidates':[]},'candidate_count'),
+    ({'candidates':[None]},'object_required'),
+    ({'candidates':[row()], 'unknown':True}, 'unexpected_field'),
+    ({'candidates':[row()]},'resource_wall_time'),
+    ({'candidates':[row()]},'permission_snapshot_read'),
+    ({'candidates':[row()]},'system_snapshot_missing'),
+])
+def test_failed_files_or_resource_limits_never_admitted(tmp_path, data, code):
+    accepted = {}
+    validate = candidate_validator(tmp_path, dict(channel=0, excluded=[], history=[]), 2, accepted)
+    request = submit(tmp_path, data)
+    result = SimpleNamespace(profile_id='branch', turn_id='turn', submission_status='rejected',
+        submission=request.submission, submitted_artifacts=request.artifacts, submission_digest=request.digest,
+        validation_errors=(HarnessSubmissionError('', code, 'failed'),))
+    answer = validate(result, review=True, allow_partial=True)
+    assert answer.decision == 'retry' and code in {error.code for error in answer.errors}
+    assert not accepted and not (tmp_path/'validated-candidates.json').exists()

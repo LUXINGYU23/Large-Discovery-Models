@@ -18,7 +18,7 @@ from tasks.minibinder.bo.runtime.batch import fit_posterior, reconcile
 from tasks.minibinder.core.schedule import FAST, AFFINITY
 from tasks.minibinder.research.evidence import public_history, recommendation
 from tasks.minibinder.research.expander import ResearchExpander
-from tasks.minibinder.research.harness import validate_action
+from tasks.minibinder.research.harness import ResearchNeedsRecovery, validate_action
 
 VERSION = 'research-agent-gp-batches-v1'
 
@@ -99,7 +99,6 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             if 'result' in record:
                 return record['result']
         atomic_json_write(file, dict(input_digest=digest, context=context))
-        from tasks.minibinder.research.harness import ResearchNeedsRecovery
         try:
             result = call(context)
         except ResearchNeedsRecovery as exc:
@@ -211,10 +210,14 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 context['previous_recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits, settings)
             def expand(value):
                 result = expander.expand(ExpansionRequest(number, settings.pool_size, context=value))
-                return [p.payload for p in result.proposals]
+                proposals = [p.payload for p in result.proposals]
+                try:
+                    batch_search.capacity([row['sequence'] for row in proposals], seen(), number, channel, settings=settings)
+                except ValueError as exc:
+                    raise ResearchNeedsRecovery(f'Cannot freeze this candidate pool: {exc}') from exc
+                return proposals
             rows = freeze_call('candidates', context, expand)
             support = [r['sequence'] for r in rows]
-            batch_search.capacity(support, seen(), number, channel, settings=settings)
             current.update(candidates=rows, support=support, candidate_version=canonical_sha256(rows),
                            phase='select_compute' if channel == 0 else 'select_wet')
             state['expansion_index'] += 1

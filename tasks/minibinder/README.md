@@ -905,13 +905,15 @@ Agent 的 `experiment` 字段与状态工具使用同一契约。分支必须一
 
 提交恢复耗尽时只给未完成分支创建修复 turn，成功分支重放已提交记录。
 `candidate-recovery.json` 在调用模型前保存修复计划；修复不重置 Campaign 的调用或耗时预算。
-未知 Harness 异常仍报错，不盲目重试。每个分支最多自动修复两次。
+未知 Harness 异常仍报错，不盲目重试。默认每个分支有一次原始 turn 和三个修复 turn，
+每个 turn 最多提交四次。重试、最终拒绝和后续修复均返回字段路径、错误码、原因和修复提示。
+长报告的 `full_report` 指向该分支工作区的完整 JSON。候选编号从 1 起，JSON Pointer 的数组索引从 0 起。
 
-Research profile 的 `bash_timeout_seconds` 默认为 **300 秒**，`branch_repairs` 默认为 **2**。
+Research profile 的 `bash_timeout_seconds` 默认为 **300 秒**，`branch_repairs` 默认为 **3**。
 主 Agent、研究分支和修复 turn 共用这两个配置；示例：
 
 ```json
-{"bash_timeout_seconds": 300, "branch_repairs": 2}
+{"bash_timeout_seconds": 300, "branch_repairs": 3}
 ```
 
 脚本未指定超时时采用宿主上限，指定更短值时采用更短值，指定更长值不能突破上限。
@@ -920,9 +922,14 @@ guest watchdog 负责终止命令进程组；宿主取消时也清理该组，�
 这与 profile 的 `turn_seconds`（分支会话总时限）及 Hub 异步计算作业的等待相互独立。
 
 分支会话超时与提交恢复耗尽一样，只修复未成功的分支；修复次数先持久化，再调用模型。
-超过修复次数或研究总预算时，`research-progress.json` 和 `hub-status.json` 标为
-`needs_recovery`，保存当前阶段，正常退出且不生成完成结果。再次启动不重置修复或调用预算。
-默认配额仍为每分支 128 条；不因超时减少候选，也不随机补池。
+至少完成三个修复 turn 且已用完配置的修复次数后，若最后一次提交仍有局部错误，
+宿主复核该次提交的不可变快照，只保留字段完整、合规、去重后的记录。超额时按文件顺序
+保留至分支配额。原始拒绝记录不变，分支目录的 `admissions/<turn_id>.json` 保存快照摘要、
+保留及剔除行号、超额行号和完整校验报告。研究池允许缩小，正式批次仍须满足原有名额。
+不跨版本拼接，不随机补齐。旧配置显式限制为两次时不会自动追加第三次。
+
+文件损坏、完整性或权限错误、无合规记录、剩余轮次容量不足或研究预算耗尽时，
+保留进度并等待人工处理。再次启动不重置修复或调用预算，追加额度由实验负责人决定。
 
 升级已有会话需显式记录旧镜像的 `prior_sidecar_implementation_sha256`。
 兼容检查只允许 Harness 实现升级及首次添加脚本时限，其余模型、工具、资源和历史契约必须一致。
