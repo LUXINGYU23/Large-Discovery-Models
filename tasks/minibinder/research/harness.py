@@ -3,23 +3,27 @@
 Only this adapter knows Pi. Neither it nor its guests have an evaluation client.
 """
 import json
+import re
 import threading
 from dataclasses import asdict, replace
 from pathlib import Path
 
 from ldm_tts.engine.run_store import atomic_json_write
-from ldm_tts.harness import (HarnessClient, HarnessProfile, HarnessTurn, HarnessLimits,
+from ldm_tts.harness import (HarnessError, HarnessClient, HarnessProfile, HarnessTurn, HarnessLimits,
     HarnessSubmissionContract, HarnessSubmissionValidation, HarnessSubmissionError,
     HarnessArtifactRule, HarnessToolExtension, canonical_sha256, directory_sha256, file_sha256)
 from ldm_tts.harness.pi import PiHarnessConfig
 from ldm_tts.harness.pi_guest import PiGuestRuntime
 from ldm_tts.harness.container import pi_sidecar_command
 from ldm_tts.harness.research_runtime import (ResearchCoordinator, main_research_profile,
-    read_candidate_file)
+    read_candidate_snapshot)
+from ldm_tts.harness.validation import SubmissionIssues, field_errors, kind, report
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
 from ldm_tts.hub.profiles import credential
 from tasks.minibinder.core.real_agent import CallBudget
-from .expander import ROLES, validate_candidates
+from .expander import ROLES, validate_candidate_payload
+from tasks.minibinder.bo.settings import resolve
+from tasks.minibinder.feedback.contracts import AFFINITY, FAST
 
 SKILLS = Path(__file__).resolve().parents[1]/'resources/harness/skills'
 ACTIONS = {
@@ -27,6 +31,23 @@ ACTIONS = {
     'compute_review': ('execute_compute', 'research_compute', 'research_wet'),
     'wet_review': ('accept_wet', 'research_wet'),
 }
+
+DEFAULT_BASH_TIMEOUT_SECONDS = 300
+DEFAULT_BRANCH_REPAIRS = 2
+ACTION_TEXT_LIMIT = 4096
+
+
+class ResearchNeedsRecovery(RuntimeError):
+    """A durable, resumable stop; not a completed experiment or an unexpected crash."""
+
+
+def execution_settings(profile):
+    values = dict(bash_timeout_seconds=profile.get('bash_timeout_seconds', DEFAULT_BASH_TIMEOUT_SECONDS),
+                  branch_repairs=profile.get('branch_repairs', DEFAULT_BRANCH_REPAIRS))
+    for name, value in values.items():
+        if type(value) is not int or value < (1 if name == 'bash_timeout_seconds' else 0):
+            raise ValueError(f'{name} must be a valid integer')
+    return values
 
 
 class MainSessionClient:
@@ -56,17 +77,9 @@ class MainSessionClient:
             payload = json.loads(turn.message)
             payload['instructions'] = ('Read the research skill. Reconcile public evidence, preserve alternatives '
                 'in research.md and finish with submit_research_action using action=research_brief, '
-                'reason explaining the research allocation, and brief (at most 4096 characters).')
+                f'reason explaining the research allocation, and brief (at most {ACTION_TEXT_LIMIT} characters).')
             turn = replace(turn, message=json.dumps(payload, sort_keys=True))
-            def validate_brief(request):
-                value = request.submission
-                if (value.get('action') == 'research_brief' and isinstance(value.get('brief'), str)
-                        and value['brief'].strip() and len(value['brief']) <= 4096
-                        and isinstance(value.get('reason'), str) and value['reason'].strip()):
-                    return HarnessSubmissionValidation('accept')
-                return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/', 'invalid_brief',
-                    'Submit action=research_brief with a nonempty reason and brief, at most 4096 characters.'),))
-            kwargs['submission_validator'] = validate_brief
+            kwargs['submission_validator'] = lambda request: action_validation(request.submission, 'brief')
         state = json.loads(self.path.read_text(encoding='utf-8')) if self.path.exists() else dict(
             cursor=0, prefix_digest=canonical_sha256([]), turns={})
         identity = canonical_sha256(dict(message=turn.message, history=self.history))
@@ -81,7 +94,12 @@ class MainSessionClient:
             state['turns'][turn.turn_id] = saved
             atomic_json_write(self.path, state)  # before the provider/commit
         elif saved['input_digest'] != identity:
-            raise ValueError('main turn changed on replay')
+            source = self.path.parent/'tree/main/sessions/main_research/turns'/turn.turn_id/'input.json'
+            old = json.loads(source.read_text(encoding='utf-8')) if source.exists() else {}
+            old_payload, new_payload = json.loads(old.get('message', '{}')), json.loads(turn.message)
+            if 'experiment' in old_payload or {k:v for k,v in new_payload.items() if k != 'experiment'} != old_payload:
+                raise ValueError('main turn changed on replay')
+            turn = replace(turn, message=old['message'])
         turn = replace(turn, **{k:v for k,v in saved.items() if k != 'input_digest'})
         results = self.client.run_turn((turn,), **kwargs)
         if results[0].submission_status == 'accepted' and saved['history_to_seq'] >= state['cursor']:
@@ -98,62 +116,203 @@ def action_contract(phase):
     return HarnessSubmissionContract('research_action', 'submit_research_action', {
         'type': 'object', 'additionalProperties': False, 'required': ['action', 'reason'],
         'properties': {'action': {'type': 'string', 'enum': sorted({x for values in ACTIONS.values() for x in values}|{'research_brief'})},
-                       'reason': {'type': 'string', 'minLength': 1, 'maxLength': 4096},
-                       'brief': {'type': 'string', 'minLength': 1, 'maxLength':4096}}},
+                       'reason': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT},
+                       'brief': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT}}},
         max_validation_attempts=3)
 
 
-def validate_action(value, phase):
-    if (not isinstance(value, dict) or set(value) != {'action', 'reason'}
-        or value['action'] not in ACTIONS[phase] or not isinstance(value['reason'], str)
-        or not value['reason'].strip()):
-        raise ValueError('choose an allowed action with a nonempty reason; do not submit replacement sequences')
+def validate_action(value, phase, *, remaining=None, batch=None):
+    fields = ('reason', 'brief') if phase == 'brief' else ('reason',)
+    allowed = ('research_brief',) if phase == 'brief' else ACTIONS[phase]
+    errors = field_errors(value, {'action', *fields})
+    if isinstance(value, dict):
+        if 'action' in value and value['action'] not in allowed:
+            action = repr(value['action'][:80]) if isinstance(value['action'], str) else kind(value['action'])
+            errors.append(HarnessSubmissionError('/action', 'action_not_allowed',
+                f'Action {action} is unavailable in phase {phase}.', f'Choose one of {", ".join(allowed)}.'))
+        elif (value.get('action') in ('consider_compute', 'research_compute', 'execute_compute')
+              and remaining is not None and batch is not None and remaining < batch):
+            errors.append(HarnessSubmissionError('/action', 'resource_compute_budget',
+                f'Only {remaining} requests remain, action requires {batch}.', 'Choose research_wet.'))
+        for key in fields:
+            if key not in value:
+                continue
+            text = value[key]
+            if not isinstance(text, str) or not text.strip() or len(text) > ACTION_TEXT_LIMIT:
+                actual = (f'length {len(text)}' if text.strip() else 'blank') if isinstance(text, str) else kind(text)
+                errors.append(HarnessSubmissionError('/'+key, 'invalid_action_text',
+                    f'{key} is {actual}, expected nonblank text of length 1–{ACTION_TEXT_LIMIT}.',
+                    f'Correct {key} before resubmitting.'))
+    if errors:
+        raise SubmissionIssues(errors)
     return value
 
 
-def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeout, repairs=2):
-    """Repair rejected branches in their own session; replay committed successes.
+def action_validation(value, phase, **limits):
+    try:
+        validate_action(value, phase, **limits)
+    except SubmissionIssues as exc:
+        return HarnessSubmissionValidation('retry', exc.errors)
+    return HarnessSubmissionValidation('accept')
 
-    Turn IDs and payloads are deterministic so a restart reuses completed repairs.
-    No host sequence generation or acceptance relaxation is involved.
-    """
-    results = {r.profile_id:r for r in client.run_turn(tuple(turns),
-        submission_validator=validator, provider_authorizer=authorizer,
-        recovery_timeout_seconds=recovery_timeout)}
-    active_turns = {t.profile_id:t for t in turns}
-    for attempt in range(1, repairs+1):
-        retry = []
-        for turn in turns:
-            result = results[turn.profile_id]
-            if result.submission_status == 'accepted':
-                continue
-            payload = json.loads(turn.message)
-            payload['repair'] = dict(attempt=attempt,
-                errors=[asdict(e) for e in result.validation_errors],
-                instructions='Repair your saved candidates.json; do not restart the research or change other branches. '
-                    'Keep exactly required_count distinct legal sequences. All metadata strings must be nonempty. '
-                    'artifact_refs must be an array of strings, or []. Validate the saved JSON before resubmission.')
-            repaired = replace(turn, turn_id=turn.turn_id+f'_repair_{attempt}',
-                round_index=turn.round_index+attempt, history_from_seq=turn.history_to_seq,
-                history_digest=canonical_sha256([]), message=json.dumps(payload))
-            retry.append(repaired)
-            active_turns[turn.profile_id] = repaired
-        if not retry:
-            break
-        # Pi requires every configured profile in each frame. Accepted profiles
-        # replay their committed turn IDs; only rejected profiles receive a new ID.
-        results.update({r.profile_id:r for r in client.run_turn(tuple(active_turns[t.profile_id] for t in turns),
-            submission_validator=validator, provider_authorizer=authorizer,
-            recovery_timeout_seconds=recovery_timeout)})
-    return tuple(results[t.profile_id] for t in turns)
+
+def last_validation(root, turn):
+    """Use this turn's most recent attempt, including failures before snapshot validation."""
+    if root is None:
+        return {}
+    folder = Path(root)/'sessions'/turn.profile_id/'turns'/turn.turn_id
+    files = list((folder/'attempts').glob('*/validation.json'))
+    artifact_error = folder/'last-artifact-error.json'
+    if artifact_error.exists():
+        files.append(artifact_error)
+    records = (json.loads(f.read_text(encoding='utf-8')) for f in files)
+    return max(records, key=lambda record: record['attemptIndex'], default={})
+
+
+def repair_report(root, turn, detail):
+    # Reuse a long report only when the guest copy still matches the host record.
+    record = last_validation(root, turn)
+    path = record.get('full_report')
+    if not isinstance(path, str) or not re.fullmatch(r'/workspace/validation-[a-f0-9-]+\.json', path):
+        return detail
+    workspace = Path(root)/'sessions'/turn.profile_id/'workspace'
+    file = workspace/Path(path).name
+    try:
+        if file.is_symlink() or not file.is_file() or file.resolve().parent != workspace.resolve():
+            return detail
+        if file.stat().st_size > len(json.dumps(detail, indent=2)):
+            return detail
+        if json.loads(file.read_text(encoding='utf-8')) == detail:
+            return dict(detail, errors=detail['errors'][:record.get('preview_count', 0)], full_report=path)
+    except (OSError, ValueError, RecursionError):
+        pass
+    return detail
+
+
+def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeout,
+                        repairs=DEFAULT_BRANCH_REPAIRS, artifact_root=None, bash_timeout_seconds=DEFAULT_BASH_TIMEOUT_SECONDS):
+    """Durable per-branch repair; successful turns are replayed, never regenerated."""
+    originals = {t.profile_id:t for t in turns}
+    active, attempts = dict(originals), {t.profile_id:0 for t in turns}
+    journal = Path(artifact_root)/'candidate-recovery.json' if artifact_root else None
+    if journal and journal.exists():
+        saved = json.loads(journal.read_text(encoding='utf-8'))
+        if saved['originals'] != {k:canonical_sha256(asdict(t)) for k,t in originals.items()}:
+            raise ValueError('candidate recovery input changed')
+        active = {k:replace(originals[k], **v) for k,v in saved['turns'].items()}
+        attempts = saved['attempts']
+    while True:
+        try:
+            results = client.run_turn(tuple(active[t.profile_id] for t in turns),
+                submission_validator=validator, provider_authorizer=authorizer,
+                recovery_timeout_seconds=recovery_timeout)
+            failed = {r.profile_id:(r.validation_errors, True)
+                      for r in results if r.submission_status != 'accepted'}
+            if not failed:
+                if journal and journal.exists():
+                    record = json.loads(journal.read_text(encoding='utf-8'))
+                    atomic_json_write(journal, dict(record, status='completed'))
+                return results
+        except HarnessError as exc:
+            if artifact_root is None or not any(x in str(exc).lower() for x in (
+                    'submission recovery exhausted', 'tool_budget_exhausted', 'session wall-time limit reached')):
+                raise
+            failed = {}
+            for role, turn in active.items():
+                committed = Path(artifact_root)/'turns'/turn.turn_id/'turn_committed.json'
+                saved = json.loads(committed.read_text(encoding='utf-8')) if committed.exists() else {}
+                if saved.get('submissionStatus') == 'accepted':
+                    continue
+                issues = [HarnessSubmissionError(**e) for e in saved.get('validationErrors', [])]
+                if not issues:
+                    latest = last_validation(artifact_root, turn)
+                    issues.extend(HarnessSubmissionError(**e) for e in latest.get('errors', []))
+                    code = ('resource_tool_budget' if 'tool_budget_exhausted' in str(exc).lower()
+                            else 'resource_wall_time' if 'wall-time' in str(exc).lower()
+                            else 'submission_recovery_exhausted')
+                    issues.append(HarnessSubmissionError('', code, str(exc),
+                        'Check the last submission report and remaining resources before retrying.'))
+                failed[role] = (issues, bool(saved))
+            if not failed:
+                raise
+        for role, (issues, committed) in failed.items():
+            detail = report(issues)
+            error = f"{detail['total']} errors. " + ' | '.join(e.message[:240] for e in issues[:3])
+            if attempts[role] >= repairs:
+                if journal:
+                    fields = ('turn_id','round_index','history_from_seq','history_to_seq','history_digest','message')
+                    record = dict(originals={k:canonical_sha256(asdict(t)) for k,t in originals.items()},
+                        attempts=attempts, turns={k:{f:getattr(t,f) for f in fields} for k,t in active.items()})
+                    atomic_json_write(journal, dict(record, status='needs_recovery', failed_role=role,
+                                                   error=error, validation=detail))
+                raise ResearchNeedsRecovery(f'research branch {role} requires recovery: {error}')
+            attempts[role] += 1
+            old = active[role]
+            payload = json.loads(originals[role].message)
+            payload['repair'] = dict(attempt=attempts[role], error=error,
+                validation=repair_report(artifact_root, old, detail),
+                required_count=payload.get('required_count'),
+                previous_turn_id=old.turn_id, workspace='/workspace',
+                bash_timeout_seconds=bash_timeout_seconds,
+                instructions='Repair ONE complete candidates.json with exactly required_count distinct candidates. '
+                    'This is a proposal pool, NOT the GP-selected assay batch. Never trim to the assay quota. '
+                    'Keep valid designs and count the saved JSON before submission. '
+                    'Inspect existing scripts and tool errors. Do not blindly rerun a timed-out command. '
+                    'Check that loop exit conditions are achievable and enforce finite attempt limits. '
+                    f'Each shell command has a host-enforced maximum of {bash_timeout_seconds} seconds.')
+            active[role] = replace(old, turn_id=originals[role].turn_id+f'_repair_{attempts[role]}',
+                round_index=old.round_index+1,
+                history_from_seq=old.history_to_seq if committed else old.history_from_seq,
+                history_digest=canonical_sha256([]) if committed else old.history_digest,
+                message=json.dumps(payload))
+        if journal:
+            fields = ('turn_id','round_index','history_from_seq','history_to_seq','history_digest','message')
+            atomic_json_write(journal, dict(originals={k:canonical_sha256(asdict(t)) for k,t in originals.items()},
+                attempts=attempts, turns={k:{f:getattr(t,f) for f in fields} for k,t in active.items()},
+                status='repair_pending'))
+
+
+def candidate_validator(branch_root, context, count, accepted):
+    """Validate in the same critical section as cross-branch admission."""
+    lock = threading.RLock()
+    receipt_path = branch_root/'validated-candidates.json'
+    if receipt_path.exists():
+        accepted.update(json.loads(receipt_path.read_text(encoding='utf-8')))
+    blocked = dict.fromkeys(context['excluded'], 'the exclusion list for this detection channel')
+    channel = ('compute.score', FAST, AFFINITY)[context['channel']]
+    positions = {}
+    for item in context['history']:
+        if item['evaluation'] == channel:
+            number = item['round']
+            positions[number] = positions.get(number, 0) + 1
+            if item['sequence'] in blocked:
+                blocked[item['sequence']] = f'{channel} round {number} entry {positions[number]}'
+
+    def validate(request):
+        try:
+            payload = read_candidate_snapshot(request.submission, request.artifacts, branch_root)
+            with lock:
+                other = {r['sequence']: f'{role} row {i}' for role, rows in accepted.items()
+                         if role != request.profile_id for i, r in enumerate(rows, 1)}
+                rows = validate_candidate_payload(payload, count=count, blocked=blocked,
+                                                  accepted_elsewhere=other)
+                branch = [dict(r, branch=request.profile_id) for r in rows]
+                atomic_json_write(receipt_path, {**accepted, request.profile_id: branch})
+                accepted[request.profile_id] = branch
+            return HarnessSubmissionValidation('accept')
+        except SubmissionIssues as exc:
+            return HarnessSubmissionValidation('retry', exc.errors)
+    return validate
 
 
 class PiResearcher:
     def __init__(self, args):
         self.args = args
+        self.settings = resolve(args)
         self.root = args.out_dir/'research-agent'
         self.root.mkdir(parents=True, exist_ok=True)
         self.profile = json.loads(args.agent_profile.read_text(encoding='utf-8'))
+        self.execution = execution_settings(self.profile)
         # Explicit public task description avoids reusing old prompts that exposed
         # evaluator provenance. Credentials/config are never mounted in the guest.
         self.task = self.profile.get('research_task')
@@ -166,6 +325,24 @@ class PiResearcher:
         self.budget = CallBudget(self.root/'provider-budget.json', self.profile['max_provider_calls'],
                                 self.profile['wall_time_seconds'], active_only=True)
 
+    def assets(self, root):
+        # Each pool pins its own assets. A newer branch may coexist with an older
+        # main session; never send every existing pool to the oldest asset tree.
+        prior = self.profile.get('research_resume_assets')
+        manifest = root/'manifest.json'
+        if not manifest.exists():
+            return SKILLS.parent
+        pinned = json.loads(manifest.read_text(encoding='utf-8'))
+        for assets in dict.fromkeys([SKILLS.parent, *([Path(prior)] if prior else [])]):
+            if (all(x.get('sha256') == file_sha256(assets/'research.mjs') for x in pinned['toolExtensions'])
+                    and all(s.get('sha256') == directory_sha256(assets/'skills/minibinder-research')
+                            for p in pinned['profiles'] for s in p['skills'])):
+                return assets
+        raise ValueError('No research assets match this pool manifest; restore its pinned extension and skill')
+
+    def context(self, context):
+        return dict(context, experiment=self.settings.public())
+
     def profiles(self, root, roles):
         root.mkdir(parents=True, exist_ok=True)
         path = root/'AGENTS.md'
@@ -173,7 +350,7 @@ class PiResearcher:
                         'Only use public evidence in the current message. Preserve hypotheses in research.md.\n'
                         'The host validates candidate files and sends the frozen GP-selected experimental batch.\n', encoding='utf-8')
         return tuple(HarnessProfile(role, Path('/artifacts/AGENTS.md'), (Path('/task_skills/minibinder-research'),),
-            file_sha256(path), (directory_sha256(SKILLS/'minibinder-research'),)) for role in roles)
+            file_sha256(path), (directory_sha256(self.assets(root)/'skills/minibinder-research'),)) for role in roles)
 
     def main_profiles(self, root):
         template = self.profiles(root, ('main_research',))[0]
@@ -191,7 +368,7 @@ class PiResearcher:
     def client(self, root, profiles, contract, sources=None, public_context=None):
         p = self.profile
         atomic_json_write(root/'public-context.json', public_context or {})
-        extension = SKILLS.parent/'research.mjs'
+        extension = self.assets(root)/'research.mjs'
         tools = ('get_public_observations', 'get_gp_recommendation', 'get_research_status')
         budgets = {'read':24, 'write':24, 'bash':16, 'web_search':0, 'web_fetch':0,
                    **{tool:8 for tool in tools}}
@@ -206,12 +383,17 @@ class PiResearcher:
             guest_runtime=PiGuestRuntime(**p['guest_runtime']), thinking=p.get('thinking', 'off'),
             context7_enabled=False, force_first_tool_call=False,
             tool_extensions=(HarnessToolExtension(Path('/task_tools/research.mjs'), file_sha256(extension), tools),),
-            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets),
+            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets,
+                                 bash_timeout_seconds=self.execution['bash_timeout_seconds']),
             provider_request_body={'max_output_tokens':p['max_output_tokens']}, fork_sources=sources or {})
         # No host project/run/oracle mount, evaluation socket, Hub token or network
         # tool extension. Guests can only submit proposals/actions to the host.
-        command = pi_sidecar_command(root, p['sidecar_image'], cache_root=Path(p['cache_root']),
-                                     mounts=((SKILLS, '/task_skills', True),
+        migration_env = {}
+        if p.get('prior_sidecar_implementation_sha256'):
+            migration_env = {'LDM_PI_PRIOR_IMPLEMENTATION_SHA256':p['prior_sidecar_implementation_sha256'],
+                             'LDM_PI_ADD_BASH_TIMEOUT_ON_RESUME':'1'}
+        command = pi_sidecar_command(root, p['sidecar_image'], cache_root=Path(p['cache_root']), environment=migration_env,
+                                     mounts=((self.assets(root)/'skills', '/task_skills', True),
                                              (extension, '/task_tools/research.mjs', True)))
         client = HarnessClient(command, api_key=credential(p), config=config,
                                response_timeout_seconds=p['turn_seconds']+60)
@@ -225,40 +407,51 @@ class PiResearcher:
             raise SessionStopped('Hub requested stop')
         return self.budget.authorize(request)
 
+    def check_research_budget(self):
+        if self.budget.expired or len(self.budget.state['calls']) >= self.budget.maximum:
+            raise ResearchNeedsRecovery('Research time/provider budget exhausted; saved branches and submissions retained')
+
     def decide(self, context):
+        context = self.context(context)
         self.budget.start_research()
         try:
+            self.check_research_budget()
             root = self.root/'tree/main'
             profiles = self.main_profiles(root)
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
                 0, len(context['history']), canonical_sha256(context['history']),
                 json.dumps({**context, 'task':self.task,
                     'allowed_actions':list(ACTIONS[context['phase']]),
-                    'instructions':'Read the research skill. Review public evidence and GP advice; '
+                    'instructions':'Read the research skill and authoritative experiment contract. Allocate hypotheses over the proposal pool, not wet-assay slots. Never redefine host counts. Review public evidence and GP advice; '
                         'finish with submit_research_action. Explain your choice, including any departure from the advisory.'}))
             def validate(request):
-                try:
-                    validate_action(request.submission, context['phase'])
-                    return HarnessSubmissionValidation('accept')
-                except ValueError as exc:
-                    return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/', 'invalid_action', str(exc)),))
+                return action_validation(request.submission, context['phase'],
+                    remaining=context.get('remaining_compute_capacity'), batch=self.settings.compute_batch)
             with self.client(root, profiles, action_contract(context['phase']), public_context=context) as client:
                 result, = client.run_turn((turn,), submission_validator=validate,
                     provider_authorizer=self.authorize, recovery_timeout_seconds=2*self.profile['turn_seconds'])
             if result.submission_status != 'accepted':
-                raise ValueError('main researcher did not submit an accepted decision')
+                raise SubmissionIssues(result.validation_errors)
             return validate_action(dict(result.submission), context['phase'])
+        except (HarnessError, TimeoutError):
+            self.check_research_budget()
+            raise
         finally:
             self.budget.finish_research()
 
     def expand(self, context):
         self.budget.start_research()
         try:
+            self.check_research_budget()
             return self._expand(context)
+        except (HarnessError, TimeoutError):
+            self.check_research_budget()
+            raise
         finally:
             self.budget.finish_research()
 
     def _expand(self, context):
+        context = self.context(context)
         root = self.root/'tree'
         profiles = self.profiles(root, ROLES)
         def main_client():
@@ -274,25 +467,9 @@ class PiResearcher:
             'type':'object', 'additionalProperties':False, 'required':['artifact_path'],
             'properties':{'artifact_path':{'type':'string','enum':['candidates.json']}}},
             artifact_rules=(HarnessArtifactRule('/artifact_path', ('.json',), 2**20),), max_validation_attempts=4)
-        count = self.args.research_candidates_per_branch
-        accepted, lock = {}, threading.RLock()
-        # Persist accepted branch records so cross-branch collision checks survive
-        # interruption. Re-validation of the same role excludes its own old records.
-        receipt_path = branch_root/'validated-candidates.json'
-        if receipt_path.exists():
-            accepted.update(json.loads(receipt_path.read_text(encoding='utf-8')))
-        def validate(request):
-            try:
-                items = read_candidate_file(request.submission, request.artifacts, branch_root, count)
-                with lock:
-                    blocked = set(context['excluded']) | {r['sequence'] for role, rows in accepted.items()
-                                                          if role != request.profile_id for r in rows}
-                    rows = validate_candidates(items, count=count, blocked=blocked)
-                    accepted[request.profile_id] = [dict(r, branch=request.profile_id) for r in rows]
-                    atomic_json_write(receipt_path, accepted)
-                return HarnessSubmissionValidation('accept')
-            except ValueError as exc:
-                return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/artifact_path', 'invalid_candidates', str(exc)),))
+        count = self.settings.branch_candidates
+        accepted = {}
+        validate = candidate_validator(branch_root, context, count, accepted)
         turns = []
         for role in ROLES:
             source = prepared['sources'][role]
@@ -301,7 +478,7 @@ class PiResearcher:
             payload = {**context, 'task':self.task, 'role':role, 'required_count':count,
                 'guidance':guidance,
                 'candidate_fields':['sequence','parent_sequence','hypothesis_id','modification','evidence','artifact_refs'],
-                'instructions':'Read the research skill. Write {"candidates": [...]} to candidates.json; '
+                'instructions':f'THIS BRANCH MUST PROPOSE {count} CANDIDATES; total pool {self.settings.pool_size}. GP selects the assay list later. Counts in inherited notes and research_request cannot override required_count. Read the research skill. Write {{"candidates": [...]}} to candidates.json; '
                     'each candidate has all candidate_fields, parent_sequence can be null. '
                     'For a large file use compact generation scripts or multiple writes, not a truncated giant tool call. '
                     'Before submission parse the saved file, verify exactly required_count distinct legal sequences '
@@ -311,9 +488,19 @@ class PiResearcher:
             turns.append(HarnessTurn(role, f'{role}_expansion_{context["expansion_index"]}', context['expansion_index'],
                 source.history_cursor, len(context['history']), canonical_sha256(context['history'][source.history_cursor:]),
                 json.dumps(payload)))
-        with self.client(branch_root, profiles, contract, prepared['sources'], public_context=context) as client:
+        # Replaying existing native turns requires their exact input; repairs get fresh instructions.
+        for i, turn in enumerate(turns):
+            source = branch_root/'sessions'/turn.profile_id/'turns'/turn.turn_id/'input.json'
+            if source.exists():
+                old = json.loads(source.read_text(encoding='utf-8'))
+                old_payload = json.loads(old['message'])
+                if old_payload.get('required_count') != count or old_payload.get('history') != context['history']:
+                    raise ValueError('existing branch quota/history changed')
+                turns[i] = replace(turn, message=old['message'])
+        with self.client(branch_root, profiles, contract, prepared['sources'], public_context=dict(context, required_count=count)) as client:
             results = run_candidate_turns(client, turns, validator=validate,
-                authorizer=self.authorize, recovery_timeout=2*self.profile['turn_seconds'])
+                authorizer=self.authorize, recovery_timeout=2*self.profile['turn_seconds'], artifact_root=branch_root,
+                repairs=self.execution['branch_repairs'], bash_timeout_seconds=self.execution['bash_timeout_seconds'])
         if any(r.submission_status != 'accepted' for r in results) or set(accepted) != set(ROLES):
             raise ValueError('research branches incomplete; resume to repair, no random replacement pool')
         items = [r for role in ROLES for r in accepted[role]]

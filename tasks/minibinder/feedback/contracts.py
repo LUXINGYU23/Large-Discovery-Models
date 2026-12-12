@@ -20,6 +20,7 @@ SLOTS = 32
 DEFAULT_ASSAYS = (FAST,) * 3 + (AFFINITY,) * 3
 BACKENDS = ("mock", "dry", "wet")
 AMINO_ACIDS = frozenset("ACDEFGHIKLMNPQRSTVWY")
+MIN_SEQUENCE_LENGTH, MAX_SEQUENCE_LENGTH = 40, 100
 OUTCOMES = frozenset({"valid", "expression_failed", "qc_failed", "not_quantifiable"})
 MOLAR = {"M": 1.0, "mM": 1e-3, "uM": 1e-6, "nM": 1e-9, "pM": 1e-12, "fM": 1e-15}
 TOKEN_VAR = "MINIBINDER_TOKEN"
@@ -59,8 +60,8 @@ def canonical_sequence(sequence: str) -> str:
     if not isinstance(sequence, str):
         raise ValueError("sequence must be a string")
     sequence = sequence.strip().upper()
-    if not 40 <= len(sequence) <= 100 or not set(sequence) <= AMINO_ACIDS:
-        raise ValueError("sequence must contain 40–100 standard amino acids")
+    if not MIN_SEQUENCE_LENGTH <= len(sequence) <= MAX_SEQUENCE_LENGTH or not set(sequence) <= AMINO_ACIDS:
+        raise ValueError(f"sequence must contain {MIN_SEQUENCE_LENGTH}–{MAX_SEQUENCE_LENGTH} standard amino acids")
     return sequence
 
 

@@ -12,6 +12,7 @@ import numpy as np
 from scipy.special import ndtr
 
 from tasks.minibinder.bo.modeling.conditioning import GaussianState
+from tasks.minibinder.core.schedule import DEFAULT_ASSAYS, SLOTS, FAST, AFFINITY
 
 UTILITY_VERSION = 'purified-three-round-hits-v1'
 UTILITIES = ('best_pkd', 'purified_hit_fraction')
@@ -64,16 +65,19 @@ def select_batch(state, size, channel, quota, excluded=(), *, final=False, group
     return chosen
 
 
-def trajectory(state, truth, noise, size, start_round, *, quota=32, group=4,
+def trajectory(state, truth, noise, size, start_round, *, quota=SLOTS, group=4,
                seen=None, remaining=True, bounds=(5.5, 8.5), final_policy='mean',
-               hit_pkd=7., pessimistic_quantile=.1, target_sd=.2, first_batch=None):
+               hit_pkd=7., pessimistic_quantile=.1, target_sd=.2, first_batch=None, schedule=None):
     """truth is inaccessible to selection: only sampled reports update state."""
     seen = {c:set((seen or {}).get(c, ())) for c in (1, 2)}
+    schedule = tuple(schedule or ((a, quota) for a in DEFAULT_ASSAYS))
+    denominator = sum(q for a, q in schedule if a == AFFINITY)
     rounds, chosen_all, purified_lists = [], set(), {}
-    for number in range(start_round, 7 if remaining else start_round+1):
-        channel = 1 if number <= 3 else 2
+    for number in range(start_round, len(schedule)+1 if remaining else start_round+1):
+        assay, quota = schedule[number-1]
+        channel = 1 if assay == FAST else 2
         chosen = (list(first_batch) if number == start_round and first_batch is not None else
-                  select_batch(state, size, channel, quota, seen[channel], final=number == 6, group=group,
+                  select_batch(state, size, channel, quota, seen[channel], final=number == len(schedule), group=group,
                              final_policy=final_policy, hit_pkd=hit_pkd,
                              pessimistic_quantile=pessimistic_quantile, target_sd=target_sd))
         if first_batch is not None and number == start_round and (
@@ -85,7 +89,7 @@ def trajectory(state, truth, noise, size, start_round, *, quota=32, group=4,
         rounds.append(chosen)
         if channel == 2:
             purified_lists[str(number)] = chosen
-        if not remaining or number == 6:
+        if not remaining or number == len(schedule):
             break
         # Receipt ordering is fixed. This matters for non-Gaussian ADF.
         for j in sorted(chosen):
@@ -105,7 +109,7 @@ def trajectory(state, truth, noise, size, start_round, *, quota=32, group=4,
             for r, ids in purified_lists.items()}
     return {'next_batch':float(np.max(truth[size+np.array(rounds[0])])),
             'remaining_rounds':float(np.max(truth[size+np.array(sorted(chosen_all))])),
-            'purified_hit_fraction':sum(hits.values())/(3*quota),
+            'purified_hit_fraction':sum(hits.values())/denominator,
             'purified_hits_by_round':hits, 'purified_lists':purified_lists, 'lists':rounds}
 
 

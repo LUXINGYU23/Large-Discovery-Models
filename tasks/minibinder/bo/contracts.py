@@ -26,6 +26,7 @@ class DecisionContext:
     # observation history simply to ask a policy to rank them.
     candidates: tuple[str, ...] = ()
     representers: tuple[str, ...] = ()
+    settings: Any = None
 
 @dataclass(frozen=True)
 class BatchProposal:

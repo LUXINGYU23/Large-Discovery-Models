@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { VM } from "@earendil-works/gondolin";
 import {
@@ -66,7 +66,54 @@ function writeOperations(vm: VM, hostWorkspace: string): WriteOperations {
 	};
 }
 
-function bashOperations(vm: VM, hostWorkspace: string): BashOperations {
+export function effectiveBashTimeout(requested?: number, maximum?: number): number | undefined {
+	const supplied = requested !== undefined && Number.isFinite(requested) && requested > 0 ? requested : undefined;
+	return maximum === undefined ? supplied : Math.min(supplied ?? maximum, maximum);
+}
+
+// Gondolin's AbortSignal currently rejects the host promise without killing guest
+// processes. The guest watchdog owns a separate process group and its deadline.
+export const COMMAND_WATCHDOG = `
+import os, signal, subprocess, sys
+command, seconds, marker = sys.argv[1:]
+p = None
+try:
+    if os.path.exists(marker+'.cancel'): sys.exit(125)
+    p = subprocess.Popen(['/bin/sh','-lc',command], start_new_session=True)
+    with open(marker, 'w') as f: f.write(str(p.pid))
+    if os.path.exists(marker+'.cancel'): os.killpg(p.pid, signal.SIGKILL)
+    try:
+        code = p.wait(timeout=float(seconds))
+    except subprocess.TimeoutExpired:
+        open(marker+'.timeout','w').close()
+        os.killpg(p.pid, signal.SIGKILL)
+        p.wait()
+        code = 124
+    sys.exit(code if code >= 0 else 128-code)
+finally:
+    if p is not None:
+        try: os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+    for name in (marker, marker+'.cancel'):
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+`;
+
+export const CANCEL_COMMAND = `
+import os, signal, sys
+marker=sys.argv[1]
+open(marker+'.cancel','w').close()
+try:
+    with open(marker) as f: pid=int(f.read())
+    os.killpg(pid, signal.SIGKILL)
+except (FileNotFoundError, ProcessLookupError): pass
+`;
+
+function pythonCommand(script: string, ...args: string[]): string[] {
+	return ["/bin/sh", "-lc", 'script=$1; shift; exec python3 -c "$script" "$@"', "ldm-watchdog", script, ...args];
+}
+
+export function bashOperations(vm: VM, hostWorkspace: string, maximum?: number): BashOperations {
 	return {
 		exec: async (command, cwd, { onData, signal, timeout }) => {
 			if (signal?.aborted) throw new Error("aborted");
@@ -74,14 +121,16 @@ function bashOperations(vm: VM, hostWorkspace: string): BashOperations {
 			const abort = () => controller.abort();
 			signal?.addEventListener("abort", abort, { once: true });
 			let timedOut = false;
-			const timer = timeout && timeout > 0
+			const effective = effectiveBashTimeout(timeout, maximum);
+			const marker = effective ? `/tmp/ldm-command-${randomUUID()}` : undefined;
+			const timer = effective
 				? setTimeout(() => {
 					timedOut = true;
 					controller.abort();
-				}, timeout * 1000)
+				}, (effective + 5) * 1000)
 				: undefined;
 			try {
-				const process = vm.exec(["/bin/sh", "-lc", command], {
+				const process = vm.exec(marker ? pythonCommand(COMMAND_WATCHDOG, command, String(effective), marker) : ["/bin/sh", "-lc", command], {
 					cwd: guestPath(hostWorkspace, cwd),
 					env: {
 						HOME: "/root",
@@ -93,10 +142,21 @@ function bashOperations(vm: VM, hostWorkspace: string): BashOperations {
 				});
 				for await (const chunk of process.output()) onData(chunk.data);
 				const result = await process;
+				if (marker) {
+					try { await vm.fs.access(marker + ".timeout"); timedOut = true; } catch { /* no deadline hit */ }
+					if (timedOut) throw new Error("guest command deadline reached");
+				}
 				return { exitCode: result.exitCode };
 			} catch (error) {
+				if (marker) {
+					// Separate exec: the original signal is already cancelled.
+					await vm.exec(pythonCommand(CANCEL_COMMAND, marker), { signal: AbortSignal.timeout(5000) });
+				}
 				if (signal?.aborted) throw new Error("aborted");
-				if (timedOut) throw new Error(`timeout:${timeout}`);
+				if (timedOut) {
+					onData(Buffer.from("\nCommand terminated at the host deadline. Check loop exit conditions and add a finite attempt limit before retrying. Existing files and output are preserved.\n"));
+					throw new Error(`timeout:${effective}`);
+				}
 				throw error;
 			} finally {
 				if (timer) clearTimeout(timer);
@@ -116,6 +176,7 @@ export class GondolinController {
 		private readonly networkPolicy: NetworkPolicy,
 		private readonly guestRuntime: ResolvedGuestRuntime,
 		private readonly readOnlyMounts: Record<string, string> = {},
+		private readonly bashTimeoutSeconds?: number,
 	) {}
 
 	async toolOptions(): Promise<ToolsOptions> {
@@ -129,7 +190,7 @@ export class GondolinController {
 				writeFile: write.writeFile,
 				access: async (filePath) => { await vm.fs.access(guestPath(this.hostWorkspace, filePath)); },
 			} },
-			bash: { operations: bashOperations(vm, this.hostWorkspace) },
+			bash: { operations: bashOperations(vm, this.hostWorkspace, this.bashTimeoutSeconds) },
 		};
 	}
 
@@ -167,6 +228,7 @@ export class GondolinController {
 	}
 
 	createExtension(writeEnabled = true): ExtensionFactory {
+		const bashTimeoutSeconds = this.bashTimeoutSeconds;
 		return (pi) => {
 			const hostWorkspace = this.hostWorkspace;
 			const localRead = createReadTool(hostWorkspace);
@@ -201,7 +263,7 @@ export class GondolinController {
 				async execute(id, params, signal, onUpdate) {
 					const active = await ensureVm();
 					return createBashTool(GUEST_WORKSPACE, {
-						operations: bashOperations(active, hostWorkspace),
+						operations: bashOperations(active, hostWorkspace, bashTimeoutSeconds),
 					}).execute(id, params, signal, onUpdate);
 				},
 			});

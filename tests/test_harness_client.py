@@ -477,6 +477,14 @@ def test_research_panel_replays_real_client_results_without_changing_accounting(
 
 @pytest.mark.parametrize("retryable,window", [(False, 10), (True, 0), (True, 0.01)])
 def test_session_recovery_stops_for_fatal_errors_or_exhausted_time(tmp_path, monkeypatch, retryable, window):
+    # Windows can return from a 10 ms sleep before the monotonic deadline. Test
+    # the budget policy with a deterministic clock, never a real "unused" process.
+    from types import SimpleNamespace
+    import ldm_tts.harness.client as client_module
+    clock = [0.0]
+    def sleep(seconds):
+        clock[0] += seconds
+    monkeypatch.setattr(client_module, 'time', SimpleNamespace(monotonic=lambda:clock[0], sleep=sleep))
     config = HarnessPoolConfig(
         artifact_root=tmp_path,
         profiles=(HarnessProfile("a", Path("/resources/AGENTS.md"), agents_sha256="a" * 64),),

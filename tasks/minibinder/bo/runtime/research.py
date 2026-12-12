@@ -10,6 +10,7 @@ from ldm_tts.engine.expansion import ExpansionRequest
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import canonical_sha256
 from tasks.minibinder.bo.contracts import DecisionContext
+from tasks.minibinder.bo.settings import resolve
 from tasks.minibinder.bo.modeling.observations import assay_history_row
 from tasks.minibinder.bo.modeling.representations import SequenceRepresentation
 from tasks.minibinder.bo.policies import batch_search
@@ -23,8 +24,8 @@ VERSION = 'research-agent-gp-batches-v1'
 
 
 def run(args, schedule, initial, oracle, features=None, *, researcher=None, optimizer=None):
-    if tuple(schedule.rounds) != ((FAST, 32),)*3+((AFFINITY, 32),)*3:
-        raise ValueError('research loop requires the externally specified six rounds of 32')
+    settings = resolve(args, schedule)
+    args.experiment_settings = settings
     path = args.out_dir/'research-progress.json'
     identity = dict(version=VERSION, seed=args.seed, target=args.target_construct,
         optimizer=args.bo_batch_optimizer, controller=args.bo_compute_controller,
@@ -35,6 +36,10 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         started_at=time.time())
     if state['identity'] != identity:
         raise ValueError('research run identity changed; resume requires the same configuration')
+    contract_path = args.out_dir/'experiment-settings.json'
+    if contract_path.exists() and json.loads(contract_path.read_text()) != json.loads(json.dumps(settings.public())):
+        raise ValueError('resolved experiment settings changed on resume')
+    atomic_json_write(contract_path, settings.public())
     rep = SequenceRepresentation(args.bo_kernel, features, args.model_cache, args.encoder_device)
     if researcher is None:
         if args.research_driver == 'fixture':
@@ -84,21 +89,35 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         if file.exists():
             record = json.loads(file.read_text(encoding='utf-8'))
             if record['input_digest'] != digest:
-                raise ValueError('research decision input changed on recovery')
+                old = record['context']
+                if 'experiment' in old or {k:v for k,v in context.items() if k != 'experiment'} != old:
+                    raise ValueError('research decision input changed on recovery')
+                # Add the resolved contract without changing the already-frozen scientific inputs.
+                atomic_json_write(file.with_suffix('.pre-contract.json'), record)
+                if 'result' in record:
+                    atomic_json_write(file, dict(record, context=context, input_digest=digest))
             if 'result' in record:
                 return record['result']
         atomic_json_write(file, dict(input_digest=digest, context=context))
-        result = call(context)
+        from tasks.minibinder.research.harness import ResearchNeedsRecovery
+        try:
+            result = call(context)
+        except ResearchNeedsRecovery as exc:
+            state['recovery'] = dict(status='needs_recovery', decision_id=context['decision_id'],
+                                     kind=kind, reason=str(exc), updated_at=time.time())
+            save()
+            raise
+        state.pop('recovery', None)
         atomic_json_write(file, dict(input_digest=digest, context=context, result=result))
         return result
 
     save()
-    while len(state['completed_rounds']) < 6:
+    while len(state['completed_rounds']) < len(settings.rounds):
         if (args.out_dir/'hub-stop.json').exists():
             from ldm_tts.hub.client import SessionStopped
             raise SessionStopped('Hub requested stop')
         number = len(state['completed_rounds'])+1
-        assay, _ = schedule.rounds[number-1]
+        assay, wet_quota = settings.rounds[number-1]
         oracle.begin_round(number)
         if state['current'] is None:
             state['current'] = dict(round=number, assay=assay, phase='plan', calls=[], wet=[], decisions=[])
@@ -126,7 +145,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 current['phase'] = 'completed'
                 state['completed_rounds'].append(current)
                 state['current'] = None
-                if len(state['completed_rounds']) == 6:
+                if len(state['completed_rounds']) == len(settings.rounds):
                     state['completed_at'] = time.time()
             state['epoch'] += 1
             save()
@@ -134,14 +153,14 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         context = dict(decision_id=f'epoch_{state["epoch"]:05d}', epoch=state['epoch']+1,
             round=number, assay=assay, phase=phase, history=public_history(state),
             remaining_compute_capacity=args.compute_ceiling-state['compute_attempts'],
-            reference_sequences=state['sequences'][:64])
+            reference_sequences=state['sequences'][:64], experiment=settings.public())
         if phase in ('plan', 'compute_review', 'wet_review'):
             if phase.endswith('_review'):
-                context['recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits)
+                context['recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits, settings)
                 context['candidate_version'] = current['candidate_version']
             if args.bo_compute_controller == 'policy':
                 if phase == 'plan':
-                    action = 'consider_compute' if context['remaining_compute_capacity'] >= 32 else 'research_wet'
+                    action = 'consider_compute' if context['remaining_compute_capacity'] >= settings.compute_batch else 'research_wet'
                 elif phase == 'compute_review':
                     r = current['recommendation']
                     action = 'execute_compute' if r.get('confirmed') and r.get('mean_gain_hits', 0) > args.batch_gain_threshold_hits else 'research_wet'
@@ -155,7 +174,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 answer = freeze_call('main', context, researcher.decide)
             validate_action(answer, phase)
             action = answer['action']
-            if action in ('consider_compute', 'research_compute', 'execute_compute') and context['remaining_compute_capacity'] < 32:
+            if action in ('consider_compute', 'research_compute', 'execute_compute') and context['remaining_compute_capacity'] < settings.compute_batch:
                 # Actual budget is a hard constraint; recommendations are not.
                 raise ValueError('main requested computation beyond the remaining evaluation budget')
             entry = dict(context_id=context['decision_id'], phase=phase, **answer)
@@ -173,7 +192,8 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
                 compute = action == 'execute_compute'
                 chosen = current['recommendation']['selected_sequences']
                 channel = 0 if compute else 1 if assay == FAST else 2
-                if len(chosen) != 32 or len(set(chosen)) != 32 or set(chosen) & seen()[channel]:
+                quota = settings.compute_batch if compute else wet_quota
+                if len(chosen) != quota or len(set(chosen)) != quota or set(chosen) & seen()[channel]:
                     raise ValueError('invalid GP batch; main cannot replace selected sequences')
                 current['pending_c' if compute else 'pending_wet'] = dict(sequences=chosen, ids={}, results={},
                     candidate_version=current['candidate_version'], model_version=state['model_version'])
@@ -188,13 +208,13 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             if current['decisions']:
                 context['research_request'] = current['decisions'][-1]['reason']
             if current.get('recommendation'):
-                context['previous_recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits)
+                context['previous_recommendation'] = recommendation(current['recommendation'], args.batch_gain_threshold_hits, settings)
             def expand(value):
-                result = expander.expand(ExpansionRequest(number, args.research_candidates_per_branch*4, context=value))
+                result = expander.expand(ExpansionRequest(number, settings.pool_size, context=value))
                 return [p.payload for p in result.proposals]
             rows = freeze_call('candidates', context, expand)
             support = [r['sequence'] for r in rows]
-            batch_search.capacity(support, seen(), number, channel)
+            batch_search.capacity(support, seen(), number, channel, settings=settings)
             current.update(candidates=rows, support=support, candidate_version=canonical_sha256(rows),
                            phase='select_compute' if channel == 0 else 'select_wet')
             state['expansion_index'] += 1
@@ -206,7 +226,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             posterior = fit_posterior(state['sequences'], state['history'], rep, args)
             decision_context = DecisionContext(posterior, rep, tuple(state['sequences']), tuple(state['history']),
                 number, channel, seen(), args.seed+state['epoch']*100,
-                candidates=tuple(current['support']), representers=tuple(current['support']))
+                candidates=tuple(current['support']), representers=tuple(current['support']), settings=settings)
             frozen = dict(context, candidate_version=current['candidate_version'],
                           history_digest=canonical_sha256(context['history']), model_version=state['model_version']+1)
             result = freeze_call('selection', frozen, lambda _: optimizer(decision_context, args))

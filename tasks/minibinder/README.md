@@ -889,3 +889,46 @@ python -m ldm_tts.cli.runner config/minibinder/rollout_portfolio.yaml \
 
 已完成的seed42试跑、逐轮策略与三方法结果见
 [C／B／Q名单前瞻报告](../../docs/minibinder-portfolio-rollout-report.md)。
+
+
+### Research 运行契约与故障恢复（2026-12-12）
+
+运行目录的 `experiment-settings.json` 保存解析后的唯一数量契约。
+`--research-candidates-per-branch` 控制每分支交付数，分支列表决定分支数；总池大小由两者推导。
+`--bo-compute-batch-size` 单独控制计算批大小；湿实验配额以 `--schedule` 的每轮 quota 为准。
+纯化收益分母由所有纯化轮 quota 累加，不因当前轮次改变。
+`--bo-wet-group`、`--batch-oracle-count` 和 `--bo-hit-kd-nm` 同时传到实际组批及前瞻子进程。
+脚本模式的 `--bo-rollout-support-size` 控制近似代表集；research 模式直接使用冻结研究池。
+
+Agent 的 `experiment` 字段与状态工具使用同一契约。分支必须一次提交完整的
+`required_count` 条，而不是最终送测名额。主 Agent 的自由文本不能改变数量。
+
+提交恢复耗尽时只给未完成分支创建修复 turn，成功分支重放已提交记录。
+`candidate-recovery.json` 在调用模型前保存修复计划；修复不重置 Campaign 的调用或耗时预算。
+未知 Harness 异常仍报错，不盲目重试。每个分支最多自动修复两次。
+
+Research profile 的 `bash_timeout_seconds` 默认为 **300 秒**，`branch_repairs` 默认为 **2**。
+主 Agent、研究分支和修复 turn 共用这两个配置；示例：
+
+```json
+{"bash_timeout_seconds": 300, "branch_repairs": 2}
+```
+
+脚本未指定超时时采用宿主上限，指定更短值时采用更短值，指定更长值不能突破上限。
+guest watchdog 负责终止命令进程组；宿主取消时也清理该组，保留已写文件和输出。
+超时结果返回 Agent，由它检查脚本、增加有限尝试次数后修改重试，不原样自动重放。
+这与 profile 的 `turn_seconds`（分支会话总时限）及 Hub 异步计算作业的等待相互独立。
+
+分支会话超时与提交恢复耗尽一样，只修复未成功的分支；修复次数先持久化，再调用模型。
+超过修复次数或研究总预算时，`research-progress.json` 和 `hub-status.json` 标为
+`needs_recovery`，保存当前阶段，正常退出且不生成完成结果。再次启动不重置修复或调用预算。
+默认配额仍为每分支 128 条；不因超时减少候选，也不随机补池。
+
+升级已有会话需显式记录旧镜像的 `prior_sidecar_implementation_sha256`。
+兼容检查只允许 Harness 实现升级及首次添加脚本时限，其余模型、工具、资源和历史契约必须一致。
+Harness 保存 `implementation-upgrade-*.json`，不覆盖旧提交；外层 profile 哈希变更也须保存迁移记录。
+
+已有会话升级时，`research_resume_assets` 可显式指向原部署的 harness 资源目录。
+各 pool 按自己的 manifest 校验工具和 skill 哈希，从当前资源或旧资源中选择匹配版本，
+允许旧主会话与较新的分支共存；新分支使用当前资源。旧输入仍精确重放，
+新的决策和修复消息携带宿主数量契约。迁移不得覆盖历史回执或已接受候选。

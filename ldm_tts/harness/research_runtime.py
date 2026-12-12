@@ -14,11 +14,12 @@ from typing import Any
 
 from ldm_tts.engine.run_store import atomic_json_write
 from ldm_tts.harness import (
-    HarnessError, HarnessSubmissionContract, HarnessSubmissionValidation, HarnessSubmittedArtifact,
+    HarnessError, HarnessSubmissionContract, HarnessSubmissionError, HarnessSubmissionValidation, HarnessSubmittedArtifact,
     HarnessTurn, HarnessTurnResult, canonical_sha256, file_sha256,
 )
 from ldm_tts.harness.research_instructions import MAIN_INSTRUCTIONS, branch_instructions, control_instructions
 from ldm_tts.harness.research_tree import MainHistoryForks
+from ldm_tts.harness.validation import SubmissionIssues
 from ldm_tts.harness.research_store import ResearchMeasurement, ResearchTree, snapshot_fork
 
 
@@ -73,33 +74,7 @@ def read_candidate_file(
     artifact_root: Path,
     candidate_count: int,
 ) -> list[Any]:
-    if dict(submission) != {"artifact_path": "candidates.json"} or len(artifacts) != 1:
-        raise ValueError(
-            'Write candidates.json and submit only {"artifact_path":"candidates.json"}.'
-        )
-    artifact = artifacts[0]
-    if (
-        artifact.path_pointer != "/artifact_path"
-        or artifact.relative_path != "candidates.json"
-    ):
-        raise ValueError(
-            "The snapshot must reference candidates.json at /artifact_path."
-        )
-    root = artifact_root.resolve()
-    path = (root / artifact.snapshot_path).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
-        raise ValueError(
-            "The submitted snapshot is unavailable inside the artifact root."
-        )
-    body = path.read_bytes()
-    if (
-        len(body) != artifact.size_bytes
-        or hashlib.sha256(body).hexdigest() != artifact.sha256
-    ):
-        raise ValueError(
-            "The submitted snapshot does not match its recorded digest or size."
-        )
-    payload = json.loads(body.decode("utf-8"))
+    payload = read_candidate_snapshot(submission, artifacts, artifact_root)
     if (
         not isinstance(payload, dict)
         or set(payload) != {"candidates"}
@@ -112,6 +87,51 @@ def read_candidate_file(
             f"Expected exactly {candidate_count} candidates; found {len(candidates)}."
         )
     return candidates
+
+
+def read_candidate_snapshot(submission, artifacts, artifact_root):
+    """Verify an immutable artifact before task-specific validation of the JSON."""
+    def fail(code, message, hint):
+        raise SubmissionIssues([HarnessSubmissionError("/artifact_path", code, message, hint)])
+
+    if dict(submission) != {"artifact_path": "candidates.json"} or len(artifacts) != 1:
+        fail("invalid_artifact", f"Expected one candidates.json snapshot, received {len(artifacts)}.",
+             'Write candidates.json and submit only {"artifact_path":"candidates.json"}.')
+    artifact = artifacts[0]
+    if (
+        artifact.path_pointer != "/artifact_path"
+        or artifact.relative_path != "candidates.json"
+    ):
+        fail("invalid_snapshot_reference", "The snapshot must reference candidates.json at /artifact_path.",
+             "Submit candidates.json from the workspace.")
+    try:
+        root = artifact_root.resolve()
+        path = (root / artifact.snapshot_path).resolve()
+        if not path.is_relative_to(root):
+            fail("permission_snapshot_path", "Snapshot outside the permitted root.", "Check the snapshot configuration.")
+        body = path.read_bytes()
+    except PermissionError:
+        fail("permission_snapshot_read", "Permission denied reading the snapshot.", "Check artifact access permissions.")
+    except FileNotFoundError:
+        fail("system_snapshot_missing", "The submitted snapshot is unavailable inside the artifact root.",
+             "Check the snapshot store before retrying.")
+    except (OSError, RuntimeError) as exc:
+        fail("system_snapshot_read", f"Snapshot read failed ({type(exc).__name__}).", "Check the snapshot store.")
+    if (
+        len(body) != artifact.size_bytes
+        or hashlib.sha256(body).hexdigest() != artifact.sha256
+    ):
+        fail("system_snapshot_integrity", "The submitted snapshot does not match its recorded digest or size.",
+             "Check snapshot integrity. The file was not parsed.")
+    try:
+        return json.loads(body.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        fail("invalid_encoding", f"Invalid UTF-8 at byte {exc.start + 1}.", "Save candidates.json as UTF-8.")
+    except json.JSONDecodeError as exc:
+        fail("invalid_json", f"Invalid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}.",
+             "Correct the JSON syntax at this location and parse again.")
+    except (RecursionError, ValueError):
+        fail("invalid_json", "JSON nesting or numeric literal exceeds parser limits.", "Simplify the JSON structure.")
 
 
 class ResearchCoordinator:

@@ -110,6 +110,46 @@ test("submission JSON orders mixed-case condition keys deterministically", () =>
 	);
 });
 
+test("retry and terminal rejection both deliver the validator's complete report", async () => {
+	const { root, workspace, turnRoot } = await fixture();
+	try {
+		const config = {
+			artifactRoot: root,
+			submissionContract: { toolName: "submit_rows", payloadSchema: { type: "object" }, artifactRules: [] },
+		} as unknown as InitializeFrame;
+		const errors = Array.from({ length: 160 }, (_, i) => ({
+			path: `/rows/${i}/name`, code: "missing_field", message: `Row ${i + 1} is missing name.`,
+			hint: "Supply a string.",
+		}));
+		const controller = new SubmissionController(config, workspace);
+		await controller.begin("policy", "turn-1", turnRoot, async () => {}, async request =>
+			request.attemptIndex === 1 ? { decision: "retry", errors: errors.slice(0, 2) }
+				: { decision: "reject_turn", errors });
+		const execute = () => controller.tool().execute("call", {}, undefined, undefined, {} as never);
+		await assert.rejects(execute(), (e: Error) => {
+			const report = JSON.parse(e.message.split("Validation report: ")[1]!);
+			assert.deepEqual(report.errors, errors.slice(0, 2));
+			assert.equal(report.total, 2);
+			return true;
+		});
+		const answer = await execute();
+		const content = answer.content[0]!;
+		assert.equal(content.type, "text");
+		const report = JSON.parse(content.text.split("Validation report: ")[1]!);
+		assert.equal(report.by_code.missing_field, 160);
+		assert.deepEqual(report.errors, errors.slice(0, 5));
+		assert.match(report.full_report, /^\/workspace\/validation-[a-f0-9-]+\.json$/);
+		const full = JSON.parse(await readFile(join(workspace, report.full_report.slice(11)), "utf8"));
+		assert.deepEqual(full.errors, errors);
+		assert.deepEqual(controller.submission?.validationErrors, errors);
+		const host = JSON.parse(await readFile(join(turnRoot, "attempts/0002/validation.json"), "utf8"));
+		assert.deepEqual(host.errors, errors);
+		assert.equal(host.full_report, report.full_report);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
 test("artifact rules allow submissions without an artifact reference", async () => {
 	const { root, workspace, turnRoot } = await fixture();
 	try {

@@ -70,6 +70,7 @@ export interface NetworkPolicy {
 export interface HarnessLimits {
 	wallTimeSeconds: number;
 	toolCallBudgets: Record<string, number>;
+	bashTimeoutSeconds?: number;
 }
 
 export interface GuestRuntimeConfig {
@@ -857,7 +858,7 @@ export function parseFrame(line: string): InputFrame {
 	const policy = record(data.networkPolicy, "networkPolicy");
 	exactKeys(policy, ["allowedHosts", "deniedHosts", "forbiddenQueryPatterns"], "networkPolicy");
 	const limits = record(data.limits, "limits");
-	exactKeys(limits, ["wallTimeSeconds", "toolCallBudgets"], "limits");
+	exactKeys(limits, ["wallTimeSeconds", "toolCallBudgets", ...(limits.bashTimeoutSeconds !== undefined ? ["bashTimeoutSeconds"] : [])], "limits");
 	const toolCallBudgets = record(limits.toolCallBudgets, "limits.toolCallBudgets");
 	for (const [toolName, limit] of Object.entries(toolCallBudgets)) {
 		if (!/^[A-Za-z0-9_-]+$/.test(toolName)) {
@@ -958,6 +959,9 @@ export function parseFrame(line: string): InputFrame {
 		},
 		limits: {
 			wallTimeSeconds: positiveInteger(limits.wallTimeSeconds, "limits.wallTimeSeconds"),
+			...(limits.bashTimeoutSeconds !== undefined ? {
+				bashTimeoutSeconds: positiveInteger(limits.bashTimeoutSeconds, "limits.bashTimeoutSeconds"),
+			} : {}),
 			toolCallBudgets: Object.fromEntries(
 				Object.entries(toolCallBudgets).map(([name, limit]) => [
 					name,

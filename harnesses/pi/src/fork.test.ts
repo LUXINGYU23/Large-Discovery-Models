@@ -64,6 +64,38 @@ test("session resume pins configuration and runtime identity without rewriting p
 	}
 });
 
+test("explicit deadline upgrade permits only adding bash timeout and changing implementation", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-timeout-upgrade-"));
+	try {
+		const prior = "a".repeat(64);
+		const configuration = { model:"fixture", limits:{ wallTimeSeconds:1800, toolCallBudgets:{} } };
+		const identity = { configuration, implementationSha256:prior };
+		const from = await pinInitialization(root, identity);
+		const upgraded = { implementationSha256:"b".repeat(64), configuration:{ ...configuration,
+			limits:{ ...configuration.limits, bashTimeoutSeconds:300 } } };
+		await assert.rejects(pinInitialization(root, upgraded, prior), /identity changed/);
+		await assert.rejects(pinInitialization(root, { ...upgraded, configuration:{...upgraded.configuration, model:"other"} }, prior, true), /identity changed/);
+		const to = await pinInitialization(root, upgraded, prior, true);
+		const record = JSON.parse(await readFile(join(root, `implementation-upgrade-${to}.json`), "utf8"));
+		assert.equal(record.addedBashTimeoutSeconds, 300);
+		assert.equal(record.fromInitializationSha256, from);
+	} finally { await rm(root, { recursive:true, force:true }); }
+});
+
+test("deadline migration preserves the legacy explicit Responses API default", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-timeout-legacy-"));
+	try {
+		const prior="a".repeat(64);
+		const configuration={ model:"fixture", wireApi:"responses", limits:{wallTimeSeconds:1800,toolCallBudgets:{}} };
+		await pinInitialization(root,{ configuration:{...configuration,api:"openai-responses"},implementationSha256:prior });
+		const upgraded={ configuration:{...configuration,limits:{...configuration.limits,bashTimeoutSeconds:300}},implementationSha256:"b".repeat(64) };
+		await assert.rejects(pinInitialization(root,upgraded,prior),/identity changed/);
+		const to=await pinInitialization(root,upgraded,prior,true);
+		const record=JSON.parse(await readFile(join(root,`implementation-upgrade-${to}.json`),"utf8"));
+		assert.equal(record.preservedLegacyApi,"openai-responses");
+	}finally{await rm(root,{recursive:true,force:true});}
+});
+
 test("an explicit implementation upgrade keeps the pinned scientific configuration", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-initialization-upgrade-"));
 	try {

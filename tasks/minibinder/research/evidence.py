@@ -33,10 +33,12 @@ def public_history(state):
     return records
 
 
-def recommendation(record, threshold=.1):
+def recommendation(record, threshold=.1, settings=None):
+    from tasks.minibinder.bo.settings import ExperimentSettings
+    settings = settings or ExperimentSettings()
     fields = ('selected_sequences', 'selected_policy', 'confirmed', 'decision', 'mean_gain_hits',
               'paired_se_hits', 'interval95_hits', 'time_protection', 'screen_paths', 'selected_gain_hits')
     output = {k: record[k] for k in fields if k in record}
-    output.update(utility='additional hits across purified rounds 4-6', hit_kd_nm=100,
-                  suggested_threshold_hits=threshold, experimental_slot_count=96)
+    output.update(utility='additional hits across scheduled purified rounds', hit_kd_nm=settings.hit_kd_nm,
+                  suggested_threshold_hits=threshold, experimental_slot_count=settings.purified_slots)
     return output

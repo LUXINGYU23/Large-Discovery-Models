@@ -208,6 +208,7 @@ export class PersistentProfileSession {
 			guestRuntime,
 			{ [WEB_EVIDENCE_GUEST]: this.contextPressure.archive.root,
 				...(config.solPi ? { [SOL_PI_GUEST_ARCHIVE]: join(this.sessionDirectory, "sol-pi") } : {}) },
+			config.limits.bashTimeoutSeconds,
 		);
 		this.mcp = new McpToolBridge(
 			config.mcpServers,
@@ -342,7 +343,10 @@ export class PersistentProfileSession {
 			agentsFilesOverride: () => ({
 				agentsFiles: [{ path: posix.join(GUEST_RESOURCE_ROOT, "AGENTS.md"), content: agents }],
 			}),
-			appendSystemPromptOverride: () => [GUEST_RUNTIME_INSTRUCTIONS],
+			appendSystemPromptOverride: () => [GUEST_RUNTIME_INSTRUCTIONS,
+				...(this.config.limits.bashTimeoutSeconds ? [
+					`Shell commands have a host-enforced maximum of ${this.config.limits.bashTimeoutSeconds} seconds. Use finite loop attempt limits. After a timeout inspect and repair the script before retrying; saved files remain available.`,
+				] : [])],
 		});
 		await loader.reload();
 		const extensionErrors = loader.getExtensions().errors;
@@ -740,7 +744,7 @@ export class PiSessionPool {
 			configuration, guestRuntime: guestIdentity, packages,
 			implementationSha256: await directorySha256(join(APP_ROOT, "dist")),
 			policyRunnerSha256: sha256(await readFile(join(APP_ROOT, "policy_runner.py"))),
-		}, process.env.LDM_PI_PRIOR_IMPLEMENTATION_SHA256);
+		}, process.env.LDM_PI_PRIOR_IMPLEMENTATION_SHA256, process.env.LDM_PI_ADD_BASH_TIMEOUT_ON_RESUME === "1");
 		const profileSetSha256 = canonicalSha256(this.config.profiles.map((profile) => ({
 			agentsSha256: profile.agentsSha256,
 			profileId: profile.profileId,

@@ -18,6 +18,7 @@ from ldm_tts.harness.pi_guest import PiGuestRuntime
 from ldm_tts.harness.container import pi_sidecar_command
 from ldm_tts.harness.research_runtime import ResearchCoordinator, main_research_profile, research_contract
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
+from ldm_tts.harness.validation import field_errors, kind
 from ldm_tts.hub.profiles import credential
 from ldm_tts.hub.client import SessionStopped
 from .compute_search import ComputeSearch
@@ -25,27 +26,40 @@ from .protocol import make_candidate
 
 
 def validate_shortlist(request, catalog, count, *, previously_assayed=None, max_attempts):
-    def retry(code, message):
-        return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', code, message),))
+    errors = field_errors(request.submission, {'candidate_ids'})
+    if 'candidate_ids' not in request.submission:
+        return HarnessSubmissionValidation('retry', tuple(errors))
+    chosen = request.submission['candidate_ids']
+    if not isinstance(chosen, list):
+        errors.append(HarnessSubmissionError('/candidate_ids', 'array_required',
+            f'candidate_ids is {kind(chosen)}, expected an array.', f'Submit {count} IDs.'))
+        return HarnessSubmissionValidation('retry', tuple(errors))
+    if len(chosen) != count:
+        errors.append(HarnessSubmissionError('/candidate_ids', 'candidate_count',
+            f'Expected {count} IDs, received {len(chosen)}.', f'Submit exactly {count} IDs.'))
 
-    chosen = request.submission.get('candidate_ids')
-    if not isinstance(chosen, list) or len(chosen) != count or any(not isinstance(cid, str) for cid in chosen):
-        return retry('invalid_candidates', f'submit exactly {count} candidate IDs')
-    missing = [cid for cid in dict.fromkeys(chosen) if cid not in catalog]
-    if missing:
-        return retry('invalid_candidates', f'register these IDs in the active round before submission: {", ".join(missing)}')
-
-    seen = set(previously_assayed or ())
+    seen = dict.fromkeys(previously_assayed or (), 'a previous measurement')
     collisions = []
-    for cid in chosen:
-        sequence = catalog[cid]['sequence']
-        if sequence in seen:
-            collisions.append(cid)
-        seen.add(sequence)
-    if collisions:
-        if previously_assayed is None or request.attempt_index < max_attempts:
-            return retry('repeated_sequences', f'replace repeated sequences at IDs: {", ".join(collisions)}')
-        return HarnessSubmissionValidation('accept', receipt='Accepted as repeat assays: ' + ', '.join(collisions))
+    for index, cid in enumerate(chosen):
+        path = f'/candidate_ids/{index}'
+        if not isinstance(cid, str):
+            errors.append(HarnessSubmissionError(path, 'candidate_id_type',
+                f'Entry {index+1} is {kind(cid)}, expected a string.', 'Supply the registered ID.'))
+        elif cid not in catalog:
+            errors.append(HarnessSubmissionError(path, 'unknown_candidate_id',
+                f'Entry {index+1} ID {cid!r} is not registered in this round.', 'Check the active catalog.'))
+        else:
+            sequence = catalog[cid]['sequence']
+            if sequence in seen:
+                collisions.append((cid, HarnessSubmissionError(path, 'repeated_sequences',
+                    f'Entry {index+1} ID {cid!r} duplicates {seen[sequence]}.', 'Check the repeated entry.')))
+            seen.setdefault(sequence, f'entry {index+1}')
+    if collisions and not errors and previously_assayed is not None and request.attempt_index >= max_attempts:
+        return HarnessSubmissionValidation('accept', receipt='Accepted as repeat assays: ' +
+                                           ', '.join(cid for cid, _ in collisions))
+    errors.extend(error for _, error in collisions)
+    if errors:
+        return HarnessSubmissionValidation('retry', tuple(errors))
     return HarnessSubmissionValidation('accept')
 
 
@@ -366,9 +380,9 @@ class RealAgentPanel:
             if self.compute_search:
                 if not self.compute_search.ready(number):
                     progress = self.compute_search.progress(number)
-                    return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', 'invalid_candidates',
-                        f'compute batches admitted {progress["batches_admitted"]}/{progress["batches_required"]}; '
-                        'continue simulation until all batches settle'),))
+                    return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', 'batches_pending',
+                        f'Compute batches admitted {progress["batches_admitted"]}/{progress["batches_required"]}.',
+                        'Wait until all required batches settle before submitting.'),))
                 catalog = self.compute_search.public_catalog(number, (row['sequence'] for row in history))
             else:
                 catalog = {row['candidate_id']: row for row in self.tools.catalog(number)}
@@ -423,11 +437,13 @@ class RealAgentPanel:
                               round_index=base + index, message=message)
 
             def validate(request):
-                if not request.submission['candidate_ids'] and self.compute_search.checkpoint_ready(self.number, target):
+                ids = request.submission.get('candidate_ids')
+                if ids == [] and self.compute_search.checkpoint_ready(self.number, target):
                     return HarnessSubmissionValidation('accept')
                 progress = self.compute_search.progress(self.number)
                 return HarnessSubmissionValidation('retry', (HarnessSubmissionError('/candidate_ids', 'checkpoint_pending',
-                    f'Checkpoint needs {target} settled batches; {progress["batches_admitted"]} admitted. '
+                    f'Checkpoint needs {target} settled batches, {progress["batches_admitted"]} admitted. '
+                    f'Received {len(ids) if isinstance(ids, list) else kind(ids)} IDs, expected 0.',
                     'Finish this checkpoint and submit an empty list.'),))
 
             result, = client.run_turn((subturn,), submission_validator=validate, provider_authorizer=self.authorize)

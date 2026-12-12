@@ -37,13 +37,34 @@ export async function directorySha256(root: string): Promise<string> {
 
 export async function pinInitialization(
 	root: string, identity: Record<string, unknown>, priorImplementationSha256?: string,
+	allowBashTimeoutAddition = false,
 ): Promise<string> {
 	const digest = canonicalSha256(identity);
 	const manifestPath = join(root, "manifest.json");
 	const previous = await optionalJson<{ initializationSha256?: string }>(manifestPath);
 	if (previous) {
 		if (previous.initializationSha256 !== digest) {
-			const priorIdentity = { ...identity, implementationSha256: priorImplementationSha256 };
+			let priorIdentity: Record<string, unknown> = { ...identity, implementationSha256: priorImplementationSha256 };
+			let addedBashTimeout: number | undefined;
+			let preservedLegacyApi = false;
+			if (canonicalSha256(priorIdentity) !== previous.initializationSha256 && allowBashTimeoutAddition) {
+				const configuration = identity.configuration as Record<string, unknown> | undefined;
+				const limits = configuration?.limits as Record<string, unknown> | undefined;
+				if (Number.isInteger(limits?.bashTimeoutSeconds) && Number(limits?.bashTimeoutSeconds) > 0) {
+					const { bashTimeoutSeconds, ...oldLimits } = limits!;
+					addedBashTimeout = bashTimeoutSeconds as number;
+					priorIdentity = { ...priorIdentity, configuration: { ...configuration, limits: oldLimits } };
+				}
+			}
+			if (canonicalSha256(priorIdentity) !== previous.initializationSha256 && allowBashTimeoutAddition) {
+				const configuration = priorIdentity.configuration as Record<string, unknown> | undefined;
+				// Older sidecars explicitly serialized this same Responses API default.
+				// Reconstruct it only for the exact prior identity check, never change routing.
+				if (configuration?.wireApi === "responses" && configuration.api === undefined) {
+					priorIdentity = { ...priorIdentity, configuration: { ...configuration, api:"openai-responses" } };
+					preservedLegacyApi = true;
+				}
+			}
 			if (!priorImplementationSha256 || !/^[0-9a-f]{64}$/.test(priorImplementationSha256)
 				|| canonicalSha256(priorIdentity) !== previous.initializationSha256) {
 				throw new Error("Harness initialization identity changed; restore the original configuration and runtime or use a new artifact root");
@@ -54,6 +75,8 @@ export async function pinInitialization(
 				toInitializationSha256: digest,
 				fromImplementationSha256: priorImplementationSha256,
 				toImplementationSha256: identity.implementationSha256,
+				...(addedBashTimeout !== undefined ? { addedBashTimeoutSeconds: addedBashTimeout } : {}),
+				...(preservedLegacyApi ? { preservedLegacyApi:"openai-responses" } : {}),
 			});
 		}
 	} else {

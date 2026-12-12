@@ -6,7 +6,7 @@ from threading import Event, Thread
 
 import torch
 
-from tasks.minibinder.core.schedule import Schedule
+from tasks.minibinder.core.schedule import Schedule, AFFINITY
 from tasks.minibinder.bo.modeling.priors import sequence_prior_metadata
 from tasks.minibinder.simulation.world import MockOracle, random_families
 
@@ -52,7 +52,7 @@ def run_campaign(args):
                     pessimistic_quantile=args.bo_pessimistic_quantile,
                     rollout_cost_threshold=args.rollout_cost_threshold,
                     rollout_stop_sizes=args.rollout_stop_sizes, rollout_stop_paths=args.rollout_stop_paths)
-    settings.update(rollout_utility=args.rollout_utility,rollout_denominator=96,
+    settings.update(rollout_utility=args.rollout_utility,rollout_denominator=sum(n for a,n in schedule.rounds if a == AFFINITY),
                     rollout_utility_version=('purified-three-round-hits-v1' if args.rollout_utility=='purified_hit_fraction'
                                              else 'best-latent-all-future-assays-v1'))
     if args.compute_acquisition in {"mfkg", "mfmes"}:
@@ -65,23 +65,25 @@ def run_campaign(args):
                         decision_version='paired-policy-cost-v1', decision_policy='midpoint',
                         future_compute_in_rollout=0, refit_within_rollout=False)
     if args.compute_stop_rule == 'remaining_rounds_batch':
+        from tasks.minibinder.bo.settings import resolve
+        contract = resolve(args, schedule)
         settings.update(threshold=args.batch_gain_threshold_hits,
-                        threshold_kind='additional_purified_hits_per_C32',
+                        threshold_kind='additional_purified_hits_per_compute_batch',
                         decision_version='online-c32-purified-hits-v1',
-                        oracle_paths=args.batch_oracle_count, support_size=512,
-                        estimator_timeout_s=60, batch_size=32,
+                        oracle_paths=args.batch_oracle_count, support_size=contract.pool_size if args.bo_candidate_source == 'research' else contract.support_size,
+                        estimator_timeout_s=60, batch_size=contract.compute_batch,
                         acquisition_optimizer=args.bo_acquisition_optimizer,
-                        refit_every=32, refit_initialization='deterministic cumulative cold refit')
+                        refit_every=contract.compute_batch, refit_initialization='deterministic cumulative cold refit')
         if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
             settings.update(decision_version='cbq-portfolio-hits-v1',
                             compute_list_policy=args.bo_compute_list_policy, wet_policy=args.bo_wet_policy,
-                            independent_confirmation_paths=100, continuation='legacy fixed wet policy; no future C')
+                            independent_confirmation_paths=args.batch_oracle_count, continuation='legacy fixed wet policy; no future C')
     if synthetic:
         settings.update(mock_world=args.mock_scenario, candidates_per_round=64)
     if args.bo_candidate_source == 'research':
         settings.update(decision_version='research-agent-gp-batches-v1',
                         compute_threshold_role='advisory' if args.bo_compute_controller == 'agent' else 'gate',
-                        screening_paths=16, independent_confirmation_paths=100,
+                        screening_paths=16, independent_confirmation_paths=args.batch_oracle_count,
                         actual_evaluator_source=settings['assay_source'])
     print(json.dumps(settings), flush=True)
     if args.dry_run:
@@ -137,6 +139,11 @@ def run_campaign(args):
         args.bo_status["state"] = "completed"
     except BaseException as exc:
         from ldm_tts.hub.client import SessionStopped
+        from tasks.minibinder.research.harness import ResearchNeedsRecovery
+        if isinstance(exc, ResearchNeedsRecovery):
+            args.bo_status.update(state='needs_recovery', error=str(exc))
+            args.bo_event_log('research_needs_recovery', reason=str(exc))
+            return 0
         args.bo_status.update(state="stopped" if isinstance(exc, SessionStopped) else "failed", error=str(exc))
         args.bo_event_log("session_ended",state=args.bo_status['state'],error=str(exc))
         raise

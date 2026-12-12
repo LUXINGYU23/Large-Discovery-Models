@@ -276,10 +276,15 @@ def profile_set_sha256(profiles: tuple[HarnessProfile, ...]) -> str:
 class HarnessLimits:
     wall_time_seconds: int = 1800
     tool_call_budgets: Mapping[str, int] = field(default_factory=dict)
+    bash_timeout_seconds: int | None = None
 
     def __post_init__(self) -> None:
         if self.wall_time_seconds < 1:
             raise ValueError("harness wall-time limit must be positive")
+        if self.bash_timeout_seconds is not None and (
+            type(self.bash_timeout_seconds) is not int or self.bash_timeout_seconds < 1
+        ):
+            raise ValueError("bash timeout must be a positive integer in seconds")
         budgets = dict(self.tool_call_budgets)
         if any(
             re.fullmatch(r"[A-Za-z0-9_-]+", name) is None
@@ -295,6 +300,7 @@ class HarnessLimits:
         return {
             "wallTimeSeconds": self.wall_time_seconds,
             "toolCallBudgets": dict(self.tool_call_budgets),
+            **({"bashTimeoutSeconds": self.bash_timeout_seconds} if self.bash_timeout_seconds is not None else {}),
         }
 
 

@@ -2,6 +2,7 @@
 import math
 from pathlib import Path
 from tasks.minibinder.core.schedule import Schedule
+from tasks.minibinder.bo.settings import resolve, DEFAULT_BRANCH_CANDIDATES, DEFAULT_COMPUTE_BATCH, DEFAULT_SUPPORT_SIZE, DEFAULT_GROUP, DEFAULT_ORACLES, DEFAULT_HIT_KD_NM
 
 
 def add_arguments(parser):
@@ -12,6 +13,8 @@ def add_arguments(parser):
     bo.add_argument('--research-driver', choices=('pi', 'fixture'))
     bo.add_argument('--research-candidates-per-branch', type=int)
     bo.add_argument('--research-max-turns', type=int)
+    bo.add_argument('--bo-rollout-support-size', type=int, default=DEFAULT_SUPPORT_SIZE)
+    bo.add_argument('--bo-compute-batch-size', type=int, default=DEFAULT_COMPUTE_BATCH)
     bo.add_argument('--bo-diagnostic', choices=('research', 'portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
     bo.add_argument('--bo-acquisition-optimizer', choices=('discrete_local','relaxed_lbfgs'))
     bo.add_argument('--replay-compute-counts', type=int, nargs='+', action='extend')
@@ -77,11 +80,11 @@ def configure(parser, args, bo):
         args.bo_batch_optimizer = args.bo_batch_optimizer or 'portfolio'
         args.bo_compute_controller = args.bo_compute_controller or 'policy'
         args.research_driver = args.research_driver or 'pi'
-        args.research_candidates_per_branch = args.research_candidates_per_branch or 128
+        args.research_candidates_per_branch = DEFAULT_BRANCH_CANDIDATES if args.research_candidates_per_branch is None else args.research_candidates_per_branch
         args.research_max_turns = args.research_max_turns or 4096
         args.replay_replicates = 2 if args.replay_replicates is None else args.replay_replicates
         args.bo_acquisition_optimizer = args.bo_acquisition_optimizer or 'discrete_local'
-        args.batch_oracle_count = 100 if args.batch_oracle_count is None else args.batch_oracle_count
+        args.batch_oracle_count = DEFAULT_ORACLES if args.batch_oracle_count is None else args.batch_oracle_count
         explicit_batch_threshold = args.batch_gain_threshold_hits
         args.batch_gain_threshold_hits = 0. if args.batch_gain_threshold_hits is None else args.batch_gain_threshold_hits
         args.batch_oracle_workers = 1 if args.batch_oracle_workers is None else args.batch_oracle_workers
@@ -136,20 +139,20 @@ def configure(parser, args, bo):
                         compute_acquisition="local", compute_ceiling=100_000, fixed_per_round=4,
                         information_threshold=0.025, encoder_device="cpu", bo_search="sequence",
                         bo_restarts=4, bo_maxiter=30, bo_fit_steps=80, bo_entropy_samples=512,
-                        bo_search_lengths=[40, 60, 80, 100], bo_compute_workers=1, bo_wet_group=4, compute_cost=1.,
+                        bo_search_lengths=[40, 60, 80, 100], bo_compute_workers=1, bo_wet_group=DEFAULT_GROUP, compute_cost=1.,
                         bo_prior_pkd=6., bo_prior_binding_probability=.1, bo_prior_correlation=.1, quantitative_cost=1000., bo_refit_every=8,
                         bo_mf_samples=128, bo_mf_quadrature=32, bo_mf_representers=32, mf_ratio_threshold=1.,
                         mf_uncertain_policy="midpoint", compute_stop_rule='mf_ratio',
                         rollout_cost_threshold=.01, rollout_stop_sizes=[512, 1024],
                         rollout_stop_paths=[32, 128, 512], bo_final_policy='mean',
-                        bo_hit_kd_nm=100., bo_pessimistic_quantile=.1)
+                        bo_hit_kd_nm=DEFAULT_HIT_KD_NM, bo_pessimistic_quantile=.1)
         for key, default in defaults.items():
             if getattr(args, key) is None:
                 setattr(args, key, default)
         if args.bo_candidate_source == 'research' or args.bo_batch_optimizer == 'local_search':
             if (args.compute_stop_rule != 'remaining_rounds_batch' or args.bo_final_policy != 'hit_probability'
-                    or args.bo_wet_group != 4 or args.bo_diagnostic):
-                parser.error('research/whole-batch search requires online C32 schedule, groups of 4 and final hit_probability')
+                    or args.bo_diagnostic):
+                parser.error('research/whole-batch search requires batch rollout and final hit_probability')
         if (not math.isfinite(args.bo_hit_kd_nm) or args.bo_hit_kd_nm <= 0
                 or not 0 < args.bo_pessimistic_quantile < .5):
             parser.error('positive finite hit Kd and pessimistic quantile in (0,0.5) required')
@@ -163,15 +166,15 @@ def configure(parser, args, bo):
                 parser.error('purified_hit_fraction requires remaining_rounds and an explicit fraction-per-cost --rollout-cost-threshold')
         if args.compute_stop_rule == 'remaining_rounds_batch':
             if (args.compute_acquisition != 'mfkg' or args.bo_acquisition_optimizer != 'discrete_local'
-                    or args.rollout_utility != 'purified_hit_fraction' or args.bo_hit_kd_nm != 100
+                    or args.rollout_utility != 'purified_hit_fraction'
                     or explicit_batch_threshold is None or not math.isfinite(explicit_batch_threshold)
-                    or explicit_batch_threshold < 0 or args.batch_oracle_count != 100):
-                parser.error('C32 rollout requires discrete MF-KG, purified_hit_fraction at 100 nM, '
-                             '100 oracle paths and an explicit nonnegative --batch-gain-threshold-hits')
+                    or explicit_batch_threshold < 0 or args.batch_oracle_count < 2):
+                parser.error('batch rollout requires discrete MF-KG, purified_hit_fraction, '
+                             'at least two oracle paths and an explicit nonnegative --batch-gain-threshold-hits')
         if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
-            if (args.compute_stop_rule != 'remaining_rounds_batch' or args.bo_wet_group != 4
+            if (args.compute_stop_rule != 'remaining_rounds_batch'
                     or args.bo_final_policy != 'hit_probability'):
-                parser.error('portfolio requires C32 stopping, mini-batches of 4 and final hit_probability')
+                parser.error('portfolio requires batch stopping and final hit_probability')
         if args.compute_stop_rule != 'mf_ratio':
             if args.compute_acquisition not in {'mfkg', 'mfmes'} or args.bo_search != 'sequence':
                 parser.error('policy rollout stopping requires mfkg/mfmes with sequence search')
@@ -184,9 +187,10 @@ def configure(parser, args, bo):
                     or sorted(args.rollout_stop_paths) != args.rollout_stop_paths):
                 parser.error('invalid rollout cost threshold, support sizes or sampling ladder')
             from tasks.minibinder.core.schedule import FAST, AFFINITY
-            expected = ((FAST, 32),)*3 + ((AFFINITY, 32),)*3
-            if tuple(Schedule.load(args.schedule, args.per_round).rounds) != expected:
-                parser.error('online policy rollout requires three binary then three quantitative rounds, 32 each')
+            try:
+                args.experiment_settings = resolve(args)
+            except ValueError as exc:
+                parser.error(str(exc))
         if (args.compute_ceiling < 0 or args.fixed_per_round < 0
                 or not math.isfinite(args.information_threshold) or args.information_threshold <= 0):
             parser.error("invalid computation quota or information threshold")

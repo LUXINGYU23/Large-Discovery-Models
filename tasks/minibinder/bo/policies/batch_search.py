@@ -6,16 +6,20 @@ import numpy as np
 
 from tasks.minibinder.bo.policies import portfolio as p
 
+from tasks.minibinder.bo.settings import ExperimentSettings, resolve
+from tasks.minibinder.core.schedule import FAST, SLOTS
+
 VERSION = 'research-batch-exchange-v1'
 
 
-def capacity(support, seen, number, channel, quota=32):
+def capacity(support, seen, number, channel, quota=SLOTS, settings=None):
     if len(support) != len(set(support)):
         raise ValueError('candidate pool contains duplicate sequences')
-    needs = {2: max(0, 7-max(number, 4))*quota}
-    if number <= 3:
-        needs[1] = (4-number)*quota
-    needs[channel] = max(needs.get(channel, 0), quota)
+    settings = settings or ExperimentSettings(rounds=tuple((a, quota) for a, _ in ExperimentSettings().rounds))
+    needs = {1: 0, 2: 0}
+    for assay, count in settings.rounds[number-1:]:
+        needs[1 if assay == FAST else 2] += count
+    needs[channel] = max(needs.get(channel, 0), settings.quota(number, channel))
     missing = {c: count-sum(s not in seen[c] for s in support)
                for c, count in needs.items() if sum(s not in seen[c] for s in support) < count}
     if missing:
@@ -34,7 +38,7 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
                     mean_gain_hits=None, paired_se_hits=None, interval95_hits=None,
                     confirmed=False, decision='time_protection_unconfirmed', search=[])
     publish(fallback)
-    if channel == 2 and problem['number'] == 6:
+    if channel == 2 and problem['number'] == len(problem.get('settings', ExperimentSettings()).rounds):
         return dict(fallback, decision='terminal_probability', confirmed=True, fantasy='none')
     rng = np.random.default_rng(seed)
     draws = p.worlds(problem, screen_paths, seed)
@@ -49,7 +53,7 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
         key = tuple(sorted(batch))
         if key not in evaluated:
             result = np.asarray(p.values(problem, {name: list(key)}, draws, deadline)[name])
-            gain = p.summary(result-reference_values)
+            gain = p.summary(result-reference_values, problem.get('settings', ExperimentSettings()).purified_slots)
             evaluated[key] = (name, gain['mean_gain_hits'])
             records.append(dict(name=name, indices=list(key), **gain))
         return evaluated[key][1]
@@ -90,7 +94,7 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
     confirmation_seed = seed+10000019
     confirmation = p.values(problem, {'reference': reference, 'winner': list(winner)},
                             p.worlds(problem, confirm_paths, confirmation_seed), deadline)
-    gain = p.summary(np.asarray(confirmation['winner'])-np.asarray(confirmation['reference']))
+    gain = p.summary(np.asarray(confirmation['winner'])-np.asarray(confirmation['reference']), problem.get('settings', ExperimentSettings()).purified_slots)
     # C remains an advisory result even when its expected gain is zero/negative.
     use_winner = channel == 0 or gain['mean_gain_hits'] > 0
     result = dict(fallback, **gain, selected_policy=name if use_winner else baseline,
@@ -108,7 +112,9 @@ def decide(context, args, *, deadline_seconds=60, publish=lambda record: None):
     support = list(context.representers or context.candidates)
     if set(support) != set(context.candidates):
         raise ValueError('v1 requires the frozen research candidates as common rollout support')
-    capacity(support, context.seen, context.round, context.channel)
+    settings = context.settings or resolve(args)
+    args.experiment_settings = settings
+    capacity(support, context.seen, context.round, context.channel, settings=settings)
     problem, support, actions, records, timing = p.prepare(context.posterior, context.representation,
         list(context.sequences), context.seen, context.round, context.channel, args, context.seed, support=support)
     problem['blocked'] = {i for i, s in enumerate(support) if s in context.seen[context.channel]}
@@ -122,7 +128,7 @@ def decide(context, args, *, deadline_seconds=60, publish=lambda record: None):
     else:
         generations = 4
     result = optimize(problem, actions, seed=context.seed+333, deadline=started+deadline_seconds,
-                      generations=generations, publish=deliver)
+                      generations=generations, confirm_paths=settings.oracle_count, publish=deliver)
     result.update(support=support, selected_sequences=[support[i] for i in result['selected_indices']],
                   proposals=records, elapsed_s=time.monotonic()-started, **timing)
     return result
@@ -147,7 +153,8 @@ def bounded_decide(context, args, seconds=60):
     """Deadline includes process setup. Keep a baseline/confirmed result across timeout."""
     from types import SimpleNamespace
     safe = SimpleNamespace(bo_mf_quadrature=args.bo_mf_quadrature,
-                           bo_batch_optimizer=getattr(args, 'bo_batch_optimizer', 'local_search'))
+                           bo_batch_optimizer=getattr(args, 'bo_batch_optimizer', 'local_search'),
+                           experiment_settings=context.settings or resolve(args))
     started = time.monotonic()
     ctx = mp.get_context('spawn')
     receive, send = ctx.Pipe(duplex=False)

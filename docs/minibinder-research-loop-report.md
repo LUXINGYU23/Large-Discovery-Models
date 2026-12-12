@@ -97,3 +97,57 @@ Agent 的 skill、角色指令和公开信息只描述正常实验：上清是�
 
 这是启动与首批请求验收，**六轮仍在运行，尚无本次效果对比结论**。本地看板入口为
 `http://127.0.0.1:46151/`（已有 SSH 隧道）。首批状态快照见 `output/research-launch-20261211/startup-evidence.json`。
+
+
+## 数量契约统一与第三轮恢复（2026-12-12，UTC+8）
+
+第三轮失败不是 128 条验收的容量限制。主 Agent 的研究请求写入了最终送测的 32 条名额，
+失败分支随后执行 `trim to 32`，将候选文件裁成 32 条。被校验拒绝后，bash 单次额度已耗尽；
+Harness 的提交恢复异常未进入原来的候选拒绝补提路径。
+
+修复保持每分支一次提交 128 条。新增不可变 ExperimentSettings，统一传递研究池配额、
+独立的计算批大小、外部湿实验 schedule、mini-batch、后验路径数和达标阈值；池总数和纯化
+收益分母由配置推导。主 Agent、分支、状态接口、校验器、GP、rollout 及子进程共用该契约。
+未改变默认 GP、先验或六轮实验配额。
+
+本地 93 项定向回归通过（26.68 秒）。包含 96 条/分支、16 条/计算批、24 条/湿实验批的六轮
+恢复测试；其研究池为 384 条、纯化分母为 72，并验证 5 条 mini-batch 的尾组。另覆盖异常后
+仅修复未提交分支、已提交 turn 重放、未知异常不盲目重试。
+
+H20 已从原 session 恢复，未重跑 DeepSeek。04:07 核查：失败分支在新修复 turn 中使用
+11 次 bash，一次 submit_candidates 即通过 128 条验收；其余三个分支未重跑。第三轮共
+512 条通过，GP 已选择名单，运行推进到 wet_review。前两轮 64 条实验回执保留。
+
+源码目录为原运行总目录下 `code-contract-v2-20261212`；`contract-migration.json` 与
+`config-contract-migration.json` 保存代码和配置迁移，旧 native session 保留已绑定资源；
+新分支使用更新后的 skill。`experiment-settings.json`、`candidate-recovery.json` 和既有
+turn 文件可追溯实际配置、修复次数及提交。此处为恢复验收，不表示六轮实验已完成。
+
+## 脚本超时保护与第四轮恢复（2026-12-12，UTC+8）
+
+第四轮的 challenge_assumptions 分支生成脚本存在不可达退出条件：第一组参数始终生成
+全 A 序列，却要求重复度不超过 0.35，导致无限循环。04:17–04:47 挂起后触发 1800 秒
+会话时限；原恢复逻辑遗漏这类异常。三个成功分支的 384 条候选和前三轮 96 条回执保留。
+
+Research profile 统一指定 `bash_timeout_seconds=300`、`branch_repairs=2`。
+脚本不传超时参数时同样受限，Agent 只能缩短时限。guest watchdog 和宿主取消清理命令
+进程组，保存已有输出与文件；Agent 收到工具错误后自行修复脚本。分支会话超时只为
+未完成分支建立修复 turn，次数先持久化；修复或研究总预算耗尽进入 `needs_recovery`，
+不生成已完成结果，也不降低候选数。Hub 异步结构作业沿用原机制。
+
+Harness 定向测试 26 项通过，覆盖进程组终止、下一条命令可执行、超时上限和身份迁移。
+实际 H20 guest 使用 3 秒测试时限，约 3.14 秒返回；检查挂起子进程已结束、输出与文件
+保留，下一条命令成功。生产配置使用 300 秒，未用缩短测试时限启动研究会话。
+
+部署保留了旧 Responses API 默认值的语义，按完整旧身份哈希核验迁移；没有绕过身份
+检查。主会话与分支分别按各自 manifest 选择匹配的工具和 skill 版本。初次兼容检查
+拒绝的两次启动没有新增模型调用或评分请求，修复兼容接线后才恢复分支。
+
+14:35 核查：`ldm-research-gp-seed42-r3` 已恢复第四轮，只有 challenge_assumptions
+进入第一次修复；其余三个分支修复次数为零。两个 Harness manifest 均记录 300 秒
+脚本上限。三个旧提交及原回执的 SHA-256 保持一致，尚不表示第四轮或六轮全部完成。
+
+源码位于原运行总目录的 `code-timeout-v1-20261212`；`timeout-deployment.json`、
+`timeout-resume-final.json`、`timeout-live-verification.json` 与 Harness 的
+`implementation-upgrade-*.json` 保存升级与恢复证据。实际 guest 验收见
+`timeout-build/guest-smoke/acceptance.log`，新镜像为 `ldm-pi-harness:research-timeout-20261212`。

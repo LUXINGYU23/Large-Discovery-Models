@@ -1,4 +1,5 @@
 """Online C32 decisions; shared finite rollout and durable Hub request reconciliation."""
+from tasks.minibinder.bo.settings import resolve
 import json
 import math
 import os
@@ -41,15 +42,17 @@ def fit_posterior(sequences, history, rep, args):
     return FrozenPosterior(gp)
 
 
-def choose_wet(posterior, rep, support, seen, number, args, quota=32):
+def choose_wet(posterior, rep, support, seen, number, args, quota=None):
+    settings = resolve(args)
+    quota = settings.rounds[number-1][1] if quota is None else quota
     """Identical finite policy to the rollout, including no fantasy for final hit probability."""
     n = len(support)
     mean, covariance = light.joint(posterior, rep, support+support, [1]*n+[2]*n)
-    channel = 1 if number <= 3 else 2
+    channel = 1 if settings.rounds[number-1][0] == FAST else 2
     blocked = {i for i, s in enumerate(support) if s in seen[channel]}
     ids = select_batch(GaussianState(mean, covariance), n, channel, quota, blocked,
-                       final=number == 6, group=args.bo_wet_group,
-                       final_policy=args.bo_final_policy, hit_pkd=7.,
+                       final=number == len(resolve(args).rounds), group=args.bo_wet_group,
+                       final_policy=args.bo_final_policy, hit_pkd=resolve(args).hit_pkd,
                        pessimistic_quantile=args.bo_pessimistic_quantile)
     return [support[i] for i in ids]
 
@@ -79,8 +82,8 @@ def reconcile(current, kind, oracle, save, ingest):
 def run(args, schedule, initial, oracle, features=None):
     if not hasattr(oracle, 'submit') or not hasattr(oracle, 'collect'):
         raise ValueError('C32 online requires a durable submit/collect evaluation provider')
-    if tuple(schedule.rounds) != ((FAST, 32),)*3+((AFFINITY, 32),)*3:
-        raise ValueError('C32 utility requires six rounds of 32')
+    settings = resolve(args, schedule)
+    args.experiment_settings = settings
     path = args.out_dir / 'sequence-bo-progress.json'
     policies = dict(compute=getattr(args, 'bo_compute_list_policy', 'mfkg'),
                     wet=getattr(args, 'bo_wet_policy', 'heuristic'))
@@ -190,10 +193,10 @@ def run(args, schedule, initial, oracle, features=None):
             seen = seen_sets()
             seed = args.seed*1000000+number*10000+len(current['decisions'])*100
             remaining = args.compute_ceiling-state['compute_attempts']
-            if remaining < 32:
+            if remaining < settings.compute_batch:
                 decision = dict(execute=False, decision='compute_protection_ceiling',
                                 mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits)
-                support = light.representatives(posterior, rep, state['sequences'], [], [], args, seed, size=512)
+                support = light.representatives(posterior, rep, state['sequences'], [], [], args, seed, size=settings.support_size)
             elif policies['compute'] == 'rollout_portfolio' or local_search:
                 t = time.monotonic()
                 artifact = args.out_dir / 'portfolio' / f'round-{number}-C-{len(current["decisions"])+1:04d}.json'
@@ -201,11 +204,11 @@ def run(args, schedule, initial, oracle, features=None):
                     record = select_portfolio(posterior, seen, number, 0, seed)
                     support = record['support']
                     decision = dict(record, execute=record['accepted'], c32=record['selected_sequences'])
-                    if decision['execute'] and (len(set(decision['c32'])) != 32 or set(decision['c32']) & seen[0]):
+                    if decision['execute'] and (len(set(decision['c32'])) != settings.compute_batch or set(decision['c32']) & seen[0]):
                         raise ValueError('portfolio C32 must be 32 new sequences')
                 except TimeoutError as exc:
                     support = current.get('support') or light.representatives(
-                        posterior, rep, state['sequences'], [], [], args, seed, size=512)
+                        posterior, rep, state['sequences'], [], [], args, seed, size=settings.support_size)
                     decision = dict(execute=False, decision='time_protection_not_convergence',
                                     mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits, error=str(exc))
                 atomic_json_write(artifact, decision)
@@ -216,11 +219,11 @@ def run(args, schedule, initial, oracle, features=None):
                 t = time.monotonic()
                 batch, records, search, proposals = light.kg_batch(
                     posterior, rep, state['sequences'], seen[0], args, seed)
-                if len(set(batch)) != 32 or set(batch) & seen[0]:
+                if len(set(batch)) != settings.compute_batch or set(batch) & seen[0]:
                     raise ValueError('C32 must contain 32 new distinct computation requests')
                 search_s = time.monotonic()-t
                 t = time.monotonic()
-                support = light.representatives(posterior, rep, state['sequences'], batch, proposals, args, seed+1, size=512)
+                support = light.representatives(posterior, rep, state['sequences'], batch, proposals, args, seed+1, size=settings.support_size)
                 support_s = time.monotonic()-t
                 t = time.monotonic()
                 artifact = args.out_dir / 'c32' / f'round-{number}-decision-{len(current["decisions"])+1:04d}.json'
@@ -248,10 +251,10 @@ def run(args, schedule, initial, oracle, features=None):
                 save()  # Entire accepted batch exists before any Hub submission.
                 continue
             current['stop'] = decision['decision']
-            if (policies['wet'] == 'rollout_portfolio' or local_search) and number < 6:
+            if (policies['wet'] == 'rollout_portfolio' or local_search) and number < len(settings.rounds):
                 artifact = args.out_dir / 'portfolio' / f'round-{number}-wet.json'
                 try:
-                    wet_record = select_portfolio(posterior, seen, number, 1 if number <= 3 else 2, seed+700000)
+                    wet_record = select_portfolio(posterior, seen, number, 1 if settings.rounds[number-1][0] == FAST else 2, seed+700000)
                     chosen = wet_record['selected_sequences']
                     current['support'] = wet_record['support']
                 except TimeoutError as exc:
@@ -263,11 +266,11 @@ def run(args, schedule, initial, oracle, features=None):
                 emit('wet_portfolio_decision', **dict(current['wet_selection'], round=number))
             else:
                 chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
-            if len(chosen) != 32 or len(set(chosen)) != 32 or set(chosen) & seen[1 if number <= 3 else 2]:
+            if len(chosen) != quota or len(set(chosen)) != quota or set(chosen) & seen[1 if settings.rounds[number-1][0] == FAST else 2]:
                 raise ValueError('invalid frozen wet portfolio batch')
             current['pending_wet'] = dict(sequences=chosen, ids={}, results={})
             current['phase'] = 'wet_wait'
-            current['final_policy'] = args.bo_final_policy if number == 6 else None
+            current['final_policy'] = args.bo_final_policy if number == len(resolve(args).rounds) else None
             current['final_fantasy'] = None if args.bo_final_policy == 'hit_probability' else args.bo_final_policy
             save()
             emit('wet_submitted', round=number, assay=assay, count=len(chosen),

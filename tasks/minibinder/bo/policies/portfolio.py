@@ -18,20 +18,22 @@ from tasks.minibinder.bo.policies.rollout import select_batch, trajectory
 from tasks.minibinder.bo.search.acquisition import WetAcquisition
 from tasks.minibinder.bo.search.sequences import search
 
+from tasks.minibinder.bo.settings import ExperimentSettings, resolve
+
 VERSION = 'cbq-portfolio-hits-v1'
 POLICIES = {0: ('mfkg', 'ucb', 'ucb_then_variance'),
             1: ('positivity', 'entropy', 'balanced', 'ucb_then_variance'),
             2: ('ucb', 'hit_probability', 'variance', 'ucb_then_variance')}
 
 
-def priority(mean, variance, policy):
+def priority(mean, variance, policy, hit_pkd=7.):
     variance = np.maximum(variance, 0.)
     if policy == 'variance':
         return variance
     if policy == 'ucb':
         return mean + np.sqrt(variance)
     if policy == 'hit_probability':
-        return ndtr((mean-7)/np.sqrt(np.maximum(variance, 1e-12)))
+        return ndtr((mean-hit_pkd)/np.sqrt(np.maximum(variance, 1e-12)))
     p = ndtr(mean / np.sqrt(1+variance))
     if policy == 'positivity':
         return p
@@ -44,17 +46,18 @@ def priority(mean, variance, policy):
 
 
 class SearchPriority(WetAcquisition):
-    def __init__(self, posterior, channel, policy):
+    def __init__(self, posterior, channel, policy, hit_pkd=7.):
         super().__init__(posterior, channel)
         self.policy = policy
+        self.hit_pkd = hit_pkd
 
     def forward(self, X):
         mean, variance = self.moments(X)
-        scores = priority(mean.detach().cpu().numpy(), variance.detach().cpu().numpy(), self.policy)
+        scores = priority(mean.detach().cpu().numpy(), variance.detach().cpu().numpy(), self.policy, self.hit_pkd)
         return torch.as_tensor(scores, dtype=X.dtype, device=X.device)
 
 
-def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadrature=32):
+def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadrature=32, hit_pkd=7.):
     """State order B, Q, C. Independent temporary state per proposed list."""
     offsets = {0: 2*size, 1: 0, 2: size}
     offset = offsets[channel]
@@ -84,7 +87,7 @@ def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadra
                 scores[i] = max(0., float(weights @ np.max(qmu[:, None]+slope[:, None]*z, axis=0)-qmu.max()))
             take = 1
         else:
-            scores = priority(temporary.mean[offset:offset+size], temporary.variance[offset:offset+size], mode)
+            scores = priority(temporary.mean[offset:offset+size], temporary.variance[offset:offset+size], mode, hit_pkd)
             take = group
         scores = scores.copy()
         if blocked:
@@ -112,21 +115,22 @@ def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadra
                         groups=groups)
 
 
-def summary(values):
+def summary(values, denominator=None):
+    denominator = ExperimentSettings().purified_slots if denominator is None else denominator
     values = np.asarray(values, dtype=float)
     if len(values) < 2 or not np.isfinite(values).all():
         raise ArithmeticError('invalid paired rollout estimates')
     mean = float(values.mean())
     se = float(values.std(ddof=1)/math.sqrt(len(values)))
     return dict(mean_gain_hits=mean, paired_se_hits=se, interval95_hits=[mean-1.96*se, mean+1.96*se],
-                gain_fraction=mean/96, denominator=96, paths=len(values))
+                gain_fraction=mean/denominator, denominator=denominator, paths=len(values))
 
 
 def worlds(problem, count, seed):
     rng = np.random.default_rng(seed)
     n = problem['size']
     return (problem['mean'] + rng.standard_normal((count, 3*n)) @ problem['factor'].T,
-            rng.standard_normal((count, 6, n)), rng.standard_normal((count, n)))
+            rng.standard_normal((count, len(problem.get('settings', ExperimentSettings()).rounds), n)), rng.standard_normal((count, n)))
 
 
 def values(problem, actions, draws, deadline):
@@ -143,7 +147,9 @@ def values(problem, actions, draws, deadline):
                 for j in batch:
                     state.condition(2*n+j, value=latent[k, 2*n+j]+.2*cn[k, j], noise=.2)
             trace = trajectory(state, latent[k], noise[k], n, problem['number'],
-                seen=problem['seen'], group=4, final_policy='hit_probability',
+                seen=problem['seen'], group=problem.get('settings', ExperimentSettings()).group, final_policy='hit_probability',
+                schedule=problem.get('settings', ExperimentSettings()).rounds,
+                hit_pkd=problem.get('settings', ExperimentSettings()).hit_pkd,
                 first_batch=batch if channel != 0 else None)
             result[name].append(sum(trace['purified_hits_by_round'].values()))
     return result
@@ -166,15 +172,15 @@ def compare(problem, actions, count, seed, threshold, deadline):
             unique[name] = None if batch is None else sorted(batch)
     screen = values(problem, unique, worlds(problem, count, seed), deadline)
     base_values = np.asarray(screen[base])
-    gains = {name: summary(np.asarray(v)-base_values) for name, v in screen.items()}
+    gains = {name: summary(np.asarray(v)-base_values, problem.get('settings', ExperimentSettings()).purified_slots) for name, v in screen.items()}
     winner = max(gains, key=lambda name: gains[name]['mean_gain_hits'])
     # Stable dict order breaks ties in favor of baseline. No second-best after confirmation.
     if winner == base:
-        confirmed = summary(np.zeros(count))
+        confirmed = summary(np.zeros(count), problem.get('settings', ExperimentSettings()).purified_slots)
     else:
         confirm = values(problem, {base: unique[base], winner: unique[winner]},
                          worlds(problem, count, seed+10000019), deadline)
-        confirmed = summary(np.asarray(confirm[winner])-np.asarray(confirm[base]))
+        confirmed = summary(np.asarray(confirm[winner])-np.asarray(confirm[base]), problem.get('settings', ExperimentSettings()).purified_slots)
     accepted = winner != base and confirmed['mean_gain_hits'] > threshold
     selected = winner if accepted else base
     return dict(version=VERSION, baseline=base, screen=gains, aliases=aliases, screened_winner=winner,
@@ -187,6 +193,7 @@ def compare(problem, actions, count, seed, threshold, deadline):
 
 def prepare(posterior, rep, history, seen, number, channel, args, seed, support=None):
     started = time.monotonic()
+    settings = resolve(args)
     diagnostics = []
     if support is None:
         proposals = []
@@ -196,7 +203,7 @@ def prepare(posterior, rep, history, seen, number, channel, args, seed, support=
             ('ucb', 'hit_probability', 'variance'))
         # Bounded distinct searches, all based only on public posterior moments.
         for j, policy in enumerate(priorities):
-            acq = SearchPriority(posterior, channel, policy)
+            acq = SearchPriority(posterior, channel, policy, settings.hit_pkd)
             ranking, info = search(acq, rep, history[-128:], seed=seed+j, blocked=seen[channel],
                                    lengths=args.bo_search_lengths, optimizer='discrete_local')
             proposals.extend(s for s, _ in ranking[:96])
@@ -216,29 +223,31 @@ def prepare(posterior, rep, history, seen, number, channel, args, seed, support=
             if len(mandatory) >= 320:
                 break
         mandatory = mandatory[:320]
-        support = light.representatives(posterior, rep, history, mandatory, proposals, args, seed+222, size=512)
+        support = light.representatives(posterior, rep, history, mandatory, proposals, args, seed+222, size=settings.support_size)
         # Enough eligibility even if most history has already been measured.
-        if sum(s not in seen[channel] for s in support) < 32:
-            raise ValueError('portfolio support has fewer than 32 eligible candidates')
+        if sum(s not in seen[channel] for s in support) < settings.quota(number, channel):
+            raise ValueError(f'portfolio support has fewer than {settings.quota(number, channel)} eligible candidates')
     n = len(support)
     mu, cov = light.joint(posterior, rep, support*3, [1]*n+[2]*n+[0]*n)
     factor, jitter = light.factor(cov)
     lookup = {s: i for i, s in enumerate(support)}
     seen_ids = {c: {lookup[s] for s in seen[c] if s in lookup} for c in (0, 1, 2)}
     problem = dict(mean=mu, covariance=cov, factor=factor, jitter=jitter, size=n,
-                   channel=channel, number=number, seen={c: seen_ids[c] for c in (1, 2)})
-    policies = ('hit_probability',) if number == 6 and channel == 2 else POLICIES[channel]
+                   settings=settings, channel=channel, number=number, seen={c: seen_ids[c] for c in (1, 2)})
+    policies = ('hit_probability',) if number == len(settings.rounds) and channel == 2 else POLICIES[channel]
     actions, records = {}, {}
     for policy in policies:
         actions[policy], records[policy] = propose(GaussianState(mu, cov), n, channel, policy,
-                                                  seen_ids[channel], quadrature=args.bo_mf_quadrature)
+                                                  seen_ids[channel], quota=settings.quota(number, channel), group=settings.group,
+                                                  quadrature=args.bo_mf_quadrature, hit_pkd=settings.hit_pkd)
     return problem, support, actions, records, dict(searches=diagnostics, prepare_s=time.monotonic()-started)
 
 
 def decide(posterior, rep, history, seen, number, channel, args, seed, deadline_seconds=60., support=None):
     started = time.monotonic()
+    settings = resolve(args)
     problem, support, actions, records, timings = prepare(posterior, rep, history, seen, number, channel, args, seed, support)
-    if number == 6 and channel == 2:
+    if number == len(settings.rounds) and channel == 2:
         selected = actions['hit_probability']
         result = dict(version=VERSION, selected_policy='hit_probability', selected_indices=selected,
                       accepted=False, decision='terminal_probability', mean_gain_hits=None)
@@ -276,7 +285,7 @@ def bounded_decide(posterior, rep, history, seen, number, channel, args, seed, d
     started = time.monotonic()
     safe = SimpleNamespace(bo_search_lengths=args.bo_search_lengths, bo_mf_quadrature=args.bo_mf_quadrature,
                            bo_acquisition_optimizer='discrete_local', batch_oracle_count=args.batch_oracle_count,
-                           batch_gain_threshold_hits=args.batch_gain_threshold_hits)
+                           batch_gain_threshold_hits=args.batch_gain_threshold_hits, experiment_settings=resolve(args))
     ctx = mp.get_context('spawn')
     receive, send = ctx.Pipe(duplex=False)
     process = ctx.Process(target=_child, args=(send, (posterior, rep, history, seen, number, channel, safe, seed, deadline_seconds)))

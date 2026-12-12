@@ -1,4 +1,5 @@
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { Type, type TUnsafe } from "typebox";
 import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -20,6 +21,27 @@ export interface TerminalSubmission {
 	submission: Record<string, unknown>;
 	submittedArtifacts: SubmittedArtifact[];
 	validationErrors: SubmissionError[];
+}
+
+const INLINE_REPORT_BYTES = 12 * 1024;
+
+async function reportForAgent(workspace: string, errors: SubmissionError[]) {
+	const by_code: Record<string, number> = Object.create(null);
+	for (const error of errors) by_code[error.code] = (by_code[error.code] ?? 0) + 1;
+	const report = { total: errors.length, by_code, errors };
+	const body = JSON.stringify(report, null, 2);
+	if (Buffer.byteLength(body) <= INLINE_REPORT_BYTES) return report;
+	// Guest-visible copy contains only public validator diagnostics, never host paths or snapshots.
+	const name = `validation-${randomUUID()}.json`;
+	try {
+		await writeFile(join(workspace, name), body, { flag: "wx", mode: 0o600 });
+	} catch {
+		// A failed preview export must not drop the validator's reasons.
+		return report;
+	}
+	const preview = errors.slice(0, 5);
+	while (preview.length && Buffer.byteLength(JSON.stringify(preview)) > INLINE_REPORT_BYTES) preview.pop();
+	return { ...report, errors: preview, full_report: `/workspace/${name}` };
 }
 
 export class SubmissionController {
@@ -120,6 +142,11 @@ export class SubmissionController {
 					);
 				} catch (error) {
 					await rm(attemptRoot, { recursive: true, force: true });
+					if (error instanceof ArtifactError) {
+						await atomicJson(join(this.turnRoot, "last-artifact-error.json"), {
+							attemptIndex: this.attemptIndex, errors: [error.issue],
+						});
+					}
 					throw error;
 				}
 				const submissionJson = canonicalJson({ artifacts, submission });
@@ -154,10 +181,14 @@ export class SubmissionController {
 					throw new Error("submission validator returned an inconsistent decision");
 				}
 				if (this.history) await this.history.validated(decision.historySeq);
+				const report = decision.errors.length ? await reportForAgent(this.workspace, decision.errors) : undefined;
+				const feedback = report ? "Validation report: " + JSON.stringify(report) : "";
 				await atomicJson(join(attemptRoot, "validation.json"), {
 					attemptIndex: this.attemptIndex,
 					decision: decision.decision,
 					errors: decision.errors,
+					...(report && "full_report" in report
+						? { full_report: report.full_report, preview_count: report.errors.length } : {}),
 					submission,
 					submissionJson,
 					submissionDigest,
@@ -167,7 +198,7 @@ export class SubmissionController {
 				if (decision.decision === "retry") {
 					throw new Error(
 						"Submission rejected by the task validator. Repair the reported paths and resubmit. "
-						+ `Validation report: ${JSON.stringify(decision)}`,
+						+ feedback,
 					);
 				}
 				const terminal: TerminalSubmission = {
@@ -197,11 +228,12 @@ export class SubmissionController {
 						type: "text",
 						text: decision.decision === "accept"
 							? accepted
-							: "Submission rejected and the turn is closed.",
+							: "Submission rejected and the turn is closed. " + feedback,
 					}],
 					details: {
 						submissionId: terminal.submissionId,
 						status: terminal.submissionStatus,
+						...(report ? { validation: report } : {}),
 					},
 				};
 			},
@@ -243,13 +275,15 @@ export async function snapshotSubmissionArtifacts(
 		let resolvedSource: string;
 		try {
 			resolvedSource = await realpath(sourcePath);
-		} catch {
-			throw artifactError(rule.pathPointer, "artifact_not_found", "Artifact file does not exist.");
+		} catch (error) {
+			throw artifactReadError(rule.pathPointer, error);
 		}
 		if (!isInside(workspace, resolvedSource)) {
 			throw artifactError(rule.pathPointer, "artifact_symlink_escape", "Artifact resolves outside the session workspace.");
 		}
-		const handle = await open(resolvedSource, "r");
+		const handle = await open(resolvedSource, "r").catch(error => {
+			throw artifactReadError(rule.pathPointer, error);
+		});
 		let body: Buffer;
 		try {
 			const stat = await handle.stat();
@@ -257,14 +291,17 @@ export async function snapshotSubmissionArtifacts(
 				throw artifactError(rule.pathPointer, "artifact_not_file", "Artifact path must reference a regular file.");
 			}
 			if (stat.size > rule.maxBytes) {
-				throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
+				throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact size ${stat.size} exceeds the ${rule.maxBytes}-byte limit.`);
 			}
 			body = await handle.readFile();
+		} catch (error) {
+			if (error instanceof ArtifactError) throw error;
+			throw artifactReadError(rule.pathPointer, error);
 		} finally {
 			await handle.close();
 		}
 		if (body.length > rule.maxBytes) {
-			throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact exceeds the ${rule.maxBytes}-byte limit.`);
+			throw artifactError(rule.pathPointer, "artifact_too_large", `Artifact size ${body.length} exceeds the ${rule.maxBytes}-byte limit.`);
 		}
 		const snapshotPath = resolve(
 			turnRoot,
@@ -322,13 +359,23 @@ function pointerValue(root: Record<string, unknown>, pointer: string): unknown {
 	return value;
 }
 
-function artifactError(path: string, code: string, message: string): Error {
-	return new Error(`Submission artifact rejected: ${JSON.stringify({
-		path,
-		code,
-		message,
-		hint: "Repair the artifact reference and resubmit.",
-	})}`);
+class ArtifactError extends Error {
+	constructor(readonly issue: SubmissionError) {
+		super(`Submission artifact rejected: ${JSON.stringify(issue)}`);
+	}
+}
+
+function artifactReadError(path: string, error: unknown) {
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code === "ENOENT" || code === "ENOTDIR")
+		return artifactError(path, "artifact_not_found", "Artifact file does not exist.", "Save the file in the workspace before submitting.");
+	if (code === "EACCES" || code === "EPERM")
+		return artifactError(path, "permission_artifact_read", "Artifact read permission denied.", "Check file permissions.");
+	return artifactError(path, "system_artifact_read", `Artifact read failed (${code ?? "unknown"}).`, "Check workspace storage.");
+}
+
+function artifactError(path: string, code: string, message: string, hint = "Repair the artifact reference and resubmit.") {
+	return new ArtifactError({ path, code, message, hint });
 }
 
 function isInside(root: string, value: string): boolean {

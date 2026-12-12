@@ -14,6 +14,7 @@ args:
   research-driver: pi
   research-candidates-per-branch: 128
   research-max-turns: 4096
+  bo-compute-batch-size: 32
   bo-kernel: kmer_tk
   bo-components: 1
   compute-policy: adaptive

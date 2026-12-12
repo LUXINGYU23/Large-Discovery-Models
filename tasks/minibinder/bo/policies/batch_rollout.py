@@ -10,6 +10,7 @@ from tasks.minibinder.bo.modeling.representations import ALPHABET
 from tasks.minibinder.bo.search.sequences import search
 from tasks.minibinder.bo.policies.multi_fidelity import MultiFidelityValue
 from tasks.minibinder.bo.modeling.gp import inputs
+from tasks.minibinder.bo.settings import resolve, ExperimentSettings
 
 def joint(posterior, rep, sequences, channels):
     with torch.no_grad():
@@ -44,7 +45,11 @@ def kg_batch(posterior,rep,starts,blocked,args,seed):
     nodes,weights=np.polynomial.legendre.leggauss(args.bo_mf_quadrature)
     z=ndtri((nodes+1)/2);weights=weights/2
     chosen=[];records=[]
-    for _ in range(32):
+    from tasks.minibinder.bo.settings import resolve
+    quota = resolve(args).compute_batch
+    if n < quota:
+        raise ValueError('not enough eligible computation candidates')
+    for _ in range(quota):
         scores=[]
         for i in range(n):
             if i in chosen:scores.append(-np.inf);continue
@@ -71,7 +76,7 @@ def representatives(posterior,rep,history,batch,proposals,args,seed,size=1024):
             v=torch.stack([rep.hard(s) for s in pool[start:start+64]])
             m,k=posterior.joint(inputs(v,2,vector=True));var=k.diagonal().clamp_min(1e-12)
             muvals.extend(m.tolist());ucbvals.extend((m+var.sqrt()).tolist())
-            hitvals.extend(torch.special.ndtr((m-7)/var.sqrt()).tolist())
+            hitvals.extend(torch.special.ndtr((m-resolve(args).hit_pkd)/var.sqrt()).tolist())
     order=[np.argsort(-np.asarray(v),kind='stable') for v in (muvals,ucbvals,hitvals)]
     # All historical sequences are retained when they fit; otherwise retain most recent.
     out=list(dict.fromkeys(batch+history[-128:]))
@@ -94,19 +99,20 @@ def build_problem(posterior,rep,support,batch,seen,number,args):
     seen_ids={c:{lookup[s] for s in seen[c] if s in lookup} for c in (1,2)}
     return dict(mean=mu,covariance=cov,factor=chol,jitter=jitter,size=n,batch_size=len(batch),
                 seen=seen_ids,number=number,group=args.bo_wet_group,final_policy=args.bo_final_policy,
-                quantile=args.bo_pessimistic_quantile)
+                quantile=args.bo_pessimistic_quantile, settings=resolve(args))
 
 
 def evaluate(problem,count,seed,deadline_seconds=60.,draws=None):
     """Paired complete future paths. Runtime bounded between matrix operations/paths."""
     started=time.monotonic();rng=np.random.default_rng(seed)
+    settings=problem.get('settings', ExperimentSettings())
     n=problem['size'];k=problem['batch_size'];mu=problem['mean'];cov=problem['covariance']
     if draws is None:
         latent=mu+rng.standard_normal((count,len(mu)))@problem['factor'].T
-        noise=rng.standard_normal((count,6,n));cn=rng.standard_normal((count,k))
+        noise=rng.standard_normal((count,len(settings.rounds),n));cn=rng.standard_normal((count,k))
     else:latent,noise,cn=draws
     options=dict(seen=problem['seen'],group=problem['group'],final_policy=problem['final_policy'],
-                 pessimistic_quantile=problem['quantile'])
+                 pessimistic_quantile=problem['quantile'], schedule=settings.rounds, hit_pkd=settings.hit_pkd)
     results=[]
     for index in range(count):
         if time.monotonic()-started>deadline_seconds:raise TimeoutError('rollout estimation exceeded 60 seconds; not zero gain')
@@ -115,7 +121,7 @@ def evaluate(problem,count,seed,deadline_seconds=60.,draws=None):
         a=trajectory(direct,latent[index],noise[index],n,problem['number'],**options)
         b=trajectory(after,latent[index],noise[index],n,problem['number'],**options)
         ah=sum(a['purified_hits_by_round'].values());bh=sum(b['purified_hits_by_round'].values())
-        results.append(dict(index=index,gain_hits=bh-ah,gain_fraction=(bh-ah)/96,
+        results.append(dict(index=index,gain_hits=bh-ah,gain_fraction=(bh-ah)/settings.purified_slots,
                             direct=a,computed=b))
     elapsed=time.monotonic()-started
     if elapsed>deadline_seconds:raise TimeoutError('rollout deadline exceeded')
