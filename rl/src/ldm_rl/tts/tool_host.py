@@ -165,8 +165,19 @@ class RemoteToolHost:
                 meta["sandbox_id"] = existing.sandbox_id
                 return {"sandbox_id": existing.sandbox_id, "image": existing.image, "layout": existing.layout, "opened_at": existing.opened_at, "reseeded": False}
             reseeded, spec, sid, prov = self._has_prior_turn_record(request.profile_id, request.turn_id), self.spec_for(request.profile_id), None, self.provider
+            def _setup_opened(p_obj, s_id):
+                inputs = self.mounts.get("/workspace/inputs")
+                with (nullcontext(inputs) if inputs is not None else tempfile.TemporaryDirectory()) as inp:
+                    applied_out = TaskLayout.apply(p_obj, s_id, layout=self.layout, workspace_seed=host_ws if host_ws.is_dir() else None,
+                                                   inputs=Path(inp), extra={g: p for g, p in self.mounts.items() if g != "/workspace/inputs"})
+                mk = p_obj.exec(s_id, "mkdir -p /ldm/tmp", timeout_sec=60)
+                if mk.timed_out or mk.exit_code != 0:
+                    raise SandboxError(mk.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
+                return applied_out, p_obj.working_dir(s_id)
+
             try:
-                if self.standby_pool is not None:
+                from_standby = self.standby_pool is not None
+                if from_standby:
                     with self._lock:
                         if self._remaining_opens is not None:
                             self._remaining_opens = max(0, self._remaining_opens - 1)
@@ -185,14 +196,27 @@ class RemoteToolHost:
                     self._created_sids.add(sid)
                     self._sid_providers[sid] = prov
                     _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
-                meta["sandbox_id"], inputs = sid, self.mounts.get("/workspace/inputs")
-                with (nullcontext(inputs) if inputs is not None else tempfile.TemporaryDirectory()) as inp:
-                    applied = TaskLayout.apply(prov, sid, layout=self.layout, workspace_seed=host_ws if host_ws.is_dir() else None,
-                                               inputs=Path(inp), extra={g: p for g, p in self.mounts.items() if g != "/workspace/inputs"})
-                mk = prov.exec(sid, "mkdir -p /ldm/tmp", timeout_sec=60)
-                if mk.timed_out or mk.exit_code != 0:
-                    raise SandboxError(mk.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
-                session = _ProfileSandbox(sid, spec.image, applied, prov.working_dir(sid), host_ws, read_only, _now())
+                meta["sandbox_id"] = sid
+                try:
+                    applied, wd = _setup_opened(prov, sid)
+                except (SandboxError, OSError) as setup_exc:
+                    if not from_standby:
+                        raise
+                    logger.warning("standby tool sandbox %s failed setup (%s); retrying with fresh sandbox", sid, setup_exc)
+                    if self._try_kill(sid):
+                        with self._lock:
+                            self._created_sids.discard(sid)
+                            self._sid_providers.pop(sid, None)
+                    sid = None
+                    prov = self.provider
+                    sid = prov.create(self.spec_for(request.profile_id))
+                    with self._lock:
+                        self._created_sids.add(sid)
+                        self._sid_providers[sid] = prov
+                        _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
+                    meta["sandbox_id"] = sid
+                    applied, wd = _setup_opened(prov, sid)
+                session = _ProfileSandbox(sid, spec.image, applied, wd, host_ws, read_only, _now())
                 with self._lock:
                     _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
                     self._sessions[request.profile_id] = session

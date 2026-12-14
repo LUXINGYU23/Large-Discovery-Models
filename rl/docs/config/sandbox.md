@@ -58,10 +58,11 @@ gateway: {listen: "0.0.0.0:8900", url: "http://reachable-host:8900"}
 ```
 
 `sandbox.scorer_pool` controls scorer sandbox reuse (optional; defaults to
-`mode: ephemeral` for backward compatibility). Setting `mode: warm_http` runs an
-authenticated HTTP/1.1 scoring daemon inside reusable exclusive single-job warm
-scorer sandboxes, bounded by a global physical cap `max_total_sandboxes` (default
-`4`, covering both warm workers and ephemeral fallbacks). Additional options:
+`mode: warm_http`, set `mode: ephemeral` to opt out). In `warm_http` mode, an
+authenticated HTTP/1.1 scoring daemon is injected at startup into reusable
+exclusive single-job warm scorer sandboxes, bounded by a global physical cap
+`max_total_sandboxes` (defaults to `scheduler.slots.scorer`, or `4` if unset,
+covering both warm workers and ephemeral fallbacks). Additional options:
 `idle_ttl_sec` (default `180`), `max_jobs_per_sandbox` (default `300`),
 `life_margin_sec` (default `180`), `ephemeral_memory_threshold_gb` (default
 `20`), `daemon_port` (default `18080`), `max_body_bytes` (default `16777216`),
@@ -70,13 +71,15 @@ Cases with embedded shell mount paths, payloads exceeding `max_body_bytes`,
 `memory_gb >= ephemeral_memory_threshold_gb`, or pre-dispatch bootstrap failures
 automatically fall back to ephemeral execution under the same physical cap.
 
-`sandbox.standby_pool` controls single-use pre-warmed agent standboxes
-(optional; defaults to `enabled: false`). When `enabled: true`, untouched agent
-sandboxes are prefetched up to `target_standby` (default `2`), aged out after
-`standby_ttl_sec` (default `120`), created with extra lifetime slack
-(`life_margin_min`, default `5`), transferred once per episode or TTS leaf, and
-never reused. Both pools are lazily initialized by `open_deployment`, shared
-across `RunContext`, and closed in `cli.py` `finally` and `atexit`.
+`sandbox.standby_pool` controls single-use pre-warmed agent sandboxes
+(optional; defaults to `enabled: true` with demand-driven `default_prefetch: 0`,
+set `enabled: false` to opt out). When enabled and pending same-image demand is
+reported, untouched agent sandboxes are prefetched up to `target_standby`
+(default `2`), aged out after `standby_ttl_sec` (default `120`), created with
+extra lifetime slack (`life_margin_min`, default `5`), transferred once per
+episode or TTS leaf, and never reused. Both pools are lazily initialized by
+`open_deployment` (creating zero sandboxes/threads until used), shared across
+`RunContext`, and closed in `cli.py` `finally` and `atexit`.
 
 A new provider implements `SandboxProvider` in `base.py`, including idempotent
 cleanup and binary-safe file operations, and is selected by `build_provider`.

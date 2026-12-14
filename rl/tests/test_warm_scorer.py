@@ -844,15 +844,40 @@ def test_context_lifecycle_open_deployment_cli_finally_backend_and_tts_wiring(tm
         ctx.warm_scorer_pool.close()
         ctx.standby_pool.close()
 
-    # Default mode without scorer_pool remains ephemeral SandboxScorerRunner.
-    eph_deploy = {
+    # Default mode without scorer_pool/standby_pool uses warm_http + demand-driven standby_pool (default_prefetch=0).
+    default_deploy = {
+        "scheduler": {"slots": {"episode": 2, "campaign": 1, "scorer": 6}},
         "sandbox": {
             "scorer_profile": "scorer",
             "providers": {"p": {"type": "docker"}},
             "profiles": {"scorer": {"provider": "p", "cpu": 2, "memory": "4Gi"}},
-        }
+        },
+    }
+    default_runner = build_scorer_runner(Execution(scorer="sandbox"), default_deploy)
+    try:
+        assert isinstance(default_runner, WarmServiceScorerRunner)
+        assert default_runner.pool.max_total_sandboxes == 6
+    finally:
+        default_runner.pool.close()
+
+    # Explicit opt-out restores ephemeral SandboxScorerRunner and disables standby_pool.
+    eph_deploy = {
+        **default_deploy,
+        "sandbox": {
+            **default_deploy["sandbox"],
+            "scorer_pool": {"mode": "ephemeral"},
+            "standby_pool": {"enabled": False},
+        },
     }
     assert isinstance(build_scorer_runner(Execution(scorer="sandbox"), eph_deploy), SandboxScorerRunner)
+    optout_path = tmp_path / "deploy_optout.yaml"
+    optout_path.write_text(
+        yaml.safe_dump({**deploy_cfg, "sandbox": {**deploy_cfg["sandbox"], "scorer_pool": {"mode": "ephemeral"}, "standby_pool": {"enabled": False}}}),
+        encoding="utf-8",
+    )
+    opt_ctx, _ = runtime.open_deployment(optout_path)
+    assert opt_ctx.warm_scorer_pool is None
+    assert opt_ctx.standby_pool is None
 
     # 2. LocalDockerBackend close task passes warm_pool and caps scorer_parallel to max_total_sandboxes.
     seen_close: dict = {}
@@ -1306,3 +1331,132 @@ def test_reap_idle_holds_cap_while_killing_expired_workers(tmp_path):
     finally:
         allow_kill.set()
         pool.close()
+
+
+def test_post_send_drop_retries_only_with_matching_boot_id_and_poll_survives_5_blips(tmp_path, monkeypatch):
+    """Concurrency resilience: same boot_id + not_found proves never-received (safe retry); changed boot_id stays ambiguous; poll tolerates 5 blips."""
+    from ldm_rl.cases.warm_scorer import _PostSendError, _WarmWorker
+
+    monkeypatch.setattr("ldm_rl.cases.warm_scorer.time.sleep", lambda _: None)
+    ledger = tmp_path / "boot-ledger.jsonl"
+    deploy = _deploy_cfg(ledger, max_total=2)
+    profile = deploy["sandbox"]["profiles"]["scorer"]
+    grader = tmp_path / "boot_grader.py"
+    grader.write_text(
+        "import json, pathlib, sys\n"
+        "pathlib.Path(sys.argv[2]).write_text(json.dumps({'status': 'succeeded', 'metrics': {'objective': 1.0}}))\n",
+        encoding="utf-8",
+    )
+
+    # 1. POST /v1/jobs drops with _PostSendError before reaching daemon; poll with SAME boot_id confirms not_found -> retries cleanly and succeeds!
+    class _RetryOnceClient:
+        def __init__(self, base_url, secret):
+            self.real = _DaemonHttpClient(base_url, secret)
+            self.dropped_once = False
+            self.post_calls = 0
+
+        def request(self, method, path, payload=None, *, raw_body=None, timeout=30.0):
+            if method == "POST" and path == "/v1/jobs":
+                self.post_calls += 1
+                if not self.dropped_once:
+                    self.dropped_once = True
+                    raise _PostSendError("stale keep-alive RemoteDisconnected")
+            return self.real.request(method, path, payload, raw_body=raw_body, timeout=timeout)
+
+        def close(self):
+            self.real.close()
+
+    backend = _InProcessDaemonSandbox(tmp_path / "sb_boot_ok")
+    clients: list[_RetryOnceClient] = []
+
+    def _mk_client(url, sec):
+        c = _RetryOnceClient(url, sec)
+        clients.append(c)
+        return c
+
+    pool = WarmScorerPool(deploy, provider_factory=lambda n, d: backend, client_factory=_mk_client, register_atexit=False)
+    try:
+        runner = WarmServiceScorerRunner(pool, profile, "delta", deploy, max_retries=2)
+        cand = tmp_path / "cand_ok.json"
+        cand.write_text('{"x": 1}\n', encoding="utf-8")
+        out_dir = tmp_path / "out_ok"
+        out_dir.mkdir()
+        rc = runner.run(
+            "logical-scorer",
+            [(cand, "/input/candidate.json", True), (out_dir, "/output", False)],
+            [sys.executable, str(grader), "/input/candidate.json", "/output/report.json"],
+            30.0,
+            {},
+        )
+        assert rc == 0
+        assert clients[0].post_calls == 2
+        assert len(backend.created_sids) == 1  # Same healthy warm sandbox reused!
+    finally:
+        pool.close()
+
+    # 2. If boot_id CHANGED (daemon restarted) and poll returns not_found, NEVER replay -> ambiguous=True!
+    class _RestartedClient:
+        def request(self, method, path, payload=None, *, raw_body=None, timeout=30.0):
+            if method == "GET" and path == "/v1/health":
+                return 200, {"ok": True, "boot_id": "boot-old", "capabilities": {"shm_mb": 64, "tmp_exec": True}}
+            if method == "POST" and path == "/v1/jobs":
+                raise _PostSendError("connection reset after send")
+            if method == "POST" and path == "/v1/jobs/poll":
+                jid = payload["job_ids"][0]
+                return 200, {"boot_id": "boot-new-after-crash", "jobs": {jid: {"state": "not_found"}}}
+            raise AssertionError(f"unexpected {method} {path}")
+
+        def close(self):
+            pass
+
+    backend2 = _InProcessDaemonSandbox(tmp_path / "sb_boot_diff")
+    pool2 = WarmScorerPool(
+        deploy,
+        provider_factory=lambda n, d: backend2,
+        client_factory=lambda u, s: _RestartedClient(),
+        register_atexit=False,
+    )
+    try:
+        runner2 = WarmServiceScorerRunner(pool2, profile, "delta", deploy, max_retries=2)
+        cand2 = tmp_path / "cand_diff.json"
+        cand2.write_text('{"x": 2}\n', encoding="utf-8")
+        out2 = tmp_path / "out_diff"
+        out2.mkdir()
+        with pytest.raises(ScorerInfraError) as exc_info:
+            runner2.run(
+                "logical-scorer",
+                [(cand2, "/input/candidate.json", True), (out2, "/output", False)],
+                [sys.executable, str(grader), "/input/candidate.json", "/output/report.json"],
+                30.0,
+                {},
+            )
+        assert exc_info.value.ambiguous is True
+        assert len(backend2.created_sids) == 1  # Refused to replay!
+    finally:
+        pool2.close()
+
+    # 3. _poll_until_terminal survives 5 consecutive transient transport/503 blips and returns done on 6th attempt.
+    class _FlakyPollClient:
+        def __init__(self):
+            self.n = 0
+
+        def request(self, method, path, payload=None, *, raw_body=None, timeout=30.0):
+            assert path == "/v1/jobs/poll"
+            self.n += 1
+            if self.n <= 3:
+                raise _PostSendError(f"blip {self.n}")
+            if self.n <= 5:
+                return 503, {"error": "tunnel busy"}
+            return 200, {"boot_id": "b1", "jobs": {"j-flaky": {"state": "done", "exit_code": 0, "timed_out": False, "output_files": {}}}}
+
+        def close(self):
+            pass
+
+    pool3 = WarmScorerPool(deploy, provider_factory=lambda n, d: backend, register_atexit=False)
+    try:
+        runner3 = WarmServiceScorerRunner(pool3, profile, "delta", deploy)
+        w = _WarmWorker("delta", ("img", 1, "1Gi", 0, None, None), "sid-f", backend, "http://x", "sec", _FlakyPollClient(), 0.0, 0.0, 60, boot_id="b1")
+        job = runner3._poll_until_terminal(w, "j-flaky", timeout_sec=60.0)
+        assert job["state"] == "done" and job["exit_code"] == 0
+    finally:
+        pool3.close()

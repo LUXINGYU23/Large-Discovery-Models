@@ -189,3 +189,45 @@ def test_exec_inlines_small_output_without_read(monkeypatch):
     monkeypatch.setattr(provider, "read", fail_read)
     res = provider.exec("s1", "echo hi", timeout_sec=10)
     assert (res.exit_code, res.stdout, res.stderr) == (0, b'{"ok": true}', b"")
+
+
+def test_concurrency_transient_429_503_retries_with_backoff_and_excludes_quota(monkeypatch):
+    from ldm_rl.sandbox.base import SandboxCreateError
+
+    provider = DeltaCliSandbox()
+    sleeps = []
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", sleeps.append)
+
+    # 3 consecutive concurrent rate-limit / 503 / connection reset failures recover on 4th attempt.
+    replies = iter([
+        (7, {"ok": False, "error": {"type": "api", "message": "HTTP 429 too many requests"}}),
+        (7, {"ok": False, "error": {"type": "api", "message": "503 service temporarily unavailable"}}),
+        (7, {"ok": False, "error": {"type": "api", "message": "connection reset by peer"}}),
+        (0, {"ok": True, "data": {"sandbox_id": "s-burst"}}),
+    ])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(replies))
+    assert provider.create(SandboxSpec("img", 2, "4Gi")) == "s-burst"
+    assert len(sleeps) == 3
+
+    # Quota/tier limit containing 429 must STILL fail fast without retrying.
+    calls = []
+    monkeypatch.setattr(
+        provider,
+        "_call",
+        lambda *a, **kw: calls.append(1) or (7, {"ok": False, "error": {"code": "TIER_MAX_SANDBOXES", "message": "429 quota"}}),
+    )
+    with pytest.raises(SandboxCreateError) as exc:
+        provider.create(SandboxSpec("img", 2, "4Gi"))
+    assert exc.value.retryable is False
+    assert len(calls) == 1
+
+    # Expose retries both frpc download failures and 503 gateway blips.
+    exp_replies = iter([
+        (7, {"ok": False, "error": {"type": "api", "message": "frpc download failed"}}),
+        (7, {"ok": False, "error": {"type": "api", "message": "503 bad gateway"}}),
+        (0, {"ok": True, "data": {"public_url": "http://1.2.3.4:18080"}}),
+    ])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(exp_replies))
+    assert provider.expose("s-burst", 18080) == "http://1.2.3.4:18080"
+    from ldm_rl.sandbox.base import unregister
+    unregister(provider, "s-burst")

@@ -769,3 +769,57 @@ def test_undeclared_demand_defaults_to_zero_prefetch_no_wasted_standby(tmp_path)
         pool.close()
     created, killed = _ledger_pairs(ledger)
     assert len(created) == 1 and created == killed
+
+
+def test_standby_setup_failure_recovers_once_on_fresh_sandbox_for_tool_host(tmp_path):
+    """If a standby-claimed sandbox dies before TaskLayout.apply, RemoteToolHost kills it and recovers once on a fresh sandbox."""
+    from ldm_rl.sandbox.base import SandboxGone
+
+    class _FlakyStandbyBackend(_TtsFakeSandbox):
+        def __init__(self, root: Path):
+            super().__init__(root)
+            self.fail_sid: str | None = None
+
+        def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
+            if sandbox_id == self.fail_sid:
+                raise SandboxGone(f"standby {sandbox_id} expired before setup")
+            return super().exec(sandbox_id, command, timeout_sec=timeout_sec, cancel=cancel)
+
+    backend = _FlakyStandbyBackend(tmp_path / "sb")
+    ledger = tmp_path / "recover-ledger.jsonl"
+    sb_prov = LedgerProvider(backend, "delta", ledger, owner="test")
+    pool = StandbySandboxPool(target_standby=1, standby_ttl_sec=120.0, reaper_interval_sec=60.0, register_atexit=False)
+    try:
+        spec = SandboxSpec(image="agent:v1", cpu=2, memory="4Gi", max_life_min=30)
+        pool.set_demand(spec, "delta", 1, provider_factory=lambda: sb_prov)
+        _wait_until(lambda: pool.stats()["ready"] == 1)
+        # Mark the prefetched standby sandbox as dead right before open().
+        dead_sid = backend.created_sids[0]
+        backend.fail_sid = dead_sid
+
+        artifact_root = tmp_path / "artifacts"
+        ws = artifact_root / "ws"
+        ws.mkdir(parents=True)
+        inputs = tmp_path / "inputs"
+        inputs.mkdir()
+        host = RemoteToolHost(
+            sb_prov,
+            lambda pid: spec,
+            {"user": "root", "readonly": "bind_mount", "egress": "open"},
+            artifact_root=artifact_root,
+            mounts={"/workspace/inputs": inputs},
+            standby_pool=pool,
+            standby_provider_name="delta",
+            expected_opens=1,
+        )
+        try:
+            res = host(_tool_req("leaf_01", "open", {"workspace": "ws"}))
+            assert res["sandbox_id"] != dead_sid
+            assert dead_sid in backend.killed
+        finally:
+            host.close()
+    finally:
+        pool.close()
+    assert backend.sandboxes == {}
+    created, killed = _ledger_pairs(ledger)
+    assert len(created) == 2 and sorted(created) == sorted(killed)

@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import os
+import random
 import secrets
 import select
 import tempfile
@@ -55,10 +56,14 @@ class _WarmBootstrapError(RuntimeError):
         self.fallback_ephemeral = bool(fallback_ephemeral)
 
 
+class _NotReceivedRetryError(RuntimeError):
+    """Same live daemon process (matching boot_id) proved the job was never received."""
+
+
 class _DaemonHttpClient:
     """Direct no-proxy HTTP/1.1 Keep-Alive client with HMAC-SHA256 request signing."""
 
-    def __init__(self, base_url: str, secret: str) -> None:
+    def __init__(self, base_url: str, secret: str, *, idle_keepalive_sec: float = 25.0) -> None:
         parts = urlsplit(base_url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise ValueError(f"invalid warm scorer URL: {base_url!r}")
@@ -68,7 +73,9 @@ class _DaemonHttpClient:
         self.port = parts.port or (443 if parts.scheme == "https" else 80)
         self.base_path = parts.path.rstrip("/")
         self.secret = secret
+        self.idle_keepalive_sec = max(0.0, float(idle_keepalive_sec))
         self._conn: http.client.HTTPConnection | None = None
+        self._last_activity_at: float = 0.0
 
     def close(self) -> None:
         conn = self._conn
@@ -95,7 +102,10 @@ class _DaemonHttpClient:
             return True
 
     def _ensure_connected(self, timeout: float) -> http.client.HTTPConnection:
-        if self._conn is not None and self._is_idle_socket_stale(self._conn):
+        if self._conn is not None and (
+            (self.idle_keepalive_sec > 0.0 and time.monotonic() - self._last_activity_at > self.idle_keepalive_sec)
+            or self._is_idle_socket_stale(self._conn)
+        ):
             self.close()
         if self._conn is None:
             conn = self._new_connection(timeout)
@@ -158,6 +168,8 @@ class _DaemonHttpClient:
 
         if should_close:
             self.close()
+        else:
+            self._last_activity_at = time.monotonic()
 
         if not raw:
             return status, {}
@@ -184,6 +196,7 @@ class _WarmWorker:
     last_used_at: float
     max_life_min: int
     capabilities: dict[str, Any] = field(default_factory=dict)
+    boot_id: str | None = None
     jobs_done: int = 0
     dirty: bool = False
 
@@ -577,6 +590,8 @@ class WarmScorerPool:
 
             health = self._wait_for_health(client, sid)
             capabilities = dict(health.get("capabilities") or {})
+            raw_boot_id = health.get("boot_id")
+            boot_id = str(raw_boot_id) if isinstance(raw_boot_id, str) and raw_boot_id else None
             now = self._clock()
             return _WarmWorker(
                 provider_name=provider_name,
@@ -590,6 +605,7 @@ class WarmScorerPool:
                 last_used_at=now,
                 max_life_min=spec.max_life_min,
                 capabilities=capabilities,
+                boot_id=boot_id,
             )
         except BaseException as exc:
             if client is not None:
@@ -821,7 +837,7 @@ class WarmServiceScorerRunner:
     ) -> dict[str, Any]:
         deadline = time.monotonic() + float(timeout_sec) + 60.0
         consecutive_errors = 0
-        max_transport_retries = 3
+        max_transport_retries = 6
         first_try = True
         last_transport_error: str | None = None
 
@@ -897,7 +913,8 @@ class WarmServiceScorerRunner:
                         sandbox_id=worker.sid,
                         job_id=job_id,
                     ) from exc
-                time.sleep(min(0.2 * consecutive_errors, max(0.0, deadline - time.monotonic())))
+                backoff = min(5.0, 0.5 * (2 ** (consecutive_errors - 1))) * random.uniform(0.8, 1.2)
+                time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
                 continue
 
             if status in (502, 503, 504):
@@ -911,7 +928,8 @@ class WarmServiceScorerRunner:
                         sandbox_id=worker.sid,
                         job_id=job_id,
                     )
-                time.sleep(min(0.2 * consecutive_errors, max(0.0, deadline - time.monotonic())))
+                backoff = min(5.0, 0.5 * (2 ** (consecutive_errors - 1))) * random.uniform(0.8, 1.2)
+                time.sleep(min(backoff, max(0.0, deadline - time.monotonic())))
                 continue
 
             if status != 200:
@@ -940,7 +958,18 @@ class WarmServiceScorerRunner:
                 continue
             if state in scorer_daemon.TERMINAL_STATES:
                 return job
-            # e.g. state == "not_found" after ambiguous POST or daemon restart -> never replay!
+            # If POST reply was lost, but the EXACT SAME live daemon process (matching boot_id)
+            # confirms job_id is not_found, it mathematically never entered submit() -> safe to retry!
+            if (
+                initial_transport_fail
+                and state == "not_found"
+                and worker.boot_id
+                and data.get("boot_id") == worker.boot_id
+            ):
+                raise _NotReceivedRetryError(
+                    f"warm scorer {worker.sid} (boot_id={worker.boot_id}) confirmed job {job_id} was never received"
+                )
+            # Otherwise (daemon restarted or missing boot_id) -> never replay!
             worker.dirty = True
             raise ScorerInfraError(
                 f"warm scorer {worker.sid} could not recover job {job_id} (state={state!r})",
@@ -1092,12 +1121,29 @@ class WarmServiceScorerRunner:
                             job_id=job_id,
                         )
 
-                job = self._poll_until_terminal(
-                    worker,
-                    job_id,
-                    timeout_sec=float(seconds),
-                    initial_transport_fail=post_ambiguous,
-                )
+                try:
+                    job = self._poll_until_terminal(
+                        worker,
+                        job_id,
+                        timeout_sec=float(seconds),
+                        initial_transport_fail=post_ambiguous,
+                    )
+                except _NotReceivedRetryError as exc:
+                    if attempt < self.max_retries:
+                        try:
+                            worker.client.close()
+                        except Exception:
+                            pass
+                        time.sleep(min(2.0, 0.3 * (2 ** attempt)) * random.uniform(0.8, 1.2))
+                        continue
+                    destroy_worker = True
+                    destroy_reason = "destroyed"
+                    raise ScorerInfraError(
+                        str(exc),
+                        ambiguous=False,
+                        sandbox_id=worker.sid,
+                        job_id=job_id,
+                    ) from exc
 
                 try:
                     _restore_outputs(mounts, job.get("output_files") or {})

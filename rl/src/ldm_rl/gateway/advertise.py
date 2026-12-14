@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import random
 import subprocess
 import time
 
@@ -11,14 +12,14 @@ from aiohttp import web
 from ldm_rl._util import atomic_write
 
 
-def expose(cli_bin, sandbox_id, port, *, attempts=3):
+def expose(cli_bin, sandbox_id, port, *, attempts=4):
     for i in range(attempts):
         try:
             return json.loads(subprocess.run([cli_bin, "sandbox", "expose", sandbox_id, "--port", str(port)], check=True, capture_output=True, text=True).stdout)["data"]["public_url"]
         except (subprocess.CalledProcessError, ValueError, KeyError):
             if i == attempts - 1:
                 raise
-            time.sleep(0.5 * (i + 1))
+            time.sleep(min(5.0, 0.5 * (2 ** i)) * random.uniform(0.75, 1.25))
 def publish_url(app, deploy, port, expose_callback=expose):
     cfg, adv = deploy["gateway"], deploy["gateway"].get("advertise") or {"mode": "static"}
     if (mode := adv.get("mode", "static")) not in ("static", "sandbox_expose") or (mode == "sandbox_expose" and not cfg.get("access_token_file")):

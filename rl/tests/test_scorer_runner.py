@@ -169,7 +169,12 @@ def test_factory_and_adapter_infra(monkeypatch):
     provider = FakeSandboxProvider()
     monkeypatch.setattr(scorer_module, "build_provider", lambda name, deploy: provider)
     deploy = {"sandbox": {"scorer_profile": "scorer", "profiles": {"scorer": {"provider": "p", "cpu": 2, "memory": "4Gi"}}}}
-    assert build_scorer_runner(Execution(scorer="sandbox", profile="ignored"), deploy).provider is provider
+    from ldm_rl.cases.warm_scorer import WarmServiceScorerRunner
+    warm_runner = build_scorer_runner(Execution(scorer="sandbox", profile="ignored"), deploy)
+    assert isinstance(warm_runner, WarmServiceScorerRunner)
+    warm_runner.pool.close()
+    eph_deploy = {"sandbox": {**deploy["sandbox"], "scorer_pool": {"mode": "ephemeral"}}}
+    assert build_scorer_runner(Execution(scorer="sandbox", profile="ignored"), eph_deploy).provider is provider
     case = load_case(Path("src/ldm_rl/cases/dev_d085/case.yaml"))
     adapter = CaseAdapter(case)
     failure = ScorerInfraError("offline")

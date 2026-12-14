@@ -15,12 +15,14 @@ map_image = lambda logical_image, provider_name, deploy: load_sandbox_config(dep
 
 def load_scorer_pool_config(deploy: dict | None) -> dict:
     raw = dict(load_sandbox_config(deploy).get("scorer_pool") or {})
-    mode = str(raw.get("mode", "ephemeral"))
+    mode = str(raw.get("mode", "warm_http"))
     if mode not in ("ephemeral", "warm_http"):
         raise ValueError(f"unknown sandbox.scorer_pool.mode: {mode!r}")
+    sched_slots = ((deploy or {}).get("scheduler") or {}).get("slots") or {}
+    default_max = int(sched_slots.get("scorer", 4)) if "scorer" in sched_slots else 4
     return {
         "mode": mode,
-        "max_total_sandboxes": max(1, int(raw.get("max_total_sandboxes", 4))),
+        "max_total_sandboxes": max(1, int(raw.get("max_total_sandboxes", default_max))),
         "idle_ttl_sec": max(1.0, float(raw.get("idle_ttl_sec", 180.0))),
         "max_jobs_per_sandbox": max(1, int(raw.get("max_jobs_per_sandbox", 300))),
         "life_margin_sec": max(0.0, float(raw.get("life_margin_sec", 180.0))),
@@ -37,12 +39,12 @@ def load_standby_pool_config(deploy: dict | None) -> dict:
     raw = dict(load_sandbox_config(deploy).get("standby_pool") or {})
     max_total = raw.get("max_total_standby")
     return {
-        "enabled": bool(raw.get("enabled", False)),
+        "enabled": bool(raw.get("enabled", True)),
         "target_standby": max(0, int(raw.get("target_standby", 2))),
         "standby_ttl_sec": max(0.0, float(raw.get("standby_ttl_sec", 120.0))),
         "life_margin_min": max(0, int(raw.get("life_margin_min", 5))),
         "reaper_interval_sec": max(0.05, float(raw.get("reaper_interval_sec", 5.0))),
-        "default_prefetch": max(0, int(raw.get("default_prefetch", 1))),
+        "default_prefetch": max(0, int(raw.get("default_prefetch", 0))),
         "max_total_standby": None if max_total is None else max(0, int(max_total)),
     }
 

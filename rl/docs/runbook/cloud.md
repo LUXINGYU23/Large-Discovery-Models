@@ -34,12 +34,13 @@ images plus an external object store (Aliyun OSS):
 
 All agent sandboxes are strictly single-use and destroyed immediately upon
 completion (`RemoteToolHost.close()` for TTS leaves and `SandboxEpisodeRunner`
-`finally`). By default scorer sandboxes are also ephemeral; optionally enabling
-`sandbox.scorer_pool.mode: warm_http` reuses exclusive 1-job-at-a-time warm
-scorer sandboxes (authenticated via per-sandbox HMAC-SHA256) with automatic
-ephemeral fallback, idle TTL reaping, and `cli.py` `finally` + `cloud_flow.sh`
-`sandbox reap` teardown. Optionally enabling `sandbox.standby_pool.enabled: true`
-hides agent cold-start latency via a single-use pre-warmed standby pool.
+`finally`). By default, `sandbox.scorer_pool.mode: warm_http` reuses exclusive
+1-job-at-a-time warm scorer sandboxes (authenticated via per-sandbox
+HMAC-SHA256) with automatic ephemeral fallback, idle TTL reaping, and `cli.py`
+`finally` + `cloud_flow.sh` `sandbox reap` teardown; `sandbox.standby_pool.enabled: true`
+(demand-driven, `default_prefetch: 0`) hides agent cold-start latency via a
+single-use pre-warmed standby pool. Set `scorer_pool.mode: ephemeral` or
+`standby_pool.enabled: false` in `deploy.yaml` to opt out.
 
 ## 1. Prerequisites on the trusted control host
 
@@ -316,11 +317,18 @@ python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote 
   `stdout`/`stderr` (`<= 4096 B`) in `result_summary` to avoid extra `read`
   round-trips. Commands with `timeout_sec > 60` (scorer and long agent commands)
   use `run-bg --wait --cancel-on-timeout`.
-- **Transient network retries**: idempotent `delta-cli` calls (`create` with
-  `--idempotency-key`, `working-directory`, `write`, `read`, `stat`, `expose`,
-  `kill`) and pre-connect `exec` DNS/TCP dial failures automatically retry up to
-  3 times. Post-connect network interruptions during `exec` raise
-  `SandboxUnknownState` rather than blindly re-executing.
+- **Transient concurrency & network retries**: idempotent `delta-cli` calls
+  (`create` with `--idempotency-key`, `working-directory`, `write`, `read`,
+  `stat`, `expose`, `kill`) and pre-connect `exec` DNS/TCP dial failures
+  automatically retry up to 4 times with jittered exponential backoff (covering
+  network errors, `429`/`502`/`503`/`504`, rate limits, and `frpc` download
+  glitches while excluding quota errors). Warm scorer `POST /v1/jobs` drops
+  verify daemon `boot_id` via `/v1/jobs/poll` and safely retry only when the
+  exact same live daemon confirms `not_found`, while poll loops tolerate up to
+  6 consecutive transient transport/5xx errors. Post-connect `exec` or unknown
+  warm-daemon disconnects raise `SandboxUnknownState` / `ScorerInfraError(ambiguous=True)`
+  rather than blindly re-executing. Standby-claimed agent sandboxes that fail
+  pre-run setup automatically recover once on a fresh sandbox.
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
   `options ndots:5` into `/etc/resolv.conf`, causing external lookups
   (`delta-cli`, OSS, provider APIs) to try multiple search domains first.

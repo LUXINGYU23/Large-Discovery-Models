@@ -53,15 +53,16 @@ verify:
 #   runtime: {pi: {mode: image}}
 #   scorer_profile: task-cpu
 #   scorer_pool:
-#     mode: ephemeral                # ephemeral (default) | warm_http
-#     max_total_sandboxes: 4         # global physical cap across warm + ephemeral fallback
+#     mode: warm_http                # warm_http (default) | ephemeral
+#     max_total_sandboxes: 4         # global physical cap across warm + ephemeral fallback (defaults to scheduler.slots.scorer or 4)
 #     idle_ttl_sec: 180              # reap idle warm scorer sandboxes after TTL
 #     max_jobs_per_sandbox: 300      # recycle warm sandbox after N completed jobs
 #     life_margin_sec: 180           # require timeout_sec + margin remaining lifetime
 #     ephemeral_memory_threshold_gb: 20
 #   standby_pool:
-#     enabled: false                 # single-use pre-warmed agent standby pool
+#     enabled: true                  # single-use pre-warmed agent standby pool (default: true, demand-driven)
 #     target_standby: 2
 #     standby_ttl_sec: 120
 #     life_margin_min: 5
+#     default_prefetch: 0
 #   ledger: "{data_root}/sandbox/ledger.jsonl"

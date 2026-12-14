@@ -97,6 +97,37 @@ class SandboxEpisodeRunner:
             raise ValueError(f"pi {pi_mode} mode is missing its required configuration")
         sb_spec = SandboxSpec.from_profile(sb_prof, mapped_img, min_life_min=(wall_limit + 600) / 60, key=f"ep-{uuid.uuid4().hex[:16]}")
         t0, sid, applied_layout, exc_type, pi_ver, failure_detail, finished = time.monotonic(), None, None, None, None, None, False
+        def _prepare_sandbox(prov, s_id):
+            with tempfile.TemporaryDirectory() as sroot:
+                seed, pi_dir = Path(sroot) / "seed", Path(sroot) / "pi-agent"
+                seed.mkdir()
+                pi_dir.mkdir()
+                shutil.copyfile(task / "environment/AGENTS.md", seed / "AGENTS.md")
+                shutil.copytree(task / "environment/ldm-resources", seed / ".ldm-resources")
+                write_json(pi_dir / "models.json", custom_models_json(base_url, provider.api, pi_models_entry(model)))
+                shutil.copyfile(task / "environment/ldm-agent/settings.json", pi_dir / "settings.json")
+                layout_out = TaskLayout.apply(prov, s_id, layout=layout, workspace_seed=seed, inputs=task / "environment/inputs",
+                                              extra={"/opt/ldm-agent": task / "environment/ldm-agent"}, writable=("/logs/agent", "/tmp/harbor-pi-agent"))
+                put_tree(prov, s_id, pi_dir, "/tmp/harbor-pi-agent", owner=layout_out.get("user", "root"), mode="u+rwX")
+            _checked_exec(prov, s_id, "mkdir -p /ldm/run", "failed to create /ldm/run")
+            prov.write(s_id, "/ldm/run/instruction", task / "instruction.md")
+            bin_dir = None
+            if pi_mode == "bundle":
+                prov.write(s_id, "/ldm/pi-bundle.tar.gz", Path(pi_cfg.get("archive") or pi_cfg["bundle"]))
+                _checked_exec(prov, s_id, "mkdir -p /opt/ldm-pi && tar -xzf /ldm/pi-bundle.tar.gz -C /opt/ldm-pi && chmod -R a+rX /opt/ldm-pi && rm -f /ldm/pi-bundle.tar.gz", "failed to extract pi bundle", timeout=600)
+                bin_dir = str(pi_cfg.get("bin_dir", "/opt/ldm-pi/bin"))
+            elif pi_mode == "bootstrap":
+                _checked_exec(prov, s_id, str(pi_cfg["command"]), "pi bootstrap failed", timeout=int(pi_cfg.get("timeout_sec", 600)))
+                bin_dir = str(pi_cfg["bin_dir"]) if pi_cfg.get("bin_dir") else None
+            base_env = TaskLayout.capture_env(prov, s_id, layout_out)
+            if bin_dir:
+                base_env["PATH"] = f"{bin_dir}:{base_env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
+            env_out = {**base_env, "LDM_MODEL_KEY": spec.endpoint.api_key, "LDM_NUDGE_MAX": nudge_max, "PI_CODING_AGENT_DIR": "/tmp/harbor-pi-agent"}
+            ver = prov.exec(s_id, TaskLayout.agent_command(layout_out, "pi --version", cwd="/workspace", env=env_out), timeout_sec=60)
+            if ver.timed_out or ver.exit_code != 0 or (actual := ver.stdout.decode(errors="replace").strip()) != expected_pi:
+                raise SandboxError(f"pi version mismatch: expected {expected_pi!r}, got {ver.stdout.decode(errors='replace').strip()!r} (exit={ver.exit_code}, timed_out={ver.timed_out}, stderr={ver.stderr.decode(errors='replace').strip()!r})")
+            return layout_out, env_out, actual
+
         try:
             if pool is not None:
                 rem_after = 0
@@ -127,35 +158,21 @@ class SandboxEpisodeRunner:
                 )
             else:
                 sid = sb_prov.create(sb_spec)
-            with tempfile.TemporaryDirectory() as sroot:
-                seed, pi_dir = Path(sroot) / "seed", Path(sroot) / "pi-agent"
-                seed.mkdir()
-                pi_dir.mkdir()
-                shutil.copyfile(task / "environment/AGENTS.md", seed / "AGENTS.md")
-                shutil.copytree(task / "environment/ldm-resources", seed / ".ldm-resources")
-                write_json(pi_dir / "models.json", custom_models_json(base_url, provider.api, pi_models_entry(model)))
-                shutil.copyfile(task / "environment/ldm-agent/settings.json", pi_dir / "settings.json")
-                applied_layout = TaskLayout.apply(sb_prov, sid, layout=layout, workspace_seed=seed, inputs=task / "environment/inputs",
-                                                  extra={"/opt/ldm-agent": task / "environment/ldm-agent"}, writable=("/logs/agent", "/tmp/harbor-pi-agent"))
-                put_tree(sb_prov, sid, pi_dir, "/tmp/harbor-pi-agent", owner=applied_layout.get("user", "root"), mode="u+rwX")
-            _checked_exec(sb_prov, sid, "mkdir -p /ldm/run", "failed to create /ldm/run")
-            sb_prov.write(sid, "/ldm/run/instruction", task / "instruction.md")
-            bin_dir = None
-            if pi_mode == "bundle":
-                sb_prov.write(sid, "/ldm/pi-bundle.tar.gz", Path(pi_cfg.get("archive") or pi_cfg["bundle"]))
-                _checked_exec(sb_prov, sid, "mkdir -p /opt/ldm-pi && tar -xzf /ldm/pi-bundle.tar.gz -C /opt/ldm-pi && chmod -R a+rX /opt/ldm-pi && rm -f /ldm/pi-bundle.tar.gz", "failed to extract pi bundle", timeout=600)
-                bin_dir = str(pi_cfg.get("bin_dir", "/opt/ldm-pi/bin"))
-            elif pi_mode == "bootstrap":
-                _checked_exec(sb_prov, sid, str(pi_cfg["command"]), "pi bootstrap failed", timeout=int(pi_cfg.get("timeout_sec", 600)))
-                bin_dir = str(pi_cfg["bin_dir"]) if pi_cfg.get("bin_dir") else None
-            base_env = TaskLayout.capture_env(sb_prov, sid, applied_layout)
-            if bin_dir:
-                base_env["PATH"] = f"{bin_dir}:{base_env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
-            env = {**base_env, "LDM_MODEL_KEY": spec.endpoint.api_key, "LDM_NUDGE_MAX": nudge_max, "PI_CODING_AGENT_DIR": "/tmp/harbor-pi-agent"}
-            ver = sb_prov.exec(sid, TaskLayout.agent_command(applied_layout, "pi --version", cwd="/workspace", env=env), timeout_sec=60)
-            if ver.timed_out or ver.exit_code != 0 or (actual := ver.stdout.decode(errors="replace").strip()) != expected_pi:
-                raise SandboxError(f"pi version mismatch: expected {expected_pi!r}, got {ver.stdout.decode(errors='replace').strip()!r} (exit={ver.exit_code}, timed_out={ver.timed_out}, stderr={ver.stderr.decode(errors='replace').strip()!r})")
-            pi_ver = actual
+            try:
+                applied_layout, env, pi_ver = _prepare_sandbox(sb_prov, sid)
+            except (SandboxError, OSError) as setup_exc:
+                if pool is None:
+                    raise
+                logger.warning("standby episode sandbox %s failed pre-run setup (%s); retrying with fresh sandbox", sid, setup_exc)
+                try:
+                    sb_prov.kill(sid)
+                except (SandboxError, OSError) as kill_exc:
+                    logger.warning("failed to kill broken standby sandbox %s: %s", sid, kill_exc)
+                sid = None
+                sb_prov = build_provider(prov_name, ctx.deploy)
+                fresh_spec = SandboxSpec.from_profile(sb_prof, mapped_img, min_life_min=(wall_limit + 600) / 60, key=f"ep-{uuid.uuid4().hex[:16]}")
+                sid = sb_prov.create(fresh_spec)
+                applied_layout, env, pi_ver = _prepare_sandbox(sb_prov, sid)
             pi_cmd = "unset SHLVL && mkdir -p /logs/agent/pi/sessions && " + pi_print_command(model.id, model.thinking, skills, "/logs/agent/pi/sessions", "/logs/agent/pi.txt")
             try:
                 eres = sb_prov.exec(sid, f"{TaskLayout.agent_command(applied_layout, pi_cmd, cwd='/workspace', env=env)} < /ldm/run/instruction", timeout_sec=wall_limit)

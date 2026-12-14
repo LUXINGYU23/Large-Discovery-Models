@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import random
 import shlex
 import subprocess
 import tempfile
@@ -27,6 +28,10 @@ from .transfer import get_tree, put_tree
 _PROXY = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
 _NET = lambda rc, res: rc == 6 or (res.get("error") or {}).get("type") == "network"
 _PRE_NET = lambda rc, res: _NET(rc, res) and any(t in str((res.get("error") or {}).get("message") or "").lower() for t in ("dial tcp", "lookup ", "no such host"))
+_TRANSIENT_TOKENS = ("429", "502", "503", "504", "TOO MANY", "RATE LIMIT", "TEMPORARILY UNAVAILABLE", "CONNECTION RESET", "BROKEN PIPE", "TIMEOUT", "EOF")
+_NON_RETRYABLE_TOKENS = ("TIER_", "SUBACCOUNT_")
+_TRANSIENT = lambda rc, res: (_NET(rc, res) or (rc not in (0, 5) and any(t in (txt := json.dumps(res.get("error") or {}).upper()) for t in _TRANSIENT_TOKENS) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)))
+_BACKOFF = lambda attempt: min(5.0, 0.5 * (2 ** attempt)) * random.uniform(0.75, 1.25)
 _EXEC_SH = 'mkdir -p {q}; ( {cmd}\n) >{q}/out 2>{q}/err; rc=$?; os=$(stat -c %s {q}/out); es=$(stat -c %s {q}/err); ob=""; eb=""; if command -v base64 >/dev/null 2>&1; then [ "$os" -gt 0 ] && [ "$os" -le 4096 ] && ob=$(base64 {q}/out | tr -d "\\n"); [ "$es" -gt 0 ] && [ "$es" -le 4096 ] && eb=$(base64 {q}/err | tr -d "\\n"); fi; printf \'{{"rc":%d,"out":%d,"err":%d,"out_b64":"%s","err_b64":"%s"}}\\n\' "$rc" "$os" "$es" "$ob" "$eb"'
 class DeltaCliSandbox:
     def __init__(self, cli_bin="delta-cli", *, bypass_proxy=False, no_proxy=None):
@@ -58,12 +63,13 @@ class DeltaCliSandbox:
             raise SandboxError(f"cannot start sandbox CLI: {exc}") from exc
         except (ValueError, UnicodeDecodeError) as exc:
             raise SandboxError(f"sandbox CLI returned invalid JSON (exit {p.returncode})") from exc
-    def _call_retry(self, args, *, timeout=120, attempts=3, retry_on=_NET, cancel=None):
+    def _call_retry(self, args, *, timeout=120, attempts=4, retry_on=_TRANSIENT, cancel=None):
         for i in range(attempts):
             rc, res = self._call(args, timeout=timeout, cancel=cancel)
             if rc is None or i == attempts - 1 or not retry_on(rc, res):
                 return rc, res
-            if cancel.wait(0.5 * (i + 1)) if cancel is not None else (time.sleep(0.5 * (i + 1)) and False):
+            delay = _BACKOFF(i)
+            if cancel.wait(delay) if cancel is not None else (time.sleep(delay) and False):
                 return None, {}
     @staticmethod
     def _check(rc, res):
@@ -77,15 +83,15 @@ class DeltaCliSandbox:
         raise SandboxError(str(err) or f"sandbox CLI exited {rc}")
     def create(self, spec):
         args = ["create", "--image-name", spec.image, "--cpu", spec.cpu, "--memory", spec.memory, "--gpu", spec.gpu, "--max-life", spec.max_life_min, "--ready-timeout", spec.ready_timeout_sec, f"--shared-workspace={str(spec.shared_workspace).lower()}", "--idempotency-key", spec.key or uuid.uuid4().hex, *(["--gpu-mem", spec.gpu_mem] if spec.gpu_mem is not None else []), *(["--gpu-type", spec.gpu_type] if spec.gpu_type is not None else [])]
-        for i in range(3):
+        for i in range(4):
             rc, res = self._call(args, timeout=spec.ready_timeout_sec + 60)
             if rc == 0 and res.get("ok"):
                 return register(self, sid := res["data"]["sandbox_id"]) or sid
             err, txt = (e := res.get("error") or {}), json.dumps(e).upper()
-            retryable = (bool((err.get("details") or {}).get("retryable")) or "NOT CACHED" in txt or _NET(rc, res)) and not any(t in txt for t in ("TIER_", "SUBACCOUNT_"))
-            if not retryable or i == 2:
+            retryable = (bool((err.get("details") or {}).get("retryable")) or "NOT CACHED" in txt or _TRANSIENT(rc, res)) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)
+            if not retryable or i == 3:
                 raise SandboxCreateError(str(err), retryable=retryable)
-            time.sleep(0.5 * (i + 1))
+            time.sleep(_BACKOFF(i))
     def _stream(self, sid, path, summary, timed_out, tmp, name):
         if not timed_out and isinstance(b := summary.get(f"{name}_b64"), str) and b:
             return base64.b64decode(b)
@@ -119,7 +125,7 @@ class DeltaCliSandbox:
         with tempfile.TemporaryDirectory() as tmp:
             return ExecResult(None if timed_out else summary["rc"], self._stream(sandbox_id, path, summary, timed_out, tmp, "out"), self._stream(sandbox_id, path, summary, timed_out, tmp, "err"), timed_out, time.monotonic() - t0)
     def read(self, sandbox_id, path, target):
-        rc, res = self._call_retry(["read", sandbox_id, "--path", path, "--output", target := Path(target)], retry_on=lambda r, d: r == 12 or _NET(r, d))
+        rc, res = self._call_retry(["read", sandbox_id, "--path", path, "--output", target := Path(target)], retry_on=lambda r, d: r == 12 or _TRANSIENT(r, d))
         if rc == 12:
             raise SandboxTransferError(str(res.get("error")))
         if (data := self._check(rc, res)).get("size") == 0 and not data.get("digest_verified"):
@@ -140,7 +146,7 @@ class DeltaCliSandbox:
             except SandboxError:
                 if i == 3:
                     raise
-                time.sleep(0.5 * (i + 1))
+                time.sleep(_BACKOFF(i))
         unregister(self, sandbox_id)
     working_dir = lambda self, sandbox_id: self._check(*self._call_retry(["working-directory", sandbox_id]))["path"]
     write = lambda self, sandbox_id, path, source: self._check(*self._call_retry(["write", sandbox_id, "--path", path, "--source", source]))
@@ -148,7 +154,7 @@ class DeltaCliSandbox:
     pull = lambda self, sandbox_id, source, target: get_tree(self, sandbox_id, source, target)
     def expose(self, sandbox_id, port):
         def _retry_expose(rc, res):
-            if _NET(rc, res):
+            if _TRANSIENT(rc, res):
                 return True
             msg = str((res.get("error") or {}).get("message") or "").lower()
             return "frpc" in msg or "download failed" in msg

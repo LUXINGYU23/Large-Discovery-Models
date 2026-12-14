@@ -373,6 +373,7 @@ class JobManager:
         self._dirty = False
         self._draining = False
         self._start_time = time.monotonic()
+        self._boot_id = secrets.token_hex(16)
 
     def _snapshot_tmp(self):
         try:
@@ -396,6 +397,7 @@ class JobManager:
             return {
                 "ok": True,
                 "pid": os.getpid(),
+                "boot_id": self._boot_id,
                 "uptime_sec": round(time.monotonic() - self._start_time, 3),
                 "jobs_total": self._jobs_total,
                 "busy": self._active_job_id is not None,
@@ -745,7 +747,7 @@ class JobManager:
                 self._cond.wait(timeout=remaining)
 
             result = {jid: self._format_job_unlocked(jid) for jid in job_ids}
-            return 200, {"jobs": result}
+            return 200, {"boot_id": self._boot_id, "jobs": result}
 
     def delete(self, job_id):
         with self._cond:
