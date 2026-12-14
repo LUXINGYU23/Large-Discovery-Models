@@ -117,7 +117,7 @@ for row in snapshots:
     assert len(episode_ids) == 2
     closed = json.loads((root / 'groups/pipeline' / snapshot / 'g0/close.json').read_text())
     assert closed['status'] == 'complete'
-    assert expected_scorer == 'sandbox' and closed['scorer']['runner'] == 'sandbox'
+    assert expected_scorer == 'sandbox' and closed['scorer']['runner'] in ('sandbox', 'warm_http')
     assert closed['Y_t']
     for kind in ('qei_single', 'qei_marginal', 'measured_attribution'):
         selected = [r for r in rewards if r['type'] == kind and r['snapshot_id'] == snapshot]

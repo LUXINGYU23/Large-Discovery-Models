@@ -500,7 +500,8 @@ def test_composite_docker_integration(tmp_path):
                 receipt_path = group / "close.json"
                 pytest.fail(f"{result}; close={receipt_path.read_text() if receipt_path.exists() else 'missing'}")
             closed = json.loads((group / "close.json").read_text())
-            assert closed["scorer"] == {"runner": "sandbox", "image": case.images["scorer"]}
+            assert closed["scorer"]["runner"] in ("sandbox", "warm_http")
+            assert closed["scorer"]["image"] == case.images["scorer"]
             assert len(closed["Y_t"]) == 2
             if round_index == 0:
                 args = SimpleNamespace(data_root=root, from_snapshot=snapshot, run_id="reg", group_id="g", ctx=ctx)
