@@ -1,6 +1,6 @@
 """Persistent main researcher and snapshot-forked proposal branches.
 
-Only this adapter knows Pi. Neither it nor its guests have an evaluation client.
+Only this adapter knows Pi. Guests access authorized design tools through a host bridge.
 """
 import json
 import os
@@ -301,7 +301,7 @@ def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeou
                 status='repair_pending'))
 
 
-def candidate_validator(branch_root, context, count, accepted):
+def candidate_validator(branch_root, context, count, accepted, artifact_lookup=None):
     """Validate in the same critical section as cross-branch admission."""
     lock = threading.RLock()
     receipt_path = branch_root/'validated-candidates.json'
@@ -330,7 +330,7 @@ def candidate_validator(branch_root, context, count, accepted):
                 if (review and allow_partial and isinstance(payload, dict) and set(payload) == {'candidates'}
                         and isinstance(payload['candidates'], list)):
                     valid, issues = inspect_candidates(payload['candidates'], count=count,
-                                                       blocked=blocked, accepted_elsewhere=other)
+                                                       blocked=blocked, accepted_elsewhere=other, artifact_lookup=artifact_lookup)
                     if not valid:
                         raise SubmissionIssues(issues)
                     kept = valid[:count]
@@ -344,7 +344,7 @@ def candidate_validator(branch_root, context, count, accepted):
                     atomic_json_write(branch_root/'admissions'/f'{request.turn_id}.json', audit)
                 else:
                     rows = validate_candidate_payload(payload, count=count, blocked=blocked,
-                                                      accepted_elsewhere=other)
+                                                      accepted_elsewhere=other, artifact_lookup=artifact_lookup)
                     if review:
                         return HarnessSubmissionValidation('retry', request.validation_errors)
                 branch = [dict(r, branch=request.profile_id) for r in rows]
@@ -394,7 +394,8 @@ class PiResearcher:
             return SKILLS.parent
         pinned = json.loads(manifest.read_text(encoding='utf-8'))
         for assets in dict.fromkeys([SKILLS.parent, *([Path(prior)] if prior else [])]):
-            if (all(x.get('sha256') == file_sha256(assets/'research.mjs') for x in pinned['toolExtensions'])
+            if (all(x.get('sha256') == file_sha256(assets/'research.mjs') for x in pinned['toolExtensions']
+                    if 'get_public_observations' in x.get('toolNames',[]))
                     and all(s.get('sha256') == directory_sha256(assets/'skills/minibinder-research')
                             for p in pinned['profiles'] for s in p['skills'])):
                 return assets
@@ -433,8 +434,30 @@ class PiResearcher:
                           web_enabled=main and self.web_enabled and (public_context or {}).get('phase') == 'target_review'))
         extension = self.assets(root)/'research.mjs'
         tools = ('get_public_observations', 'get_gp_recommendation', 'get_research_status')
+        design_stack = None
+        design_extensions, design_mounts = (), ()
+        if getattr(self.args, 'protein_design_backends', []):
+            from contextlib import ExitStack
+            from tasks.minibinder.protein_tools.agent import DesignTools
+            from tasks.minibinder.protein_tools.catalog import TOOLS, schemas
+            from tasks.minibinder.core.simulation_bridge import simulation_socket
+            from ldm_tts.hub.client import HubClient
+            design_stack = ExitStack()
+            bridge = DesignTools(HubClient(self.args.hub_url), self.args.campaign_id,
+                                 public_context or {}, root)
+            socket = design_stack.enter_context(simulation_socket(bridge))
+            design_dir = root/'design-extension'; design_dir.mkdir(exist_ok=True)
+            design_extension = SKILLS.parent/'protein-design.mjs'
+            (design_dir/'protein-design.mjs').write_bytes(design_extension.read_bytes())
+            atomic_json_write(design_dir/'schemas.json', schemas())
+            design_extensions = (HarnessToolExtension(Path('/task_design_tools/protein-design.mjs'),
+                                  file_sha256(design_extension), TOOLS),)
+            design_mounts = ((design_dir, '/task_design_tools', True), (socket.parent, '/design_worker', False))
         budgets = {'read':24, 'write':24, 'bash':16, 'web_search':0, 'web_fetch':0,
                    **{tool:8 for tool in tools}}
+        if design_stack is not None:
+            # Output attempts are enforced centrally; read/poll calls do not spend generation slots.
+            budgets.update({name: max(32, self.args.protein_design_budget*4) for name in TOOLS})
         overrides = p.get('research_tool_budgets', {})
         if (not isinstance(overrides, dict) or set(overrides)-{'read','write','bash'}
                 or any(type(value) is not int or value < 1 for value in overrides.values())):
@@ -447,7 +470,7 @@ class PiResearcher:
             seed=self.args.seed, submission_contract=contract, base_url=p['base_url'], model=p['model'],
             guest_runtime=PiGuestRuntime(**p['guest_runtime']), thinking=p.get('thinking', 'off'),
             context7_enabled=False, force_first_tool_call=False,
-            tool_extensions=(HarnessToolExtension(Path('/task_tools/research.mjs'), file_sha256(extension), tools),),
+            tool_extensions=(HarnessToolExtension(Path('/task_tools/research.mjs'), file_sha256(extension), tools),) + design_extensions,
             limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets,
                                  bash_timeout_seconds=self.execution['bash_timeout_seconds']),
             provider_request_body={'max_output_tokens':p['max_output_tokens']}, fork_sources=sources or {})
@@ -458,9 +481,12 @@ class PiResearcher:
                              'LDM_PI_ADD_BASH_TIMEOUT_ON_RESUME':'1'}
         command = pi_sidecar_command(root, p['sidecar_image'], cache_root=Path(p['cache_root']), environment=migration_env,
                                      mounts=((self.assets(root)/'skills', '/task_skills', True),
-                                             (extension, '/task_tools/research.mjs', True)))
+                                             (extension, '/task_tools/research.mjs', True)) + design_mounts)
         client = HarnessClient(command, api_key=credential(p), config=config,
                                response_timeout_seconds=p['turn_seconds']+60)
+        if design_stack is not None:
+            from tasks.minibinder.protein_tools.agent import AttachedTools
+            client = AttachedTools(client, design_stack)
         if main:
             return MainSessionClient(client, self.root/'main-cursor.json', (public_context or {}).get('history', []), research_protocol=True)
         return client
@@ -546,7 +572,13 @@ class PiResearcher:
             max_validation_attempts=SUBMISSIONS_PER_TURN)
         count = self.settings.branch_candidates
         accepted = {}
-        validate = candidate_validator(branch_root, context, count, accepted)
+        artifact_lookup = None
+        if getattr(self.args,'protein_design_backends',[]):
+            from tasks.minibinder.protein_tools.agent import DesignTools
+            from ldm_tts.hub.client import HubClient
+            bridge = DesignTools(HubClient(self.args.hub_url),self.args.campaign_id,context,branch_root)
+            artifact_lookup = lambda identity: bridge.dispatch('get_artifact',{'artifact_id':identity})
+        validate = candidate_validator(branch_root, context, count, accepted, artifact_lookup)
         turns = []
         for role in ROLES:
             source = prepared['sources'][role]
@@ -561,7 +593,10 @@ class PiResearcher:
                     'Before submission parse the saved file, verify exactly required_count distinct legal sequences '
                     'and all required metadata. Repair missing entries before submitting. '
                     'Use existing artifact references or an empty list. Submit with submit_candidates. '
-                    'No evaluation requests are permitted from a proposal branch.'}
+                    + ('Use enabled protein design tools within the allocated design budget. '
+                     'Do not submit formal ipSAE or laboratory evaluations from a proposal branch.'
+                     if getattr(self.args, 'protein_design_backends', []) else
+                     'No evaluation requests are permitted from a proposal branch.')}
             turns.append(HarnessTurn(role, f'{role}_expansion_{context["expansion_index"]}', context['expansion_index'],
                 source.history_cursor, len(context['history']), canonical_sha256(context['history'][source.history_cursor:]),
                 json.dumps(payload)))

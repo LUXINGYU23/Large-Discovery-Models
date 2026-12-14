@@ -253,6 +253,7 @@ def execute_job(directory, *, resident=None):
     with stage_lock(directory / "worker.lock"):
         if terminal.exists():
             return
+        request = {}
         try:
             request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
             start = time.monotonic()
@@ -264,6 +265,10 @@ def execute_job(directory, *, resident=None):
                 evaluate_receipt = provider.evaluate_receipt
                 result = evaluate_receipt(Path(request["artifacts"]), Path(request["private_artifacts"]),
                                           request["spec"], request["route"], **kwargs)
+            elif request['route']['provider'] == 'local.protein_design':
+                from tasks.minibinder.protein_tools.provider import evaluate as design
+                result = design(Path(request['artifacts']), request['spec'], request['route'])
+                result['elapsed_s'] = time.monotonic() - start
             else:
                 result = evaluate(Path(request["artifacts"]), request["spec"], request["route"], resident=resident)
                 result["elapsed_s"] = time.monotonic() - start
@@ -272,8 +277,16 @@ def execute_job(directory, *, resident=None):
             traceback.print_exc()
             if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
                 print(exc.stderr, file=sys.stderr)
+            message = "Local evaluation failed; see the worker log"
+            if (isinstance(request, dict) and isinstance(request.get('route'), dict)
+                    and request['route'].get('provider') == 'local.protein_design'):
+                from tasks.minibinder.protein_tools.provider import DesignExecutionError
+                if isinstance(exc, DesignExecutionError):
+                    message = str(exc)
+                elif isinstance(exc, subprocess.TimeoutExpired):
+                    message = 'Design backend exceeded its execution timeout; no accepted artifact was produced.'
             atomic_json_write(terminal, {"failure": "timeout" if isinstance(exc, subprocess.TimeoutExpired) else "execution_error",
-                                         "message": "Local evaluation failed; see the worker log"})
+                                         "message": message})
 
 
 def main():

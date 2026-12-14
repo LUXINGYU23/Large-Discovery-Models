@@ -224,9 +224,9 @@ async function refreshTools(cursor){
  document.querySelectorAll('[data-tool-detail]').forEach(button=>button.onclick=safe(async()=>{
  const id=button.dataset.toolDetail, result=await api('tool-requests/'+encodeURIComponent(id));
  if(page==='tools')$('#tools-detail').innerHTML=panel(esc(id),table(['候选','状态','产物与关联评估','结果或错误'],
- result.jobs.map(job=>tr([esc(job.candidate_id),show[job.status]||esc(job.status),
- [job.structure_id,job.artifact_ref,job.report_ref,job.evaluation_ref].filter(Boolean).map(esc).join('<br>'),
- `<pre>${esc(pretty(job.error??job.affinity_prediction??job.compute_score??job.physical_executions??''))}</pre>`]))));
+ result.jobs.map(job=>tr([esc(job.candidate_id||job.design?.backend||'生成任务'),show[job.status]||esc(job.status),
+ [job.artifact_id,job.structure_id,job.artifact_ref,job.report_ref,job.evaluation_ref].filter(Boolean).map(esc).join('<br>'),
+ `<pre>${esc(pretty(job.error??job.design??job.affinity_prediction??job.compute_score??job.physical_executions??''))}</pre>`]))));
  }));
 }
 setTimeout(tick,5000);

@@ -494,3 +494,17 @@ uv run --no-project --with playwright python scripts/check_hub_comparison.py \
 沿用执行器 `validate/start/poll/cancel` 及恢复能力声明。命令返回零不等于科学评估有效，仍需任务解析与校验。外部服务结果不明时先核对远端任务，不能无条件重复发起实验。
 
 跨机器、远程 worker、不同任务适配和通用命令／下游服务执行器不在第一版实现。LDM 始终提交候选和评价需求，不负责执行地址、命令和回传细节；评价类型、版本、单位和来源仍然可见。
+
+
+## 蛋白设计工具路由
+
+Minibinder 新增 `design_binder` 和 `design_sequence`，仍经
+`PUT /api/v1/tool-requests/{id}` 异步提交。目标来自 session 配置；生成请求不需要伪造
+输入候选或空序列。每个输出尝试建立独立执行和产物记录。
+
+- `GET /api/v1/design-tools?session_id=…`：安装状态、session 启用状态及尝试额度。
+- `GET /api/v1/design-artifacts/{id}?session_id=…`：仅返回该 session 可访问的公开设计产物。
+- 评分器、实验回执和设计产物各自保留定义；设计结果不会自动转为 GP 评分。
+
+部署 profile、原生模型兼容性及真实验收记录见
+[蛋白设计工具指南](../tasks/minibinder/protein_tools/README.md)。未安装或未验收的后端不能仅因出现在 catalog 中就宣称已调通。

@@ -30,7 +30,9 @@ def run_campaign(args):
                 "search_lengths": args.bo_search_lengths, "fit_steps": args.bo_fit_steps,
                 "compute_workers": args.bo_compute_workers, "wet_group": args.bo_wet_group,
                 "compute_cost": args.compute_cost, "entropy_samples": args.bo_entropy_samples}
-    settings.update(prior_pkd=args.bo_prior_pkd, prior_correlation=args.bo_prior_correlation,
+    settings.update(protein_design_backends=getattr(args, 'protein_design_backends', []),
+                    protein_design_budget=getattr(args, 'protein_design_budget', 0),
+                    prior_pkd=args.bo_prior_pkd, prior_correlation=args.bo_prior_correlation,
                     **sequence_prior_metadata(args),
                     prior_matrix=args.bo_prior_matrix, mf_uncertain_policy=args.mf_uncertain_policy,
                     covariance_version="separated-schur-v2", decision_version="paired-refinement-fallback-v2",

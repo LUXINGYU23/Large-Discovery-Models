@@ -39,15 +39,16 @@ def validate_candidate_payload(payload, **kwargs):
     return validate_candidates(payload['candidates'], **kwargs, initial_errors=errors)
 
 
-def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=()):
+def validate_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=(), artifact_lookup=None):
     valid, errors = inspect_candidates(items, count=count, blocked=blocked,
-                                       accepted_elsewhere=accepted_elsewhere, initial_errors=initial_errors)
+                                       accepted_elsewhere=accepted_elsewhere, initial_errors=initial_errors,
+                                       artifact_lookup=artifact_lookup)
     if errors:
         raise SubmissionIssues(errors)
     return [value for _, value in valid]
 
 
-def inspect_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=()):
+def inspect_candidates(items, *, count, blocked=(), accepted_elsewhere=None, initial_errors=(), artifact_lookup=None):
     """Return original row numbers for fully valid records, plus all diagnostics."""
     errors = list(initial_errors)
     if not isinstance(items, list):
@@ -103,6 +104,20 @@ def inspect_candidates(items, *, count, blocked=(), accepted_elsewhere=None, ini
                         errors.append(HarnessSubmissionError(f'{path}/artifact_refs/{j}', 'reference_type',
                             f'{label} artifact_refs entry {j+1} is {kind(ref)}, expected a string.',
                             'Provide a string reference or omit the invalid entry.'))
+                    elif ref.startswith(('design:', 'design-parent:')):
+                        try:
+                            if artifact_lookup is None:
+                                raise ValueError('Design artifacts are not enabled for this session')
+                            kind_, identity = ref.split(':',1)
+                            record = artifact_lookup(identity)
+                            expected = sequence if kind_ == 'design' else item.get('parent_sequence')
+                            if not expected or record.get('sequence') != expected:
+                                raise ValueError('Artifact sequence does not match '+
+                                    ('sequence' if kind_ == 'design' else 'parent_sequence')+
+                                    '; a backbone alone is not a sequence design')
+                        except ValueError as exc:
+                            errors.append(HarnessSubmissionError(f'{path}/artifact_refs/{j}', 'design_artifact_mismatch',
+                                f'{label}: {exc}', 'Use get_artifact and reference the actual output, or correct the parent reference.'))
         # Report repeated exclusions too. A malformed row alone must not displace
         # a later complete record with the same identifier during partial admission.
         if sequence is not None and (len(errors) == before or sequence in blocked or sequence in other):

@@ -40,7 +40,32 @@ Use get_public_observations, get_gp_recommendation and get_research_status to
 inspect authorized evidence. The main session finishes a decision turn with
 submit_research_action; the host then performs the requested stage and resumes
 the same research session with its outcome. Branches submit candidates.json
-through submit_candidates and cannot call an evaluator.
+through submit_candidates. Formal ipSAE and laboratory requests remain controlled
+by the main session and runtime.
+
+## Protein design tools
+
+When enabled, list_design_tools reports the installed backends and the allocated
+design budget. Research branches may use design_binder to create a target-bound
+backbone or joint design, then design_sequence to obtain sequences from a registered
+backbone. Choose the backend to test a stated hypothesis. A backbone alone is not
+a designed sequence. Never submit placeholder residues from a backbone generator.
+
+These calls return asynchronous request IDs. Poll tool_status and inspect the
+returned artifact with get_artifact. In candidates.json use `design:<artifact_id>`
+for an unchanged designed sequence, or `design-parent:<artifact_id>` when the
+artifact supplied the stated parent_sequence for a new variant. The host checks
+ownership and sequence matches. Prefix request_id labels with your research role
+to avoid collisions between branches. A transport retry reuses the same label.
+Reuse the original request_id when retrying the same operation; use a new label
+for a deliberately new experiment. Report partial failures and budget exhaustion
+without fabricating designs or silently changing the requested model.
+
+ProteinMPNN, SolubleMPNN and SolubleCaliby can redesign registered compatible
+backbones. Fixed positions are one-based binder positions. Backend scores are
+auxiliary tool evidence, not laboratory affinity measurements or automatically
+accepted GP observations. Tool-internal computation is charged to the design
+budget; formal ipSAE remains a separate main-session decision.
 
 Each branch submits exactly required_count distinct candidates in ONE complete file.
 This equals experiment.branch_candidates, NOT the wet quota or computation batch.

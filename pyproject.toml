@@ -46,7 +46,8 @@ packages = ["ldm_tts"]
 "tasks/antibody/tools/complex_screening/__init__.py" = "tasks/antibody/tools/complex_screening/__init__.py"
 "tasks/antibody/tools/complex_screening/esmfold2.py" = "tasks/antibody/tools/complex_screening/esmfold2.py"
 "tasks/antibody/tools/complex_screening/esmfold2_pae.py" = "tasks/antibody/tools/complex_screening/esmfold2_pae.py"
-"config/minibinder/model_shared.json" = "ldm_tts/hub/presets/model_shared.json"
+"tasks/antibody/tools/complex_screening/pxdesign.py" = "tasks/antibody/tools/complex_screening/pxdesign.py"
+"tasks/minibinder/repro/legacy/model_shared.json" = "ldm_tts/hub/presets/model_shared.json"
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -62,9 +63,10 @@ include = [
     "/tasks/antibody/tools/complex_screening/__init__.py",
     "/tasks/antibody/tools/complex_screening/esmfold2.py",
     "/tasks/antibody/tools/complex_screening/esmfold2_pae.py",
+    "/tasks/antibody/tools/complex_screening/pxdesign.py",
+    "/config/minibinder/research_protein_tools.yaml",
     "/config/hub/structure-tools.example.json",
     "/config/hub/rosetta-simulation.example.json",
     "/config/hub/prodigy-supernatant.example.json",
-    "/config/minibinder/model_shared.json",
     "/pyproject.toml",
 ]

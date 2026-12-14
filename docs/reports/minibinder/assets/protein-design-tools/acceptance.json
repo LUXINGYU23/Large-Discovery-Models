@@ -1,0 +1,1034 @@
+{
+  "date": "2026-12-14",
+  "target": "il7ra-7opb-public-benchmark-v1",
+  "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214",
+  "requests": [
+    {
+      "request_id": "real-rfd3-1",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-d331a734c035b8aab134e09b",
+      "evaluation": "design.binder.rfd3",
+      "status": "failed",
+      "backend": "rfd3",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-pxdesign-1",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-59026a4a81cbf699a24429aa",
+      "evaluation": "design.binder.pxdesign",
+      "status": "failed",
+      "backend": "pxdesign",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-boltzgen-1",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-b1fbd941cfee7143899b78d3",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 56.565087442751974,
+      "physical_executions": [
+        {
+          "elapsed_s": 54.22302862955257,
+          "id": "design:02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "real-rfd3-2",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-2484abc07f824ef05b32b8b3",
+      "evaluation": "design.binder.rfd3",
+      "status": "completed",
+      "backend": "rfd3",
+      "artifact_id": "3eb2b1c0d016acdbeb4b13809ef34c83ccff48be4b251bb383f92d3553366599",
+      "length": 60,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 45.938060434069484,
+      "physical_executions": [
+        {
+          "elapsed_s": 43.15811465587467,
+          "id": "design:3eb2b1c0d016acdbeb4b13809ef34c83ccff48be4b251bb383f92d3553366599",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "real-proteinmpnn-1",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-2f947c34084f954b6b0294bb",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "failed",
+      "backend": "proteinmpnn",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-solublempnn-1",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-47ec04dd2fcfa88e2ba57e72",
+      "evaluation": "design.sequence.solublempnn",
+      "status": "failed",
+      "backend": "solublempnn",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-proteinmpnn-2",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-d44de5505cb03b41395604d6",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "failed",
+      "backend": "proteinmpnn",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-solublempnn-2",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-53c336018003a8c0559b138c",
+      "evaluation": "design.sequence.solublempnn",
+      "status": "failed",
+      "backend": "solublempnn",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-pxdesign-2",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-4feb86ab1ff0fcc1a9004d23",
+      "evaluation": "design.binder.pxdesign",
+      "status": "completed",
+      "backend": "pxdesign",
+      "artifact_id": "9996f9bc962194e66f6bc6269c1297b0aaeff13c0e57bf3f3ad0a5655b12d922",
+      "length": 60,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 85.17815062962472,
+      "physical_executions": [
+        {
+          "elapsed_s": 84.6005752729252,
+          "id": "design:9996f9bc962194e66f6bc6269c1297b0aaeff13c0e57bf3f3ad0a5655b12d922",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v2-boltzgen-1",
+      "session_id": "design-tools-acceptance-v2",
+      "job_id": "design-tools-acceptance-v2.compute.design-b1fbd941cfee7143899b78d3",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": null,
+      "cache_hit": true,
+      "reused_stages": [],
+      "elapsed_s": 0,
+      "physical_executions": [
+        {
+          "elapsed_s": 54.22302862955257,
+          "id": "design:02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v2-genie3-1",
+      "session_id": "design-tools-acceptance-v2",
+      "job_id": "design-tools-acceptance-v2.compute.design-51e9d41f7585271fb43fa562",
+      "evaluation": "design.binder.genie3",
+      "status": "failed",
+      "backend": "genie3",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "real-proteinmpnn-3",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-bec98e3b812337690e659f71",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "completed",
+      "backend": "proteinmpnn",
+      "artifact_id": "148f9aa65073ce5b7f72151b838491948b3f16b2d6ed2b80cac657b4d5d80a8c",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 10.627236682921648,
+      "physical_executions": [
+        {
+          "elapsed_s": 10.588601524941623,
+          "id": "design:148f9aa65073ce5b7f72151b838491948b3f16b2d6ed2b80cac657b4d5d80a8c",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "real-solublempnn-3",
+      "session_id": "design-tools-acceptance",
+      "job_id": "design-tools-acceptance.compute.design-127c019b8e6d7191ea2449af",
+      "evaluation": "design.sequence.solublempnn",
+      "status": "completed",
+      "backend": "solublempnn",
+      "artifact_id": "2c12c13fa1ff4d0fde9278c7f3429646830f75f9064a9baac09e97537dfc3b8e",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 10.648513265885413,
+      "physical_executions": [
+        {
+          "elapsed_s": 10.613350231200457,
+          "id": "design:2c12c13fa1ff4d0fde9278c7f3429646830f75f9064a9baac09e97537dfc3b8e",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v2-genie3-2",
+      "session_id": "design-tools-acceptance-v2",
+      "job_id": "design-tools-acceptance-v2.compute.design-08a2fd53ba4aaffce0f20f82",
+      "evaluation": "design.binder.genie3",
+      "status": "failed",
+      "backend": "genie3",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "v3-boltzgen-1",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-b1fbd941cfee7143899b78d3",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": null,
+      "cache_hit": true,
+      "reused_stages": [],
+      "elapsed_s": 0,
+      "physical_executions": [
+        {
+          "elapsed_s": 54.22302862955257,
+          "id": "design:02ddfc0f0ac907ffe6597ef8bc84ec2c0d1aad79532f5b99a6a678fc5a1c761b",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v3-caliby-1",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-ae206b2bf98254d2bf6e4d8a",
+      "evaluation": "design.sequence.solublecaliby",
+      "status": "completed",
+      "backend": "solublecaliby",
+      "artifact_id": "a193e42dd1b83b2c4f10a44446b689dbb192c0120cecfbfbd649c3a4c3a23673",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 27.746255496051162,
+      "physical_executions": [
+        {
+          "elapsed_s": 27.68479091534391,
+          "id": "design:a193e42dd1b83b2c4f10a44446b689dbb192c0120cecfbfbd649c3a4c3a23673",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v3-genie-3",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-a1a01b92dc4dae87b91e008b",
+      "evaluation": "design.binder.genie3",
+      "status": "completed",
+      "backend": "genie3",
+      "artifact_id": "da1d6975ff4dac7f402cf02b15078a14f1b86502033ccce398f3d455a3fb8bb8",
+      "length": 60,
+      "has_sequence": false,
+      "backbone_atoms": "CA",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 52.38780436106026,
+      "physical_executions": [
+        {
+          "elapsed_s": 51.866322975140065,
+          "id": "design:da1d6975ff4dac7f402cf02b15078a14f1b86502033ccce398f3d455a3fb8bb8",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "v3-genie-ca-sequence",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-66b65f695ea7a0eb903ac649",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "completed",
+      "backend": "proteinmpnn",
+      "artifact_id": "4782bfad2221ea224a65db232435de511e22fa8514325b59e4cba9ee35d689c7",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "CA",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 10.922137096058577,
+      "physical_executions": [
+        {
+          "elapsed_s": 10.86778880096972,
+          "id": "design:4782bfad2221ea224a65db232435de511e22fa8514325b59e4cba9ee35d689c7",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "design-a1f227edd2ef8da8456d3071a0e418e0",
+      "session_id": "protein-design-deepseek-check",
+      "job_id": "protein-design-deepseek-check.compute.design-85b9dcd02a436d07ac38609b",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "e17c9473dcbcff49cbf4c51266ef7f2ace3bb4a11a77bef133f8485b0a5388f2",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 107.38193786796182,
+      "physical_executions": [
+        {
+          "elapsed_s": 104.55375638231635,
+          "id": "design:e17c9473dcbcff49cbf4c51266ef7f2ace3bb4a11a77bef133f8485b0a5388f2",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "design-662b79414bc83c16933700a4ee0c6e76",
+      "session_id": "protein-design-deepseek-check",
+      "job_id": "protein-design-deepseek-check.compute.design-d6ada6867f46f30d00747d90",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "ba28e44eda94714905a8bf92110149bfacbf1a8db02634b1a05d9102cf2677a0",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 104.25154112419114,
+      "physical_executions": [
+        {
+          "elapsed_s": 101.25655816309154,
+          "id": "design:ba28e44eda94714905a8bf92110149bfacbf1a8db02634b1a05d9102cf2677a0",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "design-9b554f35aa262ecbf1e41bc1259e3897",
+      "session_id": "protein-design-deepseek-check",
+      "job_id": "protein-design-deepseek-check.compute.design-deac41710dfe8aecaca38df7",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "9b7981ee4ead511e6351b9cf761a861874e3b9cde5b583b2a70d77602fa0bcf1",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 104.47890708828345,
+      "physical_executions": [
+        {
+          "elapsed_s": 101.52741254400462,
+          "id": "design:9b7981ee4ead511e6351b9cf761a861874e3b9cde5b583b2a70d77602fa0bcf1",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "design-88e3e24fceaa35addec441fc127ec4fe",
+      "session_id": "protein-design-deepseek-check",
+      "job_id": "protein-design-deepseek-check.compute.design-0bf6e7ea3b55a3bf038ad2f0",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "8caecef5c171290363a5d96c3b9d3759c0a5ede5b88e37d6160194d5ea0297c3",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 104.57621907442808,
+      "physical_executions": [
+        {
+          "elapsed_s": 101.58899318100885,
+          "id": "design:8caecef5c171290363a5d96c3b9d3759c0a5ede5b88e37d6160194d5ea0297c3",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "agent-designed-ipsae-1",
+      "session_id": "protein-design-deepseek-check",
+      "job_id": "protein-design-deepseek-check.compute.e7005efdc393283327062add",
+      "evaluation": "compute.score",
+      "status": "completed",
+      "backend": null,
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 134.8393323146738,
+      "physical_executions": [
+        {
+          "elapsed_s": 133.44223561976105,
+          "id": "esmfold2:396e78fd6d7c736fabd3746f6fd3e9ffc438cc884fac4cdc60428fd4d3031508",
+          "stage": "esmfold2"
+        },
+        {
+          "elapsed_s": 0.7277678097598255,
+          "id": "ipsae:a1e12db938cfddee5db397f87c75b79beaa0147b4f022fb0a0c15ef3aee72341",
+          "stage": "ipsae"
+        }
+      ],
+      "compute_score": 0.53874,
+      "error": null
+    },
+    {
+      "request_id": "rfdiffusion-real-cpu-1",
+      "session_id": "design-rfdiffusion-cpu",
+      "job_id": "design-rfdiffusion-cpu.compute.design-23a4aa84d34b8d327451f3f6",
+      "evaluation": "design.binder.rfdiffusion",
+      "status": "failed",
+      "backend": "rfdiffusion",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "timeout",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "mpnn-batch2-fixed",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-23096db4b5fc4d7b5449d055",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "completed",
+      "backend": "proteinmpnn",
+      "artifact_id": "670aae29c9229d71fac690a3e3071aa97818a4299cc9df7c23bb7f0cde12b355",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 16.06714064301923,
+      "physical_executions": [
+        {
+          "elapsed_s": 15.959691376890987,
+          "id": "design:670aae29c9229d71fac690a3e3071aa97818a4299cc9df7c23bb7f0cde12b355",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "mpnn-batch2-fixed",
+      "session_id": "design-tools-acceptance-v3",
+      "job_id": "design-tools-acceptance-v3.compute.design-89a4a0a3a37dfb7be7a25c30",
+      "evaluation": "design.sequence.proteinmpnn",
+      "status": "completed",
+      "backend": "proteinmpnn",
+      "artifact_id": "25fca5b598993ae49d4dea0cf659f43e47e606dd99dba3969f7e38155092a80b",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 15.862985295243561,
+      "physical_executions": [
+        {
+          "elapsed_s": 15.755704688373953,
+          "id": "design:25fca5b598993ae49d4dea0cf659f43e47e606dd99dba3969f7e38155092a80b",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "complexa-real-1",
+      "session_id": "design-complexa-check",
+      "job_id": "design-complexa-check.compute.design-cd5931355fea2d72f2e2a5df",
+      "evaluation": "design.binder.proteina_complexa",
+      "status": "failed",
+      "backend": "proteina_complexa",
+      "artifact_id": null,
+      "length": null,
+      "has_sequence": false,
+      "backbone_atoms": null,
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": null,
+      "physical_executions": [],
+      "compute_score": null,
+      "error": {
+        "class": "execution_error",
+        "message": "Local evaluation failed; see the worker log"
+      }
+    },
+    {
+      "request_id": "complexa-real-2",
+      "session_id": "design-complexa-check",
+      "job_id": "design-complexa-check.compute.design-c485e0b14284461a71a5299e",
+      "evaluation": "design.binder.proteina_complexa",
+      "status": "completed",
+      "backend": "proteina_complexa",
+      "artifact_id": "01f4fa3115f2c205e31bf8693522c44e30501ffc13f2ef4832d3a396c13dbe45",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 79.68822806281969,
+      "physical_executions": [
+        {
+          "elapsed_s": 70.38086022576317,
+          "id": "design:01f4fa3115f2c205e31bf8693522c44e30501ffc13f2ef4832d3a396c13dbe45",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "boltz-physical-cache-check",
+      "session_id": "design-cache-check",
+      "job_id": "design-cache-check.compute.design-d78b7538071b6a5f99f0106c",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "958721508a9808b619d1ffe971287b9b0888115400d1122fd6402cb0d34361bc",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 96.53132266085595,
+      "physical_executions": [
+        {
+          "elapsed_s": 93.57516270922497,
+          "id": "design:958721508a9808b619d1ffe971287b9b0888115400d1122fd6402cb0d34361bc",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "boltz-physical-cache-check-repeat",
+      "session_id": "design-cache-check",
+      "job_id": "design-cache-check.compute.design-d97babcc292ca75b792aac74",
+      "evaluation": "design.binder.boltzgen",
+      "status": "completed",
+      "backend": "boltzgen",
+      "artifact_id": "958721508a9808b619d1ffe971287b9b0888115400d1122fd6402cb0d34361bc",
+      "length": 60,
+      "has_sequence": true,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": true,
+      "reused_stages": [
+        "design"
+      ],
+      "elapsed_s": 2.8498245561495423,
+      "physical_executions": [
+        {
+          "elapsed_s": 93.57516270922497,
+          "id": "design:958721508a9808b619d1ffe971287b9b0888115400d1122fd6402cb0d34361bc",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    },
+    {
+      "request_id": "rfdiffusion-real-gpu-1",
+      "session_id": "design-rfdiffusion-gpu",
+      "job_id": "design-rfdiffusion-gpu.compute.design-23a4aa84d34b8d327451f3f6",
+      "evaluation": "design.binder.rfdiffusion",
+      "status": "completed",
+      "backend": "rfdiffusion",
+      "artifact_id": "e86dbb9612131be7bdfe4cd37c718e81d5ce5eaab5780a160d0dba7defd25d83",
+      "length": 60,
+      "has_sequence": false,
+      "backbone_atoms": "N,CA,C,O",
+      "cache_hit": false,
+      "reused_stages": [],
+      "elapsed_s": 104.44816920766607,
+      "physical_executions": [
+        {
+          "elapsed_s": 103.72361049987376,
+          "id": "design:e86dbb9612131be7bdfe4cd37c718e81d5ce5eaab5780a160d0dba7defd25d83",
+          "stage": "design"
+        }
+      ],
+      "compute_score": null,
+      "error": null
+    }
+  ],
+  "agent_acceptance": [
+    {
+      "sequence": "SEEEKEFIIKLLEEKAKIAEEEGLPKAAKLYKEAIEKLKEAKTDEELEKILAELVAKANE",
+      "parent_sequence": null,
+      "hypothesis_id": "H-EXPE-1",
+      "modification": "Unchanged BoltzGen de novo 60-residue binder generated for this branch (request_id exploit_evidence_r1_boltzgen_s29, seed 29); no substitutions, no tags, no fusion, one binding module.",
+      "evidence": "Completed BoltzGen designed_complex artifact 8caecef5c171290363a5d96c3b9d3759c0a5ede5b88e37d6160194d5ea0297c3: binder chain B length 60, target chain A matches the fixed 196-aa IL-7Ralpha sequence (il7ra-7opb-public-benchmark-v1), residue mapping covers B1-B60 and A1-A196. No experimental observations exist yet (get_public_observations = []). Solubility rationale: canonical amino acids only, zero cysteines, high E/K/A/L content, no hydrophobic transmembrane-like stretch. Hypothesis: de novo helical bundle can bury the fixed IL-7Ralpha extracellular surface enough for detectable supernatant binding and later refinement to Kd <= 100 nM. Distinct seed from the earlier explore_alternatives design, as required by the duplicate_branch validator rejection.",
+      "artifact_refs": [
+        "design:8caecef5c171290363a5d96c3b9d3759c0a5ede5b88e37d6160194d5ea0297c3"
+      ],
+      "candidate_id": "research-658fab0a369ec885c139",
+      "branch": "exploit_evidence"
+    },
+    {
+      "sequence": "NPEIEEEIKELEKEIEELEKKGEELVEKADKGEPVDLEEVEEIVLKIVELKEKIEELKAS",
+      "parent_sequence": null,
+      "hypothesis_id": "H-DIS-1",
+      "modification": "De novo 60-residue boltzgen binder (seed 23, request discriminate_hypotheses_r1_boltzgen_s23), generated exactly as returned by the design backend with no sequence edits. Contrast candidate vs. the explore_alternatives seed-11 design: near-all-charged (E/K) composition with a thin hydrophobic core, testing whether boltzgen sampling of 60-aa helical bundles is a reproducible family rather than a seed-specific sample.",
+      "evidence": "Tool evidence only: boltzgen design artifact design:ba28e44eda94714905a8bf92110149bfacbf1a8db02634b1a05d9102cf2677a0 (structure_kind=designed_complex, binder_chain=B, length=60, target_chain=A, target_construct_id=il7ra-7opb-public-benchmark-v1, parent_artifact_id=null, seed=23). Task contract: supernatant rounds return binding detected/not detected, purified rounds return Kd, objective Kd <= 100 nM; no public observations yet (history_count=0). Contrast sibling: explore_alternatives seed-11 60-aa boltzgen design design:e17c9473dcbcff49cbf4c51266ef7f2ace3bb4a11a77bef133f8485b0a5388f2.",
+      "artifact_refs": [
+        "design:ba28e44eda94714905a8bf92110149bfacbf1a8db02634b1a05d9102cf2677a0"
+      ],
+      "candidate_id": "research-e0fcce88282da39424d6",
+      "branch": "discriminate_hypotheses"
+    },
+    {
+      "sequence": "SEAEREAFIQENLDLVEKFLKEIGLSDEEIKEFVEKYRAALKAEDVDGVNEIILEILDKI",
+      "parent_sequence": null,
+      "hypothesis_id": "H-EXP-1",
+      "modification": "de novo 60-aa target-conditioned BoltzGen binder (seed 11); unchanged generated sequence, no substitutions; cysteine-free helical bundle intended for IL-7Ralpha extracellular domain",
+      "evidence": "Target-conditioned BoltzGen output artifact e17c9473dcbcff49cbf4c51266ef7f2ace3bb4a11a77bef133f8485b0a5388f2 (designed_complex, target chain A = fixed 196-aa IL7RA sequence, binder chain B = 60 aa). No experimental measurements exist yet (public observations empty); web disabled. Only enabled installed binder backend was boltzgen per list_design_tools. Candidate has 0 cysteines and high charged content (E/K/R), favoring soluble expression.",
+      "artifact_refs": [
+        "design:e17c9473dcbcff49cbf4c51266ef7f2ace3bb4a11a77bef133f8485b0a5388f2"
+      ],
+      "candidate_id": "research-c9be3cade6e9eb242a8b",
+      "branch": "explore_alternatives"
+    },
+    {
+      "sequence": "SEEEILEELKKEVEEIFKNEKDIEEIKAKIQELIDKVKDKLSEEQLQELADYVLELLEKL",
+      "parent_sequence": null,
+      "hypothesis_id": "H-CHALLENGE-1",
+      "modification": "De novo target-conditioned BoltzGen 60-residue binder (seed 47, role-prefixed request challenge_assumptions_r1_boltzgen_s47); no parent, unchanged artifact sequence.",
+      "evidence": "BoltzGen designed_complex artifact design:9b7981ee4ead511e6351b9cf761a861874e3b9cde5b583b2a70d77602fa0bcf1; target chain A fixed 196-aa IL-7Ralpha, binder chain B 60 aa; no experimental data exists yet (history empty).",
+      "artifact_refs": [
+        "design:9b7981ee4ead511e6351b9cf761a861874e3b9cde5b583b2a70d77602fa0bcf1"
+      ],
+      "candidate_id": "research-0fe1f281b298e4c70579",
+      "branch": "challenge_assumptions"
+    }
+  ],
+  "tests": "...............................................................          [100%]\n63 passed in 74.93s (0:01:14)\n",
+  "disabled_backends": {
+    "freebindcraft": "User requested temporary disable; official environment driver requirement exceeds H20 driver."
+  },
+  "installed_manifest": [
+    {
+      "backend": "boltzgen",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/boltzgen.json",
+      "hashes": {
+        "checkpoint": "ac7078b3dc13064c68e0c3fd542e5bc538c33558bf6607f65e499eb336ca5e5d",
+        "inverse_checkpoint": "dd4cf108c94471bdc3a326b7b180fa3854dc019110fae780208c30b50bd56578",
+        "molecules": "3d4f56ac4262e745bb3d09cfaa19099b1d01be208122d501667b952e45521e53",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "genie3",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/genie3.json",
+      "hashes": {
+        "checkpoint": "57039afcd4e5a66e58c52ba1ece256bc311a4294a31c37fca7301dd3a4c4479e",
+        "model_config": "a01d7ad8b908e4380f45a11c8d691ccf27af3f50a9dfb209823ee99989a343e5",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "proteina_complexa",
+      "version": "618a5a0-native-single-pass-400-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/proteina_complexa.json",
+      "hashes": {
+        "checkpoint": "589db1741f29838c7961386f6b873087238c72682e56189b89e0ae02610c19e9",
+        "autoencoder": "35f8865efd269995eeaf1670e1c1085acfe2988c40abdeda8e09a0e15eb40816",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "proteinmpnn",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/proteinmpnn.json",
+      "hashes": {
+        "checkpoint": "c9cb4a671d79604111231f8dbfc7c590e06f1197453b7a6854ac6661a642f5bd",
+        "ca_checkpoint": "f28f40170e21858c5ff31ef50b6e63414ff76dc331b19f85aa8586a12031744a",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "pxdesign",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/pxdesign.json",
+      "hashes": {
+        "checkpoint": "b075867bae942dc0c6487173736922b0e2913308c1ba542d227418b6e176478d",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "rfd3",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/rfd3.json",
+      "hashes": {
+        "checkpoint": "9b3f85923e0d51e9453e15cdd2f8c666e7ce096a60577f57d11bbc54ae6d67c1",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "rfdiffusion",
+      "version": "86507b65-complex-base-dgl091-cu117-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/rfdiffusion-gpu.json",
+      "hashes": {
+        "checkpoint": "76e4e260aefee3b582bd76b77ab95d2592e64f00c51bf344968ab9239f3250bc",
+        "launcher": "7c11d6bf146ebbee298af70da0345a6fd37c70273965244f765ed3a931421205",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "solublecaliby",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/solublecaliby.json",
+      "hashes": {
+        "checkpoint": "af08ccf22b59f222b7f4442bf8fa90efec363f6474794e6c22a40043b709af3a",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    },
+    {
+      "backend": "solublempnn",
+      "version": "installed-acceptance-20261214",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/solublempnn.json",
+      "hashes": {
+        "checkpoint": "7af52d090172c230c7f0e9d21e02203f6b3a38b16db58d3c7a3960e0a9a6e31a",
+        "target": "a066bcfa8b6a85ad160d3b9fc68d9cabc4b4d3315e45b40865b9ffe37255be1e"
+      },
+      "status": "installed_not_validated"
+    }
+  ],
+  "native_environments": [
+    {
+      "backend": "boltzgen",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/boltzgen.json",
+      "source_commit": null,
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.7.1",
+        "numpy": "2.0.2",
+        "biotite": "1.8.0",
+        "boltzgen": "0.3.2"
+      }
+    },
+    {
+      "backend": "genie3",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/genie3.json",
+      "source_commit": "d77ae5ac04212ff1e8b29b585859a3244c614804",
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.7.1",
+        "numpy": "2.0.2",
+        "biotite": "1.8.0",
+        "lightning": "2.6.6",
+        "boltzgen": "0.3.2",
+        "genie3": "0.0.1"
+      }
+    },
+    {
+      "backend": "proteina_complexa",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/proteina_complexa.json",
+      "source_commit": "618a5a0b34a5b038e8c124315f395273d71537ff",
+      "version": "618a5a0-native-single-pass-400-20261214",
+      "packages": {
+        "torch": "2.7.1",
+        "numpy": "1.26.4",
+        "biotite": "1.6.0",
+        "lightning": "2.5.6",
+        "boltzgen": "0.3.2",
+        "transformers": "5.3.0"
+      }
+    },
+    {
+      "backend": "proteinmpnn",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/proteinmpnn.json",
+      "source_commit": null,
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.6.0",
+        "numpy": "1.26.4"
+      }
+    },
+    {
+      "backend": "pxdesign",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/pxdesign.json",
+      "source_commit": "f788441313c84c3074fe9596ac2433f96b15c763",
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.3.1",
+        "numpy": "1.26.3",
+        "biotite": "1.0.1",
+        "pxdesign": "0.1.0",
+        "pxdbench": "0.1.2"
+      }
+    },
+    {
+      "backend": "rfd3",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/rfd3.json",
+      "source_commit": null,
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.6.0",
+        "numpy": "1.26.4",
+        "biotite": "1.4.0",
+        "lightning": "2.6.6"
+      }
+    },
+    {
+      "backend": "rfdiffusion",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/rfdiffusion-gpu.json",
+      "source_commit": "86507b6538f51fce57b5a72477165f03999ed7ae",
+      "version": "86507b65-complex-base-dgl091-cu117-20261214",
+      "packages": {
+        "torch": "2.3.1",
+        "numpy": "1.26.3",
+        "dgl": "0.9.1.post1",
+        "biotite": "1.0.1",
+        "pxdesign": "0.1.0",
+        "pxdbench": "0.1.2"
+      }
+    },
+    {
+      "backend": "solublecaliby",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/solublecaliby.json",
+      "source_commit": "41d31560c3c73d7980d94f40f3c852b90bfab5c0",
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.7.1",
+        "numpy": "2.0.2",
+        "biotite": "1.8.0",
+        "lightning": "2.6.6",
+        "boltzgen": "0.3.2"
+      }
+    },
+    {
+      "backend": "solublempnn",
+      "profile": "/Aidata/shared/ldm/antibody-poc/runs/design-tools-integration-20261214/profiles/solublempnn.json",
+      "source_commit": null,
+      "version": "installed-acceptance-20261214",
+      "packages": {
+        "torch": "2.6.0",
+        "numpy": "1.26.4"
+      }
+    }
+  ],
+  "source_sha256": {
+    "tasks/minibinder/protein_tools/agent.py": "b0000a98c6ff1abb37d6614d0260ff581b92faf10c57e6a8358e5c2121ece53f",
+    "tasks/minibinder/protein_tools/worker.py": "be1f6bafcdf0075144a27dce7e8e60e6261f829232e7ee9f87e155a01471babb",
+    "tasks/minibinder/protein_tools/catalog.py": "f812216c68e47986190722fe9c81ace749ea3e44c9ee95b68199d6220d8b5931",
+    "tasks/minibinder/protein_tools/__init__.py": "a9ddd0fa5295c854d80a3e3b0b6ea65be2fdff3fb24d462d4a3163d3e923dc01",
+    "tasks/minibinder/protein_tools/__main__.py": "dbc6b15bae33fd72a17d094d38cc8bc7ac1482cd4ef0d986c4e4cddb60284842",
+    "tasks/minibinder/protein_tools/agent_acceptance.py": "0cae5b950d31c23bd935ae6a32c30ca5819e9410d71becae5e2f17892b26d28d",
+    "tasks/minibinder/protein_tools/advanced.py": "556765019a1f652f05fd82026dfacb95df036f46a0307afc1fd5095fd15d8aed",
+    "tasks/minibinder/protein_tools/contracts.py": "e9e398b970b4aebed9e7c4f6f38db770a93633038e1acee98af7bf06f55d4854",
+    "tasks/minibinder/protein_tools/hub.py": "7c3ca8ca6e29d81d1b8e58aef2564b2bb09d589c322c482f83149515fd0c6c83",
+    "tasks/minibinder/protein_tools/provider.py": "2dfd8f066f2646f28e95a232d009f905b674deec28465e82cc31564da0f9697d",
+    "tasks/minibinder/resources/harness/protein-design.mjs": "6ee15fc925a43bff4c32cfe272d225241ac637e578fa2f4627ef837dea712bb7",
+    "tasks/minibinder/core/real_agent.py": "470f9ae80284e66cc654e44c03d9c69bf908d3acf2135c4425439d94932d985f",
+    "tasks/minibinder/research/harness.py": "c2dafe9748a7543dba8e996ce41c8940de464afb752e6aa13d6c407bf1748eed",
+    "tasks/minibinder/structure_provider.py": "613d45ab4825348a12799d8e38022c68c66afcd66572291bc786664f53ae33d9",
+    "tasks/minibinder/hub_adapter.py": "b9a2080d3df334626f83ba96d2871654ec55cad179e3af53882be34d70086915",
+    "ldm_tts/hub/service.py": "dfd9184ec4cda62d9c0499617135eee83e5bfb2dfddc75b80faa24fe5135e86f",
+    "ldm_tts/hub/tools.py": "50870b6fb130a48f44705ab202a839b1f724adcf728951c957cf1fcf1f1069d9",
+    "pyproject.toml": "e19cb94384e9d76418b9fcfacb3f864089a8e3f5ad7dce0542684b7621d61cc7",
+    "config/minibinder/research_protein_tools.yaml": "ef75edb3db3e6a7712964867685fe5f32014e5ae82e37eb5ce53d82111e0eadd"
+  },
+  "validated_backends": [
+    "boltzgen",
+    "genie3",
+    "proteina_complexa",
+    "proteinmpnn",
+    "pxdesign",
+    "rfd3",
+    "rfdiffusion",
+    "solublecaliby",
+    "solublempnn"
+  ],
+  "deployment_bundle_sha256": "6fdbfbf3aa5a007b2381cff72b73fea82a3e19ea75f21a0737ef4885694df41f",
+  "limitations": [
+    "FreeBindCraft disabled at user request due to driver compatibility.",
+    "Native checks used 60-aa designs, not binding efficacy measurements.",
+    "BoltzGen generation+inverse-folding only; Complexa single-pass only.",
+    "No complete six-round campaign was started.",
+    "Isolated Hub on 127.0.0.1:52412; design and scoring routes only."
+  ]
+}

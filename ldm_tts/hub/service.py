@@ -79,7 +79,7 @@ class RoutedExecutor:
         job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (binding["job_id"],))
         cfg = route["config"]
         local = hub.local_oracle if route["provider"] in hub.adapter.PRIVATE_ORACLE_PROVIDERS else (
-            hub.local_compute if route["provider"] in hub.adapter.STRUCTURE_PROVIDERS else None)
+            hub.local_compute if route["provider"] in {*hub.adapter.STRUCTURE_PROVIDERS, getattr(hub.adapter, 'DESIGN_PROVIDER', None)} else None)
         if local is not None and not job["result"] and not job["failure"]:
             update = local.poll(hub, job["id"], hub.get(ref)["spec"], route)
             if update is None:
@@ -362,6 +362,9 @@ class HubService(ExperimentService):
                 route = frozen_route if frozen_route is not None else self.resolve_route(kind, spec)
                 if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.SCORE:
                     self.check_screen_budget(session, spec)
+                if spec.get('evaluation') in getattr(self.adapter, 'DESIGN_EVALUATIONS', ()):
+                    from tasks.minibinder.protein_tools.hub import admit
+                    admit(self, session, spec)
                 if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.AFFINITY:
                     structure = self.structure_owner(sid, spec["structure_id"])
                     if (any(spec[k] != structure[k] for k in ("sequence", "target_construct_id"))

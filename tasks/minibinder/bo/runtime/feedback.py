@@ -80,7 +80,9 @@ class StructureFeedback:
     def register(self, settings, schedule):
         self.client.request("POST", "/api/v1/sessions/register", {
             "id": self.args.campaign_id, "method": "sequence_bo", "run_dir": str(self.args.out_dir.resolve()),
-            "config": settings, "requirements": requirements(self.args.target_construct, schedule, compute=True)})
+            "config": {**settings, 'protein_design_budget': getattr(self.args, 'protein_design_budget', 0),
+                       'protein_design_backends': getattr(self.args, 'protein_design_backends', [])},
+            "requirements": requirements(self.args.target_construct, schedule, compute=True)})
 
     def _row(self, sequence):
         # A resumed request has a frozen ID but may have no row in the initial panel.

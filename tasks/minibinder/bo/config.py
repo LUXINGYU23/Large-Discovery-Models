@@ -3,6 +3,7 @@ import math
 from pathlib import Path
 from tasks.minibinder.core.schedule import Schedule
 from tasks.minibinder.bo.settings import resolve, DEFAULT_BRANCH_CANDIDATES, DEFAULT_COMPUTE_BATCH, DEFAULT_SUPPORT_SIZE, DEFAULT_GROUP, DEFAULT_ORACLES, DEFAULT_HIT_KD_NM
+from tasks.minibinder.protein_tools.catalog import BACKENDS
 
 
 def add_arguments(parser):
@@ -13,6 +14,10 @@ def add_arguments(parser):
     bo.add_argument('--research-driver', choices=('pi', 'fixture'))
     bo.add_argument('--research-candidates-per-branch', type=int)
     bo.add_argument('--research-max-turns', type=int)
+    parser.add_argument('--protein-design-backends', nargs='+', default=[],
+                        choices=BACKENDS)
+    parser.add_argument('--protein-design-budget', type=int, default=0,
+                        help='Session-wide design output attempts, separate from ipSAE and wet quotas')
     bo.add_argument('--bo-rollout-support-size', type=int, default=DEFAULT_SUPPORT_SIZE)
     bo.add_argument('--bo-compute-batch-size', type=int, default=DEFAULT_COMPUTE_BATCH)
     bo.add_argument('--bo-diagnostic', choices=('research', 'portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
@@ -73,6 +78,10 @@ def add_arguments(parser):
 
 
 def configure(parser, args, bo):
+    if args.protein_design_budget < 0 or (args.protein_design_backends and args.protein_design_budget == 0):
+        parser.error('Enabled protein design backends require a positive --protein-design-budget')
+    if args.protein_design_backends and not getattr(args,'hub_url',None):
+        parser.error('Protein design tools require an explicit --hub-url')
     if args.bo_diagnostic and args.method != 'sequence_bo':
         parser.error('offline rollout uses --method sequence_bo')
     if args.method == "sequence_bo":

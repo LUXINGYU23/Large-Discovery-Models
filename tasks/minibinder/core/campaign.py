@@ -284,6 +284,8 @@ def run(args, task_spec):
             if not routes["mock_enabled"] or not (synthetic or structural):
                 raise ValueError("compute search requires explicit synthetic routes or ipSAE with private PRODIGY assays")
             args.require_scored_search = structural
+        extra.update(protein_design_backends=getattr(args,'protein_design_backends',[]),
+                     protein_design_budget=getattr(args,'protein_design_budget',0))
         hub_client.request("POST", "/api/v1/sessions/register", {"id": args.campaign_id,
             "method": getattr(args, "method", "external"), "run_dir": str(directory), "config": extra,
             "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or real_agent or screen_budget))})

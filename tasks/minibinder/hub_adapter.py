@@ -13,14 +13,15 @@ from tasks.minibinder.feedback.contracts import ASSAYS, FAST, canonical_sequence
 from tasks.minibinder.prodigy_oracle import PROVIDER as HIDDEN_PRODIGY
 from tasks.minibinder.rosetta_oracle import PROVIDER as ROSETTA
 from tasks.minibinder.structure_provider import PROVIDERS as STRUCTURE_PROVIDERS
+from tasks.minibinder.protein_tools.catalog import EVALUATIONS as DESIGN_EVALUATIONS, PROVIDER as DESIGN_PROVIDER
 
 COMPUTE = "minibinder.compute"
 STRUCTURE = "compute.structure"
 AFFINITY = "compute.affinity_prediction"
 SCORE = "compute.score"
-COMPUTE_TYPES = {SCORE, STRUCTURE, AFFINITY}
+COMPUTE_TYPES = {SCORE, STRUCTURE, AFFINITY, *DESIGN_EVALUATIONS}
 PROVIDERS = {"mock.compute", "mock.structure", "mock.affinity", "mock.lab",
-             *STRUCTURE_PROVIDERS, ROSETTA, HIDDEN_PRODIGY, "manual.cro", "manual.external", "unconfigured"}
+             *STRUCTURE_PROVIDERS, DESIGN_PROVIDER, ROSETTA, HIDDEN_PRODIGY, "manual.cro", "manual.external", "unconfigured"}
 PRIVATE_ORACLE_PROVIDERS = {ROSETTA, HIDDEN_PRODIGY}
 
 
@@ -32,6 +33,7 @@ def requirements(target, schedule, *, compute=False):
 
 def registration():
     import sys
+    from tasks.minibinder.protein_tools.catalog import declarations
     from ldm_tts.hub.registry import TaskRegistration
     inputs = {"candidate_id": "string", "sequence": "canonical 40–100 aa",
               "target_construct_id": "string", "round": "positive integer",
@@ -47,11 +49,14 @@ def registration():
          "output": {"binding_detected": "boolean", "direction": "maximize", "failure": "typed assay outcome"}},
         {"evaluation": ASSAYS[1], "kind": KIND, "input": inputs,
          "output": {"kd": "positive molar concentration with eq/lt/le/gt/ge/interval", "direction": "minimize"}},
+        *({'evaluation': name, 'kind': COMPUTE, 'input': 'target or registered backbone',
+           'output': {'artifact_id': 'design artifact', 'sequence': 'optional designed sequence'}}
+          for name in sorted(DESIGN_EVALUATIONS)),
     ), tools=(
         {"name": "predict_complex", "evaluation": STRUCTURE, "input": "candidates"},
         {"name": "predict_affinity", "evaluation": AFFINITY, "input": "structure_ids"},
         {"name": "simulate_binding", "evaluation": SCORE, "input": "candidates"},
-    ))
+    ) + declarations())
 
 
 def evaluation(kind, spec):
@@ -60,6 +65,10 @@ def evaluation(kind, spec):
 
 def tool_evaluations(session, declaration, arguments, structure_lookup):
     """Translate a Minibinder tool call into one routed evaluation per item."""
+    if declaration.get('category') == 'protein_design':
+        from tasks.minibinder.protein_tools.contracts import evaluations
+        yield from evaluations(session, declaration['name'], arguments)
+        return
     key = declaration["input"]
     if not isinstance(arguments, dict) or set(arguments) != {key}:
         raise ValueError(f"tool requires {key}")
@@ -104,6 +113,9 @@ def tool_evaluations(session, declaration, arguments, structure_lookup):
 def validate(kind, spec):
     if not isinstance(spec, dict):
         raise ValueError("spec must be an object")
+    if kind == COMPUTE and spec.get('evaluation') in DESIGN_EVALUATIONS:
+        from tasks.minibinder.protein_tools.contracts import validate_spec as validate_design_spec
+        return validate_design_spec(spec)
     allowed = {"candidate_id", "sequence", "target_construct_id", "round", "assay",
                "conditions", "repeat_id"}
     if kind == COMPUTE:
@@ -141,6 +153,11 @@ def validate_route(row):
     provider = row["provider"]
     if provider not in PROVIDERS:
         raise ValueError("provider is not installed")
+    if provider == DESIGN_PROVIDER:
+        from tasks.minibinder.protein_tools.provider import validate_route
+        return validate_route(row)
+    if row['evaluation'] in DESIGN_EVALUATIONS:
+        raise ValueError('Design evaluations require an installed protein design provider')
     if provider in STRUCTURE_PROVIDERS:
         from tasks.minibinder.structure_provider import validate_route as validate_structure_route
         validate_structure_route(row)
@@ -207,7 +224,7 @@ def validate_route(row):
 
 
 def draw(spec, cfg, label):
-    material = f"{cfg.get('seed',42)}:{spec['target_construct_id']}:{spec['sequence']}:{spec.get('repeat_id','')}:{label}"
+    material = f"{cfg.get('seed',42)}:{spec['target_construct_id']}:{spec.get('sequence', digest(spec))}:{spec.get('repeat_id','')}:{label}"
     return random.Random(int.from_bytes(sha256(material.encode()).digest()[:8], "big"))
 
 

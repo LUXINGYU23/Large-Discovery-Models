@@ -54,7 +54,7 @@ def test_tool_round_trip_and_score_snapshot(tmp_path):
             HubClient(server.url, "").request("GET", "/api/v1/tools")
         configure_routes(client, tmp_path / "run")
         register(client, tmp_path / "other", "other")
-        assert {x["name"] for x in client.request("GET", "/api/v1/tools")["items"]} == {
+        assert {x["name"] for x in client.request("GET", "/api/v1/tools")["items"]} >= {
             "predict_complex", "predict_affinity", "simulate_binding"}
         tools = SimulationTools(tmp_path / "run" / "simulation.json", client=client, session_id="test",
                                 target=TARGET, schedule=Schedule((("supernatant_binding", 1),)))

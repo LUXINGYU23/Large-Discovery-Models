@@ -175,6 +175,18 @@ class RealAgentPanel:
     def dispatch(self,name,arguments):
         with self.lock:
             self.check()
+            from tasks.minibinder.protein_tools.catalog import TOOLS as DESIGN_TOOLS
+            if name in DESIGN_TOOLS:
+                if not getattr(self.args, 'protein_design_backends', []):
+                    raise ValueError('Protein design tools are not enabled for this session')
+                from tasks.minibinder.protein_tools.agent import DesignTools
+                from ldm_tts.hub.client import HubClient
+                bridge = DesignTools(HubClient(self.args.hub_url), self.args.campaign_id,
+                                     dict(round=self.number, phase='research'), self.root)
+                result = bridge.dispatch(name, arguments)
+                with (self.directory/'agent-tools.jsonl').open('a',encoding='utf-8') as f:
+                    f.write(json.dumps(dict(round=self.number,tool=name,arguments=arguments,result=result))+'\n')
+                return result
             if self.compute_search or self.optional_public_compute:
                 if name not in {'register_candidates', 'simulate_binding', 'simulation_status'}:
                     raise ValueError('only public ipSAE scoring is available in this benchmark')
@@ -215,18 +227,24 @@ class RealAgentPanel:
 
     def make_profiles(self,root,ids):
         root.mkdir(parents=True,exist_ok=True)
-        tools = ('The score and assay feedback are synthetic. Use the prescribed compute batches and wait '
+        tools = ('Use the prescribed compute batches and wait '
                  'for each batch before proposing the next one. ' if self.compute_search else
                  'Use predict_complex to request a structure and predict_affinity to inspect its predicted affinity. '
                  'Batch all candidates in one registration and one scoring call. Avoid repeated optimization within a turn. ')
         if self.optional_public_compute:
-            tools = ('The assay feedback is simulated. Calling simulate_binding for public ipSAE is optional. '
+            tools = ('Calling simulate_binding for public ipSAE is optional. '
                      'Choose whether, when and for how many candidates to request it. '
                      'You may submit candidates that have no public score. ')
+        if getattr(self.args, 'protein_design_backends', []):
+            tools += ('Use list_design_tools to discover enabled generators and sequence designers. '
+                      'design_binder/design_sequence return request IDs; inspect tool_status and get_artifact. '
+                      'A backbone without a sequence must undergo sequence design before registration. '
+                      'Use stable request_id labels prefixed with your role; reuse on transport retries. ')
         instructions=('Design valid 40-100 amino-acid single-chain minibinders. Follow the task context. '
-            'Register candidates before using tools or submitting them. '
+            'Register candidate sequences before computational scoring or experimental submission. '
+            'Structure and sequence generators may be called before candidate registration. '
             + tools +
-            'Use simulation_status for pending tool jobs. '
+            'Use simulation_status for pending scoring jobs, and tool_status for design requests. '
             'Computational scores are auxiliary evidence, never real assays. Do not infer unobserved truth. '
             'Finish by calling submit_designs with candidate_ids. Respect required candidate count and round. '
             'The task instructions are already provided; do not reread them from files. '
@@ -250,15 +268,26 @@ class RealAgentPanel:
             batches = max(phase['batches'] for phase in self.compute_search.plan)
             budgets.update(register_candidates=batches + 8, simulate_binding=batches + 8,
                            simulation_status=2 * batches + 8)
+        design_extensions, design_mounts = (), ()
+        if getattr(self.args, 'protein_design_backends', []):
+            from tasks.minibinder.protein_tools.catalog import TOOLS, schemas
+            design_dir=root/'design-extension'; design_dir.mkdir(exist_ok=True)
+            design_extension=extension.with_name('protein-design.mjs')
+            (design_dir/'protein-design.mjs').write_bytes(design_extension.read_bytes())
+            atomic_json_write(design_dir/'schemas.json',schemas())
+            design_extensions=(HarnessToolExtension(Path('/task_design_tools/protein-design.mjs'),
+                                                    file_sha256(design_extension),TOOLS),)
+            design_mounts=((design_dir,'/task_design_tools',True),(self.socket.parent,'/design_worker',False))
+            budgets.update({name:max(32,self.args.protein_design_budget*4) for name in TOOLS})
         config=PiHarnessConfig(artifact_root=Path('/artifacts'),profiles=profiles,campaign_id=self.args.campaign_id,
             task_id='minibinder',case_id=self.tools.target,seed=self.args.seed,submission_contract=contract,
             base_url=p['base_url'],model=p['model'],guest_runtime=PiGuestRuntime(**p['guest_runtime']),
-            tool_extensions=(HarnessToolExtension(Path('/task_tools/simulation.mjs'),file_sha256(extension),tool_names),),
+            tool_extensions=(HarnessToolExtension(Path('/task_tools/simulation.mjs'),file_sha256(extension),tool_names),)+design_extensions,
             thinking=p.get('thinking','off'),context7_enabled=False,force_first_tool_call=False,
             limits=HarnessLimits(wall_time_seconds=p['turn_seconds'],tool_call_budgets=budgets),
             provider_request_body={'max_output_tokens':p['max_output_tokens']},fork_sources=sources or {})
         command=pi_sidecar_command(root,p['sidecar_image'],cache_root=Path(p['cache_root']),
-            mounts=((extension.parent,'/task_tools',True),(self.socket.parent,'/worker',False)),
+            mounts=((extension.parent,'/task_tools',True),(self.socket.parent,'/worker',False))+design_mounts,
             environment={'MINIBINDER_SIM_SOCKET':'/worker/simulation.sock',
                          **({'MINIBINDER_MOCK_SEARCH':'1'} if self.compute_search or self.optional_public_compute else {})})
         client=HarnessClient(command,api_key=credential(p),config=config,response_timeout_seconds=p['turn_seconds']+60)

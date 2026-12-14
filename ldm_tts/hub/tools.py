@@ -81,7 +81,7 @@ def detail(hub, request_id):
         body = json.loads(item["body"])
         spec = body["spec"]
         eid = item["experiment_id"]
-        job = {"job_id": eid, "candidate_id": spec["candidate_id"], "status": "pending", "admitted": False,
+        job = {"job_id": eid, "candidate_id": spec.get("candidate_id"), "status": "pending", "admitted": False,
                "evaluation": hub.adapter.evaluation(body["kind"], spec),
                "evaluation_ref": f"/v1/experiments/{eid}"}
         if item["error"]:
@@ -102,7 +102,7 @@ def detail(hub, request_id):
                 job["status"] = result.get("status", "completed")
                 job.update({key: result[key] for key in ("compute_score", "structure_id", "affinity_prediction",
                             "artifact_ref", "report_ref", "interface_scores", "physical_executions",
-                            "reused_stages", "execution_id") if key in result})
+                            "reused_stages", "execution_id", "artifact_id", "design", "elapsed_s") if key in result})
             elif row["state"] in {"FAILED", "CANCELED"}:
                 job.update(status="failed", error=row.get("failure") or row["state"])
         jobs.append(job)

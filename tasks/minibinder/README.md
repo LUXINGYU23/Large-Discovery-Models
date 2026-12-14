@@ -964,3 +964,10 @@ Harness 保存 `implementation-upgrade-*.json`，不覆盖旧提交；外层 pro
 各 pool 按自己的 manifest 校验工具和 skill 哈希，从当前资源或旧资源中选择匹配版本，
 允许旧主会话与较新的分支共存；新分支使用当前资源。旧输入仍精确重放，
 新的决策和修复消息携带宿主数量契约。迁移不得覆盖历史回执或已接受候选。
+
+
+## 蛋白设计工具
+
+现有 Research Loop 和 Pure Agent 可通过 Hub 调用结构生成与序列设计工具。
+工具目录、安装 profile、session 额度、产物引用与实际验收状态见
+[蛋白设计工具指南](protein_tools/README.md)。生成结果不自动进入 GP 的正式评分历史。

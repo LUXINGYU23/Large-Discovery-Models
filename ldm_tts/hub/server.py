@@ -130,6 +130,12 @@ class Handler(_Handler):
             return hub.check_capabilities(body)
         if p == ["tools"] and get:
             return tools.declarations(hub)
+        if p == ['design-tools'] and get:
+            from tasks.minibinder.protein_tools.hub import capabilities
+            return capabilities(hub, q.get('session_id'))
+        if len(p) == 2 and p[0] == 'design-artifacts' and get:
+            from tasks.minibinder.protein_tools.hub import artifact
+            return artifact(hub, q.get('session_id'), p[1])
         if p == ["tool-requests"] and get:
             return tools.listing(hub, q)
         if len(p) == 2 and p[0] == "tool-requests":
