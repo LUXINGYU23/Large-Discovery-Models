@@ -146,7 +146,7 @@ def test_provider_budget_accounts_for_leaves_and_gateway_backpressure(tmp_path):
     assert scheduler.provider_free() == {"p": 13, "queued": 0, "cooling": 0}
 
 
-def test_scheduled_close_consumes_one_scorer_slot(tmp_path, monkeypatch):
+def test_scheduled_close_honors_scorer_parallel_within_cap(tmp_path, monkeypatch):
     from ldm_rl import cli
     from ldm_rl.scheduler.backend import LocalDockerBackend, RunContext
 
@@ -157,6 +157,12 @@ def test_scheduled_close_consumes_one_scorer_slot(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "reward", lambda *args: None)
     task = Task("close:run/s/g", "close", "run", None,
                 {"case": "case.yaml", "scorer_parallel": 4, "reward_types": ["measured"]})
+    # Without an explicit slots.scorer cap, payload scorer_parallel=4 is honored.
     result = LocalDockerBackend({"scorer": 2}).run(task, RunContext(tmp_path, None, None, {}, "", {"scheduler": {}}))
     assert result.state == "done"
-    assert seen == [1]
+    # With slots.scorer=2 configured in deploy, scorer_parallel is capped to 2.
+    result2 = LocalDockerBackend({"scorer": 2}).run(
+        task, RunContext(tmp_path, None, None, {}, "", {"scheduler": {"slots": {"scorer": 2}}})
+    )
+    assert result2.state == "done"
+    assert seen == [4, 2]

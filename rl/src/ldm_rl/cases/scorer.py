@@ -1,11 +1,15 @@
 """Scoring execution via local Docker or a sandbox provider."""
 
+import contextlib
+import contextvars
 import math
 import os
 import re
 import shlex
 import subprocess
+import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -13,6 +17,7 @@ from typing import Any, Protocol
 from ldm_rl.sandbox.base import (
     SandboxCreateError,
     SandboxError,
+    SandboxGone,
     SandboxProvider,
     SandboxSpec,
     SandboxTransferError,
@@ -22,6 +27,7 @@ from ldm_rl.sandbox.config import (
     Execution,
     build_provider,
     load_sandbox_config,
+    load_scorer_pool_config,
     map_image,
     resolve_profile,
 )
@@ -29,9 +35,52 @@ from ldm_rl.sandbox.transfer import get_tree, put_tree
 
 Mount = tuple[Path, str, bool]
 
+_DISPATCH_HOOK: contextvars.ContextVar[Callable[[dict[str, Any]], None] | None] = contextvars.ContextVar(
+    "ldm_rl_scorer_dispatch_hook",
+    default=None,
+)
+
+
+@contextlib.contextmanager
+def scorer_dispatch_hook(fn: Callable[[dict[str, Any]], None] | None):
+    token = _DISPATCH_HOOK.set(fn)
+    try:
+        yield
+    finally:
+        _DISPATCH_HOOK.reset(token)
+
+
+def notify_scorer_dispatch(info: dict[str, Any]) -> None:
+    fn = _DISPATCH_HOOK.get()
+    if callable(fn):
+        try:
+            fn(info)
+        except ScorerInfraError:
+            raise
+        except Exception as exc:
+            raise ScorerInfraError(
+                f"failed to persist pre-dispatch marker: {exc}",
+                ambiguous=False,
+                sandbox_id=info.get("sandbox_id") if isinstance(info, dict) else None,
+                job_id=info.get("job_id") if isinstance(info, dict) else None,
+            ) from exc
+
 
 class ScorerInfraError(RuntimeError):
     """Sandbox creation, transfer, or unknown execution state; not a verdict."""
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        ambiguous: bool = False,
+        sandbox_id: str | None = None,
+        job_id: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.ambiguous = bool(ambiguous)
+        self.sandbox_id = sandbox_id
+        self.job_id = job_id
 
 
 class ScorerRunner(Protocol):
@@ -46,12 +95,22 @@ class LocalDockerScorer:
     name = "local_docker"
     supports_resources = True
 
+    def __init__(self, *, slot_semaphore: threading.Semaphore | None = None) -> None:
+        self._slot_semaphore = slot_semaphore
+
     def descriptor(self, image: str) -> dict[str, str]:
         return {"runner": self.name, "image": image}
 
     def run(self, image: str, mounts: list[Mount], command: list[str],
             seconds: float, env: dict[str, str], *,
             resources: dict[str, Any] | None = None) -> int:
+        guard = self._slot_semaphore if self._slot_semaphore is not None else contextlib.nullcontext()
+        with guard:
+            return self._run_locked(image, mounts, command, seconds, env, resources=resources)
+
+    def _run_locked(self, image: str, mounts: list[Mount], command: list[str],
+                    seconds: float, env: dict[str, str], *,
+                    resources: dict[str, Any] | None = None) -> int:
         name = "ldm-case-" + uuid.uuid4().hex
         if resources is None:
             cpus = 4
@@ -84,6 +143,7 @@ class LocalDockerScorer:
             args.extend(["--env", f"{key}={value}"])
         for source, target, readonly in mounts:
             args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
+        notify_scorer_dispatch({"container": name})
         proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         try:
@@ -112,17 +172,41 @@ def _max_memory(profile_memory: Any, required_gb: Any) -> str:
     return f"{req_gb}Gi" if req_gb * 1024 > current_mib else raw
 
 
+def _capability_preflight_cmd(resources: dict[str, Any] | None) -> str | None:
+    if not resources:
+        return None
+    shm_mb = int(resources.get("shm_mb") or 0)
+    tmpfs_exec = bool(resources.get("tmpfs_exec", False))
+    checks: list[str] = []
+    if shm_mb > 0:
+        checks.append(
+            f'shm=$(df -Pm /dev/shm 2>/dev/null | awk \'NR==2 {{print $2}}\'); '
+            f'if [ -z "$shm" ] || [ "$shm" -lt {shm_mb} ]; then '
+            f'echo "insufficient /dev/shm: ${{shm:-0}} MiB < {shm_mb} MiB" >&2; exit 42; fi'
+        )
+    if tmpfs_exec:
+        checks.append(
+            'p="/tmp/.ldm-exec-probe-$$"; '
+            'printf \'#!/bin/sh\\nexit 0\\n\' > "$p" && chmod 700 "$p" && "$p"; '
+            'rc=$?; rm -f "$p"; '
+            'if [ "$rc" -ne 0 ]; then echo "/tmp is not executable" >&2; exit 43; fi'
+        )
+    return "; ".join(checks) if checks else None
+
+
 class SandboxScorerRunner:
     name = "sandbox"
     supports_resources = True
 
     def __init__(self, provider: SandboxProvider, profile: dict, provider_name: str,
-                 deploy: dict, *, max_retries: int = 2):
+                 deploy: dict, *, max_retries: int = 2,
+                 slot_semaphore: threading.Semaphore | None = None):
         self.provider = provider
         self.profile = profile
         self.provider_name = provider_name
         self.deploy = deploy
         self.max_retries = max_retries
+        self._slot_semaphore = slot_semaphore
 
     def descriptor(self, image: str) -> dict[str, str]:
         return {"runner": self.name, "image": map_image(image, self.provider_name, self.deploy)}
@@ -130,6 +214,13 @@ class SandboxScorerRunner:
     def run(self, image: str, mounts: list[Mount], command: list[str],
             seconds: float, env: dict[str, str], *,
             resources: dict[str, Any] | None = None) -> int:
+        guard = self._slot_semaphore if self._slot_semaphore is not None else contextlib.nullcontext()
+        with guard:
+            return self._run_locked(image, mounts, command, seconds, env, resources=resources)
+
+    def _run_locked(self, image: str, mounts: list[Mount], command: list[str],
+                    seconds: float, env: dict[str, str], *,
+                    resources: dict[str, Any] | None = None) -> int:
         profile = self.profile
         cpu = max(int(profile["cpu"]), int(resources["threads"])) if resources and resources.get("threads") else profile["cpu"]
         memory = _max_memory(profile["memory"], resources.get("memory_gb") if resources else None)
@@ -146,8 +237,10 @@ class SandboxScorerRunner:
             if sid is not None:
                 spec = replace(spec, key=f"scorer-{uuid.uuid4().hex[:16]}")
             sid = None
+            exec_started = False
             try:
                 sid = self.provider.create(spec)
+                self._preflight_capabilities(sid, resources)
                 try:
                     dirs: list[str] = []
                     for local_path, remote_path, readonly in mounts:
@@ -196,22 +289,34 @@ class SandboxScorerRunner:
                     )
                 else:
                     cmd = base_cmd
-                result = self.provider.exec(sid, cmd, timeout_sec=seconds)
+                notify_scorer_dispatch({"sandbox_id": sid})
+                exec_started = True
+                try:
+                    result = self.provider.exec(sid, cmd, timeout_sec=seconds)
+                except (SandboxUnknownState, SandboxGone) as exc:
+                    raise ScorerInfraError(str(exc), ambiguous=True, sandbox_id=sid) from exc
                 if result.timed_out:
                     raise TimeoutError("scorer timed out")
                 if result.exit_code is None:
-                    raise SandboxUnknownState("scorer execution returned no exit code")
+                    err = SandboxUnknownState("scorer execution returned no exit code")
+                    raise ScorerInfraError(str(err), ambiguous=True, sandbox_id=sid) from err
                 try:
                     for local_path, remote_path, readonly in mounts:
                         if not readonly:
                             get_tree(self.provider, sid, remote_path, Path(local_path))
                 except OSError as exc:
-                    raise SandboxTransferError(str(exc)) from exc
+                    err = SandboxTransferError(str(exc))
+                    err.__cause__ = exc
+                    raise ScorerInfraError(str(err), ambiguous=True, sandbox_id=sid) from err
+                except SandboxError as exc:
+                    raise ScorerInfraError(str(exc), ambiguous=True, sandbox_id=sid) from exc
                 return result.exit_code
             except SandboxError as exc:
+                if exec_started:
+                    raise ScorerInfraError(str(exc), ambiguous=True, sandbox_id=sid) from exc
                 if (isinstance(exc, SandboxCreateError) and not exc.retryable
                         or attempt == self.max_retries):
-                    raise ScorerInfraError(str(exc)) from exc
+                    raise ScorerInfraError(str(exc), ambiguous=False, sandbox_id=sid) from exc
             finally:
                 if sid is not None:
                     try:
@@ -220,6 +325,22 @@ class SandboxScorerRunner:
                         pass
         raise AssertionError("unreachable")
 
+    def _preflight_capabilities(self, sid: str, resources: dict[str, Any] | None) -> None:
+        preflight_cmd = _capability_preflight_cmd(resources)
+        if preflight_cmd is None:
+            return
+        result = self.provider.exec(sid, preflight_cmd, timeout_sec=15)
+        if result.timed_out or result.exit_code != 0:
+            detail = (
+                result.stderr.decode(errors="replace").strip()
+                or f"exit={result.exit_code}, timed_out={result.timed_out}"
+            )
+            raise ScorerInfraError(
+                f"sandbox failed capability preflight: {detail}",
+                ambiguous=False,
+                sandbox_id=sid,
+            )
+
     def _mkdir(self, sid: str, *paths: str) -> None:
         quoted = " ".join(shlex.quote(path) for path in paths)
         result = self.provider.exec(sid, f"mkdir -p {quoted}", timeout_sec=60)
@@ -227,14 +348,32 @@ class SandboxScorerRunner:
             raise SandboxTransferError(result.stderr.decode(errors="replace"))
 
 
-def build_scorer_runner(execution: Execution | None, deploy: dict) -> ScorerRunner:
+def build_scorer_runner(
+    execution: Execution | None,
+    deploy: dict,
+    *,
+    warm_pool: Any = None,
+    slot_semaphore: threading.Semaphore | None = None,
+) -> ScorerRunner:
     if execution is None or execution.scorer == "local_docker":
-        return LocalDockerScorer()
+        return LocalDockerScorer(slot_semaphore=slot_semaphore)
     if execution.scorer == "sandbox":
         profile_name = load_sandbox_config(deploy).get("scorer_profile") or execution.profile
         if not profile_name:
             raise ValueError("sandbox scorer profile is required")
         profile = resolve_profile(profile_name, deploy)
         provider_name = profile["provider"]
-        return SandboxScorerRunner(build_provider(provider_name, deploy), profile, provider_name, deploy)
+        pool_cfg = load_scorer_pool_config(deploy)
+        if pool_cfg["mode"] == "warm_http":
+            from ldm_rl.cases.warm_scorer import WarmScorerPool, WarmServiceScorerRunner
+
+            pool = warm_pool if warm_pool is not None else WarmScorerPool(deploy)
+            return WarmServiceScorerRunner(pool, profile, provider_name, deploy)
+        return SandboxScorerRunner(
+            build_provider(provider_name, deploy),
+            profile,
+            provider_name,
+            deploy,
+            slot_semaphore=slot_semaphore,
+        )
     raise ValueError(f"unknown scorer runner: {execution.scorer}")

@@ -49,12 +49,12 @@ def test_default_backend_is_local_docker_matching_scheduler_slots():
     deploy = {"scheduler": {"slots": {"episode": 6, "campaign": 2, "scorer": 3}}}
     backend = build_backend(deploy)
     assert isinstance(backend, LocalDockerBackend)
-    assert backend.slots() == {"episode": 6, "campaign": 2, "close": 3}
+    assert backend.slots() == {"episode": 6, "campaign": 2, "close": 3, "advance": 2}
 
     example_deploy = load_deploy(ROOT / "config/deploy.example.yaml")
     example_backend = build_backend(example_deploy)
     assert isinstance(example_backend, LocalDockerBackend)
-    assert example_backend.slots() == {"episode": 16, "campaign": 2, "close": 4}
+    assert example_backend.slots() == {"episode": 16, "campaign": 2, "close": 4, "advance": 2}
 
 
 def test_explicit_local_docker_inherits_and_overrides_slots():
@@ -62,17 +62,17 @@ def test_explicit_local_docker_inherits_and_overrides_slots():
                           "backend": {"type": "local_docker"}}}
     inherited = build_backend(base)
     assert isinstance(inherited, LocalDockerBackend)
-    assert inherited.slots() == {"episode": 8, "campaign": 2, "close": 4}
+    assert inherited.slots() == {"episode": 8, "campaign": 2, "close": 4, "advance": 2}
 
     custom = {"scheduler": {"slots": {"episode": 8, "campaign": 2, "scorer": 4},
                             "backend": {"type": "local_docker",
                                         "slots": {"episode": 3, "campaign": 1, "scorer": 2}}}}
     overridden = build_backend(custom)
     assert isinstance(overridden, LocalDockerBackend)
-    assert overridden.slots() == {"episode": 3, "campaign": 1, "close": 2}
+    assert overridden.slots() == {"episode": 3, "campaign": 1, "close": 2, "advance": 2}
 
     close_key = {"scheduler": {"backend": {"type": "local_docker", "slots": {"episode": 2, "close": 5}}}}
-    assert build_backend(close_key).slots() == {"episode": 2, "campaign": 0, "close": 5}
+    assert build_backend(close_key).slots() == {"episode": 2, "campaign": 0, "close": 5, "advance": 2}
 
 
 def test_register_backend_and_custom_registry(monkeypatch):
@@ -126,7 +126,7 @@ def test_composite_routes_by_kind_and_aggregates_slots():
     backend = build_backend(deploy, registry=registry)
     assert isinstance(backend, CompositeBackend)
     # campaign inherits scheduler.slots (2); episode (7) and close (3) come from remote.
-    assert backend.slots() == {"episode": 7, "campaign": 2, "close": 3}
+    assert backend.slots() == {"episode": 7, "campaign": 2, "close": 3, "advance": 0}
     # Shared target name instantiates one sub-backend instance.
     assert backend.by_kind["episode"] is backend.by_kind["close"]
 
@@ -157,7 +157,7 @@ def test_composite_scorer_alias_and_partial_coverage():
     }
     backend = build_backend(deploy, registry={"fake": _make_fake_factory("fake")})
     assert isinstance(backend, CompositeBackend)
-    assert backend.slots() == {"episode": 5, "campaign": 0, "close": 2}
+    assert backend.slots() == {"episode": 5, "campaign": 0, "close": 2, "advance": 0}
     res = backend.run(Task("close-1", "close", "run", None, {}), SimpleNamespace())
     assert res.result["backend"] == "scorer-runner"
     with pytest.raises(ValueError, match="no execution backend configured"):
@@ -166,7 +166,7 @@ def test_composite_scorer_alias_and_partial_coverage():
     # Identical close and scorer targets do not conflict.
     deploy["scheduler"]["backend"]["by_kind"]["close"] = "sc"
     same_target = build_backend(deploy, registry={"fake": _make_fake_factory("fake")})
-    assert same_target.slots() == {"episode": 5, "campaign": 0, "close": 2}
+    assert same_target.slots() == {"episode": 5, "campaign": 0, "close": 2, "advance": 0}
 
 
 @pytest.mark.parametrize(
@@ -293,7 +293,7 @@ def test_runtime_scheduler_runs_tasks_with_configured_composite_backend(tmp_path
 
     sched = runtime.scheduler(ctx, queue)
     assert isinstance(sched.backend, CompositeBackend)
-    assert sched.capacity == {"episode": 2, "campaign": 0, "close": 1}
+    assert sched.capacity == {"episode": 2, "campaign": 0, "close": 1, "advance": 0}
     sched.run("run")
 
     assert created["ep-pool"].seen == ["episode:run/s/g/p0-a0"]

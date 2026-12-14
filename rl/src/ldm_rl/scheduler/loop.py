@@ -51,9 +51,17 @@ class Scheduler:
             retries.append(Task(task.task_id.rsplit("-a", 1)[0] + "-a1", "episode", task.run_id, task.provider, payload, attempt=1, not_before=not_before))
         if retries:
             self.queue.put(retries)
-    def run(self, run_id, reconcile=lambda: None, *, allow_close=True):
+    def run(self, run_id, reconcile=lambda: None, *, allow_close=True, allow_advance=True, allow_episode=True):
         running, lost, heartbeat = {}, set(), time.monotonic()
         poll_sec, max_workers = float(self.config.get("poll_sec", 0.05)), max(1, sum(self.backend.slots().values()))
+        def _kind_allowed(kind):
+            if kind == "close" and not allow_close:
+                return False
+            if kind == "advance" and not allow_advance:
+                return False
+            if kind == "episode" and not allow_episode:
+                return False
+            return True
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
             while True:
                 self.retry_completed(run_id)
@@ -92,8 +100,12 @@ class Scheduler:
                                     logger.warning("cancel failed for %s: %s", task.task_id, exc)
                     heartbeat = now
                 free = {k: v - sum(t.kind == k for t in running.values()) for k, v in self.capacity.items()}
-                if not allow_close:
+                if not allow_close and "close" in free:
                     free["close"] = 0
+                if not allow_advance and "advance" in free:
+                    free["advance"] = 0
+                if not allow_episode and "episode" in free:
+                    free["episode"] = 0
                 if any(v > 0 for v in free.values()):
                     with self.lock_path.open("a") as lock:
                         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -106,10 +118,10 @@ class Scheduler:
                         leased = self.queue.lease(f"{self.worker_id}:{uuid.uuid4().hex}", free, self.provider_free(), self.config["lease_sec"], exclude_task_ids={t.task_id for t in running.values()})
                     for task in leased:
                         running[pool.submit(self.backend.run, task, self.ctx)] = task
-                if not running and all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if allow_close or t.kind != "close"):
+                if not running and all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if _kind_allowed(t.kind)):
                     self.retry_completed(run_id)
                     reconcile()
-                    if all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if allow_close or t.kind != "close"):
+                    if all(t.state in {"done", "failed"} for t in self.queue.list(run_id) if _kind_allowed(t.kind)):
                         return
                 timeout = min(poll_sec, max(0.01, self.config["heartbeat_sec"] - (time.monotonic() - heartbeat)))
                 wait(running, timeout=timeout, return_when=FIRST_COMPLETED) if running else time.sleep(timeout)

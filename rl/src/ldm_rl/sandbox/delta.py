@@ -146,4 +146,11 @@ class DeltaCliSandbox:
     write = lambda self, sandbox_id, path, source: self._check(*self._call_retry(["write", sandbox_id, "--path", path, "--source", source]))
     upload = lambda self, sandbox_id, source_dir, target_dir: put_tree(self, sandbox_id, source_dir, target_dir)
     pull = lambda self, sandbox_id, source, target: get_tree(self, sandbox_id, source, target)
-    expose = lambda self, sandbox_id, port: self._check(*self._call_retry(["expose", sandbox_id, "--port", port]))["public_url"]
+    def expose(self, sandbox_id, port):
+        def _retry_expose(rc, res):
+            if _NET(rc, res):
+                return True
+            msg = str((res.get("error") or {}).get("message") or "").lower()
+            return "frpc" in msg or "download failed" in msg
+
+        return self._check(*self._call_retry(["expose", sandbox_id, "--port", port], retry_on=_retry_expose))["public_url"]

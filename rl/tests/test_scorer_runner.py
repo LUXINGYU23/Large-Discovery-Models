@@ -132,9 +132,16 @@ def test_sandbox_retries_and_cleanup(error):
     with pytest.raises(ScorerInfraError) as raised:
         runner(provider).run("logical", [], ["cmd"], 1, {})
     assert raised.value.__cause__ is error
-    assert len(provider.specs) == 3
-    assert len({s.key for s in provider.specs}) == (1 if provider.create_error else 3)
-    assert provider.killed == ([] if provider.create_error else ["1", "2", "3"])
+    if isinstance(error, SandboxCreateError):
+        assert not raised.value.ambiguous
+        assert len(provider.specs) == 3
+        assert len({s.key for s in provider.specs}) == 1
+        assert provider.killed == []
+    else:
+        # Once exec has started, do not silently replay the grader on a fresh sandbox.
+        assert raised.value.ambiguous is True
+        assert len(provider.specs) == 1
+        assert provider.killed == ["1"]
 
 
 def test_sandbox_nonretryable_and_execution_states():
@@ -147,9 +154,10 @@ def test_sandbox_nonretryable_and_execution_states():
         runner(provider).run("logical", [], ["cmd"], 1, {})
     assert provider.killed == ["1"]
     provider = FakeSandboxProvider(result=ExecResult(None, b"", b"", False, 1))
-    with pytest.raises(ScorerInfraError):
+    with pytest.raises(ScorerInfraError) as raised:
         runner(provider).run("logical", [], ["cmd"], 1, {})
-    assert provider.killed == ["1", "2", "3"]
+    assert raised.value.ambiguous is True
+    assert provider.killed == ["1"]
 
 
 def test_factory_and_adapter_infra(monkeypatch):
@@ -216,8 +224,15 @@ def test_os_errors_during_transfer_are_retried(monkeypatch, tmp_path, stage, err
         runner(provider).run("logical", mounts, ["cmd"], 1, {})
     assert isinstance(raised.value.__cause__, SandboxTransferError)
     assert raised.value.__cause__.__cause__ is error
-    assert provider.killed == ["1", "2", "3"]
-    assert len({spec.key for spec in provider.specs}) == 3
+    if stage == "get_tree":
+        # Post-execution download failures are ambiguous and must not replay the grader.
+        assert raised.value.ambiguous is True
+        assert provider.killed == ["1"]
+        assert len({spec.key for spec in provider.specs}) == 1
+    else:
+        assert not raised.value.ambiguous
+        assert provider.killed == ["1", "2", "3"]
+        assert len({spec.key for spec in provider.specs}) == 3
 
 
 def test_create_key_reused_until_sid_returned_then_replaced(monkeypatch, tmp_path):
@@ -257,11 +272,12 @@ def test_adapter_does_not_return_failure_receipt_when_result_download_fails(monk
 
     monkeypatch.setattr(scorer_module, "get_tree", fail)
     monkeypatch.setattr(adapter_module, "score", score)
-    with pytest.raises(ScorerInfraError, match="result archive missing"):
+    with pytest.raises(ScorerInfraError, match="result archive missing") as raised:
         adapter.evaluate({"model_weights": [1, 1, 1], "model_share": 1, "memory": 1,
                           "penetration": 1, "surface_share": 0, "mix": 1, "wind_power": 1,
                           "strat": 1, "mix_depth": 1, "weather": 0})
-    assert provider.killed == ["1", "2", "3"]
+    assert raised.value.ambiguous is True
+    assert provider.killed == ["1"]
 
 
 def test_adapter_passes_environment_and_records_descriptor(monkeypatch):

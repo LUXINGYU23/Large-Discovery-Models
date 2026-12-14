@@ -34,10 +34,44 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
             atomic_write(path, json.dumps({"m": m, "failure_reward": failure_reward, "tasks": [asdict(t) for t in tasks], "close_payload": cp}, ensure_ascii=False) + "\n")
             ctx.storage.put_tree(prefix, folder, plain=("group.json",))
     return queue.put(tasks) or tasks
-def reconcile_groups(ctx, queue, run_id, *, close_groups=True):
+def snapshot_round(data_root, snapshot_id: str) -> int:
+    meta = data_root / "snapshots" / snapshot_id / "meta.json"
+    if meta.is_file():
+        doc = read_json(meta)
+        if "round" in doc:
+            return int(doc["round"])
+    tail = snapshot_id.rsplit("/", 1)[-1]
+    if tail.startswith("r") and tail[1:].isdigit():
+        return int(tail[1:])
+    return 0
+
+
+def _advance_case_plan(data_root, snap: str, gid: str, sequential_plan: dict | None) -> dict | None:
+    if not sequential_plan or not sequential_plan.get("allow_sample", True):
+        return None
+    if gid == "warmup" or gid != sequential_plan.get("student_group_id"):
+        return None
+    case_plan = (sequential_plan.get("cases") or {}).get(snap.split("/")[0])
+    if not case_plan:
+        return None
+    start_round = int(case_plan.get("start_round", 1))
+    if (snapshot_round(data_root, snap) - start_round + 1) >= int(sequential_plan.get("student_rounds", 1)):
+        return None
+    return case_plan
+
+
+def reconcile_groups(ctx, queue, run_id, *, close_groups=True, sequential_plan=None, only_group_ids=None):
+    groups_root = ctx.data_root / "groups" / run_id
+    if not groups_root.exists():
+        return
     tasks = {t.task_id: t for t in queue.list(run_id, kind="episode")}
-    for path in sorted((ctx.data_root / "groups" / run_id).rglob("group.json")):
+    advance_tasks = {t.task_id: t for t in queue.list(run_id, kind="advance")} if sequential_plan else {}
+    for path in sorted(groups_root.rglob("group.json")):
         if "tasks" not in (plan := read_json(path)):
+            continue
+        p = plan["close_payload"]
+        gid, snap = p["group_id"], p["snapshot"]
+        if only_group_ids is not None and gid not in only_group_ids:
             continue
         finals = []
         for init in plan["tasks"]:
@@ -53,9 +87,47 @@ def reconcile_groups(ctx, queue, run_id, *, close_groups=True):
             finals.append(t)
         if len(finals) != plan["m"]:
             continue
-        p, req = plan["close_payload"], {"measured_attribution" if x == "measured" else x for x in plan["close_payload"].get("reward_types", [])}
-        state = "all_infra" if all(t.result.get("status") == "infra_failure" for t in finals) else ("closed" if (cp := path.parent / "close.json").exists() and read_json(cp).get("status") == "complete" and req <= {r["type"] for r in read_jsonl(path.parent / "rewards.jsonl")} else "ready")
-        if state == "ready" and close_groups:
-            queue.put([Task(f"close:{run_id}/{p['snapshot']}/{p['group_id']}", "close", run_id, None, p)])
+        req = {"measured_attribution" if x == "measured" else x for x in p.get("reward_types", [])}
+        if not req:
+            rewards_done = True
+        else:
+            term_rows = [r for r in read_jsonl(path.parent / "rewards.jsonl") if r.get("status") != "pending"]
+            if any("episode_id" in r for r in term_rows):
+                exp_eps = {"episodes/" + t.task_id.removeprefix("episode:") for t in finals if t.result.get("status") != "infra_failure"}
+                term_pairs = {(r["episode_id"], r["type"]) for r in term_rows if "episode_id" in r}
+                rewards_done = all((ep_id, rt) in term_pairs for ep_id in exp_eps for rt in req)
+            else:
+                rewards_done = req <= {r["type"] for r in term_rows}
+        state = (
+            "all_infra"
+            if all(t.result.get("status") == "infra_failure" for t in finals)
+            else ("closed" if (cp := path.parent / "close.json").exists() and read_json(cp).get("status") == "complete" and rewards_done else "ready")
+        )
+        adv_case = _advance_case_plan(ctx.data_root, snap, gid, sequential_plan)
+        if state == "ready" and (close_groups or adv_case is not None):
+            queue.put([Task(f"close:{run_id}/{snap}/{gid}", "close", run_id, None, p)])
             state = "closing"
-        ctx.index.upsert("groups", [{"run_id": run_id, "snapshot_id": p["snapshot"], "group_id": p["group_id"], "case_id": p["snapshot"].split("/")[0], "m": plan["m"], "failure_reward": plan["failure_reward"], "state": state}])
+        elif state == "closed" and adv_case is not None:
+            adv_id = f"advance:{run_id}/{snap}/{gid}"
+            if adv_id not in advance_tasks:
+                adv_payload = {
+                    "case": adv_case["case"],
+                    "from_snapshot": snap,
+                    "group_id": gid,
+                    "student_group_id": gid,
+                    "student_rounds": int(sequential_plan["student_rounds"]),
+                    "start_round": int(adv_case.get("start_round", 1)),
+                    "through_stage": sequential_plan.get("through_stage", "train"),
+                    "m": adv_case["m"],
+                    "model_ref": adv_case["model_ref"],
+                    "seed": adv_case["seed"],
+                    "profile": adv_case["profile"],
+                    "failure_reward": adv_case["failure_reward"],
+                    "reward_types": adv_case["reward_types"],
+                    "n_mc": adv_case["n_mc"],
+                    "scorer_parallel": adv_case["scorer_parallel"],
+                    "capture_store_path": adv_case.get("capture_store_path"),
+                }
+                queue.put([Task(adv_id, "advance", run_id, None, adv_payload)])
+                advance_tasks[adv_id] = True
+        ctx.index.upsert("groups", [{"run_id": run_id, "snapshot_id": snap, "group_id": gid, "case_id": snap.split("/")[0], "m": plan["m"], "failure_reward": plan["failure_reward"], "state": state}])

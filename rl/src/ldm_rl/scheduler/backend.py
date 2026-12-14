@@ -5,9 +5,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import field, make_dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Protocol
+from typing import Any, Protocol
 
-from ldm_rl._util import read_json
+from ldm_rl._util import read_json, read_jsonl
 from ldm_rl.index import Index, Task
 from ldm_rl.providers.config import ProviderConfig
 from ldm_rl.sandbox.config import Execution, build_provider, load_sandbox_config
@@ -16,9 +16,25 @@ from ldm_rl.storage import Storage
 
 from .paths import resolve_path
 
-TASK_KINDS = ("episode", "campaign", "close")
+TASK_KINDS = ("episode", "campaign", "close", "advance")
+_PENDING_RECEIPTS = ("unknown", "pending", "infra_error", "not_started")
+_RETRYABLE_RECEIPTS = ("infra_error", "not_started")
 _EXEC_ALLOWED = {"episode": {"harbor", "sandbox"}, "scorer": {"local_docker", "sandbox"}, "tts_sidecar": {None, "docker", "process"}, "tts_tools": {None, "gondolin", "remote"}}
-RunContext = make_dataclass("RunContext", [("data_root", Path), ("storage", Storage), ("index", Index), ("providers", dict[str, ProviderConfig]), ("gateway_url", str), ("deploy", dict), ("execution", Execution, field(default_factory=Execution))], namespace={"__module__": __name__})
+RunContext = make_dataclass(
+    "RunContext",
+    [
+        ("data_root", Path),
+        ("storage", Storage),
+        ("index", Index),
+        ("providers", dict[str, ProviderConfig]),
+        ("gateway_url", str),
+        ("deploy", dict),
+        ("execution", Execution, field(default_factory=Execution)),
+        ("warm_scorer_pool", Any, None),
+        ("standby_pool", Any, None),
+    ],
+    namespace={"__module__": __name__},
+)
 TaskResult = make_dataclass("TaskResult", [("task_id", str), ("state", str), ("result", dict)], namespace={"__module__": __name__})
 class ExecutionBackend(Protocol):
     def slots(self) -> dict[str, int]: ...
@@ -31,7 +47,13 @@ class LocalDockerBackend:
     def __init__(self, limits: dict[str, int]):
         self.execution, self.close_infra_failures, self.campaign_infra_failures, self.lock = Execution(), {}, {}, threading.Lock()
         self._cancel_tokens: dict[str, object] = {}
-        self.limits = {"episode": limits.get("episode", 0), "campaign": limits.get("campaign", 0), "close": limits.get("scorer", limits.get("close", 0))}
+        self.limits = {
+            "episode": int(limits.get("episode", 0)),
+            "campaign": int(limits.get("campaign", 0)),
+            "close": int(limits.get("close", limits.get("scorer", 0))),
+            "advance": max(1, int(limits.get("advance", 2))),
+        }
+        self._scorer_sem = threading.BoundedSemaphore(max(1, int(limits.get("scorer", limits.get("close", 1)))))
         self.active = dict.fromkeys(self.limits, 0)
     def slots(self):
         with self.lock:
@@ -113,6 +135,9 @@ class LocalDockerBackend:
             except MainNoBrief:
                 return self._clear(self.campaign_infra_failures, task.task_id) or TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
             except EvaluationPaused as exc:
+                if getattr(exc, "ambiguous", False) or "ambiguous" in str(exc).lower():
+                    self._clear(self.campaign_infra_failures, task.task_id)
+                    return TaskResult(task.task_id, "failed", {"error": str(exc)})
                 return self._infra_retry(self.campaign_infra_failures, task.task_id, ctx.deploy["scheduler"].get("campaign_infra_retries", 3), "paused_evaluation", exc)
             finally:
                 _CANCEL_TOKEN.reset(reset)
@@ -129,6 +154,7 @@ class LocalDockerBackend:
                 _pull_if_missing(ctx.storage, f"snapshots/{p['snapshot']}", ctx.data_root / "snapshots" / p["snapshot"], "meta.json")
             if ctx.storage is not None and p.get("snapshot") and p.get("group_id"):
                 group_prefix = f"groups/{task.run_id}/{p['snapshot']}/{p['group_id']}"
+                _pull_if_missing(ctx.storage, group_prefix, ctx.data_root / group_prefix, "group.json")
                 _pull_if_missing(ctx.storage, group_prefix, ctx.data_root / group_prefix, "close.json")
                 if hasattr(ctx.storage, "list") and hasattr(ctx.storage, "get_tree"):
                     ep_root = f"episodes/{task.run_id}/{p['snapshot']}/{p['group_id']}/"
@@ -136,16 +162,132 @@ class LocalDockerBackend:
                         if key.endswith("/record.json"):
                             ep_prefix = key.rsplit("/record.json", 1)[0]
                             _pull_if_missing(ctx.storage, ep_prefix, ctx.data_root / ep_prefix, "record.json")
-            args, adapter = SimpleNamespace(**{**p, "scorer_parallel": 1}, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx), CaseAdapter(case, scorer=build_scorer_runner(ctx.execution, ctx.deploy))
+            warm_pool = getattr(ctx, "warm_scorer_pool", None)
+            req_parallel = max(1, int(p.get("scorer_parallel", 1)))
+            deploy_slots = ((ctx.deploy or {}).get("scheduler") or {}).get("slots") or {}
+            caps = [req_parallel]
+            if "scorer" in deploy_slots:
+                caps.append(max(1, int(deploy_slots["scorer"])))
+            if warm_pool is not None and getattr(warm_pool, "max_total_sandboxes", None):
+                caps.append(max(1, int(warm_pool.max_total_sandboxes)))
+            scorer_parallel = min(caps)
+            args = SimpleNamespace(**{**p, "scorer_parallel": scorer_parallel}, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
+            scorer = (
+                build_scorer_runner(ctx.execution, ctx.deploy, warm_pool=warm_pool)
+                if warm_pool is not None
+                else build_scorer_runner(ctx.execution, ctx.deploy)
+            )
+            if warm_pool is None and hasattr(scorer, "_slot_semaphore") and scorer._slot_semaphore is None:
+                scorer._slot_semaphore = self._scorer_sem
+            adapter = CaseAdapter(case, scorer=scorer)
             try:
                 res = close(args, case, adapter)
             except ScorerInfraError as exc:
+                if getattr(exc, "ambiguous", False):
+                    has_retryable = False
+                    if p.get("snapshot") and p.get("group_id"):
+                        cp = ctx.data_root / "groups" / task.run_id / p["snapshot"] / p["group_id"] / "close.json"
+                        if cp.exists():
+                            rec_map = read_json(cp).get("receipts") or {}
+                            has_retryable = any(r.get("status") in _RETRYABLE_RECEIPTS for r in rec_map.values())
+                    if not has_retryable:
+                        self._clear(self.close_infra_failures, task.task_id)
+                        return TaskResult(task.task_id, "failed", {"error": f"ambiguous scorer failure with unresolved unknown receipts: {exc}"})
                 return self._infra_retry(self.close_infra_failures, task.task_id, ctx.deploy["scheduler"].get("close_infra_retries", 3), "scorer_infra", exc)
             self._clear(self.close_infra_failures, task.task_id)
             if res["status"] != "complete":
+                if res["status"] == "all_infra":
+                    return TaskResult(task.task_id, "failed", {"error": "all group paths are infrastructure failures"})
+                if res["status"] == "insufficient_budget":
+                    return TaskResult(task.task_id, "failed", {"error": "insufficient evaluation budget to close group"})
+                if isinstance(statuses := res.get("receipt_statuses"), dict):
+                    pending_items = {cid: st for cid, st in statuses.items() if st in _PENDING_RECEIPTS}
+                    retryable = [cid for cid, st in pending_items.items() if st in _RETRYABLE_RECEIPTS]
+                    if pending_items and not retryable:
+                        return TaskResult(task.task_id, "failed", {"error": f"unresolved unknown scorer receipts: {sorted(pending_items)}"})
                 return TaskResult(task.task_id, "done", {"status": "pending", "failure": None})
             [setattr(args, "type", k) or reward(args, case, adapter) for k in p["reward_types"]]
             return TaskResult(task.task_id, "done", {"status": "complete", "failure": None})
+        if task.kind == "advance":
+            from ldm_rl.cases.adapter import CaseAdapter
+            from ldm_rl.cli import _episodes, next_snapshot
+            from ldm_rl.index.queue import SqlQueue
+            from ldm_rl.scheduler.planning import save_group
+            from_snap = p["from_snapshot"]
+            gid = p["group_id"]
+            student_gid = p.get("student_group_id", gid)
+            student_rounds = int(p.get("student_rounds", 1))
+            start_round = int(p.get("start_round", 1))
+            through_stage = p.get("through_stage", "train")
+            m = int(p["m"])
+            if gid == "warmup" or gid != student_gid:
+                return TaskResult(task.task_id, "done", {"status": "stopped", "child_snapshot": None, "reason": "non_student_group"})
+            if through_stage in ("campaign", "export"):
+                return TaskResult(task.task_id, "done", {"status": "stopped", "child_snapshot": None, "reason": "through_stage"})
+            if ctx.storage is not None:
+                _pull_if_missing(ctx.storage, f"snapshots/{from_snap}", ctx.data_root / "snapshots" / from_snap, "meta.json")
+                group_prefix = f"groups/{task.run_id}/{from_snap}/{gid}"
+                _pull_if_missing(ctx.storage, group_prefix, ctx.data_root / group_prefix, "group.json")
+                _pull_if_missing(ctx.storage, group_prefix, ctx.data_root / group_prefix, "close.json")
+                _pull_if_missing(ctx.storage, group_prefix, ctx.data_root / group_prefix, "rewards.jsonl")
+                if hasattr(ctx.storage, "list") and hasattr(ctx.storage, "get_tree"):
+                    ep_root = f"episodes/{task.run_id}/{from_snap}/{gid}/"
+                    for key in ctx.storage.list(ep_root):
+                        if key.endswith("/record.json"):
+                            ep_prefix = key.rsplit("/record.json", 1)[0]
+                            _pull_if_missing(ctx.storage, ep_prefix, ctx.data_root / ep_prefix, "record.json")
+            group_dir = ctx.data_root / "groups" / task.run_id / from_snap / gid
+            close_path = group_dir / "close.json"
+            if not close_path.exists() or read_json(close_path).get("status") != "complete":
+                return TaskResult(task.task_id, "failed", {"error": f"parent group close is not complete: {from_snap}/{gid}"})
+            adapter = CaseAdapter(case)
+            episodes, _, ready = _episodes(ctx.data_root, task.run_id, from_snap, gid, adapter, m)
+            if not ready or len(episodes) != m:
+                return TaskResult(task.task_id, "failed", {"error": f"parent group episodes incomplete: {from_snap}/{gid}"})
+            if all(ep["status"] == "infra_failure" for ep in episodes):
+                return TaskResult(task.task_id, "done", {"status": "stopped", "child_snapshot": None, "reason": "all_infra"})
+            req_types = {"measured_attribution" if x == "measured" else x for x in p.get("reward_types", [])}
+            if req_types:
+                exp_eps = {ep["episode_id"] for ep in episodes if ep["status"] != "infra_failure"}
+                term_pairs = {(r["episode_id"], r["type"]) for r in read_jsonl(group_dir / "rewards.jsonl") if r.get("status") != "pending"}
+                if any((e, rt) not in term_pairs for e in exp_eps for rt in req_types):
+                    return TaskResult(task.task_id, "failed", {"error": f"parent group rewards incomplete: {from_snap}/{gid}"})
+            parent_state = read_json(ctx.data_root / "snapshots" / from_snap / "visible/state.json")
+            parent_round = int(parent_state["round"])
+            if (parent_round - start_round + 1) >= student_rounds:
+                return TaskResult(task.task_id, "done", {"status": "stopped", "child_snapshot": None, "reason": "student_rounds_reached"})
+            child_snap = str(Path(case.case_id) / f"{task.run_id}--{gid}" / f"r{parent_round + 1}")
+            child_dir = ctx.data_root / "snapshots" / child_snap
+            if ctx.storage is not None:
+                _pull_if_missing(ctx.storage, f"snapshots/{child_snap}", child_dir, "meta.json")
+            adv = next_snapshot(
+                SimpleNamespace(data_root=ctx.data_root, run_id=task.run_id, group_id=gid, from_snapshot=from_snap, ctx=ctx),
+                case,
+                adapter,
+            )
+            child_snap, child_meta = adv["snapshot_id"], adv["meta"]
+            if not child_meta.get("gp_available") or int(child_meta.get("remaining_evaluations", 0)) < int(case.bo["selector"]["k"]):
+                return TaskResult(task.task_id, "done", {"status": "stopped", "child_snapshot": child_snap, "reason": "ineligible_child_snapshot"})
+            queue = getattr(ctx, "queue", None) or SqlQueue(ctx.index)
+            save_group(
+                ctx,
+                queue,
+                case_path=resolve_path(p["case"]),
+                case=case,
+                run_id=task.run_id,
+                snapshot=child_snap,
+                group_id=gid,
+                model_ref=p["model_ref"],
+                m=m,
+                seed=int(p["seed"]),
+                profile=resolve_path(p["profile"]),
+                failure_reward=float(p.get("failure_reward", 0.0)),
+                reward_types=list(p.get("reward_types", [])),
+                n_mc=int(p["n_mc"]),
+                scorer_parallel=int(p.get("scorer_parallel", 1)),
+                capture_store_path=p.get("capture_store_path"),
+            )
+            return TaskResult(task.task_id, "done", {"status": "advanced", "child_snapshot": child_snap})
         raise ValueError(f"unknown task kind: {task.kind}")
 reap_sandboxes = lambda deploy, *, all_hosts=False: reap((cfg := load_sandbox_config(deploy)).get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl", {n: build_provider(n, deploy) for n in cfg.get("providers", {})}, all_hosts=all_hosts)
 class SandboxBackend(LocalDockerBackend):
@@ -164,6 +306,8 @@ class CompositeBackend:
         if bad := [k for k in by_kind if k not in TASK_KINDS]:
             raise ValueError(f"unknown task kind: {bad[0]}")
         self.by_kind: dict[str, ExecutionBackend] = dict(by_kind)
+        if "advance" not in self.by_kind and self.by_kind:
+            self.by_kind["advance"] = self.by_kind.get("close") or next(iter(self.by_kind.values()))
     def slots(self) -> dict[str, int]:
         snaps: dict[int, dict[str, int]] = {}
         return {k: 0 if (b := self.by_kind.get(k)) is None else (snaps[id(b)] if id(b) in snaps else snaps.setdefault(id(b), b.slots())).get(k, 0) for k in TASK_KINDS}
@@ -199,7 +343,8 @@ def _build_from_config(cfg: dict, deploy: dict, reg: Mapping[str, BackendFactory
                 raise ValueError(f"conflicting backends for task kind 'close': {routed[kind]!r} vs {target!r}")
             routed[kind] = target
         built = {n: _build_from_config(sub, deploy, reg) for n, sub in bcfg.items()}
-        if sum((comp := CompositeBackend({k: built[n] for k, n in routed.items()})).slots().values()) < 1:
+        comp = CompositeBackend({k: built[n] for k, n in routed.items()})
+        if sum(comp.slots()[k] for k in routed) < 1:
             raise ValueError("composite backend must provide at least 1 slot")
         return comp
     if not isinstance(btype, str) or btype not in reg:

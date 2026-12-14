@@ -71,14 +71,19 @@ class RemoteToolHost:
     """Manage all per-session sandboxes for one HarnessClient lifecycle; implements ToolHandler."""
     def __init__(self, provider: SandboxProvider, spec_for: Callable[[str], SandboxSpec], layout: dict[str, Any], *,
                  artifact_root: Path, mounts: dict[str, Path], owner: str = "", guest_env: dict[str, str] | None = None,
-                 max_rpc_bytes: int = 32 * 1024 * 1024, default_exec_timeout_sec: float = 1800.0) -> None:
+                 max_rpc_bytes: int = 32 * 1024 * 1024, default_exec_timeout_sec: float = 1800.0,
+                 standby_pool: Any = None, standby_provider_name: str | None = None,
+                 expected_opens: int | None = None) -> None:
         self.provider, self.spec_for, self.layout = provider, spec_for, dict(layout)
         self.artifact_root, self.owner = Path(artifact_root).resolve(), owner
         self.mounts = {str(g): Path(h).resolve() for g, h in mounts.items()}
         self.guest_env = dict(guest_env) if guest_env is not None else None
         self.max_rpc_bytes, self.default_exec_timeout_sec = int(max_rpc_bytes), float(default_exec_timeout_sec)
+        self.standby_pool = standby_pool
+        self.standby_provider_name = standby_provider_name or getattr(provider, "name", None) or "default"
+        self._remaining_opens = None if expected_opens is None else max(0, int(expected_opens))
         self._lock, self._log_lock, self._closed = threading.Lock(), threading.Lock(), False
-        self._profile_locks, self._sessions, self._created_sids = {}, {}, set()
+        self._profile_locks, self._sessions, self._created_sids, self._sid_providers = {}, {}, set(), {}
     def __call__(self, request: HarnessToolRequest) -> dict[str, Any]:
         started = time.monotonic()
         with self._lock:
@@ -101,9 +106,12 @@ class RemoteToolHost:
         finally:
             if request.turn_id:
                 self._append_rpc_log(request, started, meta, error_record)
+    def _provider_for(self, sid: str) -> SandboxProvider:
+        with self._lock:
+            return self._sid_providers.get(sid, self.provider)
     def _try_kill(self, sid: str) -> bool:
         try:
-            self.provider.kill(sid)
+            self._provider_for(sid).kill(sid)
             return True
         except Exception as exc:
             logger.warning("failed to kill sandbox %s: %s", sid, exc)
@@ -115,6 +123,8 @@ class RemoteToolHost:
         if killed := {sid for sid in sids if self._try_kill(sid)}:
             with self._lock:
                 self._created_sids.difference_update(killed)
+                for sid in killed:
+                    self._sid_providers.pop(sid, None)
                 for pid in [p for p, s in self._sessions.items() if s.sandbox_id in killed]:
                     self._sessions.pop(pid, None)
     def _require_session(self, profile_id: str, op: str, path: str = "") -> _ProfileSandbox:
@@ -154,20 +164,35 @@ class RemoteToolHost:
             if existing is not None:
                 meta["sandbox_id"] = existing.sandbox_id
                 return {"sandbox_id": existing.sandbox_id, "image": existing.image, "layout": existing.layout, "opened_at": existing.opened_at, "reseeded": False}
-            reseeded, spec, sid = self._has_prior_turn_record(request.profile_id, request.turn_id), self.spec_for(request.profile_id), None
+            reseeded, spec, sid, prov = self._has_prior_turn_record(request.profile_id, request.turn_id), self.spec_for(request.profile_id), None, self.provider
             try:
-                sid = self.provider.create(spec)
+                if self.standby_pool is not None:
+                    with self._lock:
+                        if self._remaining_opens is not None:
+                            self._remaining_opens = max(0, self._remaining_opens - 1)
+                            rem_after = self._remaining_opens
+                        else:
+                            rem_after = 0
+                    sid, prov = self.standby_pool.claim(
+                        self.standby_provider_name,
+                        lambda: self.provider,
+                        spec,
+                        remaining_after=rem_after,
+                    )
+                else:
+                    sid = prov.create(spec)
                 with self._lock:
                     self._created_sids.add(sid)
+                    self._sid_providers[sid] = prov
                     _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
                 meta["sandbox_id"], inputs = sid, self.mounts.get("/workspace/inputs")
                 with (nullcontext(inputs) if inputs is not None else tempfile.TemporaryDirectory()) as inp:
-                    applied = TaskLayout.apply(self.provider, sid, layout=self.layout, workspace_seed=host_ws if host_ws.is_dir() else None,
+                    applied = TaskLayout.apply(prov, sid, layout=self.layout, workspace_seed=host_ws if host_ws.is_dir() else None,
                                                inputs=Path(inp), extra={g: p for g, p in self.mounts.items() if g != "/workspace/inputs"})
-                mk = self.provider.exec(sid, "mkdir -p /ldm/tmp", timeout_sec=60)
+                mk = prov.exec(sid, "mkdir -p /ldm/tmp", timeout_sec=60)
                 if mk.timed_out or mk.exit_code != 0:
                     raise SandboxError(mk.stderr.decode(errors="replace") or "failed to create /ldm/tmp")
-                session = _ProfileSandbox(sid, spec.image, applied, self.provider.working_dir(sid), host_ws, read_only, _now())
+                session = _ProfileSandbox(sid, spec.image, applied, prov.working_dir(sid), host_ws, read_only, _now())
                 with self._lock:
                     _req(not self._closed, "EIO", "open", "/workspace", "tool host closed during open")
                     self._sessions[request.profile_id] = session
@@ -175,6 +200,7 @@ class RemoteToolHost:
                 if sid is not None and self._try_kill(sid):
                     with self._lock:
                         self._created_sids.discard(sid)
+                        self._sid_providers.pop(sid, None)
                 if isinstance(exc, HarnessToolError):
                     raise
                 raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
@@ -191,7 +217,7 @@ class RemoteToolHost:
         meta["sandbox_id"], meta["bytes_in"] = session.sandbox_id, len(command.encode("utf-8"))
         cmd = TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=args.get("env") or self.guest_env)
         try:
-            res = self.provider.exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
+            res = self._provider_for(session.sandbox_id).exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "exec", cwd, str(exc)) from exc
         out = res.stdout + res.stderr
@@ -205,7 +231,7 @@ class RemoteToolHost:
         if stdin_stage_path is not None:
             cmd = f"( {cmd} ) < {(q := shlex.quote(stdin_stage_path))}; rc=$?; rm -f {q}; exit $rc"
         try:
-            res = self.provider.exec(session.sandbox_id, cmd, timeout_sec=60, cancel=cancel)
+            res = self._provider_for(session.sandbox_id).exec(session.sandbox_id, cmd, timeout_sec=60, cancel=cancel)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", op, path, str(exc)) from exc
         _req(not res.timed_out and res.exit_code == 0, "EIO", op, path, res.stderr.decode(errors="replace").strip() or f"{op} failed (exit={res.exit_code})")
@@ -238,7 +264,7 @@ class RemoteToolHost:
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 (p := Path(tmp) / "payload.bin").write_bytes(raw)
-                self.provider.write(session.sandbox_id, stage_path, p)
+                self._provider_for(session.sandbox_id).write(session.sandbox_id, stage_path, p)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "write", path, str(exc)) from exc
         self._run_agent_python(session, ["write", path], op="write_file", path=path, cancel=request.cancelled, stdin_stage_path=stage_path)
@@ -252,7 +278,7 @@ class RemoteToolHost:
         try:
             with tempfile.TemporaryDirectory(dir=host_ws.parent, prefix=".sync-") as tmp:
                 staged, backup = Path(tmp) / "workspace", Path(tmp) / "previous"
-                stats = get_tree(self.provider, session.sandbox_id, "/workspace", staged, exclude=tuple(excludes))
+                stats = get_tree(self._provider_for(session.sandbox_id), session.sandbox_id, "/workspace", staged, exclude=tuple(excludes))
                 _rm_path(staged / ".ldm-resources")
                 if (hr := host_ws / ".ldm-resources").is_dir():
                     shutil.copytree(hr, staged / ".ldm-resources", symlinks=True)

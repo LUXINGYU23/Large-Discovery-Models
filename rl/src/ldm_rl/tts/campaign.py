@@ -18,7 +18,7 @@ from ldm_tts.engine.run_store import atomic_json_write
 
 from ldm_rl._util import code_commit, gateway_json, read_json, read_jsonl, replay_exchanges
 from ldm_rl.cases.adapter import CaseAdapter
-from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner
+from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner, scorer_dispatch_hook
 from ldm_rl.episode.run_episode import _CANCEL_TOKEN, EpisodeBusyError, EpisodeCancelledError
 from ldm_rl.profile import load_profile
 from ldm_rl.providers.config import resolve
@@ -40,18 +40,48 @@ class _Selector:
     select = lambda self, *a, **kw: self.adapter.selector.select(*a, **kw)
 
 class _Evaluator:
-    def __init__(self, adapter, run_dir, *, max_workers: int = 1):
+    def __init__(self, adapter, run_dir, *, max_workers: int = 1, storage=None, storage_prefix: str | None = None):
         self.adapter, self.run_dir, self.max_workers, self._lock = adapter, Path(run_dir), max(1, int(max_workers)), threading.Lock()
+        self.storage, self.storage_prefix = storage, storage_prefix
         if self.max_workers > 1:
             self.evaluate_batch = self._evaluate_batch
     _round_index = lambda self: int(read_json(self.run_dir / "budget.json")["metadata"]["engine_active_selection"]["round_idx"])
     evaluation_attempt_usage_key = lambda self, cand: f"r{self._round_index() + 1}:{cand.canonical_key}"
     evaluate = lambda self, cand: self._evaluate_one(cand, self._round_index())
+    def _receipt_key(self, path: Path) -> str | None:
+        return f"{self.storage_prefix.rstrip('/')}/receipts/{path.name}" if (self.storage is not None and self.storage_prefix) else None
+    def _restore_receipts_if_missing(self, path: Path) -> None:
+        key = self._receipt_key(path)
+        if key is None or path.is_file():
+            return
+        if self.storage.exists(key):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(self.storage.read_bytes(key))
+    def _append_receipt(self, path: Path, row: dict) -> None:
+        line = json.dumps(row, ensure_ascii=False) + "\n"
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as out:
+                out.write(line)
+                out.flush()
+                os.fsync(out.fileno())
+            if (key := self._receipt_key(path)) is not None:
+                self.storage.write_bytes(key, path.read_bytes())
     def _evaluate_one(self, candidate, round_index: int) -> EvaluationResult:
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
         with self._lock:
-            saved = next((r for r in read_jsonl(path) if r.get("candidate_id") == candidate.canonical_key), None)
+            self._restore_receipts_if_missing(path)
+            saved = None
+            for r in read_jsonl(path):
+                if r.get("candidate_id") == candidate.canonical_key:
+                    saved = r
+        if saved is not None and saved.get("status") == "infra_error":
+            saved = None
         if saved is not None:
+            if saved.get("status") == "unknown":
+                err = EvaluationPaused(f"ambiguous saved scorer receipt for {candidate.canonical_key} (do not replay automatically)")
+                err.ambiguous = True
+                raise err
             if isinstance(saved.get("public_receipt"), dict):
                 public = saved["public_receipt"]
             else:
@@ -59,15 +89,32 @@ class _Evaluator:
                 reason = None if st == "succeeded" else "invalid_candidate" if st == "invalid" else "timeout" if isinstance(err, str) and err.startswith("TimeoutError:") else "scorer_failed"
                 public = {"status": st, "reason": reason, "metrics": {k: v for k, v in (saved.get("metrics") or {}).items() if k in keys}}
         else:
+            dispatched = [False]
+            def _on_dispatch(info: dict) -> None:
+                dispatched[0] = True
+                marker = {"candidate_id": candidate.canonical_key, "status": "unknown", "in_flight": True}
+                if isinstance(info, dict):
+                    for k in ("sandbox_id", "job_id"):
+                        if info.get(k) is not None:
+                            marker[k] = info[k]
+                self._append_receipt(path, marker)
             try:
-                public, private = self.adapter.evaluate(candidate)
+                with scorer_dispatch_hook(_on_dispatch):
+                    public, private = self.adapter.evaluate(candidate)
             except ScorerInfraError as exc:
+                if getattr(exc, "ambiguous", False):
+                    row = {"candidate_id": candidate.canonical_key, "status": "unknown", "error": str(exc)}
+                    for k in ("sandbox_id", "job_id"):
+                        if getattr(exc, k, None) is not None:
+                            row[k] = getattr(exc, k)
+                    self._append_receipt(path, row)
+                    err = EvaluationPaused(f"ambiguous scorer failure for {candidate.canonical_key}: {exc}")
+                    err.ambiguous = True
+                    raise err from exc
+                if dispatched[0]:
+                    self._append_receipt(path, {"candidate_id": candidate.canonical_key, "status": "infra_error", "error": str(exc)})
                 raise EvaluationPaused(str(exc)) from exc
-            line = json.dumps({"candidate_id": candidate.canonical_key, **private}, ensure_ascii=False) + "\n"
-            with self._lock:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("a", encoding="utf-8") as out:
-                    out.write(line)
+            self._append_receipt(path, {"candidate_id": candidate.canonical_key, **private})
         return EvaluationResult(candidate.candidate_id, "timed_out" if public["reason"] == "timeout" else public["status"],
                                 metrics=public["metrics"], metadata={"public_receipt": public})
     def _evaluate_batch(self, candidates):
@@ -80,7 +127,8 @@ class _Evaluator:
                 try:
                     results[i] = fut.result()
                 except EvaluationPaused as exc:
-                    paused = paused or exc
+                    if paused is None or (getattr(exc, "ambiguous", False) and not getattr(paused, "ambiguous", False)):
+                        paused = exc
                 except TimeoutError as exc:
                     results[i] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
                 except Exception as exc:
@@ -158,7 +206,13 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
                     raise
     if token is not None:
         token.add_hook(lambda: _close_route(force=True))
-    adapter, meta_path = CaseAdapter(case, scorer=build_scorer_runner(execution, ctx.deploy)), run_dir / "run.json"
+    warm_pool = getattr(ctx, "warm_scorer_pool", None)
+    scorer = (
+        build_scorer_runner(execution, ctx.deploy, warm_pool=warm_pool)
+        if warm_pool is not None
+        else build_scorer_runner(execution, ctx.deploy)
+    )
+    adapter, meta_path = CaseAdapter(case, scorer=scorer), run_dir / "run.json"
     if resume:
         metadata = {k: v for k, v in read_json(meta_path).items() if k not in ("stop_reason", "stop_round")}
         metadata.update(tool_backend=tool_backend, sidecar=sidecar_id, sidecar_image=image_id)
@@ -218,7 +272,8 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
         with TeacherPi(case, profile, endpoint, run_dir, provider=provider, model=model, seed=seed, sidecar_image=sidecar,
                        guest_dir=tts.get("guest_dir"), guest_cache=tts.get("guest_cache"), task_id=tts.get("guest_task_id", "discovery_suite"),
                        transport=transport, tool_backend=tool_backend, sandbox_provider=sb_provider, sandbox_profile=sb_profile,
-                       sandbox_provider_name=sb_provider_name, sandbox_profile_name=sb_profile_name, deploy=ctx.deploy) as runtime:
+                       sandbox_provider_name=sb_provider_name, sandbox_profile_name=sb_profile_name, deploy=ctx.deploy,
+                       standby_pool=getattr(ctx, "standby_pool", None)) as runtime:
             guest_obj = getattr(runtime, "guest", None)
             metadata.update(sidecar_resources=runtime.sidecar_resources, alignment=runtime.alignment,
                             guest_image=guest_obj.image_ref if guest_obj is not None else None,
@@ -226,9 +281,11 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             atomic_json_write(meta_path, metadata)
             rounds, n, k = case.campaign["rounds"], case.candidate["submit_max"], case.bo["selector"]["k"]
             workers = max(1, int(((ctx.deploy.get("scheduler") or {}).get("slots") or {}).get("scorer", 1)))
+            if warm_pool is not None and getattr(warm_pool, "max_total_sandboxes", None):
+                workers = min(workers, max(1, int(warm_pool.max_total_sandboxes)))
             recipe = CampaignRecipe(task_spec=adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed),
                                     expander=TeacherTreeExpander(runtime, adapter), candidate_domain=adapter.domain,
-                                    evaluator=_Evaluator(adapter, run_dir, max_workers=workers), selector=_Selector(adapter), surrogate_encoder=adapter.encoder)
+                                    evaluator=_Evaluator(adapter, run_dir, max_workers=workers, storage=ctx.storage, storage_prefix=prefix), selector=_Selector(adapter), surrogate_encoder=adapter.encoder)
             budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k, target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
             try:
                 result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume, runtime_hook=hook), recipe)

@@ -84,7 +84,9 @@ class SandboxEpisodeRunner:
         if not (pname := getattr(getattr(ctx, "execution", None), "profile", None) or sb_cfg.get("default_profile")):
             raise ValueError("sandbox profile is not configured")
         sb_prof = resolve_profile(pname, ctx.deploy)
-        prov_name, sb_prov = sb_prof["provider"], build_provider(sb_prof["provider"], ctx.deploy)
+        pool = getattr(ctx, "standby_pool", None)
+        prov_name = sb_prof["provider"]
+        sb_prov = None if pool is not None else build_provider(prov_name, ctx.deploy)
         mapped_img = map_image(case["images"]["agent"] if isinstance(case, Mapping) else case.images["agent"], prov_name, ctx.deploy)
         layout = {**dict(sb_cfg.get("layout") or {}), **dict(sb_prof.get("layout") or {})}
         wall_limit, expected_pi, nudge_max = int((cfg.get("limits") or {}).get("wall_time_sec", 1800)), str(cfg.get("pi_version", "0.85.1")), str((cfg.get("nudge") or {}).get("max", 2))
@@ -96,7 +98,35 @@ class SandboxEpisodeRunner:
         sb_spec = SandboxSpec.from_profile(sb_prof, mapped_img, min_life_min=(wall_limit + 600) / 60, key=f"ep-{uuid.uuid4().hex[:16]}")
         t0, sid, applied_layout, exc_type, pi_ver, failure_detail, finished = time.monotonic(), None, None, None, None, None, False
         try:
-            sid = sb_prov.create(sb_spec)
+            if pool is not None:
+                rem_after = 0
+                if getattr(ctx, "index", None) is not None and getattr(spec, "run_id", None):
+                    try:
+                        pending_rows = ctx.index.query("tasks", {"run_id": spec.run_id, "kind": "episode", "state": "pending"})
+                        cur_case_id = (spec.snapshot.split("/", 1)[0] if getattr(spec, "snapshot", None) else "").lower()
+                        cur_backend = case.get("backend") if isinstance(case, Mapping) else getattr(case, "backend", None)
+                        if cur_backend == "discovery_bench":
+                            # DB87 tasks share one universal agent image; exclude non-DB87 cases (e.g. d609, dev_d085).
+                            rem_after = sum(
+                                1 for r in pending_rows
+                                if (tid := str(r.get("task_id") or "")).startswith(f"episode:{spec.run_id}/")
+                                and (cid := tid[len(f"episode:{spec.run_id}/"):].split("/", 1)[0].lower())
+                                and cid not in ("d609", "dev_d085", "dev_d313")
+                                and cid.startswith("d") and cid[1:].isdigit()
+                            )
+                        elif cur_case_id:
+                            pfx = f"episode:{spec.run_id}/{cur_case_id}/"
+                            rem_after = sum(1 for r in pending_rows if str(r.get("task_id") or "").lower().startswith(pfx))
+                    except Exception:
+                        rem_after = 0
+                sid, sb_prov = pool.claim(
+                    prov_name,
+                    lambda: build_provider(prov_name, ctx.deploy),
+                    sb_spec,
+                    remaining_after=rem_after,
+                )
+            else:
+                sid = sb_prov.create(sb_spec)
             with tempfile.TemporaryDirectory() as sroot:
                 seed, pi_dir = Path(sroot) / "seed", Path(sroot) / "pi-agent"
                 seed.mkdir()
@@ -142,7 +172,7 @@ class SandboxEpisodeRunner:
         except (SandboxError, FileNotFoundError, OSError) as exc:
             exc_type, finished, failure_detail = "SandboxError", False, {"error": f"{type(exc).__name__}: {exc}"}
         finally:
-            if sid is not None:
+            if sid is not None and sb_prov is not None:
                 try:
                     sb_prov.kill(sid)
                 except (SandboxError, OSError) as exc:

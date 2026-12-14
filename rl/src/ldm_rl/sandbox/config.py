@@ -8,9 +8,45 @@ from .docker import DockerSandbox
 from .ledger import LedgerProvider
 
 Execution = make_dataclass("Execution", [("episode", str, "harbor"), ("scorer", str, "local_docker"), ("tts_sidecar", str | None, None), ("tts_tools", str | None, None), ("profile", str | None, None)], frozen=True, namespace={"__module__": __name__})
-load_sandbox_config = lambda deploy: deploy.get("sandbox", {})
+load_sandbox_config = lambda deploy: (deploy or {}).get("sandbox", {})
 resolve_profile = lambda profile_name, deploy: dict(load_sandbox_config(deploy)["profiles"][profile_name])
 map_image = lambda logical_image, provider_name, deploy: load_sandbox_config(deploy).get("images", {}).get(provider_name, {}).get(logical_image, logical_image)
+
+
+def load_scorer_pool_config(deploy: dict | None) -> dict:
+    raw = dict(load_sandbox_config(deploy).get("scorer_pool") or {})
+    mode = str(raw.get("mode", "ephemeral"))
+    if mode not in ("ephemeral", "warm_http"):
+        raise ValueError(f"unknown sandbox.scorer_pool.mode: {mode!r}")
+    return {
+        "mode": mode,
+        "max_total_sandboxes": max(1, int(raw.get("max_total_sandboxes", 4))),
+        "idle_ttl_sec": max(1.0, float(raw.get("idle_ttl_sec", 180.0))),
+        "max_jobs_per_sandbox": max(1, int(raw.get("max_jobs_per_sandbox", 300))),
+        "life_margin_sec": max(0.0, float(raw.get("life_margin_sec", 180.0))),
+        "ephemeral_memory_threshold_gb": max(1.0, float(raw.get("ephemeral_memory_threshold_gb", 20.0))),
+        "daemon_port": int(raw.get("daemon_port", 18080)),
+        "max_body_bytes": max(1024, int(raw.get("max_body_bytes", 16 * 1024 * 1024))),
+        "bootstrap_timeout_sec": max(1.0, float(raw.get("bootstrap_timeout_sec", 30.0))),
+        "poll_wait_sec": max(0.1, min(15.0, float(raw.get("poll_wait_sec", 15.0)))),
+        "reaper_interval_sec": max(0.05, float(raw.get("reaper_interval_sec", 5.0))),
+    }
+
+
+def load_standby_pool_config(deploy: dict | None) -> dict:
+    raw = dict(load_sandbox_config(deploy).get("standby_pool") or {})
+    max_total = raw.get("max_total_standby")
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "target_standby": max(0, int(raw.get("target_standby", 2))),
+        "standby_ttl_sec": max(0.0, float(raw.get("standby_ttl_sec", 120.0))),
+        "life_margin_min": max(0, int(raw.get("life_margin_min", 5))),
+        "reaper_interval_sec": max(0.05, float(raw.get("reaper_interval_sec", 5.0))),
+        "default_prefetch": max(0, int(raw.get("default_prefetch", 1))),
+        "max_total_standby": None if max_total is None else max(0, int(max_total)),
+    }
+
+
 def build_provider(name, deploy):
     sb, cfg = (s := load_sandbox_config(deploy)), s["providers"][name]
     if (kind := cfg["type"]) not in ("delta_cli", "docker"):

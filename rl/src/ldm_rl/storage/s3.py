@@ -4,12 +4,31 @@ import io
 import json
 import os
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ldm_rl._util import append_no_proxy
+from ldm_rl._util import append_no_proxy, atomic_write
 
 from .base import key_path
+
+
+def _is_not_found(exc: Exception) -> bool:
+    if isinstance(exc, (KeyError, FileNotFoundError)):
+        return True
+    resp = getattr(exc, "response", None)
+    code = (resp.get("Error") or {}).get("Code") if isinstance(resp, dict) else None
+    return code in ("404", "NoSuchKey", "NotFound")
+
+
+def _mtime_ge(candidate, baseline) -> bool:
+    if candidate is None or baseline is None:
+        return True
+    if isinstance(candidate, datetime) and isinstance(baseline, datetime):
+        if (candidate.tzinfo is None) != (baseline.tzinfo is None):
+            candidate = candidate.replace(tzinfo=UTC) if candidate.tzinfo is None else candidate
+            baseline = baseline.replace(tzinfo=UTC) if baseline.tzinfo is None else baseline
+    return candidate >= baseline
 
 
 def _content_md5(request, **_):
@@ -104,11 +123,50 @@ class S3Storage:
         self.write_bytes(f"{prefix.rstrip('/')}/_tree.tar.zst", buf.getvalue())
 
     def get_tree(self, prefix, local_dir):
-        import zstandard
-        data, dest = self.read_bytes(f"{prefix.rstrip('/')}/_tree.tar.zst"), Path(local_dir)
+        clean = str(key_path(prefix)).strip("/")
+        dest = Path(local_dir)
         dest.mkdir(parents=True, exist_ok=True)
-        with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as stream, tarfile.open(fileobj=stream, mode="r|") as arch:
-            arch.extractall(dest, filter="data")
+        archive_key = f"{clean}/_tree.tar.zst"
+        archive_found, archive_lm, missing_exc = False, None, None
+        try:
+            resp = self.client.get_object(Bucket=self.bucket, Key=self._key(archive_key))
+        except Exception as exc:  # noqa: BLE001
+            if not _is_not_found(exc):
+                raise
+            missing_exc = exc
+        else:
+            import zstandard
+            archive_found = True
+            archive_lm = resp.get("LastModified") if isinstance(resp, dict) else None
+            data = resp["Body"].read()
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)) as stream, tarfile.open(fileobj=stream, mode="r|") as arch:
+                arch.extractall(dest, filter="data")
+        plain_applied = 0
+        if hasattr(self.client, "get_paginator"):
+            base = self.prefix + "/" if self.prefix else ""
+            dir_prefix = clean + "/"
+            pages = self.client.get_paginator("list_objects_v2").paginate(
+                Bucket=self.bucket,
+                Prefix=self._list_prefix(dir_prefix),
+            )
+            for page in pages:
+                for obj in page.get("Contents", []):
+                    full_key = obj["Key"]
+                    if full_key.endswith("/"):
+                        continue
+                    rel_key = full_key[len(base):]
+                    if not rel_key.startswith(dir_prefix):
+                        continue
+                    rel_name = rel_key[len(dir_prefix):]
+                    if not rel_name or "/" in rel_name or rel_name == "_tree.tar.zst":
+                        continue
+                    obj_lm = obj.get("LastModified")
+                    if not archive_found or _mtime_ge(obj_lm, archive_lm):
+                        safe_rel = key_path(rel_name)
+                        atomic_write(dest.joinpath(*safe_rel.parts), self.read_bytes(rel_key))
+                        plain_applied += 1
+        if not archive_found and plain_applied == 0 and missing_exc is not None:
+            raise missing_exc
 
     def delete_tree(self, prefix):
         pages = self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=self._list_prefix(prefix.rstrip("/") + "/"))

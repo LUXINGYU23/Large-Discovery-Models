@@ -53,11 +53,13 @@ class TeacherPi:
     def __init__(self, case, profile, endpoint, run_dir, *, provider, model, sidecar_image=None, guest_dir=None, guest_cache=None,
                  task_id="discovery_suite", seed=0, cpus=4, guest_memory_mb=8192, sidecar_cpu_overhead=1, sidecar_memory_overhead_mb=1024,
                  transport: SidecarTransport | None = None, tool_backend: str = "gondolin", sandbox_provider: SandboxProvider | None = None,
-                 sandbox_profile: dict | None = None, sandbox_provider_name: str | None = None, sandbox_profile_name: str | None = None, deploy: dict | None = None):
+                 sandbox_profile: dict | None = None, sandbox_provider_name: str | None = None, sandbox_profile_name: str | None = None,
+                 deploy: dict | None = None, standby_pool=None):
         if tool_backend not in {"gondolin", "remote"}:
             raise ValueError(f"unsupported tool_backend: {tool_backend!r}")
         self.case, self.profile, self.endpoint, self.provider, self.model = case, profile, endpoint, provider, model
         self.sidecar_image, self.seed, self.task_id, self.tool_backend, self.deploy = sidecar_image, seed, task_id, tool_backend, deploy or {}
+        self.standby_pool = standby_pool
         self.guest_dir = Path(guest_dir).resolve() if guest_dir is not None else None
         self.guest_cache = Path(guest_cache).resolve() if guest_cache is not None else None
         self.sidecar_resources = {"cpus": case.campaign["leaves"] * cpus + sidecar_cpu_overhead, "memory_mb": case.campaign["leaves"] * guest_memory_mb + sidecar_memory_overhead_mb,
@@ -170,5 +172,6 @@ class TeacherPi:
         spec_for = lambda pid: SandboxSpec.from_profile(self.sandbox_profile, self.sandbox_image, min_life_min=(wall + 600) / 60,
                                                         key=f"tts-{self.run_dir.name}-{root.name}-{pid}-{uuid.uuid4().hex[:8]}")
         tool_host = RemoteToolHost(self.sandbox_provider, spec_for, self.sandbox_layout, artifact_root=root, mounts={"/workspace/inputs": inputs},
-                                   owner=f"tts:{self.run_dir.name}:{root.name}", guest_env=self.alignment.get("guestEnv"), default_exec_timeout_sec=float(wall))
+                                   owner=f"tts:{self.run_dir.name}:{root.name}", guest_env=self.alignment.get("guestEnv"), default_exec_timeout_sec=float(wall),
+                                   standby_pool=self.standby_pool, standby_provider_name=self.sandbox_provider_name, expected_opens=len(profiles))
         return _ManagedHarnessClient(HarnessClient(command, api_key=api_key, config=config, response_timeout_seconds=wall + 900, tool_handler=tool_host), tool_host)

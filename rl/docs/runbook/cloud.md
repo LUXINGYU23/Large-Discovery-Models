@@ -32,9 +32,14 @@ images plus an external object store (Aliyun OSS):
      `max(profile, case)` and drops root scorer images (e.g. DAFoam `s5`) to
      UID/GID `65534:65534`.
 
-All child sandboxes are ephemeral and destroyed immediately upon completion
-(`RemoteToolHost.close()` for TTS leaves, `SandboxScorerRunner.run()` `finally`
-block for scorers, and `cloud_flow.sh` `sandbox reap` on exit).
+All agent sandboxes are strictly single-use and destroyed immediately upon
+completion (`RemoteToolHost.close()` for TTS leaves and `SandboxEpisodeRunner`
+`finally`). By default scorer sandboxes are also ephemeral; optionally enabling
+`sandbox.scorer_pool.mode: warm_http` reuses exclusive 1-job-at-a-time warm
+scorer sandboxes (authenticated via per-sandbox HMAC-SHA256) with automatic
+ephemeral fallback, idle TTL reaping, and `cli.py` `finally` + `cloud_flow.sh`
+`sandbox reap` teardown. Optionally enabling `sandbox.standby_pool.enabled: true`
+hides agent cold-start latency via a single-use pre-warmed standby pool.
 
 ## 1. Prerequisites on the trusted control host
 
@@ -128,6 +133,17 @@ sandbox:
   runtime:
     pi: {mode: image}
   scorer_profile: scorer-cpu
+  scorer_pool:
+    mode: warm_http
+    max_total_sandboxes: 4
+    idle_ttl_sec: 180
+    max_jobs_per_sandbox: 300
+    ephemeral_memory_threshold_gb: 20
+  standby_pool:
+    enabled: true
+    target_standby: 2
+    standby_ttl_sec: 120
+    life_margin_min: 5
   ledger: "{data_root}/sandbox/ledger.jsonl"
 tts:
   sidecar:
@@ -150,10 +166,18 @@ gateway:
 
 Key settings:
 
-- **`scheduler.slots.scorer`**: controls parallel cloud scorer sandboxes during
-  TTS evaluation (`BatchCandidateEvaluator` runs up to `slots.scorer` concurrent
-  `ldmrl-d609-scorer:v1` sandboxes, writing durable per-candidate receipts to
-  `receipts/r<t>.jsonl` so interrupted batches replay without re-scoring).
+- **`scheduler.slots.scorer` & `sandbox.scorer_pool`**: `slots.scorer` bounds
+  parallel scoring workers in TTS and RL `close` tasks; when
+  `sandbox.scorer_pool.mode: warm_http` is enabled, `max_total_sandboxes` acts
+  as the global physical cap across both warm workers and ephemeral fallbacks
+  (heavy-memory tasks `>= ephemeral_memory_threshold_gb`, oversized payloads, or
+  legacy shell-mounted graders). Tasks requiring `shm_mb > 0` or `tmpfs_exec`
+  run a capability preflight before grading and abort with `ScorerInfraError`
+  if the sandbox cannot satisfy them.
+- **`sandbox.standby_pool`**: when `enabled: true`, prefetches up to
+  `target_standby` untouched agent sandboxes with lifetime slack
+  (`ceil(standby_ttl_sec / 60) + life_margin_min`) and reaps unclaimed standbys
+  after `standby_ttl_sec` and on CLI exit.
 - **`max_life_min`**: set `task-cpu` above the agent profile `wall_time_sec`
   (30 minutes → `max_life_min: 45`) and set the controller's `--max-life` above
   the expected campaign wall time (for example `240` minutes for a 10-round
