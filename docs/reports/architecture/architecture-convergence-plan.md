@@ -64,8 +64,8 @@ compiled policy 是现有优化能力，与已删除的 JointGain 决策策略�
 
 共享层不导入任务实现，任务报告不负责启动客户端。文件按实际职责组织，
 不要求六个任务具有完全相同的目录，也不为单个转发函数创建模块。
-现有接口和任务边界详见[共享研究树](research-search-architecture.md)与
-[Harness 接入说明](research-harness.md)。
+现有接口和任务边界详见[共享研究树](../../research-search-architecture.md)与
+[Harness 接入说明](../../research-harness.md)。
 
 ## 实施顺序
 

@@ -8,7 +8,9 @@ from pathlib import Path
 UNITS = {'M': 1e9, 'mM': 1e6, 'uM': 1e3, 'µM': 1e3, 'nM': 1., 'pM': .001}
 
 
-def summary(data):
+def summary(data, hit_kd_nm=100.):
+    from tasks.minibinder.bo.settings import hit_objective
+    hit_objective(hit_kd_nm)
     output = []
     for method in data:
         records = method['records']
@@ -30,26 +32,28 @@ def summary(data):
                 for row in valid:
                     kd = row['measurement']['kd']; factor = UNITS[kd['unit']]; rel = kd['relation']
                     if rel == 'interval':
-                        intervals += 1; hits += kd['upper']*factor <= 100
+                        intervals += 1; hits += kd['upper']*factor <= hit_kd_nm
                     else:
                         value = kd['value']*factor
                         if rel == 'eq': exact.append(value)
                         elif rel in ('lt', 'le'): lower += 1
                         elif rel in ('gt', 'ge'): upper += 1
                         else: raise ValueError('unknown relation '+rel)
-                        hits += rel in ('eq', 'lt', 'le') and value <= 100
+                        hits += rel in ('eq', 'lt', 'le') and value <= hit_kd_nm
                 best = min([*exact, *([best] if best is not None else [])], default=None)
                 entry.update(exact=len(exact), below_range=lower, above_range=upper, intervals=intervals,
-                             confirmed_le100=hits, min_exact_nm=min(exact, default=None), best_exact_nm=best)
+                             confirmed_hits=hits,hit_kd_nm=hit_kd_nm, min_exact_nm=min(exact, default=None), best_exact_nm=best)
+            if n >= 4 and hit_kd_nm == 100.:
+                entry['confirmed_le100'] = entry['confirmed_hits']  # Historical export compatibility.
             rounds.append(entry)
         output.append(dict(method=method['method'], session=method['session'], source=method['source'],
                            elapsed_s=method['elapsed_s'],
-                           compute_requests=sum(r['kind']=='minibinder.compute' for r in records),
+                           hit_kd_nm=hit_kd_nm,compute_requests=sum(r['kind']=='minibinder.compute' for r in records),
                            rounds=rounds))
     return output
 
 
-def render(data, destination):
+def render(data, destination, hit_kd_nm=100.):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -57,7 +61,7 @@ def render(data, destination):
     plt.rcParams.update({'font.family':'Microsoft YaHei', 'axes.unicode_minus':False,
                          'font.size':11, 'axes.spines.top':False, 'axes.spines.right':False})
     destination.mkdir(parents=True, exist_ok=True)
-    totals = summary(data)
+    totals = summary(data, hit_kd_nm)
     colors = ['#1467AD', '#C34824', '#177F69']
     fig, axes = plt.subplots(1, 2, figsize=(14, 5.7))
     fig.subplots_adjust(left=.075, right=.98, bottom=.23, top=.76, wspace=.24)
@@ -86,7 +90,7 @@ def render(data, destination):
                 xticks=[1,2,3],ylim=(0,100))
     axes[1].set(title='B  纯化回执与批末累计最低精确 Kd',xlabel='纯化轮次',ylabel='模拟回执 Kd（nM；越低越好）',
                 xticks=[4,5,6],yscale='log',xlim=(3.5,6.5),ylim=(2,6000))
-    axes[1].axhline(100,color='#67818C',ls=':',lw=1)
+    axes[1].axhline(hit_kd_nm,color='#67818C',ls=':',lw=1)
     for v in [10**.5,10**3.5]:axes[1].axhline(v,color='#A0B1BE',ls=':',lw=.8)
     axes[1].set_yticks([10**.5,10,100,1000,10**3.5],['3.16','10','100','1000','3162'])
     for ax in axes:
@@ -105,6 +109,7 @@ def render(data, destination):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser()
+    p.add_argument('--hit-kd-nm',type=float,default=100.)
     p.add_argument('data',type=Path);p.add_argument('--output',type=Path,required=True)
     a=p.parse_args()
-    print(json.dumps(render(json.loads(a.data.read_text(encoding='utf-8')),a.output),ensure_ascii=False))
+    print(json.dumps(render(json.loads(a.data.read_text(encoding='utf-8')),a.output,a.hit_kd_nm),ensure_ascii=False))

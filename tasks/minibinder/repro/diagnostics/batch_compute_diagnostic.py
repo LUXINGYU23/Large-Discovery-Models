@@ -1,3 +1,4 @@
+from tasks.minibinder.bo.settings import resolve
 """Zero-data, six-round mock environment with a 32-C paired rollout decision.
 
 This entrypoint has no Hub/evaluator imports. The outer sampled environment is
@@ -186,7 +187,7 @@ def legacy_run(args):
         channel=1 if number<=3 else 2
         for sequence in chosen:observe(sequence,channel)
         history.extend(new_rows)
-        actual_hits=sum(oracle.latent(s,2)>=7 for s in chosen) if channel==2 else None
+        actual_hits=sum(oracle.latent(s,2)>=resolve(args).hit_pkd for s in chosen) if channel==2 else None
         state['rounds'].append(dict(round=number,decision=decision,compute_sequences=batch,
             executed_compute_count=32 if decision['execute'] else 0,wet_sequences=chosen,
             outer_purified_hits=actual_hits,covariance=posterior.model.covariance_diagnostics()))

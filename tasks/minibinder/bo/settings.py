@@ -9,8 +9,19 @@ DEFAULT_COMPUTE_BATCH = 32
 DEFAULT_GROUP = 4
 DEFAULT_ORACLES = 100
 DEFAULT_HIT_KD_NM = 100.
+DEFAULT_HIT_PKD = 9. - math.log10(DEFAULT_HIT_KD_NM)
 DEFAULT_SUPPORT_SIZE = 512
 DEFAULT_ROUNDS = tuple((a, SLOTS) for a in DEFAULT_ASSAYS)
+
+
+def hit_objective(hit_kd_nm):
+    """Shared public objective for GP, Agent and reporting; not an assay rule."""
+    if not math.isfinite(hit_kd_nm) or hit_kd_nm <= 0:
+        raise ValueError('hit Kd must be positive and finite')
+    return dict(hit_kd_nm=float(hit_kd_nm), hit_pkd=9.-math.log10(hit_kd_nm),
+                relation='le', unit='nM',
+                objective='Maximize the total number of purified samples meeting the Kd threshold across all purified rounds.',
+                instruction=f'A purified hit means Kd <= {hit_kd_nm:g} nM. This run objective overrides thresholds in inherited notes; it does not change assay detection limits or supernatant labels.')
 
 
 @dataclass(frozen=True)

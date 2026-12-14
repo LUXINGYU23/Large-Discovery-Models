@@ -1,0 +1,31 @@
+name: minibinder_research_gp_one_step
+task: minibinder
+algorithm: sequence_bo
+description: Agent compute decisions and one-step multi-fidelity quantitative recommendation.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: ldm-research-gp-onestep-seed42
+  out-dir: runs/minibinder-research-one-step
+  seed: 42
+  bo-candidate-source: research
+  bo-batch-optimizer: local_search
+  bo-acquisition-horizon: one_step
+  bo-compute-controller: agent
+  research-driver: pi
+  research-candidates-per-branch: 128
+  research-max-turns: 4096
+  bo-compute-batch-size: 32
+  bo-kernel: kmer_tk
+  bo-components: 1
+  compute-policy: adaptive
+  compute-acquisition: one_step_hits
+  compute-stop-rule: agent
+  batch-oracle-count: 100
+  bo-final-policy: hit_probability
+  bo-hit-kd-nm: 10
+  bo-wet-group: 4
+  bo-prior-binding-probability: 0.1
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-ceiling: 100000
+  schedule: config/minibinder/six_round_schedule.json

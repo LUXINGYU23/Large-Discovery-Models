@@ -10,6 +10,7 @@ def add_arguments(parser):
     bo = parser.add_argument_group("sequence BO (--method sequence_bo)")
     bo.add_argument('--bo-candidate-source', choices=('scripted', 'research'))
     bo.add_argument('--bo-batch-optimizer', choices=('portfolio', 'local_search'))
+    bo.add_argument('--bo-acquisition-horizon', choices=('one_step', 'remaining_rounds'), default='remaining_rounds')
     bo.add_argument('--bo-compute-controller', choices=('policy', 'agent'))
     bo.add_argument('--research-driver', choices=('pi', 'fixture'))
     bo.add_argument('--research-candidates-per-branch', type=int)
@@ -20,7 +21,7 @@ def add_arguments(parser):
                         help='Session-wide design output attempts, separate from ipSAE and wet quotas')
     bo.add_argument('--bo-rollout-support-size', type=int, default=DEFAULT_SUPPORT_SIZE)
     bo.add_argument('--bo-compute-batch-size', type=int, default=DEFAULT_COMPUTE_BATCH)
-    bo.add_argument('--bo-diagnostic', choices=('research', 'portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
+    bo.add_argument('--bo-diagnostic', choices=('one_step', 'research', 'portfolio', 'rollout', 'final_policy', 'batch_compute', 'compute_replay', 'final_policy_freeze', 'final_policy_score'))
     bo.add_argument('--bo-acquisition-optimizer', choices=('discrete_local','relaxed_lbfgs'))
     bo.add_argument('--replay-compute-counts', type=int, nargs='+', action='extend')
     bo.add_argument('--replay-replicates', type=int)
@@ -39,8 +40,8 @@ def add_arguments(parser):
     bo.add_argument("--bo-kernel", choices=("kmer", "kmer_tk", "subsequence", "protbert_rbf", "protbert_matern52"))
     bo.add_argument("--bo-components", type=int, choices=(1, 2, 3), help="1 for ICM, 2 or 3 for LMC")
     bo.add_argument("--compute-policy", choices=("zero", "fixed", "adaptive"))
-    bo.add_argument("--compute-acquisition", choices=("local", "mes", "pes", "mfkg", "mfmes"))
-    bo.add_argument('--compute-stop-rule', choices=('mf_ratio', 'next_batch', 'remaining_rounds', 'remaining_rounds_batch'))
+    bo.add_argument("--compute-acquisition", choices=("local", "mes", "pes", "mfkg", "mfmes", "one_step_hits"))
+    bo.add_argument('--compute-stop-rule', choices=('agent', 'mf_ratio', 'next_batch', 'remaining_rounds', 'remaining_rounds_batch'))
     bo.add_argument('--rollout-cost-threshold', type=float)
     bo.add_argument('--rollout-utility', choices=('purified_hit_fraction', 'best_pkd'))
     bo.add_argument('--rollout-stop-sizes', type=int, nargs='+', action='extend')
@@ -59,7 +60,8 @@ def add_arguments(parser):
     bo.add_argument("--bo-compute-workers", type=int)
     bo.add_argument("--bo-wet-group", type=int)
     bo.add_argument('--bo-final-policy', choices=('mean', 'hit_probability', 'pessimistic_hit'))
-    bo.add_argument('--bo-hit-kd-nm', type=float)
+    parser.add_argument('--bo-hit-kd-nm', type=float, default=DEFAULT_HIT_KD_NM,
+                        help='Run-level purified hit threshold in nM; shared by GP and Pure Agent. Explicitly set for new experiments.')
     bo.add_argument('--bo-pessimistic-quantile', type=float)
     bo.add_argument("--compute-cost", type=float)
     bo.add_argument("--quantitative-cost", type=float)
@@ -82,6 +84,11 @@ def configure(parser, args, bo):
         parser.error('Enabled protein design backends require a positive --protein-design-budget')
     if args.protein_design_backends and not getattr(args,'hub_url',None):
         parser.error('Protein design tools require an explicit --hub-url')
+    from tasks.minibinder.bo.settings import hit_objective
+    try:
+        hit_objective(args.bo_hit_kd_nm)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.bo_diagnostic and args.method != 'sequence_bo':
         parser.error('offline rollout uses --method sequence_bo')
     if args.method == "sequence_bo":
@@ -89,6 +96,22 @@ def configure(parser, args, bo):
         args.bo_batch_optimizer = args.bo_batch_optimizer or 'portfolio'
         args.bo_compute_controller = args.bo_compute_controller or 'policy'
         args.research_driver = args.research_driver or 'pi'
+        one_step = args.bo_acquisition_horizon == 'one_step'
+        if one_step:
+            if args.bo_candidate_source != 'research' or args.bo_compute_controller != 'agent' or args.bo_diagnostic not in (None, 'one_step'):
+                parser.error('one_step requires research candidates and Agent compute control')
+            if args.compute_stop_rule not in (None, 'agent'):
+                parser.error('one_step requires --compute-stop-rule=agent; no rollout/cost gate')
+            if args.batch_gain_threshold_hits is not None or args.rollout_cost_threshold is not None:
+                parser.error('one_step has no computation gain threshold')
+            args.compute_stop_rule = 'agent'
+            args.compute_acquisition = args.compute_acquisition or 'one_step_hits'
+        elif args.compute_stop_rule == 'agent':
+            parser.error('--compute-stop-rule=agent requires one_step')
+        if args.compute_acquisition == 'one_step_hits' and not one_step:
+            parser.error('one_step_hits requires --bo-acquisition-horizon=one_step')
+        if args.bo_diagnostic == 'one_step' and not one_step:
+            parser.error('one_step diagnostic requires one_step acquisition')
         args.research_candidates_per_branch = DEFAULT_BRANCH_CANDIDATES if args.research_candidates_per_branch is None else args.research_candidates_per_branch
         args.research_max_turns = args.research_max_turns or 4096
         args.replay_replicates = 2 if args.replay_replicates is None else args.replay_replicates
@@ -158,10 +181,13 @@ def configure(parser, args, bo):
         for key, default in defaults.items():
             if getattr(args, key) is None:
                 setattr(args, key, default)
-        if args.bo_candidate_source == 'research' or args.bo_batch_optimizer == 'local_search':
+        if not one_step and (args.bo_candidate_source == 'research' or args.bo_batch_optimizer == 'local_search'):
             if (args.compute_stop_rule != 'remaining_rounds_batch' or args.bo_final_policy != 'hit_probability'
                     or args.bo_diagnostic):
                 parser.error('research/whole-batch search requires batch rollout and final hit_probability')
+        if one_step and (args.bo_final_policy != 'hit_probability' or args.compute_policy != 'adaptive'
+                         or args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio'):
+            parser.error('one_step requires adaptive Agent control, final hit_probability, no rollout portfolio')
         if (not math.isfinite(args.bo_hit_kd_nm) or args.bo_hit_kd_nm <= 0
                 or not 0 < args.bo_pessimistic_quantile < .5):
             parser.error('positive finite hit Kd and pessimistic quantile in (0,0.5) required')
@@ -184,7 +210,7 @@ def configure(parser, args, bo):
             if (args.compute_stop_rule != 'remaining_rounds_batch'
                     or args.bo_final_policy != 'hit_probability'):
                 parser.error('portfolio requires batch stopping and final hit_probability')
-        if args.compute_stop_rule != 'mf_ratio':
+        if args.compute_stop_rule not in ('mf_ratio', 'agent'):
             if args.compute_acquisition not in {'mfkg', 'mfmes'} or args.bo_search != 'sequence':
                 parser.error('policy rollout stopping requires mfkg/mfmes with sequence search')
             if args.compute_policy != 'adaptive':

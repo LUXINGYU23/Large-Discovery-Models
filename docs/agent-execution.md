@@ -35,6 +35,19 @@ Task implementations belong in `tasks/<task>/core/`; shared proposal search,
 acquisition, response parsing, task-space types, and trajectory helpers belong
 in `ldm_tts/`. Do not reintroduce task-local copies of shared search methods.
 
+### Documentation and local artifacts
+
+Default to the repository's `tmp/<topic>/` for drafts, investigations, temporary
+reports, plotting scripts, render intermediates and one-off data exports. Keep
+each draft with its supporting files. Put final local PDF exports in `output/`.
+Both directories are ignored by Git.
+
+Once the user or team confirms a document should be maintained or archived,
+place reusable guides in `docs/`, shared plans in `docs/plans/` and reproducible
+reports in `docs/reports/<topic>/`. Update the [documentation index](README.md)
+and check local links and images from the document's new location. Keep tracked
+documentation independent of temporary files.
+
 ## 3. First Inspection
 
 ```bash

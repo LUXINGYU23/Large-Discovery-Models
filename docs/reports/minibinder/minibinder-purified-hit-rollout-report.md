@@ -42,14 +42,14 @@ BO 上清共 66/96 阳性，纯化共 82/96 达标；DeepSeek 分别为 25/96 �
 BO 的 96 条纯化回执中有 65 条低于量程下限，DeepSeek 为 26 条；
 因此累计最低**精确值**不能用来判断哪组的最强候选更好。
 
-![公开回执的六轮比较](../assets/minibinder-c32/c32-deepseek-comparison.png)
+![公开回执的六轮比较](../../../assets/minibinder-c32/c32-deepseek-comparison.png)
 
 各轮实际 C 请求为 32、96、32、0、0、0。11 次前瞻估计共耗时 75.51 秒，
 最长一次 9.96 秒。收益有采样误差，本次严格按预设点估计门槛执行。
 
-![C32 收益及实际计算调用](../assets/minibinder-c32/c32-gain-and-compute.png)
+![C32 收益及实际计算调用](../../../assets/minibinder-c32/c32-gain-and-compute.png)
 
-[机器可读结果摘要](../assets/minibinder-c32/summary.json)。本地公开逐条回执和事件日志位于
+[机器可读结果摘要](../../../assets/minibinder-c32/summary.json)。本地公开逐条回执和事件日志位于
 `output/c32-hit01-20261211/report/`，运行数据不纳入 Git。重画命令：
 
 ```powershell
@@ -110,7 +110,7 @@ python -m tasks.minibinder.repro.reports.batch_report --events output/c32-hit01-
 - 26项定向测试通过；36个状态中B/Q哈希在同一曲线内保持一致，C前缀计数、隐藏数据隔离、重复参数解析、追加C去重、7200组命中差逐项核对。
 - 0个新评估请求，网络审计0次连接尝试，未连接Hub或启动GPU结构预测。
 - 统一入口：`config/minibinder/compute_history_replay.yaml`；参数 `--bo-diagnostic compute_replay`、`--replay-compute-counts` 和 `--replay-replicates`。
-- [完整机器可读结果](../output/real-C-history-replay-full-20261210/compute-history-replay.json)、[验收记录](../output/real-C-history-replay-full-20261210/acceptance.json)、[初始历史来源](../output/rollout-hits-acceptance/snapshots/S1.json)、[公开评分来源](../output/final-policy/before-round6.json)。各状态目录保存输入、冻结C32和两套配对路径。
+- [完整机器可读结果](../../../output/real-C-history-replay-full-20261210/compute-history-replay.json)、[验收记录](../../../output/real-C-history-replay-full-20261210/acceptance.json)、[初始历史来源](../../../output/rollout-hits-acceptance/snapshots/S1.json)、[公开评分来源](../../../output/final-policy/before-round6.json)。各状态目录保存输入、冻结C32和两套配对路径。
 
 ```powershell
 python -m ldm_tts.cli.runner config/minibinder/compute_history_replay.yaml --set args.out-dir=F:/Research/Large-Discovery-Models/output/real-C-replay-new
@@ -183,7 +183,7 @@ python -m ldm_tts.cli.runner config/minibinder/batch_compute_diagnostic.yaml --s
 
 默认 `--bo-acquisition-optimizer discrete_local`；历史连续实现显式使用 `relaxed_lbfgs`。已有结果目录拒绝覆盖。
 
-产物：[机器可读结果](../output/batch32-lightweight-final-20261210/batch-diagnostic.json)、[验收清单](../output/batch32-lightweight-final-20261210/acceptance.json)、[第一轮输入与全部配对路径](../output/batch32-lightweight-final-20261210/round-1/)。各轮 `input.json` 保存 C32、完整代表集及搜索记录，`paired-paths.json` 保存两臂名单和命中数。
+产物：[机器可读结果](../../../output/batch32-lightweight-final-20261210/batch-diagnostic.json)、[验收清单](../../../output/batch32-lightweight-final-20261210/acceptance.json)、[第一轮输入与全部配对路径](../../../output/batch32-lightweight-final-20261210/round-1/)。各轮 `input.json` 保存 C32、完整代表集及搜索记录，`paired-paths.json` 保存两臂名单和命中数。
 
 此前的 47 秒测速使用早期实现，仅验证性能，不作为正式结果；以下保留的单点／快照分析亦属于旧诊断。第二条真实 PRODIGY 第六轮策略对照保持不变，见 [MF-KG/MF-MES 报告](minibinder-mfkg-mes-report.md)。
 
@@ -234,13 +234,13 @@ Q   0.25  0.70  1.00
 
 **123 项测试通过，648 条诊断记录核对通过。** 检查了缺数据通道相关性与尺度保持先验、正定性、累计命中与分母 96、配对差一致性以及代表集嵌套关系。首次测试遇到一次 Windows 临时文件替换权限错误；未修改实现，在新临时目录重跑完整测试通过。离线进程禁止网络连接，连接尝试为 0，新增评估请求为 0。线上 session 未改动，也未选择新线上阈值。
 
-矩阵配置：[prior_cq025_cb015_bq070.json](../config/minibinder/prior_cq025_cb015_bq070.json)。统一入口示例：
+矩阵配置：[prior_cq025_cb015_bq070.json](../../../config/minibinder/prior_cq025_cb015_bq070.json)。统一入口示例：
 
 ```powershell
 python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.bo-prior-matrix=config/minibinder/prior_cq025_cb015_bq070.json --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.out-dir=output/rollout-hits-corr025-015-070/S1
 ```
 
-完整产物：[诊断报告](../output/rollout-hits-corr025-015-070/report/report.md) · [机器可读路径结果](../output/rollout-hits-corr025-015-070/report/rollout-results.json) · [相关性对照表](../output/rollout-hits-corr025-015-070/report/correlation-comparison.json) · [验收记录](../output/rollout-hits-corr025-015-070/acceptance.json)。下方保留此前两版结果，均以各节注明的先验为准。
+完整产物：[诊断报告](../../../output/rollout-hits-corr025-015-070/report/report.md) · [机器可读路径结果](../../../output/rollout-hits-corr025-015-070/report/rollout-results.json) · [相关性对照表](../../../output/rollout-hits-corr025-015-070/report/correlation-comparison.json) · [验收记录](../../../output/rollout-hits-corr025-015-070/acceptance.json)。下方保留此前两版结果，均以各节注明的先验为准。
 
 ## 2026-12-10 更新：B 先验阳性率改为 10%
 
@@ -263,7 +263,7 @@ probit 似然下，边际阳性率为 `Phi(m_B / sqrt(1 + v_B))`。本次 `v_B=1
 
 **120 项测试通过，652 条诊断记录核对通过。** 覆盖 ICM/LMC 边际概率换算、旧 50% 先验复现、非法概率拒绝、离线与在线使用同一均值函数，并重新通过累计命中与第六轮组批等相关回归。所有离线进程禁止网络连接；连接尝试为 0。
 
-本次仍未选定线上收益门槛。完整结果：[B=10% 诊断报告](../output/rollout-hits-b10-acceptance/report/report.md) · [机器可读结果](../output/rollout-hits-b10-acceptance/report/rollout-results.json) · [先验对照表](../output/rollout-hits-b10-acceptance/report/prior-comparison.json) · [验收记录](../output/rollout-hits-b10-acceptance/acceptance.json)。
+本次仍未选定线上收益门槛。完整结果：[B=10% 诊断报告](../../../output/rollout-hits-b10-acceptance/report/report.md) · [机器可读结果](../../../output/rollout-hits-b10-acceptance/report/rollout-results.json) · [先验对照表](../../../output/rollout-hits-b10-acceptance/report/prior-comparison.json) · [验收记录](../../../output/rollout-hits-b10-acceptance/acceptance.json)。
 
 统一入口新增 `--bo-prior-binding-probability`，默认 0.1；使用 0.5 可复现下文旧基线。复跑本次配置：
 
@@ -356,7 +356,7 @@ C、B、Q 分别表示公开计算观测、上清二元回执和纯化定量回�
 
 ## 来源、成本与可复算结果
 
-各快照来源独立，不拼接为一次实验轨迹。所有阶段的根动作值、配对差数组、逐轮期望命中、名单变化和耗时见 [rollout-results.json](../output/rollout-hits-acceptance/report/rollout-results.json)，确认摘要见 [summary.json](../output/rollout-hits-acceptance/report/summary.json)。
+各快照来源独立，不拼接为一次实验轨迹。所有阶段的根动作值、配对差数组、逐轮期望命中、名单变化和耗时见 [rollout-results.json](../../../output/rollout-hits-acceptance/report/rollout-results.json)，确认摘要见 [summary.json](../../../output/rollout-hits-acceptance/report/summary.json)。
 
 - S1：第 1 轮决策前，训练量 C/B/Q={'0': 0, '1': 0, '2': 0}。来源 `F:\Research\Large-Discovery-Models\output\rollout-hits-acceptance\snapshots\S1.json`，SHA256 `f1e567d2d7748711b36fee406c1e834f4d4a401c3c317f35292d5ad131662a1f`。
   截断规则：{"candidate_cutoff": "initial sequences or sequences with public observations in this snapshot only", "cutoff": "first 0 public C observations; excludes all later data", "input_snapshot_sha256": "be83ea9099287d33c34bd78e957a520b237718c58759482560aeede5d575db2f", "source": "/Aidata/shared/ldm/antibody-poc/runs/minibinder-kg-budget256-seed42-20261210-103046/gp-icm-mfkg-v2-c4000-budget256-seed42", "unobserved_non_initial_sequences_removed": 0}。拟合及根搜索 2.4 秒；前瞻合计 264.6 秒。
@@ -401,14 +401,14 @@ C、B、Q 分别表示公开计算观测、上清二元回执和纯化定量回�
 
 相关回归与新增测试合计 **109 项通过**。覆盖：只累计纯化、固定 96 分母、同名单／独立通道零增益、多条达标优于单条极强、小空间加权枚举、删失反馈、跨检测复用与纯化去重、前瞻／实际第六轮一致、隐藏字段变更不影响结果、离线入口不构造评估客户端，以及阈值单位换算。
 
-五个离线进程均为本地单线程，并限制为较低进程优先级；没有占用 H20 的 GPU 或评分 worker。额外通过继承的 Python 审计钩子禁止网络连接，记录到的连接尝试为 **0**。环境版本、源码哈希与验收记录见 [acceptance.json](../output/rollout-hits-acceptance/acceptance.json)。
+五个离线进程均为本地单线程，并限制为较低进程优先级；没有占用 H20 的 GPU 或评分 worker。额外通过继承的 Python 审计钩子禁止网络连接，记录到的连接尝试为 **0**。环境版本、源码哈希与验收记录见 [acceptance.json](../../../output/rollout-hits-acceptance/acceptance.json)。
 
 五个快照拟合与根搜索分别耗时 2.4、14.3、17.1、19.9、26.7 秒；完整前瞻分别约 264.6、260.8、136.9、52.8、28.0 秒。这里同时统计了两个收益，未为每个收益重复模拟路径。
 
-输入快照保存在 [snapshots](../output/rollout-hits-acceptance/snapshots/)，仅含公开历史。重跑单个快照：
+输入快照保存在 [snapshots](../../../output/rollout-hits-acceptance/snapshots/)，仅含公开历史。重跑单个快照：
 
 ```powershell
 python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.bo-prior-binding-probability=0.5 --set args.out-dir=output/rollout-hits-replay/S1
 ```
 
-分别替换 S1–S5 后，可用 `python -m tasks.minibinder.repro.reports.rollout_hit_report <各组 rollout-results.json> --out <汇总目录>` 重建报告和图。操作说明见 [任务 README](../tasks/minibinder/README.md)。
+分别替换 S1–S5 后，可用 `python -m tasks.minibinder.repro.reports.rollout_hit_report <各组 rollout-results.json> --out <汇总目录>` 重建报告和图。操作说明见 [任务 README](../../../tasks/minibinder/README.md)。

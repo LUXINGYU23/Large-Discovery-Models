@@ -388,12 +388,24 @@ class PiResearcher:
     def assets(self, root):
         # Each pool pins its own assets. A newer branch may coexist with an older
         # main session; never send every existing pool to the oldest asset tree.
+        base = SKILLS.parent
+        if getattr(getattr(self, 'args', None), 'bo_acquisition_horizon', 'remaining_rounds') == 'one_step':
+            base = self.root/'one-step-assets'
+            if not base.exists():
+                skill = base/'skills/minibinder-research/SKILL.md'
+                skill.parent.mkdir(parents=True, exist_ok=True)
+                common = (SKILLS/'minibinder-research/SKILL.md').read_text(encoding='utf-8').split('## Computation decisions')[0]
+                specific = (SKILLS.parent/'research-one-step.md').read_text(encoding='utf-8')
+                skill.write_text(common+specific, encoding='utf-8')
+                (base/'research.mjs').write_text((SKILLS.parent/'research.mjs').read_text(encoding='utf-8').replace(
+                    'Read the current comparison. Only compute_advice evaluates an extra computation.',
+                    'Read the GP-selected batch and posterior predictions. Computation decisions are yours.'), encoding='utf-8')
         prior = self.profile.get('research_resume_assets')
         manifest = root/'manifest.json'
         if not manifest.exists():
-            return SKILLS.parent
+            return base
         pinned = json.loads(manifest.read_text(encoding='utf-8'))
-        for assets in dict.fromkeys([SKILLS.parent, *([Path(prior)] if prior else [])]):
+        for assets in dict.fromkeys([base, *([Path(prior)] if prior else [])]):
             if (all(x.get('sha256') == file_sha256(assets/'research.mjs') for x in pinned['toolExtensions']
                     if 'get_public_observations' in x.get('toolNames',[]))
                     and all(s.get('sha256') == directory_sha256(assets/'skills/minibinder-research')
@@ -402,7 +414,9 @@ class PiResearcher:
         raise ValueError('No research assets match this pool manifest; restore its pinned extension and skill')
 
     def context(self, context):
-        return dict(context, experiment=self.settings.public())
+        from .evidence import research_contract
+        return dict(context, experiment=research_contract(self.settings,
+            getattr(self.args, 'bo_acquisition_horizon', 'remaining_rounds')))
 
     def profiles(self, root, roles):
         root.mkdir(parents=True, exist_ok=True)
@@ -523,6 +537,11 @@ class PiResearcher:
                     'Plan hypotheses over the proposal pool. Only compute_review compares computing vs skipping. '
                     'A wet comparison concerns two wet lists only. Finish with submit_research_action. '
                     'Explain your choice and any departure from the advisory.')
+                if getattr(self.args, 'bo_acquisition_horizon', 'remaining_rounds') == 'one_step':
+                    message['instructions'] = ('Read the research skill and host counts. Plan hypotheses over the pool. '
+                        'In compute_review independently decide execute_compute or skip_compute using public evidence, '
+                        'posterior predictions, uncertainty and waiting cost. There is no host execution recommendation. '
+                        'Wet lists are GP-selected. Finish with submit_research_action and explain your choice.')
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
                 0, len(context['history']), canonical_sha256(context['history']), json.dumps(message))
             limits = dict(remaining=context.get('remaining_compute_capacity'), batch=self.settings.compute_batch,

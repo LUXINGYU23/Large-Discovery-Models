@@ -27,11 +27,15 @@ def capacity(support, seen, number, channel, quota=SLOTS, settings=None):
 
 
 def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths=100,
-             max_batches=32, generations=4, neighbors=8, publish=lambda record: None):
+             max_batches=32, generations=4, neighbors=8, publish=lambda record: None,
+             value_function=None, draw_function=None, one_step=False):
     """Common random worlds during search; one independent confirmation, no re-picking."""
     if min(screen_paths, confirm_paths) < 2 or max_batches < len(actions):
         raise ValueError('invalid whole-batch search budget')
     n, channel = problem['size'], problem['channel']
+    values = value_function or p.values
+    worlds = draw_function or p.worlds
+    denominator = problem['recommendation_quota'] if one_step else problem.get('settings', ExperimentSettings()).purified_slots
     baseline = next(iter(actions))
     original = list(actions[baseline])
     fallback = dict(version=VERSION, selected_policy=baseline, selected_indices=original,
@@ -41,19 +45,19 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
     if channel == 2 and problem['number'] == len(problem.get('settings', ExperimentSettings()).rounds):
         return dict(fallback, decision='terminal_probability', confirmed=True, fantasy='none')
     rng = np.random.default_rng(seed)
-    draws = p.worlds(problem, screen_paths, seed)
+    draws = worlds(problem, screen_paths, seed)
     # Reserve a quarter of the remaining wall clock for independent confirmation.
     search_deadline = time.monotonic()+.75*max(0., deadline-time.monotonic())
-    reference_name = 'no_compute' if channel == 0 else baseline
-    reference = None if channel == 0 else original
-    reference_values = np.asarray(p.values(problem, {reference_name: reference}, draws, deadline)[reference_name])
+    reference_name = 'no_compute' if channel == 0 and not one_step else baseline
+    reference = None if channel == 0 and not one_step else original
+    reference_values = np.asarray(values(problem, {reference_name: reference}, draws, deadline)[reference_name])
     evaluated, records = {}, []
 
     def evaluate(name, batch):
         key = tuple(sorted(batch))
         if key not in evaluated:
-            result = np.asarray(p.values(problem, {name: list(key)}, draws, deadline)[name])
-            gain = p.summary(result-reference_values, problem.get('settings', ExperimentSettings()).purified_slots)
+            result = np.asarray(values(problem, {name: list(key)}, draws, deadline)[name])
+            gain = p.summary(result-reference_values, denominator)
             evaluated[key] = (name, gain['mean_gain_hits'])
             records.append(dict(name=name, indices=list(key), **gain))
         return evaluated[key][1]
@@ -92,14 +96,14 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
     winner = max(evaluated, key=lambda k: evaluated[k][1])
     name = evaluated[winner][0]
     confirmation_seed = seed+10000019
-    confirmation = p.values(problem, {'reference': reference, 'winner': list(winner)},
-                            p.worlds(problem, confirm_paths, confirmation_seed), deadline)
-    gain = p.summary(np.asarray(confirmation['winner'])-np.asarray(confirmation['reference']), problem.get('settings', ExperimentSettings()).purified_slots)
+    confirmation = values(problem, {'reference': reference, 'winner': list(winner)},
+                          worlds(problem, confirm_paths, confirmation_seed), deadline)
+    gain = p.summary(np.asarray(confirmation['winner'])-np.asarray(confirmation['reference']), denominator)
     # C remains an advisory result even when its expected gain is zero/negative.
-    use_winner = channel == 0 or gain['mean_gain_hits'] > 0
+    use_winner = (channel == 0 and not one_step) or gain['mean_gain_hits'] > 0
     result = dict(fallback, **gain, selected_policy=name if use_winner else baseline,
                   selected_indices=list(winner) if use_winner else original,
-                  confirmed=True, decision='advisory' if channel == 0 else 'replace_baseline' if use_winner else 'keep_baseline',
+                  confirmed=True, decision='advisory' if channel == 0 and not one_step else 'replace_baseline' if use_winner else 'keep_baseline',
                   search=records, confirmation_seed=confirmation_seed, screen_seed=seed,
                   confirmation_winner=list(winner), screen_paths=screen_paths)
     result['selected_gain_hits'] = gain['mean_gain_hits'] if use_winner else 0.
@@ -108,6 +112,9 @@ def optimize(problem, actions, *, seed, deadline, screen_paths=16, confirm_paths
 
 
 def decide(context, args, *, deadline_seconds=60, publish=lambda record: None):
+    if getattr(args, 'bo_acquisition_horizon', 'remaining_rounds') == 'one_step':
+        from .one_step import decide as one_step_decide
+        return one_step_decide(context, args, deadline_seconds=deadline_seconds, publish=publish)
     started = time.monotonic()
     support = list(context.representers or context.candidates)
     if set(support) != set(context.candidates):
@@ -153,6 +160,7 @@ def bounded_decide(context, args, seconds=60):
     """Deadline includes process setup. Keep a baseline/confirmed result across timeout."""
     from types import SimpleNamespace
     safe = SimpleNamespace(bo_mf_quadrature=args.bo_mf_quadrature,
+                           bo_acquisition_horizon=getattr(args, 'bo_acquisition_horizon', 'remaining_rounds'),
                            bo_batch_optimizer=getattr(args, 'bo_batch_optimizer', 'local_search'),
                            experiment_settings=context.settings or resolve(args))
     started = time.monotonic()

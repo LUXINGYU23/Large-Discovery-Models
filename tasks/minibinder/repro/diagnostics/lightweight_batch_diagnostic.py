@@ -1,3 +1,4 @@
+from tasks.minibinder.bo.settings import resolve
 """Finite-support paired C32 rollout; no optimizer or model fitting inside paths."""
 import hashlib
 import json
@@ -149,7 +150,7 @@ def run(args):
             oracle.extend([(s,channel) for s in chosen])
             for s in chosen:add(s,channel,oracle.report(s,channel,number))
             history.extend(new_rows)
-            actual_hits=sum(oracle.cache[s,2]>=7 for s in chosen) if channel==2 else None
+            actual_hits=sum(oracle.cache[s,2]>=resolve(args).hit_pkd for s in chosen) if channel==2 else None
             stage['outer_feedback_s']=time.monotonic()-t;stage['round_total_s']=time.monotonic()-round_start
             data['rounds'].append(dict(round=number,decision=decision,compute_sequences=batch,
                 executed_compute_count=round_compute,compute_decision_count=attempt,stop_reason=stop_reason,wet_sequences=chosen,

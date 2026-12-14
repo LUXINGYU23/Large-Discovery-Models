@@ -3,6 +3,7 @@
 Root actions compete on shared posterior worlds; continuation uses the inexpensive
 legacy wet policy, with no nested portfolio, sequence search or GP refitting.
 """
+from tasks.minibinder.bo.settings import DEFAULT_HIT_PKD
 import math
 import multiprocessing as mp
 import time
@@ -26,7 +27,7 @@ POLICIES = {0: ('mfkg', 'ucb', 'ucb_then_variance'),
             2: ('ucb', 'hit_probability', 'variance', 'ucb_then_variance')}
 
 
-def priority(mean, variance, policy, hit_pkd=7.):
+def priority(mean, variance, policy, hit_pkd=DEFAULT_HIT_PKD):
     variance = np.maximum(variance, 0.)
     if policy == 'variance':
         return variance
@@ -46,7 +47,7 @@ def priority(mean, variance, policy, hit_pkd=7.):
 
 
 class SearchPriority(WetAcquisition):
-    def __init__(self, posterior, channel, policy, hit_pkd=7.):
+    def __init__(self, posterior, channel, policy, hit_pkd=DEFAULT_HIT_PKD):
         super().__init__(posterior, channel)
         self.policy = policy
         self.hit_pkd = hit_pkd
@@ -57,7 +58,7 @@ class SearchPriority(WetAcquisition):
         return torch.as_tensor(scores, dtype=X.dtype, device=X.device)
 
 
-def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadrature=32, hit_pkd=7.):
+def propose(state, size, channel, policy, excluded=(), quota=32, group=4, quadrature=32, hit_pkd=DEFAULT_HIT_PKD):
     """State order B, Q, C. Independent temporary state per proposed list."""
     offsets = {0: 2*size, 1: 0, 2: size}
     offset = offsets[channel]

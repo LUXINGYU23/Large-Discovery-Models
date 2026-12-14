@@ -287,7 +287,7 @@ python -m tasks.minibinder.repro.synthetic_mf.search_report \
   --report "$RUN_DIR/report-plots.json" --out "$FIGURE_DIR"
 ```
 
-六轮默认每方法、每种子 416 次公开计算尝试和 192 次模拟送测。脚本 GP 和 Pure DeepSeek 在同一 Hub 上运行。上清使用模拟回执阳性率和基于隐藏分的期望阳性率。定量显示各轮回执散点、批末累计最低 Kd 和只测到界限的比例，同时汇总原始预测 Kd 的达标数。此前使用 `MockOracleV2` 的合成对照见 [合成实验报告](minibinder-heterogeneous-fidelity-mock-report.md#8-mock-v2-的校准与区分度)。
+六轮默认每方法、每种子 416 次公开计算尝试和 192 次模拟送测。脚本 GP 和 Pure DeepSeek 在同一 Hub 上运行。上清使用模拟回执阳性率和基于隐藏分的期望阳性率。定量显示各轮回执散点、批末累计最低 Kd 和只测到界限的比例，同时汇总原始预测 Kd 的达标数。此前使用 `MockOracleV2` 的合成对照见 [合成实验报告](reports/minibinder/minibinder-heterogeneous-fidelity-mock-report.md#8-mock-v2-的校准与区分度)。
 
 本次公开结构基准使用 IL‑7Rα。开发、验证和初始池分别从 32、32、31 条不同的已发表候选出发。保留序列并加入用于搜索的变体，保证三份名单没有重复序列。没有载入公开湿实验标签。[候选来源](https://github.com/adaptyvbio/rfdiff_il7ra/tree/4ecf4f5b731b0d6d57ff85e6a4c9c652ad4abd40/original_data) · [参考复合物](https://www.rcsb.org/structure/7OPB)
 

@@ -30,7 +30,7 @@ def export_session(hub_url, session_id, label):
                 elapsed_s=max(times)-min(starts) if times else 0,records=records)
 
 
-def render(events, methods, out):
+def render(events, methods, out, hit_kd_nm=100.):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -71,7 +71,7 @@ def render(events, methods, out):
     axes[1].set(xlabel='运行时间（分钟）',ylabel='累计真实 C 请求数（去重）',title='B  实际提交；竖线标记湿实验交接')
     for a in axes:a.grid(alpha=.18)
     fig.savefig(out/'c32-gain-and-compute.png',dpi=180);plt.close(fig)
-    totals=summary(methods)
+    totals=summary(methods, hit_kd_nm)
     fig,axes=plt.subplots(1,3,figsize=(17,5.7),constrained_layout=True)
     colors=['#1467AD','#C34824','#177F69']
     for i,(data,total) in enumerate(zip(methods,totals)):
@@ -92,15 +92,15 @@ def render(events, methods, out):
         count=0;xs=[];ys=[]
         for r in total['rounds'][3:]:
             if not r['submitted']:continue
-            count+=r['confirmed_le100'];xs.append(r['round']);ys.append(count)
+            count+=r['confirmed_hits'];xs.append(r['round']);ys.append(count)
         if xs:axes[2].plot(xs,ys,'o-',color=color,label=total['method'])
         vals=[r['best_exact_nm'] if r['submitted'] else np.nan for r in total['rounds'][3:]]
         vals=[v if v is not None else np.nan for v in vals]
         axes[1].step([3.5,4.5,5.5,6.5],[*vals,vals[-1]],where='post',color=color,lw=1.5)
     axes[0].set(title='A  逐轮模拟上清阳性率',xlabel='上清轮次',ylabel='阳性 / 有效回执（%）',xticks=[1,2,3],ylim=(0,100))
     axes[1].set(title='B  纯化回执与批末最低精确 Kd',xlabel='纯化轮次',ylabel='模拟 Kd（nM，对数轴）',xticks=[4,5,6],yscale='log',ylim=(2,6000))
-    axes[1].axhline(100,color='#69848D',ls=':',lw=1)
-    axes[2].set(title='C  累计确认达标数（≤100 nM）',xlabel='纯化轮次',ylabel='三轮累计达标条数 / 96 名额',xticks=[4,5,6],ylim=(0,96))
+    axes[1].axhline(hit_kd_nm,color='#69848D',ls=':',lw=1)
+    axes[2].set(title=f'C  累计确认达标数（≤{hit_kd_nm:g} nM）',xlabel='纯化轮次',ylabel='三轮累计达标条数 / 96 名额',xticks=[4,5,6],ylim=(0,96))
     for a in axes:a.grid(axis='y',alpha=.2);a.set_axisbelow(True)
     from matplotlib.lines import Line2D
     axes[0].legend(handles=[Line2D([0],[0],color=colors[i%len(colors)],lw=5,label=t['method'])
@@ -124,6 +124,7 @@ if __name__=='__main__':
     p.add_argument('--session')
     p.add_argument('--baseline-session',default='deepseek::private_prodigy-42-pure')
     p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--hit-kd-nm',type=float,default=100.)
     a=p.parse_args()
     if a.hub_url:
         if not a.session:p.error('--hub-url requires --session')
@@ -135,4 +136,4 @@ if __name__=='__main__':
         methods=json.loads(a.methods.read_text(encoding='utf-8'))
     else:p.error('provide --methods or --hub-url/--session')
     render([json.loads(l) for l in a.events.read_text(encoding='utf-8').splitlines()],
-           methods,a.out)
+           methods,a.out,a.hit_kd_nm)

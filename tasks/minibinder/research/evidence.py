@@ -33,8 +33,32 @@ def public_history(state):
     return records
 
 
-def recommendation(record, *, compute, settings):
+def research_contract(settings, horizon='remaining_rounds'):
+    from tasks.minibinder.bo.settings import hit_objective
+    result = settings.public()
+    result['purified_objective'] = hit_objective(settings.hit_kd_nm)
+    if horizon == 'one_step':
+        result.pop('gain_threshold_hits', None)
+        result.update(acquisition_horizon=horizon, compute_controller='agent',
+                      compute_decision='Decide independently from public evidence; no host gain gate.')
+    return result
+
+
+def recommendation(record, *, compute, settings, horizon='remaining_rounds'):
     """Only the host's raw decision log uses the optimizer's generic gain field."""
+    if horizon == 'one_step':
+        # No acquisition gains, sampling errors, comparisons or thresholds in
+        # the Agent context. A valid fallback list remains executable.
+        status = record.get('unavailable_reason') or ('time_protection' if record.get('time_protection') else 'available')
+        return dict(kind='compute_advice' if compute else 'wet_recommendation',
+                    acquisition_horizon=horizon, status=status,
+                    selected_sequences=record.get('selected_sequences', []),
+                    selected_policy=record.get('selected_policy'),
+                    prediction_summary=record.get('prediction_summary', []),
+                    hit_kd_nm=settings.hit_kd_nm,
+                    executable=bool(record.get('selected_sequences')) and not record.get('unavailable_reason'),
+                    decision_authority='agent' if compute else 'gp',
+                    time_protection=bool(record.get('time_protection')))
     fields = ('selected_sequences', 'selected_policy', 'confirmed', 'decision',
               'paired_se_hits', 'interval95_hits', 'time_protection', 'screen_paths')
     output = {k: record[k] for k in fields if k in record}

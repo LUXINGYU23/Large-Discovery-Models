@@ -101,6 +101,9 @@ def main(argv=None):
     args = parse_args(argv)
     try:
         if args.bo_diagnostic:
+            if args.bo_diagnostic == 'one_step':
+                from tasks.minibinder.repro.diagnostics.one_step_diagnostic import run
+                return run(args)
             if args.bo_diagnostic == 'research':
                 from tasks.minibinder.repro.diagnostics.research_diagnostic import run
                 return run(args)

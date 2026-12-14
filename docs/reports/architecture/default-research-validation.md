@@ -25,7 +25,7 @@ Existing baseline tests now explicitly select their original method. Named legac
 baseline profiles/configurations explicitly pin their method so changing the CLI
 default does not silently redefine those experiments.
 
-Implementation: [shared architecture](research-search-architecture.md).
+Implementation: [shared architecture](../../research-search-architecture.md).
 
 ## Pre-merge audit (2026-10-24)
 

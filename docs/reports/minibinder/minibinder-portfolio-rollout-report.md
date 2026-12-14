@@ -1,6 +1,6 @@
 # C／B／Q 整批名单的 Rollout 比较
 
-实验对应代码：本地提交 `f6cc5b35`。后续模块整理保留同一公开快照、随机种子的数值与名单；旧在线方法仅在该提交复现。当前入口及迁移表见 [任务 README](../tasks/minibinder/README.md)。
+实验对应代码：本地提交 `f6cc5b35`。后续模块整理保留同一公开快照、随机种子的数值与名单；旧在线方法仅在该提交复现。当前入口及迁移表见 [任务 README](../../../tasks/minibinder/README.md)。
 
 本版比较多份32条名单，以第4–6轮累计纯化达标数为收益，阈值为
 `Kd ≤ 100 nM`。计算公开 ipSAE；实验回执由隐藏 PRODIGY 模拟产生。
@@ -64,7 +64,7 @@ MF-KG的筛选增益分别为+1.18、−1.34、+1.47条；UCB也出现符号变�
 机器可读明细及图位于本地 `output/portfolio-20261211/diagnostic-final/`。
 下图显示筛选阶段的配对收益，独立复核决定是否真正采用，二者不可混用。
 
-![各备选名单的筛选收益](../assets/minibinder-portfolio/portfolio-diagnostic.png)
+![各备选名单的筛选收益](../../../assets/minibinder-portfolio/portfolio-diagnostic.png)
 
 复现时通过统一入口设置 `args.bo-diagnostic=portfolio`，用重复的
 `args.rollout-snapshot` 提供公开快照绝对路径，并指定绝对 `args.out-dir`。
@@ -94,7 +94,7 @@ H20进程隔离验收20.59秒。首次部署漏打包`experiment_service`，在�
 **该种子的结果不支持新流程优于旧BO。** 本次验证了流程可运行，额外计算的实际收益
 尚未得到支持；不能将模型内的正收益估计等同于真实评分改善。
 
-![三组公开回执结果](../assets/minibinder-portfolio/three-method-comparison.png)
+![三组公开回执结果](../../../assets/minibinder-portfolio/three-method-comparison.png)
 
 图中三角形保留检测界限，阶梯线仅累计精确值。低于量程的纯化回执分别为
 本次18条、旧BO 65条、DeepSeek 26条，因此最低精确Kd不能用于单独判定方法优劣。
@@ -116,18 +116,18 @@ H20进程隔离验收20.59秒。首次部署漏打包`experiment_service`，在�
 最长21.47秒。18次外层拟合合计115.29秒。未触发60秒性能回退。
 第6轮C复核新增命中为+0.07，未超过0.1门槛，进入末轮送测。
 
-![决策收益与实际计算量](../assets/minibinder-portfolio/gain-and-compute.png)
+![决策收益与实际计算量](../../../assets/minibinder-portfolio/gain-and-compute.png)
 
 收益图展示独立复核的配对均值与采样区间；初选直接保留“不计算”时记0，
 不代表证明了所有计算的信息增益都为零。误差不包含模型失准和有限序列搜索误差。
 按预先约定的点估计规则，若干误差范围跨过门槛的C批次仍被执行。
 
-[逐次决策与三组公开回执对照](../assets/minibinder-portfolio/decisions.md)已冻结，
+[逐次决策与三组公开回执对照](../../../assets/minibinder-portfolio/decisions.md)已冻结，
 采集器在会话完成后退出。`source-hashes.json`、`manifest.json`、`launch-2.json`
 保留部署和启动记录。`report/acceptance.json`核对576条唯一请求及入库ID，
 `report/portfolio/`保存23份完整名单决策，`public-methods.json`和`summary.json`可复算图表。
-版本库内保留[汇总](../assets/minibinder-portfolio/summary.json)与
-[验收记录](../assets/minibinder-portfolio/acceptance.json)；完整逐条轨迹留在实验目录。
+版本库内保留[汇总](../../../assets/minibinder-portfolio/summary.json)与
+[验收记录](../../../assets/minibinder-portfolio/acceptance.json)；完整逐条轨迹留在实验目录。
 
 Hub请求层的缓存命中为本次9次、旧BO 2次、DeepSeek 0次；这个数字不涵盖执行器内部
 的结构复用，不能据此推算冷缓存GPU耗时。首请求到末回执的跨度分别为96.5、38.8、
@@ -139,7 +139,7 @@ Hub请求层的缓存命中为本次9次、旧BO 2次、DeepSeek 0次；这个�
 
 已完成实验对应的实现、配置、图表和汇总保存在 `f6cc5b35`。随后将正式 BO
 拆为模型、搜索、策略和运行器，历史方法移至离线复现目录，明确拒绝退役在线参数。
-方法和迁移说明见 [任务 README](../tasks/minibinder/README.md)。
+方法和迁移说明见 [任务 README](../../../tasks/minibinder/README.md)。
 
 同一公开快照和随机种子下，核矩阵、后验均值与协方差的最大绝对差均为 0；
 五个轮次快照的 10 次 C／湿实验决策，其代表集、备选名单、最终名单、收益和复核误差均一致。
@@ -150,4 +150,4 @@ Hub请求层的缓存命中为本次9次、旧BO 2次、DeepSeek 0次；这个�
 恢复、回填、Pure Agent、Hub 历史查询及退役参数检查包含在上述回归中。
 本次没有启动云端实验或修改云端数据库、服务；删除了 60 个已结束的本地测试／smoke 目录，
 保留正式数据、对照图与 Hub 隧道文件。机器可读证据见
-[重构验收汇总](../assets/minibinder-portfolio/refactor-acceptance.json)。
+[重构验收汇总](../../../assets/minibinder-portfolio/refactor-acceptance.json)。

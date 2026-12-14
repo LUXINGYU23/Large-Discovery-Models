@@ -1,3 +1,4 @@
+from tasks.minibinder.bo.settings import resolve
 """Scheduled assays with online, decoded sequence-space information search."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -218,7 +219,7 @@ def _run(args, schedule, initial, oracle, features, dispatch):
             final = number == len(schedule.rounds) and channel == TARGET
             final_policy = getattr(args, 'bo_final_policy', 'mean')
             acquisition = WetAcquisition(posterior, channel, final=final, pending=pending_wet,
-                final_policy=final_policy, hit_pkd=9-math.log10(getattr(args, 'bo_hit_kd_nm', 100.)),
+                final_policy=final_policy, hit_pkd=resolve(args).hit_pkd,
                 pessimistic_quantile=getattr(args, 'bo_pessimistic_quantile', .1))
             steps += 1
             ranking, diagnostics = search(acquisition, representation, sequences,

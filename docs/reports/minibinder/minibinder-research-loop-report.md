@@ -69,8 +69,8 @@ Agent 的 skill、角色指令和公开信息只描述正常实验：上清是�
 ## 复现与产物
 
 启动、profile 的 `research_task` 字段、工具、参数组合及恢复说明见
-[任务 README](../tasks/minibinder/README.md#research-loop主-agent研究分支和-gp2026-12-11)。
-版本库保留[验收汇总](../assets/minibinder-research-loop/acceptance.json)；完整本地轨迹位于
+[任务 README](../../../tasks/minibinder/README.md#research-loop主-agent研究分支和-gp2026-12-12)。
+版本库保留[验收汇总](../../../assets/minibinder-research-loop/acceptance.json)；完整本地轨迹位于
 `output/research-loop-acceptance/`，公开快照诊断位于 `output/research-loop-diagnostic/`。
 后两者不纳入 Git；没有修改云端数据库、Hub 服务或已有 DeepSeek 会话。
 
@@ -151,3 +151,65 @@ Harness 定向测试 26 项通过，覆盖进程组终止、下一条命令可�
 `timeout-resume-final.json`、`timeout-live-verification.json` 与 Harness 的
 `implementation-upgrade-*.json` 保存升级与恢复证据。实际 guest 验收见
 `timeout-build/guest-smoke/acceptance.log`，新镜像为 `ldm-pi-harness:research-timeout-20261212`。
+
+## 2026-12-13：一步多保真 LDM 对照
+
+新增统一配置 `config/minibinder/research_one_step.yaml`，运行标识
+`ldm-research-gp-onestep-seed42`。保留 R5 的 DeepSeek 调研与四分支扩池，
+GP 使用可学习 ICM、kmer_tk 及相同先验。DeepSeek 自主决定是否执行每轮至多一批32条计算。
+公开计算仍为真实 ipSAE，实验回执来自隐藏 PRODIGY，属于结构评分模拟。
+
+本变体不推演后续实验轮次。C/B 整批采集目标是：取得本批可能的反馈后，
+重新选择下一份32条定量推荐名单，其预期达标数相对观测前的增益。
+计算采用联合高斯观测及精确条件化，上清采用联合 probit 读数和矩匹配近似。
+Q4–5 保留 UCB 和每4条均值 fantasy，Q6 为无 fantasy 的达标概率 top-32。
+一步收益不能标作“后三轮累计新增命中”，也不能与剩余轮次收益直接相减。
+
+Agent 只看到公开历史、GP 名单及预测摘要，不收到收益数字、+0.1阈值或执行建议。
+宿主保存搜索和独立复核结果；冻结名单、评估去重和中断恢复沿用现有协议。
+参数 `--bo-acquisition-horizon=one_step` 必须配合 research 候选和 Agent 计算控制，
+不允许混入旧的计算收益门槛。原 remaining_rounds 配置不变。
+
+### 验收与同池比较
+
+本地相关测试111项通过，另有回执报告测试2项通过；H20 同环境复验64项通过。
+覆盖独立通道零收益、正负相关的信息价值、小空间推荐枚举、二元条件化、
+无未来 trajectory 调用、第六轮无 fantasy、Agent 执行/跳过、超时及恢复。
+
+完整离线六轮使用每轮512条研究 fixture 候选、80步 GP 拟合、16组搜索样本与100组复核样本，
+共192条实验回执、64条计算回执，墙钟59.33秒；恢复后请求没有增加。
+这只是本地工程验收，不能当作真实 DeepSeek 的成绩。
+
+另读取 R5 第一、四、六轮计算前的公开快照，分别含0、128、224条有效观测。
+每份快照只拟合一次模型，两种采集使用同一份512条冻结候选。全过程零评估请求，
+网络访问被显式阻断，不读取隐藏答案。六组比较总耗时64.05秒，均完成复核，无性能回退。
+
+|快照与动作|一步耗时（秒）|剩余轮次耗时（秒）|名单重合数 / 32|
+|---|---:|---:|---:|
+|第1轮 C|1.48|17.89|21|
+|第1轮 B|1.34|14.76|32|
+|第4轮 C|1.45|8.73|5|
+|第4轮 Q|0.89|6.47|30|
+|第6轮 C|1.45|2.58|0|
+|第6轮 Q|0.89|0.88|32|
+
+同池结果说明两种方法确实会做不同的计算选点，第六轮概率推荐保持一致。
+它不证明哪种方法更好。上清相同名单也不表示两种价值函数相同。
+原始诊断位于 `output/one-step-20261213/diagnostic/diagnostic.json`。
+
+### 正式运行与结果收集
+
+2026-12-13 12:16（北京时间）启动独立 H20 会话，源码包 SHA-256 为
+`7ab2eab6249e94ff809612ee94c961a16a525bc813cd36312f1200b2bd6cf11e`，基于
+`1ee12000` 加本次工作区变更。运行目录为
+`/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-onestep-seed42-20261213/`。
+未载入旧会话观测训练；共享 Hub 和物理缓存，未重跑其他方法。
+
+沿用4000次模型调用、8小时研究活动额度、单 turn 3600秒、脚本300秒及3次修复 turn。
+第一轮前的调研已完成，启动核查时处于第一轮研究扩池，正式六轮结果尚未完成。
+
+公开回执报告由 `tasks.minibinder.repro.reports.research_comparison` 收集，
+记录 Agent 每轮决定及理由、计算量、纯化达标数、保留检测界限的中位数与逐轮分布。
+与 R5、C32 BO、portfolio BO 和 Pure DeepSeek 分别绘图，未满96条时明确标为进行中。
+输出位置为 `F:/Research/LDM-data/minibinder-onestep-seed42-20261213/report.md`；
+报告收集进程在会话结束或失败时自动停止。看板入口为 <http://127.0.0.1:46151/>。

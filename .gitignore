@@ -69,3 +69,4 @@ TTS/
 
 # Local exports, scratch validation and tunnel runtime state.
 /output/
+/tmp/

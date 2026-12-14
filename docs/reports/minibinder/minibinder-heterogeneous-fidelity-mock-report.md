@@ -18,11 +18,11 @@
 | 上清定性 | 以 $s_F(x)=\rho_F h(x)+\sqrt{1-\rho_F^2}\,u_F(x)$ 计算检出概率 $\operatorname{sigmoid}(-0.5+2s_F(x))$，再抽样得到二元标签。$u_F$ 与计算偏差使用各自的生成参数。 | 检出结合为 1，未检出为 0。 |
 | 纯化定量 | 隐藏 $pK_D^\star$ 加标准差为 0.2 的高斯测量噪声，再转为 $K_D$。模拟量程为 $pK_D\in[5.5,8.5]$，超量程时返回单侧界限。 | 精确 $K_D$ 或检测界限。推断时统一转成以 7 为中心的 $pK_D$ 尺度。 |
 
-四种情景的 $(\rho_C,\rho_F)$ 分别为 $(0.8,0.8)$、$(0,0)$、$(-0.6,0.8)$ 和 $(0.8,-0.6)$。这些参数控制生成时的信号方向。实际样本相关性会随有限候选池、偏差项和二元抽样而变化。同一种子下，候选序列、隐藏目标和定量噪声跨情景共用，各方法也共用同一份可见计算评分和缺失掩码。 [Mock 目标与反馈实现](../tasks/minibinder/simulation/world.py)
+四种情景的 $(\rho_C,\rho_F)$ 分别为 $(0.8,0.8)$、$(0,0)$、$(-0.6,0.8)$ 和 $(0.8,-0.6)$。这些参数控制生成时的信号方向。实际样本相关性会随有限候选池、偏差项和二元抽样而变化。同一种子下，候选序列、隐藏目标和定量噪声跨情景共用，各方法也共用同一份可见计算评分和缺失掩码。 [Mock 目标与反馈实现](../../../tasks/minibinder/simulation/world.py)
 
 ## 2. 模型和超参数推断
 
-令 $c\in\{F,A,C\}$ 表示上清、定量和计算三个通道。联合 GP 的每条训练记录带序列 $x$ 和通道 $c$，因此上清和定量可以在不同序列上观测。上清用 Bernoulli–logistic 似然，定量用高斯或区间删失似然，计算分用高斯似然。定量和计算分的模型观测噪声标准差都固定为 0.5。序列核 $k$ 是归一化的 2-mer 和 3-mer 计数向量的内积。 [序列核](../tasks/minibinder/bo/modeling/kernels.py) · [混合似然和 GP](../tasks/minibinder/repro/legacy/models.py)
+令 $c\in\{F,A,C\}$ 表示上清、定量和计算三个通道。联合 GP 的每条训练记录带序列 $x$ 和通道 $c$，因此上清和定量可以在不同序列上观测。上清用 Bernoulli–logistic 似然，定量用高斯或区间删失似然，计算分用高斯似然。定量和计算分的模型观测噪声标准差都固定为 0.5。序列核 $k$ 是归一化的 2-mer 和 3-mer 计数向量的内积。 [序列核](../../../tasks/minibinder/bo/modeling/kernels.py) · [混合似然和 GP](../../../tasks/minibinder/repro/legacy/models.py)
 
 | 方法 | 信息怎样进入定量模型 |
 | --- | --- |
@@ -32,7 +32,7 @@
 | 可学习 ICM | 沿用同一序列核，学习一个单位对角的 $B$。通道相关可为正、负或接近零。 |
 | LMC $Q=2,3$ | 使用 $K=\sum_{q=1}^Q a_q k_q B_q$。两分量使用 $k,k^2$，三分量使用 $k,k^2,k^4$。每个分量有自己的 $B_q$，权重 $a_q$ 从等权开始学习，满足 $a_q>0$ 且 $\sum_q a_q=1$。 |
 
-ICM 和 LMC 的跨通道协方差由半正定的 $B_q$ 和序列相似性共同决定。上清序列 $x$ 和定量备选 $x'$ 的序列核非零时，上清反馈可以通过 $B_{FA}$ 改变 $x'$ 的定量后验。$B_q$ 用归一化 Cholesky 因子参数化，核的整数幂逐元素计算。 [核实现](../tasks/minibinder/repro/legacy/coregionalization.py) · [Álvarez、Rosasco 与 Lawrence，2012，§4.2](https://arxiv.org/abs/1106.6251)
+ICM 和 LMC 的跨通道协方差由半正定的 $B_q$ 和序列相似性共同决定。上清序列 $x$ 和定量备选 $x'$ 的序列核非零时，上清反馈可以通过 $B_{FA}$ 改变 $x'$ 的定量后验。$B_q$ 用归一化 Cholesky 因子参数化，核的整数幂逐元素计算。 [核实现](../../../tasks/minibinder/repro/legacy/coregionalization.py) · [Álvarez、Rosasco 与 Lawrence，2012，§4.2](https://arxiv.org/abs/1106.6251)
 
 ### 内层 MAP 与外层边际似然
 
@@ -55,7 +55,7 @@ $$
 \left(B_{q,ij}-B^{(0)}_{q,ij}\right)^2.
 $$
 
-$d$ 表示独立模拟世界。开发阶段对各世界的证据取均值，向零相关收缩。在线阶段只使用当前世界截至该轮的观测，收缩中心为开发阶段拟合出的相关矩阵。外层每次更新核参数时重算内层 MAP，梯度包含 MAP 随核变化对似然曲率的影响。预测时使用外层估计得到的 $\hat\theta$。内层 MAP 是潜变量推断，外层用近似证据估计超参数并代回后验，是本实现采用的经验贝叶斯式流程。 [外层实现](../tasks/minibinder/repro/legacy/coregionalization_fit.py)
+$d$ 表示独立模拟世界。开发阶段对各世界的证据取均值，向零相关收缩。在线阶段只使用当前世界截至该轮的观测，收缩中心为开发阶段拟合出的相关矩阵。外层每次更新核参数时重算内层 MAP，梯度包含 MAP 随核变化对似然曲率的影响。预测时使用外层估计得到的 $\hat\theta$。内层 MAP 是潜变量推断，外层用近似证据估计超参数并代回后验，是本实现采用的经验贝叶斯式流程。 [外层实现](../../../tasks/minibinder/repro/legacy/coregionalization_fit.py)
 
 Laplace 证据公式和超参数梯度对应 Rasmussen 与 Williams 的 §3.4.4 和 §5.5.1。异质似然的联合建模对应 Moreno-Muñoz 等人的多输出 GP。后者用诱导变量和变分推断，本实验的推断和收缩设置沿用上面的 Laplace 实现。 [GPML 第 3 章](https://gaussianprocess.org/gpml/chapters/RW3.pdf) · [GPML 第 5 章](https://gaussianprocess.org/gpml/chapters/RW5.pdf) · [异质多输出 GP，NeurIPS 2018](https://proceedings.neurips.cc/paper/2018/file/165a59f7cf3b5c4396ba65953d679f17-Paper.pdf)
 
@@ -63,7 +63,7 @@ Laplace 证据公式和超参数梯度对应 Rasmussen 与 Williams 的 §3.4.4 
 
 - **开发与验证。** 使用 `142、143` 拟合开发先验，使用 `242、243` 比较收缩强度 $\lambda\in\{1,8,32\}$。两个阶段都覆盖四种情景，每轮 48 个候选、16 个检测名额。验证用上清和计算分预测留出的定量回执，以预测损失选参。三个可学习模型均选到本次网格上界 `32`。每种模型共用一份跨情景开发先验。
 - **评测。** 使用 `42–46` 五个独立世界种子，每个种子为 6 轮各生成 96 条候选。前 3 轮固定各送 32 条上清，各方法共享这 96 个回执。第 4–6 轮每种方法各选 32 条做定量，和上清序列互斥。第 4 轮冻结开发先验，第 5–6 轮用已有定量回执更新可学习模型。第 4–5 轮用批量 UCB，分数为定量后验均值加一个标准差，第 6 轮按后验均值选点。
-- **指标。** 每轮先按隐藏 $pK_D^\star$ 对当轮 96 条候选排序，再对入选的 32 条取平均百分位。最低为 0，最高为 100，并列用平均名次。方法差值先按同一情景、同一种子和同一轮配对计算，再跨种子汇总。另记选点前 Spearman、拟合耗时和该轮已有的定量观测数。 [评测入口与指标实现](../tasks/minibinder/repro/synthetic_mf/multioutput_benchmark.py)
+- **指标。** 每轮先按隐藏 $pK_D^\star$ 对当轮 96 条候选排序，再对入选的 32 条取平均百分位。最低为 0，最高为 100，并列用平均名次。方法差值先按同一情景、同一种子和同一轮配对计算，再跨种子汇总。另记选点前 Spearman、拟合耗时和该轮已有的定量观测数。 [评测入口与指标实现](../../../tasks/minibinder/repro/synthetic_mf/multioutput_benchmark.py)
 
 ## 4. 结果
 
@@ -136,7 +136,7 @@ OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
 - **关闭计算分后，跨检测联合建模仍有增益。** 共享 GP 比独立 GPC/GPR 多命中 11 条，各种子的配对差分别为 +5、+4、+2。两组前三轮上清结果相同。
 - **仅按计算分排序是强对照。** 完整共享 GP 在三个种子里合计多命中 9 条，配对差分别为 −4、+4、+9。这里只有三个配对种子，且计算分在合成目标中以正相关生成。该结果用于定位收益来源，以及区分定量冷启动和后续轮次。
 
-五组均通过 192 条／种子的有效回执核对。三种 GP 使用相同的 k-mer 核与轮次采集规则。两条静态对照均通过同一 runner 提交并收集回执。计算分排序组复用共享 GP 会话已保存的公开计算结果，每轮只对当轮候选排序。原始 `report.json` 和绘图使用的 `hub/hub.sqlite3` 在共享数据目录 `screening-baselines-20261208/seed-{42,43,44}/`。 [运行入口](../tasks/minibinder/repro/synthetic_mf/screening.py) · [绘图入口](../tasks/minibinder/repro/synthetic_mf/screening_figure.py)
+五组均通过 192 条／种子的有效回执核对。三种 GP 使用相同的 k-mer 核与轮次采集规则。两条静态对照均通过同一 runner 提交并收集回执。计算分排序组复用共享 GP 会话已保存的公开计算结果，每轮只对当轮候选排序。原始 `report.json` 和绘图使用的 `hub/hub.sqlite3` 在共享数据目录 `screening-baselines-20261208/seed-{42,43,44}/`。 [运行入口](../../../tasks/minibinder/repro/synthetic_mf/screening.py) · [绘图入口](../../../tasks/minibinder/repro/synthetic_mf/screening_figure.py)
 
 ```bash
 for seed in 42 43 44; do
@@ -178,7 +178,7 @@ python -m tasks.minibinder.repro.synthetic_mf.screening_figure \
 **冻结候选和历史后，湿实验选点之间的差距很小。** 以逐点 Hill 的已保存候选池、公开计算分和历史上清与定量观测作共同输入，做了 300 次逐轮重排。正相关情景下，逐点、分组、子序列核、同家族局部核和 top-k 的定量命中分别为 **478、478、479、477、480／480**。计算分误导时五组均为 **18／480**，第 4 轮均为零。在线结果的大差异发生在各方法能改变后续计算候选的情况下。固定池的湿实验选点本身没有复现这个差距。
 
 
-上清阈值沿用独立开发集对旧固定池粗筛的 15% 校准。扩大搜索后，正相关情景的候选分布明显变了，局部搜索组的预期阳性率升至 **85%–98%**。定量回执也大量触及模拟量程下限 **3.16 nM**。这一组结果检验搜索富集和负迁移，阳性率与隐藏极端分值均只适用于合成目标。原始数据在共享 `LDM-data` 目录 `mock-search-cpu-20261208-r2`。 [复现说明](../tasks/minibinder/repro/synthetic_mf/README.md#interleaved-candidate-search)
+上清阈值沿用独立开发集对旧固定池粗筛的 15% 校准。扩大搜索后，正相关情景的候选分布明显变了，局部搜索组的预期阳性率升至 **85%–98%**。定量回执也大量触及模拟量程下限 **3.16 nM**。这一组结果检验搜索富集和负迁移，阳性率与隐藏极端分值均只适用于合成目标。原始数据在共享 `LDM-data` 目录 `mock-search-cpu-20261208-r2`。 [复现说明](../../../tasks/minibinder/repro/synthetic_mf/README.md#interleaved-candidate-search)
 
 ### H20 对标口径
 
@@ -200,7 +200,7 @@ H20 定量散点与批末最优（历史图表未随本次提交保留）。最�
 
 ## 8. Mock v2 的校准与区分度
 
-本节是合成消融。公开计算分、模拟实验回执和隐藏答案均来自合成评分规则。使用 ESMFold2、ipSAE 和隐藏 PRODIGY 的结构评分对照采用独立运行入口。[结构评分对照说明](ldm-hub.md#隐藏-prodigy-六轮结构评分对照)
+本节是合成消融。公开计算分、模拟实验回执和隐藏答案均来自合成评分规则。使用 ESMFold2、ipSAE 和隐藏 PRODIGY 的结构评分对照采用独立运行入口。[结构评分对照说明](../../ldm-hub.md#隐藏-prodigy-六轮结构评分对照)
 
 ### 怎样读这组图
 
@@ -236,7 +236,7 @@ V2 在原有组成信号上加入 24 组三位点交互。每组使用归一化�
 | 广域计算分与隐藏亲和力的 Spearman | +0.58 | +0.48 |
 | 搜索后计算分最高四分之一的 Spearman | +0.17 | −0.09 |
 
-主情景通过三个反馈验收区间。压力情景仍保留广域关联，但计算分高端的排名反转。两个情景使用同一上清和定量映射，因此压力情景的低命中率反映计算搜索进入了弱候选区。复现入口与冻结参数的使用方式见 [mock v2 说明](../tasks/minibinder/repro/synthetic_mf/README.md#mock-v2)。
+主情景通过三个反馈验收区间。压力情景仍保留广域关联，但计算分高端的排名反转。两个情景使用同一上清和定量映射，因此压力情景的低命中率反映计算搜索进入了弱候选区。复现入口与冻结参数的使用方式见 [mock v2 说明](../../../tasks/minibinder/repro/synthetic_mf/README.md#mock-v2)。
 
 ### CPU 对照
 

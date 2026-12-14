@@ -253,6 +253,8 @@ def run(args, task_spec):
     if real_agent:
         extra['llm_agent']=real_agent
         extra['agent_profile_digest']=digest(json.loads(args.agent_profile.read_text()))
+        from tasks.minibinder.bo.settings import hit_objective, DEFAULT_HIT_KD_NM
+        extra.update(hit_objective(getattr(args,'bo_hit_kd_nm',DEFAULT_HIT_KD_NM)))
     config = CampaignConfig(
         args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
         seed=args.seed, extra=extra,

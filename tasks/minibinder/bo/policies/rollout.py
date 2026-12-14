@@ -5,6 +5,7 @@ Only reports reach the policy. Gaussian conditioning is exact; probit/censored
 conditioning uses sequential assumed-density filtering (moment matching).
 """
 from dataclasses import dataclass
+from tasks.minibinder.bo.settings import DEFAULT_HIT_PKD
 import math
 import time
 
@@ -23,7 +24,7 @@ UTILITIES = ('best_pkd', 'purified_hit_fraction')
 
 
 def select_batch(state, size, channel, quota, excluded=(), *, final=False, group=4,
-                 final_policy='mean', hit_pkd=7., pessimistic_quantile=.1, target_sd=.2):
+                 final_policy='mean', hit_pkd=DEFAULT_HIT_PKD, pessimistic_quantile=.1, target_sd=.2):
     """Same probability/UCB/mean and group-believer policy as WetAcquisition."""
     if channel not in (1, 2) or quota > size-len(set(excluded)):
         raise ValueError('not enough eligible candidates for scheduled quota')
@@ -67,7 +68,7 @@ def select_batch(state, size, channel, quota, excluded=(), *, final=False, group
 
 def trajectory(state, truth, noise, size, start_round, *, quota=SLOTS, group=4,
                seen=None, remaining=True, bounds=(5.5, 8.5), final_policy='mean',
-               hit_pkd=7., pessimistic_quantile=.1, target_sd=.2, first_batch=None, schedule=None):
+               hit_pkd=DEFAULT_HIT_PKD, pessimistic_quantile=.1, target_sd=.2, first_batch=None, schedule=None):
     """truth is inaccessible to selection: only sampled reports update state."""
     seen = {c:set((seen or {}).get(c, ())) for c in (1, 2)}
     schedule = tuple(schedule or ((a, quota) for a in DEFAULT_ASSAYS))
@@ -125,7 +126,7 @@ class RolloutProblem:
     group: int = 4
     seen: dict | None = None
     final_policy: str = 'mean'
-    hit_pkd: float = 7.
+    hit_pkd: float = DEFAULT_HIT_PKD
     pessimistic_quantile: float = .1
     target_sd: float = .2
     utility: str = 'best_pkd'

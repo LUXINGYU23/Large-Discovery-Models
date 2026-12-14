@@ -9,7 +9,7 @@ from pathlib import Path
 from tasks.minibinder.repro.reports.batch_report import export_session, render
 
 
-def write_progress(out, state, summaries, events):
+def write_progress(out, state, summaries, events, hit_kd_nm=100.):
     completed=len(state['completed_rounds'])
     current=state.get('current') or {}
     names={'positivity':'上清阳性概率','entropy':'二元熵','balanced':'阳性概率与熵各半',
@@ -30,10 +30,10 @@ def write_progress(out, state, summaries, events):
     for s in summaries:
         counts=[]
         for r in s['rounds']:
-            count=r.get('positive') if r['round']<=3 else r.get('confirmed_le100')
+            count=r.get('positive') if r['round']<=3 else r.get('confirmed_hits')
             counts.append(f"{count}/{r['valid']}" if r['valid'] else '待回')
         lines.append('|'+ '|'.join([s['method'],str(s['compute_requests']),*counts])+'|')
-    lines += ['', '上清统计阳性/有效二元回执；纯化统计确认 Kd≤100 nM / 有效定量或界限回执。',
+    lines += ['', f'上清统计阳性/有效二元回执；纯化统计确认 Kd≤{hit_kd_nm:g} nM / 有效定量或界限回执。',
               '未满32条的单元格是进行中结果，不能与完整批次作最终比较。', '',
               '|轮次|已收C|初选名单|复核新增命中|配对标准误差|决定|估计秒数|',
               '|---:|---:|---|---:|---:|---|---:|']
@@ -68,6 +68,7 @@ def main():
     p.add_argument('--comparison-session',action='append',default=[],help='additional SESSION=DISPLAY LABEL')
     p.add_argument('--out',type=Path,required=True)
     p.add_argument('--interval',type=float,default=60)
+    p.add_argument('--hit-kd-nm',type=float,default=100.)
     a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
     last=None
     while True:
@@ -85,8 +86,8 @@ def main():
                 session,label=comparison.split('=',1)
                 methods.append(export_session(a.hub_url,session,label))
             (a.out/'public-methods.json').write_text(json.dumps(methods,ensure_ascii=False,indent=2),encoding='utf-8')
-            summaries=render(events,methods,a.out)
-            write_progress(a.out,state,summaries,events)
+            summaries=render(events,methods,a.out,a.hit_kd_nm)
+            write_progress(a.out,state,summaries,events,a.hit_kd_nm)
             current=state.get('current') or {}
             key=(status['state'],len(state['completed_rounds']),current.get('round'),current.get('phase'),state['compute_attempts'])
             if key!=last:print(json.dumps(dict(state=key,updated_at=time.time())),flush=True);last=key

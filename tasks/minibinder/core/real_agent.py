@@ -121,6 +121,12 @@ class RealAgentPanel:
         from .simulation_bridge import simulation_socket
         self.args,self.tools,self.directory,self.selector=args,tools,directory,selector
         self.profile=json.loads(args.agent_profile.read_text())
+        from tasks.minibinder.bo.settings import hit_objective, DEFAULT_HIT_KD_NM
+        self.hit_objective=hit_objective(getattr(args,'bo_hit_kd_nm',DEFAULT_HIT_KD_NM))
+        objective_path=directory/'hit-objective.json'
+        if objective_path.exists() and json.loads(objective_path.read_text()) != self.hit_objective:
+            raise ValueError('purified hit objective changed on resume; use a new session')
+        atomic_json_write(objective_path,self.hit_objective)
         self.optional_public_compute = self.profile.get("optional_public_compute", False)
         self.allow_assay_repeats = self.optional_public_compute and args.llm_agent == 'pure'
         plan = getattr(args, "search_plan", None)
@@ -337,6 +343,7 @@ class RealAgentPanel:
                   'round':o.candidate.payload['round'],'receipt':o.evaluation.metadata.get('receipt')}
                  for o in observed if o.candidate.payload['round']<number]
         context={'task':self.profile['task_description'],'target':self.tools.target,'round':number,
+                 'purified_objective':self.hit_objective,
                  'assay':self.tools.schedule.assay(number),'feedback':history,
                  'reference_candidates':self.profile.get('reference_candidates',[]),
                  'registered_candidates':self.tools.catalog(number),

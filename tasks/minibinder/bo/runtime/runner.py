@@ -62,7 +62,7 @@ def run_campaign(args):
         settings.update(threshold=args.mf_ratio_threshold, threshold_kind="cost_adjusted_gain_ratio",
                         information_threshold_unused=True, quantitative_noise_sd=.2,
                         quantitative_pkd_bounds=[5.5,8.5])
-    if args.compute_stop_rule != 'mf_ratio':
+    if args.compute_stop_rule not in ('mf_ratio', 'agent'):
         settings.update(threshold=args.rollout_cost_threshold, threshold_kind=(
                         'purified_hit_fraction_per_compute_cost' if args.rollout_utility == 'purified_hit_fraction' else 'pKd_per_compute_cost'),
                         decision_version='paired-policy-cost-v1', decision_policy='midpoint',
@@ -88,6 +88,14 @@ def run_campaign(args):
                         compute_threshold_role='advisory' if args.bo_compute_controller == 'agent' else 'gate',
                         screening_paths=16, independent_confirmation_paths=args.batch_oracle_count,
                         actual_evaluator_source=settings['assay_source'])
+    if getattr(args, 'bo_acquisition_horizon', 'remaining_rounds') == 'one_step':
+        settings.update(acquisition_horizon='one_step', decision_version='one-step-quantitative-recommendation-hits-v1',
+                        compute_threshold_role='none', threshold=None, threshold_kind='none',
+                        compute_acquisition='one_step_recommendation_hits',
+                        wet_policy='B one-step recommendation hits; Q4-5 UCB; Q6 hit_probability',
+                        utility='expected hits in one quantitative recommendation',
+                        rollout_utility=None, rollout_denominator=None, rollout_utility_version=None,
+                        future_rounds_simulated=0, estimator_timeout_s=60)
     print(json.dumps(settings), flush=True)
     if args.dry_run:
         return 0
@@ -113,7 +121,7 @@ def run_campaign(args):
     args.bo_event_log = EventLog(args.out_dir / "bo-events.jsonl")
     config_path = args.out_dir / 'sequence-bo-config.json'
     if config_path.exists():
-        if (args.compute_stop_rule != 'remaining_rounds_batch'
+        if (args.compute_stop_rule not in ('remaining_rounds_batch', 'agent')
                 or json.loads(config_path.read_text(encoding='utf-8')) != settings):
             raise ValueError('existing run configuration differs; use a new session directory')
     else:

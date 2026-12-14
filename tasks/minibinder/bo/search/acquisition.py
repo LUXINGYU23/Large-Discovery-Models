@@ -1,11 +1,12 @@
 """Scheduled wet-assay heuristics and temporary fantasy batching."""
+from tasks.minibinder.bo.settings import DEFAULT_HIT_PKD
 import math
 import torch
 from botorch.acquisition import AcquisitionFunction
 from tasks.minibinder.bo.modeling.gp import inputs
 class WetAcquisition(AcquisitionFunction):
     def __init__(self, information, channel, *, final=False, pending=(), final_policy='mean',
-                 hit_pkd=7., pessimistic_quantile=.1):
+                 hit_pkd=DEFAULT_HIT_PKD, pessimistic_quantile=.1):
         super().__init__(information.model)
         self.information, self.channel, self.final = information, channel, final
         self.pending = list(pending)

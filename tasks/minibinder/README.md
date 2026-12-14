@@ -1,5 +1,56 @@
 # Minibinder assay contract and sequence models
 
+## 运行级纯化达标目标
+
+`--bo-hit-kd-nm` 是 GP 和 Pure Agent 共用的运行参数，单位 nM，关系为 `Kd <= 参数值`。
+标准 runner 用 `--set args.bo-hit-kd-nm=10`。当前四份 BO/LDM 配置及 `pure_agent.yaml`
+显式设置 10 nM（pKd≥8）；需要复现历史实验时显式传100（pKd≥7）。解析器的100默认值
+仅为历史兼容，正式运行清单必须写出该参数，不能靠默认值推断目标。
+
+该参数统一影响末轮达标概率、one-step推荐价值、rollout各轮累计命中，以及主Agent和研究
+分支读取的公开实验目标。第4–5轮固定UCB不直接使用达标阈值。Pure Agent直接读取同一目标，
+不引入GP。参数写入会话配置；修改目标必须新建session，不能接续原阈值下的历史。
+上清检出窗口、定量检测量程和观测标准化属于独立协议，不随目标阈值改变。
+
+公开回执报告用 `--hit-kd-nm 10`，并输出 `confirmed_hits` 与 `hit_kd_nm`。
+历史100 nM导出仍提供 `confirmed_le100`；10 nM导出不使用这个旧字段。
+方法对照报告保留 100 nM 历史运行，并单独比较 10 nM 组。
+
+
+## 一步多保真 Research 对照
+
+`config/minibinder/research_one_step.yaml` 通过统一 runner 启动。
+使用 `--bo-acquisition-horizon=one_step`、`--compute-stop-rule=agent`：
+DeepSeek 决定是否计算，GP 选择具体名单。该组合拒绝额外的计算收益阈值，
+不执行剩余轮次 rollout，不向 Agent 提供自动执行建议。
+
+C 与 B 的采集目标是：取得当前整批反馈后，重新推荐一批未纯化序列，
+该名单的预期达标数相对观测前增加多少。C 使用高斯条件化，B 使用 probit
+矩匹配。目标名单大小取下一轮纯化配额（本实验为 32），不是三轮的 96。
+该一步目标与旧 `mfkg` 的最佳单条预测亲和力目标不同。
+Q4–5 按 UCB 每四条做均值 fantasy；Q6 按达标概率 top-32，无 fantasy。
+
+名单搜索保留 16 组共同假想反馈、最多 32 份名单、独立 100 组复核及 60 秒保护。
+超时返回已复核结果，否则返回原名单并标记性能回退。计算是否执行始终由 Agent 决定。
+一步采集值和抽样误差只保存在宿主的 selection 记录；Agent 只读取公开观测、
+名单及预测摘要。实际预算、回执和恢复仍由 runtime 管理。
+
+```powershell
+python -m ldm_tts.cli.runner config/minibinder/research_one_step.yaml `
+  --set args.hub-url=http://127.0.0.1:46151 `
+  --set args.target-construct=<项目靶点配置ID> `
+  --set args.agent-profile=<DeepSeek研究配置绝对路径> `
+  --set args.candidates=<共享初始化JSON绝对路径> `
+  --set args.features=<序列特征JSON绝对路径> `
+  --set args.out-dir=<新会话绝对路径>
+```
+
+离线同池比较可在同一入口加 `args.bo-diagnostic=one_step`，使用
+`args.backend=mock`、`args.research-driver=fixture` 和 `args.rollout-snapshot`
+指定公开快照列表，不传 Hub。每份快照包含绝对 pKd 的公开 `history`、
+`sequences`、`features`、`round`，以及冻结的 `candidates`。两种方法拟合同一模型后，
+在同一候选池比较；收益目标不同，报告名单重合度及各自目标，不直接相减两种收益。
+
 ## 查看已结束的实验
 
 Hub 可按服务器数据库路径只读链接历史 session，不需要重新启动原 Agent 或 BO 进程：
@@ -89,7 +140,7 @@ C32 与 portfolio 在发单前保存整批名单，恢复时核对每个已有�
 | Hub `mock-ldm`、`llm-ldm` | 不再提供新建或恢复运行；已完成历史仍可读取和对比。Pure Agent 保留 |
 | `sequence_bo.yaml`、`rollout.yaml`、`model_mock.yaml` | 删除失效在线配置；旧命令请检出 `f6cc5b35`，不会自动换算法 |
 
-历史结果不重新标记成新方法。portfolio 的已完成实验代码保存在本次第一笔提交 `f6cc5b35`，报告见 [portfolio 结果](../../docs/minibinder-portfolio-rollout-report.md)。此前方法的精确旧入口与配置也可从该提交复现；本分支的历史目录用于保留模型/数值诊断，不保留旧在线服务兼容层。
+历史结果不重新标记成新方法。portfolio 的已完成实验代码保存在本次第一笔提交 `f6cc5b35`，报告见 [portfolio 结果](../../docs/reports/minibinder/minibinder-portfolio-rollout-report.md)。此前方法的精确旧入口与配置也可从该提交复现；本分支的历史目录用于保留模型/数值诊断，不保留旧在线服务兼容层。
 
 
 ## Research Loop：主 Agent、研究分支和 GP（2026-12-12）
@@ -201,7 +252,7 @@ python scripts/run_ldm_tts.py config/minibinder/research.yaml \
 `research-decisions/` 保存公开输入、主决策、候选和完整 GP 诊断。请求先整批持久化再提交，
 结果逐条入账，恢复读取已提交动作和名单，已完成会话不重新发单。
 同一公开快照比较使用 `--bo-diagnostic research --rollout-snapshot ...`，禁止 Hub 与网络调用。
-验收范围和结果见 [Research Loop 验收记录](../../docs/minibinder-research-loop-report.md)。
+验收范围和结果见 [Research Loop 验收记录](../../docs/reports/minibinder/minibinder-research-loop-report.md)。
 
 ## LDM Hub 操作
 
@@ -609,7 +660,7 @@ python -m tasks.minibinder.repro.reports.mf_report RUN_DIRECTORY --output REPORT
 完成六轮后可在相同部署环境执行 `python -m tasks.minibinder.repro.reports.mf_audit manifest.json`。
 该只读审计要求 session 已完成，核对 192 条回执与模型台账，随后读取隐藏 PRODIGY
 作事后评分，产物保存在运行根目录的 `evaluation-audit/`，不回流到模型或公开工具。
-当前试跑及数值方法的完整记录见 [MF-KG / MF-MES 报告](../../docs/minibinder-mfkg-mes-report.md)。
+当前试跑及数值方法的完整记录见 [MF-KG / MF-MES 报告](../../docs/reports/minibinder/minibinder-mfkg-mes-report.md)。
 
 ### 离线前瞻：下一批与剩余六轮
 
@@ -796,7 +847,7 @@ S1–S5 分别运行后，用 `tasks.minibinder.repro.reports.rollout_hit_report
 未来接入在线送测时，调用者可捕获此超时，记作时间保护回退并跳过额外 C；本次未改线上会话。
 
 复现必须使用新目录，以免与旧连续搜索产物混合。正式结果、逐轮输入、100 组配对路径、
-嵌套代表集敏感性及计时见 [原诊断报告](../../docs/minibinder-purified-hit-rollout-report.md)。
+嵌套代表集敏感性及计时见 [原诊断报告](../../docs/reports/minibinder/minibinder-purified-hit-rollout-report.md)。
 
 
 ### 正式 C32 前瞻：+0.1 门槛与末轮达标概率
@@ -913,7 +964,7 @@ python -m ldm_tts.cli.runner config/minibinder/rollout_portfolio.yaml \
 复现完整冷启动应使用新的session ID与目录；同名同配置入口用于恢复已有名单。
 
 已完成的seed42试跑、逐轮策略与三方法结果见
-[C／B／Q名单前瞻报告](../../docs/minibinder-portfolio-rollout-report.md)。
+[C／B／Q名单前瞻报告](../../docs/reports/minibinder/minibinder-portfolio-rollout-report.md)。
 
 
 ### Research 运行契约与故障恢复（2026-12-12）

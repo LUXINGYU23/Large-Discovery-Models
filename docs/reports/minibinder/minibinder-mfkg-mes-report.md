@@ -6,7 +6,7 @@
 
 使用已完成 KG256 第六轮之前的公开数据（C=256、B=96、Q=64），以指定先验统一重拟合一次 ICM。均值、达标概率、达标概率＋悲观 fantasy 各通过实际序列搜索产生 32 条推荐；三组名单已全部冻结，共 **74 条不同序列**，没有使用第六轮反馈或隐藏分进行选择。
 
-冻结记录：[frozen-final-lists.json](../output/final-policy-real-20261210/frozen-final-lists.json)。各组内部去重并排除之前已纯化序列，允许复用上清序列及跨策略重复。评分端验证名单哈希，重试保持相同请求 ID，失败保留、不按结果补选。原先已跑完的第六轮仅作历史背景，新生成的均值组作为本次公平对照。
+冻结记录：[frozen-final-lists.json](../../../output/final-policy-real-20261210/frozen-final-lists.json)。各组内部去重并排除之前已纯化序列，允许复用上清序列及跨策略重复。评分端验证名单哈希，重试保持相同请求 ID，失败保留、不按结果补选。原先已跑完的第六轮仅作历史背景，新生成的均值组作为本次公平对照。
 
 H20 独立目录：`/Aidata/shared/ldm/antibody-poc/runs/minibinder-final-policy-20261210/`。共享 Hub 受理 96 个逻辑名额，复用相同结构与评分缓存，没有新增折叠 worker 或主动 ipSAE 粗筛。原始 PRODIGY Kd 只在所有名单冻结后由评测端读取，报告阈值固定为 100 nM。现有线上 session 和 DeepSeek 未改动。
 
@@ -22,13 +22,13 @@ H20 独立目录：`/Aidata/shared/ldm/antibody-poc/runs/minibinder-final-policy
 |达标概率|30.02/32|19/32|15 nM|52.2%|
 |达标概率＋悲观 fantasy|30.37/32|16/32|112.5 nM|45.1%|
 
-![第六轮推荐策略的原始 PRODIGY 分布](../assets/minibinder-rollout-online/final-policy-prodigy.png)
+![第六轮推荐策略的原始 PRODIGY 分布](../../../assets/minibinder-rollout-online/final-policy-prodigy.png)
 
 **这次固定历史、单种子对照中，达标概率策略的达标数最高，悲观 fantasy 没有超过它。** 三组的 GP 预计命中都明显高于结构评分命中，说明当前模型对这些推荐存在乐观偏差；这比单纯增加推荐多样性更值得进一步检查。这里不能外推为真实湿实验效果，也不能由一次种子确立策略普遍排名。
 
 三种策略使用相同搜索预算，但采集目标不同会产生不同的新序列，并非在同一个固定候选池内仅重新排序。因而均值组的模型预计命中数可以高于达标概率组：这是有限搜索的结果，不违反固定池上按概率 top-32 最大化期望命中数的结论。后续可以把三组候选并集作为诊断池，单独区分序列搜索与名单排序的影响；本次没有据评分修改名单。
 
-原始与逐条回执：[final-scores.json](../output/final-policy-real-20261210/h20-results/final-scores.json) · [逐组报告](../output/final-policy-real-20261210/h20-results/report.md) · [相似度统计](../output/final-policy-real-20261210/h20-results/sequence-similarity.json)。每个点可追溯到 Hub 请求 ID、协议指纹、回执和冻结的序列。
+原始与逐条回执：[final-scores.json](../../../output/final-policy-real-20261210/h20-results/final-scores.json) · [逐组报告](../../../output/final-policy-real-20261210/h20-results/report.md) · [相似度统计](../../../output/final-policy-real-20261210/h20-results/sequence-similarity.json)。每个点可追溯到 Hub 请求 ID、协议指纹、回执和冻结的序列。
 
 2026-12-10 离线补充：已用 C–Q=0.25、C–B=0.15、B–Q=0.70、B 边际先验阳性率 10% 重跑五份公开快照。两次独立复核尚无稳定正收益，线上运行未变更。详见[三轮纯化累计达标诊断](minibinder-purified-hit-rollout-report.md)。
 
@@ -220,7 +220,7 @@ GPU 6 配置 6 个常驻结构 worker，启动前检查了 GPU 和 8 个物理 C
 
 `manifest.json` 记录运行参数与资源分配；`trial-source-hashes.json` 固定部署源码。
 启动入口为标准 runner 的 `config/minibinder/mfkg.yaml`，MF-MES 对应
-`config/minibinder/mfmes.yaml`。详细参数说明见[任务 README](../tasks/minibinder/README.md)。
+`config/minibinder/mfmes.yaml`。详细参数说明见[任务 README](../../../tasks/minibinder/README.md)。
 
 每个 session 的 `bo-events.jsonl` 记录收益决策、重拟合、真实请求及湿实验交接。
 `hub-readouts.json` 保存回执对应关系，`sequence-bo-progress.json` 保存公开历史。
@@ -401,7 +401,7 @@ non-myopic BO 的速度：后续策略是在有限代表集上近似执行。
 确认与敏感性统计（历史图表未随本次提交保留）。
 逐路径差值、名单变化、快照 SHA256、序列及设置位于
 `output/rollout-diagnostic/full/rollout-results.json`；完整表格为同目录 `report.md`。
-重现命令见 [任务 README](../tasks/minibinder/README.md#离线前瞻下一批与剩余六轮)。
+重现命令见 [任务 README](../../../tasks/minibinder/README.md#离线前瞻下一批与剩余六轮)。
 
 验收覆盖混合回执与高精度积分、独立计算通道的零收益、最终一轮的两种深度一致、
 两备选解析 KG 与前瞻期望的一致、固定选点与现有实现一致，以及离线入口不构造 Hub provider。
@@ -531,8 +531,8 @@ Hub 已完成该 ipSAE 请求，非缓存命中，执行耗时 **15.80 秒**。
 序列相似度为 `1 - 编辑距离 / 较长序列长度`，不表示结构同源。
 
 复现命令见任务 README 的“第六轮推荐”章节。
-完整名单与逐条原始／临时预测：[final-policy-comparison.json](../output/final-policy/comparison/final-policy-comparison.json)。
-离线摘要：[report.md](../output/final-policy/comparison/report.md)。
+完整名单与逐条原始／临时预测：[final-policy-comparison.json](../../../output/final-policy/comparison/final-policy-comparison.json)。
+离线摘要：[report.md](../../../output/final-policy/comparison/report.md)。
 
 ## 2026-12-10：累计三轮纯化达标占比
 

@@ -16,7 +16,7 @@ from tasks.minibinder.bo.modeling.representations import SequenceRepresentation
 from tasks.minibinder.bo.policies import batch_search
 from tasks.minibinder.bo.runtime.batch import fit_posterior, reconcile
 from tasks.minibinder.core.schedule import FAST, AFFINITY
-from tasks.minibinder.research.evidence import public_history, recommendation
+from tasks.minibinder.research.evidence import public_history, recommendation, research_contract
 from tasks.minibinder.research.expander import ResearchExpander
 from tasks.minibinder.research.harness import ResearchNeedsRecovery, allowed_actions, validate_action
 
@@ -35,6 +35,9 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
     identity = dict(version=VERSION, seed=args.seed, target=args.target_construct,
         optimizer=args.bo_batch_optimizer, controller=args.bo_compute_controller,
         per_branch=args.research_candidates_per_branch, ceiling=args.compute_ceiling)
+    horizon = getattr(args, 'bo_acquisition_horizon', 'remaining_rounds')
+    if horizon == 'one_step':
+        identity['acquisition_horizon'] = horizon
     state = json.loads(path.read_text(encoding='utf-8')) if path.exists() else dict(identity=identity,
         completed_rounds=[], current=None, sequences=list(dict.fromkeys(r.sequence for r in initial if r.round == 1)),
         history=[], compute_attempts=0, model_version=0, epoch=0, expansion_index=0, decisions=[],
@@ -165,7 +168,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         context = dict(decision_id=f'epoch_{state["epoch"]:05d}', epoch=state['epoch']+1,
             round=number, assay=assay, phase=phase, history=public_history(state),
             remaining_compute_capacity=args.compute_ceiling-state['compute_attempts'],
-            reference_sequences=state['sequences'][:64], experiment=settings.public())
+            reference_sequences=state['sequences'][:64], experiment=research_contract(settings, horizon))
         if 'target_review' in state:
             context['target_review'] = state['target_review']
         if 'compute_results' in current:
@@ -173,7 +176,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         if phase in ('target_review', 'plan', 'compute_review', 'wet_review'):
             if phase in ('compute_review', 'wet_review'):
                 context['recommendation'] = recommendation(current['recommendation'],
-                    compute=phase == 'compute_review', settings=settings)
+                    compute=phase == 'compute_review', settings=settings, horizon=horizon)
                 context['candidate_version'] = current['candidate_version']
             advice = context.get('recommendation')
             context['allowed_actions'] = list(allowed_actions(phase, advice))
@@ -195,8 +198,8 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             action = answer['action']
             entry = dict(context_id=context['decision_id'], phase=phase, **answer)
             if phase == 'compute_review':
-                recommended = advice['suggested_execute']
-                entry.update(advisory_execute=recommended, advisory_gain_hits=advice['compute_gain_hits'],
+                recommended = advice.get('suggested_execute')
+                entry.update(advisory_execute=recommended, advisory_gain_hits=advice.get('compute_gain_hits'),
                              advisory_status=advice['status'], candidate_version=current['candidate_version'],
                              departs_from_advisory=None if recommended is None else
                              (action == 'execute_compute') != recommended)
@@ -230,7 +233,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             if current['decisions']:
                 context['research_request'] = current['decisions'][-1]['reason']
             if current.get('recommendation'):
-                context['previous_recommendation'] = recommendation(current['recommendation'], compute=False, settings=settings)
+                context['previous_recommendation'] = recommendation(current['recommendation'], compute=False, settings=settings, horizon=horizon)
             def expand(value):
                 result = expander.expand(ExpansionRequest(number, settings.pool_size, context=value))
                 proposals = [p.payload for p in result.proposals]
@@ -276,7 +279,7 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
             # is included in the main's next message.
             current['recommendation'] = result
             if channel == 0:
-                current['compute_advice'] = recommendation(result, compute=True, settings=settings)
+                current['compute_advice'] = recommendation(result, compute=True, settings=settings, horizon=horizon)
             current['phase'] = 'compute_review' if channel == 0 else 'wet_review'
             state['model_version'] += 1
             state['epoch'] += 1
@@ -290,4 +293,5 @@ def run(args, schedule, initial, oracle, features=None, *, researcher=None, opti
         raise ValueError('unknown research runtime phase: '+phase)
     return dict(rounds=state['completed_rounds'], compute_attempts=state['compute_attempts'],
                 target_review=state['target_review'],
-                decision_version=VERSION, elapsed_s=state.get('completed_at', state['updated_at'])-state['started_at'])
+                decision_version='one-step-quantitative-recommendation-hits-v1' if horizon == 'one_step' else VERSION,
+                elapsed_s=state.get('completed_at', state['updated_at'])-state['started_at'])

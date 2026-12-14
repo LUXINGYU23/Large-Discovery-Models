@@ -4,6 +4,7 @@ Method defaults do not promote portfolio automatically. Legacy experiments live
 under repro and must not be selected through a production session configuration.
 """
 METHODS = {
+    'one_step': 'Agent computation control; one-step multi-fidelity recommendation hits',
     'mfkg': 'Cost-adjusted knowledge gradient',
     'mfmes': 'Cost-adjusted max-value entropy search',
     'remaining_rounds_batch': 'C32 paired remaining-round rollout',
@@ -36,6 +37,7 @@ def validate_online(args, error=ValueError):
         raise error('Laplace/Agent+GP online selection is retired; use sequence_bo or --llm-agent pure. '
                     'Historical models remain available only in repro/legacy.')
     if (getattr(args, 'method', None) == 'sequence_bo'
+            and getattr(args, 'bo_acquisition_horizon', None) != 'one_step'
             and getattr(args, 'compute_acquisition', None) is None):
         raise error('Choose --compute-acquisition=mfkg|mfmes explicitly; '
                     'the old local-information default is retired.')
