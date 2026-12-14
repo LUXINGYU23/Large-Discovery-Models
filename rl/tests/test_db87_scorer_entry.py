@@ -88,10 +88,11 @@ def test_compatible_subprocess_options():
 
 
 def test_image_names_and_explicit_tags():
-    assert len(build.NAMES) == 17
-    assert build.image_name("controller", None) == "ldmrl-controller:v3"
-    assert build.image_name("s6", None) == "ldmrl-scorer-fusion-jax:v2"
-    assert build.image_name("s6", "custom") == "ldmrl-scorer-fusion-jax:custom"
+    assert len(build.NAMES) == 6
+    assert build.image_name("controller", None) == "ldmrl-controller:v4"
+    assert build.image_name("s1", None) == "ldmrl-scorer-pysci-core:v1"
+    assert build.image_name("s2", None) == "ldmrl-scorer-phys-heavy:v1"
+    assert build.image_name("s2", "custom") == "ldmrl-scorer-phys-heavy:custom"
     assert build.image_name("agent", None) == "ldmrl-db87-agent:v1"
 
 
@@ -103,7 +104,7 @@ def test_staging_checks_support_digest(monkeypatch, tmp_path):
     monkeypatch.setattr(build, "HERE", source_dir)
     cache = tmp_path / "cache"
     assets = []
-    for name in ("common/micromamba-linux-64.tar.bz2", "D790/polanyi.tar.gz"):
+    for name in ("D855/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz",):
         path = cache / "support" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(name.encode())
@@ -111,12 +112,12 @@ def test_staging_checks_support_digest(monkeypatch, tmp_path):
     (cache / "support/db87_support_manifest.json").write_text(json.dumps({"assets": assets}))
     context = tmp_path / "context"
     context.mkdir()
-    build.stage_scorer(context, cache, {}, "s11")
-    assert (context / "support/D790/polanyi.tar.gz").is_file()
-    (cache / "support/D790/polanyi.tar.gz").write_text("corrupt")
+    build.stage_scorer(context, cache, {}, "s3")
+    assert (context / "support/D855/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz").is_file()
+    (cache / "support/D855/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz").write_text("corrupt")
     (tmp_path / "context2").mkdir()
     with pytest.raises(RuntimeError, match="checksum mismatch"):
-        build.stage_scorer(tmp_path / "context2", cache, {}, "s11")
+        build.stage_scorer(tmp_path / "context2", cache, {}, "s3")
 
 
 def test_controller_requires_complete_cases(tmp_path):
@@ -133,6 +134,11 @@ def test_controller_requires_complete_cases(tmp_path):
     probe.verify_cases(cases, manifest, lambda path: SimpleNamespace(
         case_id=path.parent.name, scorer={"timeout_sec": 600},
     ))
+    registry = tmp_path / "registry.yaml"
+    registry.write_text("tasks:\n" + "".join(f"  - task_id: {t}\n" for t in sorted(tasks)))
+    probe.verify_cases(cases, registry, lambda path: SimpleNamespace(
+        case_id=path.parent.name, scorer={"timeout_sec": 600},
+    ))
 
 
 def test_manifest_all_packs_and_anchors():
@@ -140,13 +146,11 @@ def test_manifest_all_packs_and_anchors():
 
     tasks = json.loads((SCORER.parent / "scorer_manifest.json").read_text())["tasks"]
     packs = [
-        "s1_pysci_np2", "s2_pysci_np1", "s3_bio_rna", "s4_chem_mol", "s5_aero_struct",
-        "s6_fusion_jax", "s7_py312_optics", "s8_pysci_ext", "s9_geo_cfor", "s10_py312_bio",
-        "s11_pyscf_dft", "s12_julia", "s13_ubuntu_sim", "s14_conda_phys", "s15_openfoam",
-        "s16_dafoam", "s17_openmkm",
+        "s1_pysci_core", "s2_phys_heavy", "s3_ubuntu_sim",
+        "s4_openfoam", "s5_dafoam", "s6_openmkm",
     ]
     assert len(tasks) == 87
-    assert Counter(c["pack"] for c in tasks.values()) == dict(zip(packs, [14, 6, 8, 9, 5, 6, 4, 9, 6, 2, 4, 3, 4, 3, 1, 2, 1], strict=True))
+    assert Counter(c["pack"] for c in tasks.values()) == dict(zip(packs, [67, 12, 4, 1, 2, 1], strict=True))
     for task, config in tasks.items():
         assert config["direction"] in ("minimize", "maximize"), task
         assert config.get("cpus", 1) >= 1, task
@@ -196,24 +200,37 @@ def test_d561_calibration_staging(monkeypatch, tmp_path):
     for name in ("ldm_grade.py", "prepare_task_payloads.py", "scorer_manifest.json"):
         (source_dir / name).write_text("{}")
     monkeypatch.setattr(build, "HERE", source_dir)
-    monkeypatch.setitem(build.ASSET_TASKS, "s8", set())
-    monkeypatch.setitem(build.ASSETS, "s8", set())
+    monkeypatch.setitem(build.ASSETS, "s1", set())
     cache = tmp_path / "cache"
-    for task in ("D018", "D294", "D561"):
+    for task in ("D018", "D049", "D294", "D517", "D525", "D526", "D533", "D561", "D860"):
         verifier = cache / "final/tasks" / task / "tests/verifier_env"
         (verifier / "payload").mkdir(parents=True)
         (verifier / "payload/score.py").write_text("pass")
-        (verifier / "wheels").mkdir()
+        if task in ("D018", "D049", "D294", "D561"):
+            (verifier / "wheels").mkdir()
+        if task in ("D525", "D526", "D533"):
+            (verifier / "requirements.txt").write_text("")
+        if task == "D860":
+            (verifier / "src").mkdir()
+        if task == "D517":
+            (verifier / "SU2_v8.6.0_linux64-omp.zip").write_bytes(b"su2")
         if task == "D561":
             for name in ("linux-pins.txt", "linux-wheel-sha256.txt"):
                 (verifier / name).write_text("")
             for name in ("baseline.json", "reference.json"):
                 (verifier / "payload" / name).write_text("{}")
+    orig_sha = build.hashlib.sha256
+    monkeypatch.setattr(
+        build.hashlib,
+        "sha256",
+        lambda b=b"": SimpleNamespace(hexdigest=lambda: "b306dcb7e76caec54e376542916aae14a32abd6c2f6fa8b871ec10ffe80b41ac")
+        if b == b"su2" else orig_sha(b),
+    )
     (cache / "support").mkdir()
     (cache / "support/db87_support_manifest.json").write_text('{"assets": []}')
     context = tmp_path / "context"
     context.mkdir()
-    build.stage_scorer(context, cache, {"D018": {}, "D294": {}, "D561": {}}, "s8")
+    build.stage_scorer(context, cache, {"D018": {}, "D294": {}, "D561": {}}, "s1")
     for name in ("baseline.json", "reference.json"):
         assert (context / "support/D561/calibration" / name).is_file()
         assert not (context / "tasks/D561/bench" / name).exists()
@@ -265,9 +282,9 @@ def test_rewrites_cover_all_new_verifier_python(tmp_path):
 
 
 def test_new_dockerfiles_use_staged_support():
-    for name in list(build.NAMES.values())[7:]:
-        selector = next(key for key, value in build.NAMES.items() if value == name)
-        pack = next(c["pack"] for c in json.loads((SCORER.parent / "scorer_manifest.json").read_text())["tasks"].values() if c["pack"].startswith(selector + "_"))
+    tasks = json.loads((SCORER.parent / "scorer_manifest.json").read_text())["tasks"]
+    for selector in build.NAMES:
+        pack = next(c["pack"] for c in tasks.values() if c["pack"].startswith(selector + "_"))
         dockerfile = (SCORER.parent / f"scorer_{pack}.Dockerfile").read_text()
         assert "git clone" not in dockerfile
         assert "curl " not in dockerfile
@@ -367,3 +384,77 @@ def test_per_kind_oracle_anchor_tolerance(monkeypatch, tmp_path):
     tasks = json.loads((SCORER.parent / "scorer_manifest.json").read_text())["tasks"]
     with pytest.raises(RuntimeError, match="D790 incumbent: objective 14.0 differs from anchor"):
         build.verify_scorer("image", {"D790": tasks["D790"]}, tmp_path / "cache", tmp_path / "out.json")
+
+
+def test_s1_pinned_common_sources_work_with_legacy_manifest(monkeypatch, tmp_path):
+    import io
+
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    for name in ("ldm_grade.py", "prepare_task_payloads.py", "scorer_manifest.json"):
+        (source_dir / name).write_text("{}")
+    monkeypatch.setattr(build, "HERE", source_dir)
+
+    cache = tmp_path / "cache"
+    for task in ("D018", "D049", "D294", "D517", "D525", "D526", "D533", "D561", "D860"):
+        verifier = cache / "final/tasks" / task / "tests/verifier_env"
+        (verifier / "payload").mkdir(parents=True)
+        (verifier / "payload/score.py").write_text("pass")
+        if task in ("D018", "D049", "D294", "D561"):
+            (verifier / "wheels").mkdir()
+        if task in ("D525", "D526", "D533"):
+            (verifier / "requirements.txt").write_text("")
+        if task == "D860":
+            (verifier / "src").mkdir()
+        if task == "D517":
+            (verifier / "SU2_v8.6.0_linux64-omp.zip").write_bytes(b"su2")
+        if task == "D561":
+            for name in ("linux-pins.txt", "linux-wheel-sha256.txt"):
+                (verifier / name).write_text("")
+            for name in ("baseline.json", "reference.json"):
+                (verifier / "payload" / name).write_text("{}")
+
+    pinned_rel = "common/EvoEF2.tar.gz"
+    payload = b"evoef2-tarball-bytes"
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    monkeypatch.setitem(build.ASSETS, "s1", {pinned_rel})
+    monkeypatch.setitem(
+        build.PINNED_COMMON_SOURCES,
+        pinned_rel,
+        {"url": "https://example.invalid/EvoEF2.tar.gz", "sha256": payload_sha},
+    )
+    orig_sha = build.hashlib.sha256
+    monkeypatch.setattr(
+        build.hashlib,
+        "sha256",
+        lambda b=b"": SimpleNamespace(hexdigest=lambda: "b306dcb7e76caec54e376542916aae14a32abd6c2f6fa8b871ec10ffe80b41ac")
+        if b == b"su2" else orig_sha(b),
+    )
+
+    # Legacy manifest has ZERO entries for pinned common sources; missing file downloads on demand.
+    fetched = []
+
+    def fake_urlopen(url, timeout=120):
+        fetched.append(url)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(build.urllib.request, "urlopen", fake_urlopen)
+    context = tmp_path / "context"
+    context.mkdir()
+    build.stage_scorer(context, cache, {}, "s1")
+    assert fetched == ["https://example.invalid/EvoEF2.tar.gz"]
+    assert (context / "support" / pinned_rel).read_bytes() == payload
+    assert (cache / "support" / pinned_rel).read_bytes() == payload
+
+    # Second run uses cached file offline without hitting network.
+    context2 = tmp_path / "context2"
+    context2.mkdir()
+    build.stage_scorer(context2, cache, {}, "s1")
+    assert len(fetched) == 1
+
+    # Corrupt cached archive fails checksum check.
+    (cache / "support" / pinned_rel).write_bytes(b"corrupt")
+    context3 = tmp_path / "context3"
+    context3.mkdir()
+    with pytest.raises(RuntimeError, match="checksum mismatch"):
+        build.stage_scorer(context3, cache, {}, "s1")

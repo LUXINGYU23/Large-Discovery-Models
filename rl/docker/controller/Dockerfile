@@ -65,7 +65,8 @@ COPY rl/pyproject.toml rl/README.md /opt/ldm-rl/rl/
 COPY rl/src /opt/ldm-rl/rl/src
 COPY rl/config/deploy.example.yaml rl/config/providers.example.yaml rl/config/remote.example.yaml /opt/ldm-rl/rl/config/
 COPY rl/scripts /opt/ldm-rl/rl/scripts
-COPY rl/docker /opt/ldm-rl/rl/docker
+RUN rm -f /opt/ldm-rl/rl/scripts/sync_db87_public.py /opt/ldm-rl/rl/scripts/sync_db50_public.py
+COPY rl/docker/db87/controller_probe.py /opt/ldm-rl/rl/docker/db87/controller_probe.py
 COPY rl/tools/pi_normalize/package.json rl/tools/pi_normalize/package-lock.json rl/tools/pi_normalize/normalize.mjs /opt/ldm-rl/rl/tools/pi_normalize/
 COPY harnesses/pi/package.json harnesses/pi/package-lock.json harnesses/pi/tsconfig.json harnesses/pi/policy_runner.py /opt/ldm-rl/harnesses/pi/
 COPY harnesses/pi/src /opt/ldm-rl/harnesses/pi/src
@@ -105,7 +106,9 @@ RUN python3 --version | grep -q '^Python 3\.12\.' \
     && test -f /opt/ldm-rl/harnesses/pi/dist/main.js \
     && node -e "const v = require('/opt/ldm-rl/harnesses/pi/node_modules/@earendil-works/pi-coding-agent/package.json').version; if (v !== '0.85.1') process.exit(1);" \
     && test -d /opt/ldm-rl/rl/tools/pi_normalize/node_modules \
-    && test ! -e /opt/bench
+    && test ! -e /opt/bench \
+    && test ! -e /opt/ldm-rl/rl/docker/db87/scorer_manifest.json \
+    && test ! -e /opt/ldm-rl/rl/scripts/sync_db87_public.py
 
 WORKDIR /opt/ldm-rl/rl
 CMD ["sleep", "infinity"]

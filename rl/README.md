@@ -20,7 +20,7 @@ The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and 
 
 ## Bundled cases and images
 
-`src/ldm_rl/cases/` bundles **89 cases** resolvable by bare case ID (`--case d609`, `--cases d815`) or YAML path: `d609` (dual-target peptide binding), `dev_d085`, and 87 Discovery-Bench tasks under `src/ldm_rl/cases/db87/` (indexed in `registry.yaml`). Use `scripts/build_db87_images.sh` to build and verify the unified controller (`ldmrl-controller:v3`), DB87 agent (`ldmrl-db87-agent:v1`), and 17 scorer packs (`s1`–`s17`), or `scripts/build_d609_images.sh` for D609 images.
+`src/ldm_rl/cases/` bundles **90 cases** resolvable by bare case ID (`--case d609`, `--cases d815`) or YAML path: `d609` (dual-target peptide binding), `dev_d085`, `dev_d313`, and 87 Discovery-Bench tasks under `src/ldm_rl/cases/db87/` (indexed in `registry.yaml`). Use `scripts/build_db87_images.sh` to build and verify the consolidated 8-image set: controller (`ldmrl-controller:v4`), DB87 agent (`ldmrl-db87-agent:v1`), and 6 scorer packs (`s1`–`s6`), or `scripts/build_d609_images.sh` for D609 images.
 
 ## Where to go next
 

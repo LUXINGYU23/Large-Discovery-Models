@@ -10,7 +10,7 @@ candidate:
   max_bytes: 131072
   submit_max: 32
 images:
-  scorer: ldmrl-scorer-py312-bio:v1
+  scorer: ldmrl-scorer-pysci-core:v1
   agent: ldmrl-db87-agent:v1
 scorer:
   argv:

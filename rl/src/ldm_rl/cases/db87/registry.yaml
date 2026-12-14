@@ -8,23 +8,12 @@ agent_python_note: Unified agent image uses Python 3.11 (upstream D794, D797, an
   numpy/scipy/pandas/scikit-learn/rdkit/networkx plus opencv-python-headless and imageruler
   for D816 DRC).
 scorer_images:
-  S1: ldmrl-scorer-pysci-np2:v1
-  S2: ldmrl-scorer-pysci-np1:v1
-  S3: ldmrl-scorer-bio-rna:v1
-  S4: ldmrl-scorer-chem-mol:v1
-  S5: ldmrl-scorer-aero-struct:v1
-  S6: ldmrl-scorer-fusion-jax:v2
-  S7: ldmrl-scorer-py312-optics:v1
-  S8: ldmrl-scorer-pysci-ext:v1
-  S9: ldmrl-scorer-geo-cfor:v1
-  S10: ldmrl-scorer-py312-bio:v1
-  S11: ldmrl-scorer-pyscf-dft:v1
-  S12: ldmrl-scorer-julia:v1
-  S13: ldmrl-scorer-ubuntu-sim:v1
-  S14: ldmrl-scorer-conda-phys:v1
-  S15: ldmrl-scorer-openfoam:v1
-  S16: ldmrl-scorer-dafoam:v1
-  S17: ldmrl-scorer-openmkm:v1
+  S1: ldmrl-scorer-pysci-core:v1
+  S2: ldmrl-scorer-phys-heavy:v1
+  S3: ldmrl-scorer-ubuntu-sim:v1
+  S4: ldmrl-scorer-openfoam:v1
+  S5: ldmrl-scorer-dafoam:v1
+  S6: ldmrl-scorer-openmkm:v1
 counts:
   total: 87
   train: 66
@@ -42,7 +31,7 @@ tasks:
   discipline: Astrodynamics (Cassini2)
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -59,7 +48,7 @@ tasks:
   discipline: Analytical HPLC
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -76,7 +65,7 @@ tasks:
   discipline: Prep Chromatography
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -93,7 +82,7 @@ tasks:
   discipline: Wave Energy Array
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -110,7 +99,7 @@ tasks:
   discipline: Battery Fast-Charge
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -127,7 +116,7 @@ tasks:
   discipline: Medical Physics (Brachy)
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -144,7 +133,7 @@ tasks:
   discipline: Astrodynamics (Messenger)
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -161,7 +150,7 @@ tasks:
   discipline: Wind Site Selection
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: subset
   encoder: DiscreteSubsetEncoder
   kernel: tanimoto
@@ -178,7 +167,7 @@ tasks:
   discipline: Maintenance OR
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: matern52
@@ -195,7 +184,7 @@ tasks:
   discipline: Robotics Quadruped
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -212,7 +201,7 @@ tasks:
   discipline: RF Patch Antenna
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -229,7 +218,7 @@ tasks:
   discipline: Healthcare OR
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_matern52
@@ -246,7 +235,7 @@ tasks:
   discipline: RF Analog IC LNA
   direction: maximize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -263,7 +252,7 @@ tasks:
   discipline: Manufacturing Perm OR
   direction: minimize
   scorer_pack: S1
-  scorer_image: ldmrl-scorer-pysci-np2:v1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: permutation
   encoder: PermutationEncoder
   kernel: matern52
@@ -279,8 +268,8 @@ tasks:
   split: train
   discipline: Radiative Cooling Film
   direction: maximize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_matern52
@@ -296,8 +285,8 @@ tasks:
   split: train
   discipline: WaveStar WEC Control
   direction: maximize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -313,8 +302,8 @@ tasks:
   split: train
   discipline: IEA37 Wind Layout
   direction: maximize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -330,8 +319,8 @@ tasks:
   split: train
   discipline: Power Grid PSS
   direction: maximize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -347,8 +336,8 @@ tasks:
   split: eval
   discipline: Quantum CZ Gate
   direction: maximize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -364,8 +353,8 @@ tasks:
   split: train
   discipline: IEEE 118 SC-ACOPF
   direction: minimize
-  scorer_pack: S2
-  scorer_image: ldmrl-scorer-pysci-np1:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_matern52
@@ -381,8 +370,8 @@ tasks:
   split: train
   discipline: RNA Eterna100 (400nt)
   direction: minimize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_seq
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -398,8 +387,8 @@ tasks:
   split: train
   discipline: RNA FMN Riboswitch (74nt)
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_seq
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -415,8 +404,8 @@ tasks:
   split: train
   discipline: Metabolic Knockouts
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: subset
   encoder: DiscreteSubsetEncoder
   kernel: tanimoto
@@ -432,8 +421,8 @@ tasks:
   split: eval
   discipline: E. coli Mixed KO+Reg
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: subset_signed
   encoder: DiscreteSubsetEncoder
   kernel: additive_tanimoto_matern52
@@ -449,8 +438,8 @@ tasks:
   split: train
   discipline: Protein Eng (36aa)
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: protein_seq
   encoder: ProteinSequenceEncoder
   kernel: additive_cat_matern52
@@ -466,8 +455,8 @@ tasks:
   split: train
   discipline: Genome Metabolic Eng
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: subset
   encoder: DiscreteSubsetEncoder
   kernel: tanimoto
@@ -483,8 +472,8 @@ tasks:
   split: eval
   discipline: Synthetic RNA Switch (80nt)
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_seq
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -500,8 +489,8 @@ tasks:
   split: train
   discipline: Synonymous mRNA (720nt)
   direction: maximize
-  scorer_pack: S3
-  scorer_image: ldmrl-scorer-bio-rna:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_codon
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -517,8 +506,8 @@ tasks:
   split: train
   discipline: OPV Donor Molecule
   direction: maximize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -534,8 +523,8 @@ tasks:
   split: train
   discipline: OPV Acceptor Molecule
   direction: maximize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -551,8 +540,8 @@ tasks:
   split: train
   discipline: 1SYH Drug Docking
   direction: minimize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -568,8 +557,8 @@ tasks:
   split: train
   discipline: 4LDE GPCR Docking
   direction: minimize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -585,8 +574,8 @@ tasks:
   split: eval
   discipline: 6Y2F Mpro Docking
   direction: minimize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -602,8 +591,8 @@ tasks:
   split: train
   discipline: Pure Fluid + Process
   direction: maximize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles_proc
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -619,8 +608,8 @@ tasks:
   split: train
   discipline: Binary Mixture + Proc
   direction: maximize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles_mix
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -636,8 +625,8 @@ tasks:
   split: train
   discipline: DOCKSTRING JAK2/LCK
   direction: minimize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -653,8 +642,8 @@ tasks:
   split: train
   discipline: DOCKSTRING PPAR
   direction: minimize
-  scorer_pack: S4
-  scorer_image: ldmrl-scorer-chem-mol:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -670,8 +659,8 @@ tasks:
   split: train
   discipline: Transonic NACA0012 (SU2)
   direction: minimize
-  scorer_pack: S5
-  scorer_image: ldmrl-scorer-aero-struct:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -687,8 +676,8 @@ tasks:
   split: train
   discipline: Lifting NACA0012 (SU2)
   direction: minimize
-  scorer_pack: S5
-  scorer_image: ldmrl-scorer-aero-struct:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -704,8 +693,8 @@ tasks:
   split: eval
   discipline: Viscous RAE2822 (SU2)
   direction: minimize
-  scorer_pack: S5
-  scorer_image: ldmrl-scorer-aero-struct:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -721,8 +710,8 @@ tasks:
   split: train
   discipline: NLF Airfoil (XFoil)
   direction: minimize
-  scorer_pack: S5
-  scorer_image: ldmrl-scorer-aero-struct:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -738,8 +727,8 @@ tasks:
   split: train
   discipline: Seismic Retrofit
   direction: minimize
-  scorer_pack: S5
-  scorer_image: ldmrl-scorer-aero-struct:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -755,8 +744,8 @@ tasks:
   split: train
   discipline: Stellarator Coils
   direction: maximize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -772,8 +761,8 @@ tasks:
   split: train
   discipline: Silicon Photonics Grid
   direction: maximize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: binary_grid
   encoder: BinaryStructureEncoder
   kernel: additive_tanimoto_matern52
@@ -789,8 +778,8 @@ tasks:
   split: train
   discipline: 3D Si Metagrating
   direction: maximize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -806,8 +795,8 @@ tasks:
   split: train
   discipline: ConStellaration QI
   direction: maximize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -823,8 +812,8 @@ tasks:
   split: eval
   discipline: 3D Stellarator
   direction: minimize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -840,8 +829,8 @@ tasks:
   split: train
   discipline: ConStellaration MHD
   direction: maximize
-  scorer_pack: S6
-  scorer_image: ldmrl-scorer-fusion-jax:v2
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -857,8 +846,8 @@ tasks:
   split: train
   discipline: RNA Fractal-3 (119nt)
   direction: maximize
-  scorer_pack: S7
-  scorer_image: ldmrl-scorer-py312-optics:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_seq
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -874,8 +863,8 @@ tasks:
   split: train
   discipline: Water Pump Schedule
   direction: minimize
-  scorer_pack: S7
-  scorer_image: ldmrl-scorer-py312-optics:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: binary_sched
   encoder: BinaryStructureEncoder
   kernel: additive_tanimoto_matern52
@@ -891,8 +880,8 @@ tasks:
   split: eval
   discipline: DeepLens 80-deg 6P
   direction: minimize
-  scorer_pack: S7
-  scorer_image: ldmrl-scorer-py312-optics:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -908,8 +897,8 @@ tasks:
   split: train
   discipline: DeepLens 68-deg 6P
   direction: minimize
-  scorer_pack: S7
-  scorer_image: ldmrl-scorer-py312-optics:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: matern52
@@ -925,8 +914,8 @@ tasks:
   split: train
   discipline: GC Oven Program
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: grouped_ard_matern52
@@ -942,8 +931,8 @@ tasks:
   split: train
   discipline: Solar AR Coating
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -959,8 +948,8 @@ tasks:
   split: eval
   discipline: Optical Multilayer
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: grouped_ard_matern52
@@ -976,8 +965,8 @@ tasks:
   split: train
   discipline: Stormwater Control
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_grouped_ard_matern52
@@ -993,8 +982,8 @@ tasks:
   split: train
   discipline: L5PC Neuron NEURON
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1010,8 +999,8 @@ tasks:
   split: train
   discipline: Cu-Mg CALPHAD
   direction: maximize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1027,8 +1016,8 @@ tasks:
   split: eval
   discipline: CERN FCC-ee Optics
   direction: maximize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1044,8 +1033,8 @@ tasks:
   split: train
   discipline: WASP-43b JWST/MIRI
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1061,8 +1050,8 @@ tasks:
   split: train
   discipline: 16-Organ PBPK
   direction: minimize
-  scorer_pack: S8
-  scorer_image: ldmrl-scorer-pysci-ext:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1078,8 +1067,8 @@ tasks:
   split: eval
   discipline: Planck 2018 Cosmo
   direction: minimize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1095,8 +1084,8 @@ tasks:
   split: train
   discipline: Watershed Hydrology
   direction: maximize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1112,8 +1101,8 @@ tasks:
   split: train
   discipline: TCE Plume MODFLOW
   direction: minimize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: grouped_ard_matern52
@@ -1129,8 +1118,8 @@ tasks:
   split: train
   discipline: Med Sea Geoacoustic
   direction: minimize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -1146,8 +1135,8 @@ tasks:
   split: eval
   discipline: CARDAMOM Carbon
   direction: minimize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1163,8 +1152,8 @@ tasks:
   split: train
   discipline: DSSAT Wheat Ecotype
   direction: minimize
-  scorer_pack: S9
-  scorer_image: ldmrl-scorer-geo-cfor:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1180,8 +1169,8 @@ tasks:
   split: train
   discipline: RNA 2D Structure (123nt)
   direction: maximize
-  scorer_pack: S10
-  scorer_image: ldmrl-scorer-py312-bio:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: rna_seq
   encoder: RNASequenceEncoder
   kernel: additive_cat_matern52
@@ -1197,8 +1186,8 @@ tasks:
   split: train
   discipline: Gastric Cancer ODE
   direction: minimize
-  scorer_pack: S10
-  scorer_image: ldmrl-scorer-py312-bio:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
   kernel: grouped_ard_matern52
@@ -1214,8 +1203,8 @@ tasks:
   split: train
   discipline: CO2 Amine DFT
   direction: maximize
-  scorer_pack: S11
-  scorer_image: ldmrl-scorer-pyscf-dft:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -1231,8 +1220,8 @@ tasks:
   split: eval
   discipline: Blue TADF OLED DFT
   direction: maximize
-  scorer_pack: S11
-  scorer_image: ldmrl-scorer-pyscf-dft:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -1248,8 +1237,8 @@ tasks:
   split: train
   discipline: 3D TS Reactivity
   direction: minimize
-  scorer_pack: S11
-  scorer_image: ldmrl-scorer-pyscf-dft:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -1265,8 +1254,8 @@ tasks:
   split: train
   discipline: MBH Amine Catalyst
   direction: minimize
-  scorer_pack: S11
-  scorer_image: ldmrl-scorer-pyscf-dft:v1
+  scorer_pack: S1
+  scorer_image: ldmrl-scorer-pysci-core:v1
   bo_family: smiles
   encoder: MolecularSMILESEncoder
   kernel: additive_tanimoto_matern52
@@ -1282,8 +1271,8 @@ tasks:
   split: train
   discipline: Cu-TDPAT CO2 PSA
   direction: maximize
-  scorer_pack: S12
-  scorer_image: ldmrl-scorer-julia:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -1299,8 +1288,8 @@ tasks:
   split: eval
   discipline: Zeolite 13X PSA
   direction: maximize
-  scorer_pack: S12
-  scorer_image: ldmrl-scorer-julia:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
   kernel: ard_matern52
@@ -1316,8 +1305,8 @@ tasks:
   split: train
   discipline: IEEE 118-Bus AC-OTS
   direction: minimize
-  scorer_pack: S12
-  scorer_image: ldmrl-scorer-julia:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: subset
   encoder: DiscreteSubsetEncoder
   kernel: additive_tanimoto_matern52
@@ -1333,7 +1322,7 @@ tasks:
   split: train
   discipline: Egg Reservoir Flood
   direction: maximize
-  scorer_pack: S13
+  scorer_pack: S3
   scorer_image: ldmrl-scorer-ubuntu-sim:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
@@ -1350,7 +1339,7 @@ tasks:
   split: eval
   discipline: alpha-Ti Grain Boundary
   direction: minimize
-  scorer_pack: S13
+  scorer_pack: S3
   scorer_image: ldmrl-scorer-ubuntu-sim:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
@@ -1367,7 +1356,7 @@ tasks:
   split: train
   discipline: 3D MICP CO2 Sealing
   direction: maximize
-  scorer_pack: S13
+  scorer_pack: S3
   scorer_image: ldmrl-scorer-ubuntu-sim:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
@@ -1384,7 +1373,7 @@ tasks:
   split: eval
   discipline: Building EnergyPlus
   direction: minimize
-  scorer_pack: S13
+  scorer_pack: S3
   scorer_image: ldmrl-scorer-ubuntu-sim:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder
@@ -1401,8 +1390,8 @@ tasks:
   split: train
   discipline: 3D Metagrating FDTD
   direction: maximize
-  scorer_pack: S14
-  scorer_image: ldmrl-scorer-conda-phys:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: binary_grid
   encoder: BinaryStructureEncoder
   kernel: additive_tanimoto_matern52
@@ -1418,8 +1407,8 @@ tasks:
   split: eval
   discipline: 6T SRAM Co-Sizing
   direction: maximize
-  scorer_pack: S14
-  scorer_image: ldmrl-scorer-conda-phys:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_grouped_ard_matern52
@@ -1435,8 +1424,8 @@ tasks:
   split: train
   discipline: CFRP Laminate FEA
   direction: maximize
-  scorer_pack: S14
-  scorer_image: ldmrl-scorer-conda-phys:v1
+  scorer_pack: S2
+  scorer_image: ldmrl-scorer-phys-heavy:v1
   bo_family: mixed
   encoder: MixedVectorEncoder
   kernel: additive_cat_matern52
@@ -1452,7 +1441,7 @@ tasks:
   split: train
   discipline: 2D CHT Heat Sink
   direction: minimize
-  scorer_pack: S15
+  scorer_pack: S4
   scorer_image: ldmrl-scorer-openfoam:v1
   bo_family: binary_grid
   encoder: BinaryStructureEncoder
@@ -1469,7 +1458,7 @@ tasks:
   split: eval
   discipline: ADODG3 3D Wing RANS
   direction: minimize
-  scorer_pack: S16
+  scorer_pack: S5
   scorer_image: ldmrl-scorer-dafoam:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
@@ -1486,7 +1475,7 @@ tasks:
   split: train
   discipline: 3D Cooling U-Bend
   direction: minimize
-  scorer_pack: S16
+  scorer_pack: S5
   scorer_image: ldmrl-scorer-dafoam:v1
   bo_family: cont_high
   encoder: ContinuousVectorEncoder
@@ -1503,7 +1492,7 @@ tasks:
   split: train
   discipline: Microkinetic CSTR
   direction: minimize
-  scorer_pack: S17
+  scorer_pack: S6
   scorer_image: ldmrl-scorer-openmkm:v1
   bo_family: cont_low
   encoder: ContinuousVectorEncoder

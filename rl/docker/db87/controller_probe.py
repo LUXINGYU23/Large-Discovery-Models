@@ -7,6 +7,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import yaml
+
 MIN_TIMEOUTS = {
     "D660": 600, "D669": 900, "D772": 300, "D773": 300, "D777": 300,
     "D789": 300, "D790": 600, "D791": 600, "D792": 600, "D794": 420,
@@ -16,8 +18,17 @@ MIN_TIMEOUTS = {
 }
 
 
+def _load_task_ids(manifest_path):
+    raw = manifest_path.read_text(encoding="utf-8")
+    doc = json.loads(raw) if manifest_path.suffix == ".json" else yaml.safe_load(raw)
+    tasks = doc["tasks"]
+    if isinstance(tasks, dict):
+        return set(tasks)
+    return {row["task_id"] for row in tasks}
+
+
 def verify_cases(case_root, manifest_path, load_case):
-    tasks = json.loads(manifest_path.read_text(encoding="utf-8"))["tasks"]
+    tasks = _load_task_ids(manifest_path)
     files = {path.parent.name: path for path in case_root.glob("D[0-9][0-9][0-9]/case.yaml")}
     if len(tasks) != 87 or set(files) != set(tasks):
         raise ValueError("DB87 case configurations do not match the 87 scorer tasks")
@@ -52,7 +63,7 @@ def main():
 
     image_root = Path("/opt/ldm-rl/rl")
     verify_cases(image_root / "src/ldm_rl/cases/db87",
-                 image_root / "docker/db87/scorer_manifest.json", load_case)
+                 image_root / "src/ldm_rl/cases/db87/registry.yaml", load_case)
     if args.expect_delta_cli:
         verify_delta()
 

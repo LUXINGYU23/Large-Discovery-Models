@@ -32,39 +32,17 @@ DB87_DIR = Path(__file__).parents[1] / "src/ldm_rl/cases/db87"
 REGISTRY_PATH = DB87_DIR / "registry.yaml"
 EXPECTED_HF_COMMIT = "9731468090b6d43b7a1e1544b71dc46f1ac3ba73"
 EXPECTED_PACK_COUNTS = {
-    "S1": 14,
-    "S2": 6,
-    "S3": 8,
-    "S4": 9,
-    "S5": 5,
-    "S6": 6,
-    "S7": 4,
-    "S8": 9,
-    "S9": 6,
-    "S10": 2,
-    "S11": 4,
-    "S12": 3,
-    "S13": 4,
-    "S14": 3,
-    "S15": 1,
-    "S16": 2,
-    "S17": 1,
+    "S1": 67,
+    "S2": 12,
+    "S3": 4,
+    "S4": 1,
+    "S5": 2,
+    "S6": 1,
 }
 VALID_SCORER_IMAGES = {
-    "ldmrl-scorer-pysci-np2:v1",
-    "ldmrl-scorer-pysci-np1:v1",
-    "ldmrl-scorer-bio-rna:v1",
-    "ldmrl-scorer-chem-mol:v1",
-    "ldmrl-scorer-aero-struct:v1",
-    "ldmrl-scorer-fusion-jax:v2",
-    "ldmrl-scorer-py312-optics:v1",
-    "ldmrl-scorer-pysci-ext:v1",
-    "ldmrl-scorer-geo-cfor:v1",
-    "ldmrl-scorer-py312-bio:v1",
-    "ldmrl-scorer-pyscf-dft:v1",
-    "ldmrl-scorer-julia:v1",
+    "ldmrl-scorer-pysci-core:v1",
+    "ldmrl-scorer-phys-heavy:v1",
     "ldmrl-scorer-ubuntu-sim:v1",
-    "ldmrl-scorer-conda-phys:v1",
     "ldmrl-scorer-openfoam:v1",
     "ldmrl-scorer-dafoam:v1",
     "ldmrl-scorer-openmkm:v1",
@@ -451,7 +429,7 @@ def test_db_evaluate_passes_resources_and_preserves_legacy_mock_compat(monkeypat
     case_d669 = CaseConfig.load("d669")
     pub, _ = db_evaluate(case_d669, LegacyMockScorer(), {"smiles": "CCO"})
     assert pub == {"status": "succeeded", "reason": None, "metrics": {"objective": 1.25}}
-    assert seen_legacy == [("ldmrl-scorer-pyscf-dft:v1", "16")]
+    assert seen_legacy == [("ldmrl-scorer-pysci-core:v1", "16")]
 
     # 2. Resource-aware scorer (LocalDockerScorer or supports_resources=True) receives case.scorer resources.
     seen_res = []
@@ -516,7 +494,7 @@ def test_case_adapter_discovery_bench_end_to_end(tmp_path, monkeypatch):
             return {"runner": "test", "image": image}
 
         def run(self, image, mounts, argv, seconds, env):
-            assert image == "ldmrl-scorer-pysci-np2:v1"
+            assert image == "ldmrl-scorer-pysci-core:v1"
             assert argv == ["python3", "/opt/bench/ldm_grade.py", "--task", "D304",
                             "/input/candidate.json", "/output/report.json"]
             assert env["OMP_NUM_THREADS"] == "1"

@@ -10,7 +10,7 @@ candidate:
   max_bytes: 131072
   submit_max: 32
 images:
-  scorer: ldmrl-scorer-fusion-jax:v2
+  scorer: ldmrl-scorer-phys-heavy:v1
   agent: ldmrl-db87-agent:v1
 scorer:
   argv:

@@ -33,23 +33,12 @@ HF_COMMIT = "9731468090b6d43b7a1e1544b71dc46f1ac3ba73"
 AGENT_IMAGE = "ldmrl-db87-agent:v1"
 
 SCORER_IMAGES = {
-    "S1": "ldmrl-scorer-pysci-np2:v1",
-    "S2": "ldmrl-scorer-pysci-np1:v1",
-    "S3": "ldmrl-scorer-bio-rna:v1",
-    "S4": "ldmrl-scorer-chem-mol:v1",
-    "S5": "ldmrl-scorer-aero-struct:v1",
-    "S6": "ldmrl-scorer-fusion-jax:v2",
-    "S7": "ldmrl-scorer-py312-optics:v1",
-    "S8": "ldmrl-scorer-pysci-ext:v1",
-    "S9": "ldmrl-scorer-geo-cfor:v1",
-    "S10": "ldmrl-scorer-py312-bio:v1",
-    "S11": "ldmrl-scorer-pyscf-dft:v1",
-    "S12": "ldmrl-scorer-julia:v1",
-    "S13": "ldmrl-scorer-ubuntu-sim:v1",
-    "S14": "ldmrl-scorer-conda-phys:v1",
-    "S15": "ldmrl-scorer-openfoam:v1",
-    "S16": "ldmrl-scorer-dafoam:v1",
-    "S17": "ldmrl-scorer-openmkm:v1",
+    "S1": "ldmrl-scorer-pysci-core:v1",
+    "S2": "ldmrl-scorer-phys-heavy:v1",
+    "S3": "ldmrl-scorer-ubuntu-sim:v1",
+    "S4": "ldmrl-scorer-openfoam:v1",
+    "S5": "ldmrl-scorer-dafoam:v1",
+    "S6": "ldmrl-scorer-openmkm:v1",
 }
 
 FORBIDDEN_NAMES = frozenset({
@@ -351,10 +340,10 @@ def _d789_fourier_shell_groups(kx_max: int = 9, ky_max: int = 4) -> list[list[in
     return [low, mid, high]
 
 
-# Ordered 87-task catalog matching docs/reports/db87-bo-images-plan-20261211.md v1.1 §2.3 & §6.
-# All 50 existing DB50 tasks preserve their exact frozen split and scorer_pack verbatim.
+# Ordered 87-task catalog routed onto the consolidated 6 scorer packs (S1..S6);
+# all 50 existing DB50 tasks preserve their frozen train/val split verbatim.
 TASKS_87: list[dict[str, Any]] = [
-    # S1: ldmrl-scorer-pysci-np2:v1 (14)
+    # S1 (ldmrl-scorer-pysci-core:v1) — scientific Python numpy 2.x tasks (14)
     {
         "task_id": "D304", "source": "final51", "discipline": "Astrodynamics (Cassini2)",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
@@ -503,11 +492,11 @@ TASKS_87: list[dict[str, Any]] = [
             "n_buckets": 20,
         },
     },
-    # S2: ldmrl-scorer-pysci-np1:v1 (6)
+    # S1 (ldmrl-scorer-pysci-core:v1) — scientific Python numpy 1.x tasks (6)
     {
         "task_id": "D049", "source": "final51", "discipline": "Radiative Cooling Film",
         "direction": "maximize", "bo_family": "mixed", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d049_layers",
@@ -519,7 +508,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D218", "source": "final51", "discipline": "WaveStar WEC Control",
         "direction": "maximize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "d218_iss",
@@ -532,14 +521,14 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D313", "source": "final51", "discipline": "IEA37 Wind Layout",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "turbines", "length": 72, "shape": [36, 2]},
     },
     {
         "task_id": "D533", "source": "final51", "discipline": "Power Grid PSS",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "nested_dict_keys",
@@ -553,7 +542,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D827", "source": "final_new", "discipline": "Quantum CZ Gate",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S2", "split": "eval", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "concat_lists",
@@ -570,7 +559,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D830", "source": "final_new", "discipline": "IEEE 118 SC-ACOPF",
         "direction": "minimize", "bo_family": "mixed", "kernel": "additive_cat_matern52",
-        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d830_acopf",
@@ -582,11 +571,11 @@ TASKS_87: list[dict[str, Any]] = [
             "discrete_fields": [{"key": "trafo_tap_pos", "length": 13}],
         },
     },
-    # S3: ldmrl-scorer-bio-rna:v1 (8)
+    # S1 (ldmrl-scorer-pysci-core:v1) — bio/RNA tasks (8)
     {
         "task_id": "D305", "source": "final51", "discipline": "RNA Eterna100 (400nt)",
         "direction": "minimize", "bo_family": "rna_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {
             "mode": "nucleotide",
@@ -599,7 +588,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D507", "source": "final51", "discipline": "RNA FMN Riboswitch (74nt)",
         "direction": "maximize", "bo_family": "rna_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {
             "mode": "nucleotide",
@@ -612,7 +601,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D713", "source": "final_new", "discipline": "Metabolic Knockouts",
         "direction": "maximize", "bo_family": "subset", "kernel": "tanimoto",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 300,
         "encoder_name": "DiscreteSubsetEncoder",
         "encoder_params": {
             "mode": "unsigned_names",
@@ -626,7 +615,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D767", "source": "final51", "discipline": "E. coli Mixed KO+Reg",
         "direction": "maximize", "bo_family": "subset_signed", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "eval", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 300,
         "encoder_name": "DiscreteSubsetEncoder",
         "encoder_params": {
             "mode": "signed_regulation",
@@ -641,14 +630,14 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D914", "source": "final_new", "discipline": "Protein Eng (36aa)",
         "direction": "maximize", "bo_family": "protein_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ProteinSequenceEncoder",
         "encoder_params": {"seq_key": "sequence_36", "length": 36},
     },
     {
         "task_id": "D920", "source": "final_new", "discipline": "Genome Metabolic Eng",
         "direction": "maximize", "bo_family": "subset", "kernel": "tanimoto",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "DiscreteSubsetEncoder",
         "encoder_params": {
             "mode": "unsigned_names",
@@ -662,14 +651,14 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D921", "source": "final_new", "discipline": "Synthetic RNA Switch (80nt)",
         "direction": "maximize", "bo_family": "rna_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "eval", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {"mode": "nucleotide", "seq_key": "rna_sequence", "length": 80},
     },
     {
         "task_id": "D956", "source": "final_new", "discipline": "Synonymous mRNA (720nt)",
         "direction": "maximize", "bo_family": "rna_codon", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {
             "mode": "synonymous_codon",
@@ -678,46 +667,46 @@ TASKS_87: list[dict[str, Any]] = [
             "codon_usage_file": "codon_usage_human.csv",
         },
     },
-    # S4: ldmrl-scorer-chem-mol:v1 (9)
+    # S1 (ldmrl-scorer-pysci-core:v1) — chemistry/molecule tasks (9)
     {
         "task_id": "D512", "source": "final51", "discipline": "OPV Donor Molecule",
         "direction": "maximize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D513", "source": "final51", "discipline": "OPV Acceptor Molecule",
         "direction": "maximize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D514", "source": "final51", "discipline": "1SYH Drug Docking",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D515", "source": "final51", "discipline": "4LDE GPCR Docking",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D516", "source": "final51", "discipline": "6Y2F Mpro Docking",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "eval", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D717", "source": "final51", "discipline": "Pure Fluid + Process",
         "direction": "maximize", "bo_family": "smiles_proc", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
             "mode": "smiles_process",
@@ -730,7 +719,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D718", "source": "final51", "discipline": "Binary Mixture + Proc",
         "direction": "maximize", "bo_family": "smiles_mix", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
             "mode": "binary_mixture",
@@ -744,43 +733,43 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D791", "source": "final51", "discipline": "DOCKSTRING JAK2/LCK",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 600,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
     {
         "task_id": "D792", "source": "final51", "discipline": "DOCKSTRING PPAR",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S4", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 600,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {"mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2},
     },
-    # S5: ldmrl-scorer-aero-struct:v1 (5)
+    # S1 (ldmrl-scorer-pysci-core:v1) — aero/structural tasks (5)
     {
         "task_id": "D517", "source": "final51", "discipline": "Transonic NACA0012 (SU2)",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S5", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "hicks_henne", "length": 38},
     },
     {
         "task_id": "D518", "source": "final51", "discipline": "Lifting NACA0012 (SU2)",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S5", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "hicks_henne", "length": 38},
     },
     {
         "task_id": "D689", "source": "final51", "discipline": "Viscous RAE2822 (SU2)",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S5", "split": "eval", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "dv", "length": 38},
     },
     {
         "task_id": "D834", "source": "final_new", "discipline": "NLF Airfoil (XFoil)",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S5", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "concat_lists",
@@ -791,7 +780,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D839", "source": "final_new", "discipline": "Seismic Retrofit",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S5", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "concat_lists",
@@ -805,11 +794,11 @@ TASKS_87: list[dict[str, Any]] = [
             ],
         },
     },
-    # S6: ldmrl-scorer-fusion-jax:v2 (6 = 4 DB50 + D789 + D797)
+    # S2 (ldmrl-scorer-phys-heavy:v1) — stellarator / fusion / jax tasks (6)
     {
         "task_id": "D682", "source": "final51", "discipline": "Stellarator Coils",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_list",
@@ -822,7 +811,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D684", "source": "final51", "discipline": "Silicon Photonics Grid",
         "direction": "maximize", "bo_family": "binary_grid", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S6", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 300,
         "encoder_name": "BinaryStructureEncoder",
         "encoder_params": {
             "mode": "photonics_grid",
@@ -836,7 +825,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D789", "source": "final51", "discipline": "3D Si Metagrating",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 300,
         "threads": 8, "pids_limit": 1024,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -852,7 +841,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D794", "source": "final51", "discipline": "ConStellaration QI",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 420,
+        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 420,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "fourier_2d",
@@ -867,7 +856,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D797", "source": "final51", "discipline": "3D Stellarator",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "eval", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S2", "split": "eval", "timeout_sec": 300,
         "max_bytes": 131072,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -886,7 +875,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D802", "source": "final51", "discipline": "ConStellaration MHD",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S6", "split": "train", "timeout_sec": 420,
+        "selector": "ts_batch", "scorer_pack": "S2", "split": "train", "timeout_sec": 420,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "fourier_2d",
@@ -898,11 +887,11 @@ TASKS_87: list[dict[str, Any]] = [
             "n_max": 6,
         },
     },
-    # S7: ldmrl-scorer-py312-optics:v1 (4)
+    # S1 (ldmrl-scorer-pysci-core:v1) — Python 3.12 optics tasks (4)
     {
         "task_id": "D525", "source": "final51", "discipline": "RNA Fractal-3 (119nt)",
         "direction": "maximize", "bo_family": "rna_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S7", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {
             "mode": "nucleotide",
@@ -915,7 +904,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D560", "source": "final51", "discipline": "Water Pump Schedule",
         "direction": "minimize", "bo_family": "binary_sched", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S7", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "BinaryStructureEncoder",
         "encoder_params": {
             "mode": "pump_bitstrings",
@@ -926,22 +915,22 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D793", "source": "final51", "discipline": "DeepLens 80-deg 6P",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S7", "split": "eval", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "params", "length": 108},
     },
     {
         "task_id": "D801", "source": "final51", "discipline": "DeepLens 68-deg 6P",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "matern52",
-        "selector": "ts_batch", "scorer_pack": "S7", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {"mode": "flat_list", "key": "params", "length": 108},
     },
-    # S8: ldmrl-scorer-pysci-ext:v1 (9)
+    # S1 (ldmrl-scorer-pysci-core:v1) — extended Python scientific tasks (9)
     {
         "task_id": "D018", "source": "final51", "discipline": "GC Oven Program",
         "direction": "minimize", "bo_family": "mixed", "kernel": "grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "max_bytes": 8192,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
@@ -954,7 +943,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D043", "source": "final51", "discipline": "Solar AR Coating",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "max_bytes": 32768,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -970,7 +959,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D294", "source": "final51", "discipline": "Optical Multilayer",
         "direction": "minimize", "bo_family": "mixed", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S8", "split": "eval", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "max_bytes": 8192,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
@@ -984,7 +973,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D561", "source": "final51", "discipline": "Stormwater Control",
         "direction": "minimize", "bo_family": "mixed", "kernel": "additive_cat_grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "max_bytes": 65536,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
@@ -997,7 +986,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D854", "source": "final_new", "discipline": "L5PC Neuron NEURON",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1015,7 +1004,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D856", "source": "final_new", "discipline": "Cu-Mg CALPHAD",
         "direction": "maximize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1028,7 +1017,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D861", "source": "final_new", "discipline": "CERN FCC-ee Optics",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S8", "split": "eval", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "eval", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1041,7 +1030,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D862", "source": "final_new", "discipline": "WASP-43b JWST/MIRI",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1054,7 +1043,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D865", "source": "final_new", "discipline": "16-Organ PBPK",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S8", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1064,11 +1053,11 @@ TASKS_87: list[dict[str, Any]] = [
         },
         "_hydrate": "d865_flat_dict",
     },
-    # S9: ldmrl-scorer-geo-cfor:v1 (6)
+    # S1 (ldmrl-scorer-pysci-core:v1) — geo/C/Fortran tasks (6)
     {
         "task_id": "D857", "source": "final_new", "discipline": "Planck 2018 Cosmo",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S9", "split": "eval", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 300,
         "threads": 2,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1082,7 +1071,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D859", "source": "final_new", "discipline": "Watershed Hydrology",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S9", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1095,7 +1084,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D860", "source": "final_new", "discipline": "TCE Plume MODFLOW",
         "direction": "minimize", "bo_family": "mixed", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S9", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 300,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d860_wells",
@@ -1110,7 +1099,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D863", "source": "final_new", "discipline": "Med Sea Geoacoustic",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S9", "split": "train", "timeout_sec": 180,
+        "selector": "ei_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1123,7 +1112,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D864", "source": "final_new", "discipline": "CARDAMOM Carbon",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S9", "split": "eval", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "eval", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1135,7 +1124,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D866", "source": "final_new", "discipline": "DSSAT Wheat Ecotype",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S9", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1147,11 +1136,11 @@ TASKS_87: list[dict[str, Any]] = [
         },
         "_hydrate": "d866_flat_dict",
     },
-    # S10: ldmrl-scorer-py312-bio:v1 (2)
+    # S1 (ldmrl-scorer-pysci-core:v1) — Python 3.12 bio tasks (2)
     {
         "task_id": "D526", "source": "final51", "discipline": "RNA 2D Structure (123nt)",
         "direction": "maximize", "bo_family": "rna_seq", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S10", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "max_bytes": 65536,
         "encoder_name": "RNASequenceEncoder",
         "encoder_params": {
@@ -1167,7 +1156,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D858", "source": "final_new", "discipline": "Gastric Cancer ODE",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S10", "split": "train", "timeout_sec": 180,
+        "selector": "ts_batch", "scorer_pack": "S1", "split": "train", "timeout_sec": 180,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_dict",
@@ -1177,11 +1166,11 @@ TASKS_87: list[dict[str, Any]] = [
         },
         "_hydrate": "grouped_flat_dict",
     },
-    # S11: ldmrl-scorer-pyscf-dft:v1 (4)
+    # S1 (ldmrl-scorer-pysci-core:v1) — PySCF/DFT tasks (4)
     {
         "task_id": "D660", "source": "final51", "discipline": "CO2 Amine DFT",
         "direction": "maximize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S11", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 600,
         "threads": 8, "memory_gb": 16,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
@@ -1192,7 +1181,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D669", "source": "final51", "discipline": "Blue TADF OLED DFT",
         "direction": "maximize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S11", "split": "eval", "timeout_sec": 900,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "eval", "timeout_sec": 900,
         "threads": 16, "memory_gb": 24,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
@@ -1203,7 +1192,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D790", "source": "final51", "discipline": "3D TS Reactivity",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S11", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 600,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
             "mode": "single", "smiles_key": "smiles", "fp_bits": 512, "fp_radius": 2,
@@ -1213,7 +1202,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D814", "source": "final51", "discipline": "MBH Amine Catalyst",
         "direction": "minimize", "bo_family": "smiles", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S11", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S1", "split": "train", "timeout_sec": 600,
         "threads": 8, "memory_gb": 16,
         "encoder_name": "MolecularSMILESEncoder",
         "encoder_params": {
@@ -1221,11 +1210,11 @@ TASKS_87: list[dict[str, Any]] = [
             "strip_whitespace": True,
         },
     },
-    # S12: ldmrl-scorer-julia:v1 (3)
+    # S2 (ldmrl-scorer-phys-heavy:v1) — Julia power/grid tasks (3)
     {
         "task_id": "D772", "source": "final51", "discipline": "Cu-TDPAT CO2 PSA",
         "direction": "maximize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S12", "split": "train", "timeout_sec": 300,
+        "selector": "ei_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 300,
         "max_bytes": 65536,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1240,7 +1229,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D773", "source": "final51", "discipline": "Zeolite 13X PSA",
         "direction": "maximize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S12", "split": "eval", "timeout_sec": 300,
+        "selector": "ei_kb", "scorer_pack": "S2", "split": "eval", "timeout_sec": 300,
         "max_bytes": 65536,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1255,7 +1244,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D811", "source": "final51", "discipline": "IEEE 118-Bus AC-OTS",
         "direction": "minimize", "bo_family": "subset", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S12", "split": "train", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 180,
         "encoder_name": "DiscreteSubsetEncoder",
         "encoder_params": {
             "mode": "unsigned_ids",
@@ -1268,11 +1257,11 @@ TASKS_87: list[dict[str, Any]] = [
             "append_count_feature": True,
         },
     },
-    # S13: ldmrl-scorer-ubuntu-sim:v1 (4)
+    # S3 (ldmrl-scorer-ubuntu-sim:v1) — Ubuntu simulation tasks (4)
     {
         "task_id": "D812", "source": "final51", "discipline": "Egg Reservoir Flood",
         "direction": "maximize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S13", "split": "train", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S3", "split": "train", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_list",
@@ -1286,7 +1275,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D813", "source": "final51", "discipline": "alpha-Ti Grain Boundary",
         "direction": "minimize", "bo_family": "mixed", "kernel": "grouped_ard_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S13", "split": "eval", "timeout_sec": 180,
+        "selector": "ucb_kb", "scorer_pack": "S3", "split": "eval", "timeout_sec": 180,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d813_gb",
@@ -1303,7 +1292,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D817", "source": "final51", "discipline": "3D MICP CO2 Sealing",
         "direction": "maximize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S13", "split": "train", "timeout_sec": 600,
+        "selector": "ei_kb", "scorer_pack": "S3", "split": "train", "timeout_sec": 600,
         "threads": 4,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1319,7 +1308,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D855", "source": "final_new", "discipline": "Building EnergyPlus",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S13", "split": "eval", "timeout_sec": 300,
+        "selector": "ei_kb", "scorer_pack": "S3", "split": "eval", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_list",
@@ -1336,11 +1325,11 @@ TASKS_87: list[dict[str, Any]] = [
         },
         "_hydrate": "d855_bounds",
     },
-    # S14: ldmrl-scorer-conda-phys:v1 (3)
+    # S2 (ldmrl-scorer-phys-heavy:v1) — Conda physics tasks (3)
     {
         "task_id": "D816", "source": "final51", "discipline": "3D Metagrating FDTD",
         "direction": "maximize", "bo_family": "binary_grid", "kernel": "additive_tanimoto_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S14", "split": "train", "timeout_sec": 600,
+        "selector": "ucb_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 600,
         "encoder_name": "BinaryStructureEncoder",
         "encoder_params": {
             "mode": "mirror_half_grid",
@@ -1354,7 +1343,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D821", "source": "final_new", "discipline": "6T SRAM Co-Sizing",
         "direction": "maximize", "bo_family": "mixed", "kernel": "additive_cat_grouped_ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S14", "split": "eval", "timeout_sec": 300,
+        "selector": "ei_kb", "scorer_pack": "S2", "split": "eval", "timeout_sec": 300,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d821_sram",
@@ -1371,7 +1360,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D822", "source": "final_new", "discipline": "CFRP Laminate FEA",
         "direction": "maximize", "bo_family": "mixed", "kernel": "additive_cat_matern52",
-        "selector": "ucb_kb", "scorer_pack": "S14", "split": "train", "timeout_sec": 300,
+        "selector": "ucb_kb", "scorer_pack": "S2", "split": "train", "timeout_sec": 300,
         "encoder_name": "MixedVectorEncoder",
         "encoder_params": {
             "mode": "d822_laminate",
@@ -1380,11 +1369,11 @@ TASKS_87: list[dict[str, Any]] = [
             "alphabet": [-60, -45, -30, 0, 30, 45, 60, 90],
         },
     },
-    # S15: ldmrl-scorer-openfoam:v1 (1)
+    # S4 (ldmrl-scorer-openfoam:v1) — OpenFOAM task (1)
     {
         "task_id": "D777", "source": "final_new", "discipline": "2D CHT Heat Sink",
         "direction": "minimize", "bo_family": "binary_grid", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S15", "split": "train", "timeout_sec": 300,
+        "selector": "ts_batch", "scorer_pack": "S4", "split": "train", "timeout_sec": 300,
         "encoder_name": "BinaryStructureEncoder",
         "encoder_params": {
             "mode": "continuous_rle_grid",
@@ -1395,11 +1384,11 @@ TASKS_87: list[dict[str, Any]] = [
             "block_cols": 5,
         },
     },
-    # S16: ldmrl-scorer-dafoam:v1 (2)
+    # S5 (ldmrl-scorer-dafoam:v1) — DAFoam tasks (2)
     {
         "task_id": "D815", "source": "final51", "discipline": "ADODG3 3D Wing RANS",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S16", "split": "eval", "timeout_sec": 900,
+        "selector": "ts_batch", "scorer_pack": "S5", "split": "eval", "timeout_sec": 900,
         "threads": 4, "memory_gb": 16, "shm_mb": 1024, "tmpfs_exec": True,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1415,7 +1404,7 @@ TASKS_87: list[dict[str, Any]] = [
     {
         "task_id": "D819", "source": "final51", "discipline": "3D Cooling U-Bend",
         "direction": "minimize", "bo_family": "cont_high", "kernel": "grouped_ard_matern52",
-        "selector": "ts_batch", "scorer_pack": "S16", "split": "train", "timeout_sec": 600,
+        "selector": "ts_batch", "scorer_pack": "S5", "split": "train", "timeout_sec": 600,
         "threads": 4, "memory_gb": 16, "shm_mb": 1024, "tmpfs_exec": True,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
@@ -1431,11 +1420,11 @@ TASKS_87: list[dict[str, Any]] = [
             ],
         },
     },
-    # S17: ldmrl-scorer-openmkm:v1 (1)
+    # S6 (ldmrl-scorer-openmkm:v1) — OpenMKM task (1)
     {
         "task_id": "D823", "source": "final_new", "discipline": "Microkinetic CSTR",
         "direction": "minimize", "bo_family": "cont_low", "kernel": "ard_matern52",
-        "selector": "ei_kb", "scorer_pack": "S17", "split": "train", "timeout_sec": 300,
+        "selector": "ei_kb", "scorer_pack": "S6", "split": "train", "timeout_sec": 300,
         "encoder_name": "ContinuousVectorEncoder",
         "encoder_params": {
             "mode": "flat_list",

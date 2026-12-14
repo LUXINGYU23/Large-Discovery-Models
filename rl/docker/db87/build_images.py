@@ -13,6 +13,7 @@ import signal
 import subprocess
 import tempfile
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -20,35 +21,99 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REVISION = "9731468090b6d43b7a1e1544b71dc46f1ac3ba73"
 NAMES = {
-    "s1": "pysci-np2", "s2": "pysci-np1", "s3": "bio-rna",
-    "s4": "chem-mol", "s5": "aero-struct", "s6": "fusion-jax",
-    "s7": "py312-optics",
-    "s8": "pysci-ext", "s9": "geo-cfor", "s10": "py312-bio",
-    "s11": "pyscf-dft", "s12": "julia", "s13": "ubuntu-sim",
-    "s14": "conda-phys", "s15": "openfoam", "s16": "dafoam",
-    "s17": "openmkm",
+    "s1": "pysci-core",
+    "s2": "phys-heavy",
+    "s3": "ubuntu-sim",
+    "s4": "openfoam",
+    "s5": "dafoam",
+    "s6": "openmkm",
 }
 
-ASSET_TASKS = {
-    "s8": {"D856", "D861", "D862", "D865"},
-    "s9": {"D857", "D859", "D863", "D864", "D866"},
-    "s10": {"D858"}, "s11": {"common", "D790"},
-    "s12": {"D772"}, "s13": {"D855"}, "s14": {"common"},
-}
 ASSETS = {
-    "s8": {"D856/ESPEI.tar.gz", "D861/fccee_xsuite_tuning.tar.gz",
-           "D862/nemesispy.tar.gz", "D862/wasp43b_miri_ktables.tar.gz",
-           "D862/WASP43b_MIRI_Data.zip", "D865/BayesPBPK-tutorial.tar.gz"},
-    "s9": {"D857/clipy.tar.gz", "D857/COM_Likelihood_Data-baseline_R3.00.tar.gz",
-           "D857/planck_supp_data_and_covmats.tar.gz", "D859/RavenHydroFramework.tar.gz",
-           "D859/BMSC.tar.gz", "D863/saga5.5.tar.gz", "D864/CARDAMOM_v2.3.tar.gz",
-           "D866/dssat-csm-os.tar.gz", "D866/wheat_bench.tar.gz"},
-    "s10": {"D858/petab-benchmark-problems.tar.gz"},
-    "s11": {"common/micromamba-linux-64.tar.bz2", "D790/polanyi.tar.gz"},
-    "s12": {"D772/PSASimulator.jl.tar.gz"},
-    "s13": {"D855/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz"},
-    "s14": {"common/micromamba-linux-64.tar.bz2"},
+    "s1": {
+        "common/micromamba-linux-64.tar.bz2",
+        "common/EvoEF2.tar.gz",
+        "common/LinearFold.tar.gz",
+        "common/dockstring.tar.gz",
+        "common/xfoil.tar.gz",
+        "common/DeepLens.tar.gz",
+        "D790/polanyi.tar.gz",
+        "D856/ESPEI.tar.gz",
+        "D857/clipy.tar.gz",
+        "D857/COM_Likelihood_Data-baseline_R3.00.tar.gz",
+        "D857/planck_supp_data_and_covmats.tar.gz",
+        "D858/petab-benchmark-problems.tar.gz",
+        "D859/RavenHydroFramework.tar.gz",
+        "D859/BMSC.tar.gz",
+        "D861/fccee_xsuite_tuning.tar.gz",
+        "D862/nemesispy.tar.gz",
+        "D862/wasp43b_miri_ktables.tar.gz",
+        "D862/WASP43b_MIRI_Data.zip",
+        "D863/saga5.5.tar.gz",
+        "D864/CARDAMOM_v2.3.tar.gz",
+        "D865/BayesPBPK-tutorial.tar.gz",
+        "D866/dssat-csm-os.tar.gz",
+        "D866/wheat_bench.tar.gz",
+    },
+    "s2": {
+        "common/micromamba-linux-64.tar.bz2",
+        "D772/PSASimulator.jl.tar.gz",
+    },
+    "s3": {
+        "D855/EnergyPlus-26.2.0-4bd7a1f26f-Linux-Ubuntu24.04-x86_64.tar.gz",
+    },
 }
+
+PINNED_COMMON_SOURCES = {
+    "common/EvoEF2.tar.gz": {
+        "url": "https://github.com/tommyhuangthu/EvoEF2/archive/38df01d305ed728ef067c3e0d22072058f33e255.tar.gz",
+        "sha256": "8b28d64dd3bbf0a5e5e7c0f599c44408aaa0bb3c99345f3c273546b232d8f968",
+    },
+    "common/LinearFold.tar.gz": {
+        "url": "https://github.com/LinearFold/LinearFold/archive/c3ee9bd80c06c2fc39a7bb7ae5e77b9566227cac.tar.gz",
+        "sha256": "cad8b93ba961820ca3701a1d931944bd307b1d1f92d74e1b02d5bd34d4ffe998",
+    },
+    "common/dockstring.tar.gz": {
+        "url": "https://github.com/dockstring/dockstring/archive/b5398322da8864fc6ac54061582db0850483a309.tar.gz",
+        "sha256": "9aa2715744aecc67b50a0996c3fbd4e8148cc235711bc5e11ede83978ab542a7",
+    },
+    "common/xfoil.tar.gz": {
+        "url": "https://github.com/RobotLocomotion/xfoil/archive/d11a1544b53623c01bb3b0cceb5862311be0e1f8.tar.gz",
+        "sha256": "08f4fae92150813a7e34cdeead4b20d9e50e25156ca1658615a4dfea8b47187f",
+    },
+    "common/DeepLens.tar.gz": {
+        "url": "https://github.com/vccimaging/DeepLens/archive/911bb9d334fce7e20a4407c4506ac683b52ff246.tar.gz",
+        "sha256": "02200f9e10649073dfb5e317e8a39d62fad26934b9413613bed69d3f650de5b6",
+    },
+}
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _ensure_pinned_source(cache, rel, spec):
+    relative = Path(rel)
+    source = cache / "support" / relative
+    if not source.is_file():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=source.parent, prefix=".db87-dl-", delete=False) as handle:
+            temp = Path(handle.name)
+            try:
+                with urllib.request.urlopen(spec["url"], timeout=120) as response:
+                    shutil.copyfileobj(response, handle)
+            except Exception:
+                temp.unlink(missing_ok=True)
+                raise
+        if _sha256_file(temp) != spec["sha256"]:
+            temp.unlink(missing_ok=True)
+            raise RuntimeError(f"support checksum mismatch: {relative}")
+        os.replace(temp, source)
+    return source
 
 
 def run(args, **kwargs):
@@ -106,13 +171,20 @@ def stage_scorer(context, cache, tasks, selector):
             ignored.append("reference.json")
         shutil.copytree(source, context / "tasks" / task / "bench", symlinks=False,
                         ignore=shutil.ignore_patterns(*ignored))
-    support = {"s2": {"D049": ["wheels"], "D533": ["requirements.txt"]},
-               "s5": {"D517": ["SU2_v8.6.0_linux64-omp.zip"]},
-               "s7": {"D525": ["requirements.txt"]},
-               "s8": {"D018": ["wheels"], "D294": ["wheels"],
-                      "D561": ["wheels", "linux-pins.txt", "linux-wheel-sha256.txt"]},
-               "s9": {"D860": ["src"]}, "s10": {"D526": ["requirements.txt"]},
-               "s17": {"D823": ["ctml_writer.py"]}}
+    support = {
+        "s1": {
+            "D018": ["wheels"],
+            "D049": ["wheels"],
+            "D294": ["wheels"],
+            "D517": ["SU2_v8.6.0_linux64-omp.zip"],
+            "D525": ["requirements.txt"],
+            "D526": ["requirements.txt"],
+            "D533": ["requirements.txt"],
+            "D561": ["wheels", "linux-pins.txt", "linux-wheel-sha256.txt"],
+            "D860": ["src"],
+        },
+        "s6": {"D823": ["ctml_writer.py"]},
+    }
     for task, names in support.get(selector, {}).items():
         source = cache / "final/tasks" / task / "tests/verifier_env"
         dest = context / "support" / task
@@ -122,11 +194,11 @@ def stage_scorer(context, cache, tasks, selector):
                 shutil.copytree(source / name, dest / name)
             else:
                 shutil.copy2(source / name, dest / name)
-                if selector == "s5":
+                if name == "SU2_v8.6.0_linux64-omp.zip":
                     digest = hashlib.sha256((dest / name).read_bytes()).hexdigest()
                     if digest != "b306dcb7e76caec54e376542916aae14a32abd6c2f6fa8b871ec10ffe80b41ac":
                         raise RuntimeError("SU2 archive differs from the pinned upstream checksum")
-    if selector == "s6":
+    if selector == "s2":
         dest = context / "support" / "D684"
         dest.mkdir(parents=True, exist_ok=True)
         ri2_name = "refractiveindex.info-database-ddaffcc15c488a1e17846c239b28f04b63202097.zip"
@@ -137,35 +209,42 @@ def stage_scorer(context, cache, tasks, selector):
         digest = hashlib.sha256((dest / ri2_name).read_bytes()).hexdigest()
         if digest != "f37d995a2f5c5ae6a3c33c73c561a6ea59c1fd1c2082c5aefc9db0e173efa1df":
             raise RuntimeError("refractiveindex2 archive differs from the pinned checksum")
-    if selector == "s8":
+    if selector == "s1":
         dest = context / "support/D561/calibration"
         dest.mkdir(parents=True)
         for name in ("baseline.json", "reference.json"):
             shutil.copy2(cache / "final/tasks/D561/tests/verifier_env/payload" / name, dest / name)
-    if selector in ASSET_TASKS:
-        manifest = json.loads((cache / "support/db87_support_manifest.json").read_text(encoding="utf-8"))
-        assets = [item for item in manifest["assets"] if item["path"].split("/", 1)[0] in ASSET_TASKS[selector]]
-        found = {item["path"] for item in assets}
-        if found != ASSETS[selector] or len(assets) != len(found):
-            raise RuntimeError(f"unexpected support assets for {selector}: {found ^ ASSETS[selector]}")
-        for item in assets:
-            relative = Path(item["path"])
-            if relative.is_absolute() or ".." in relative.parts:
-                raise RuntimeError(f"invalid support path: {relative}")
-            source = cache / "support" / relative
-            dest = context / "support" / relative
+    if selector in ASSETS:
+        manifest_expected = ASSETS[selector] - PINNED_COMMON_SOURCES.keys()
+        pinned_expected = ASSETS[selector] & PINNED_COMMON_SOURCES.keys()
+        if manifest_expected:
+            manifest = json.loads((cache / "support/db87_support_manifest.json").read_text(encoding="utf-8"))
+            assets = [item for item in manifest["assets"] if item["path"] in manifest_expected]
+            found = {item["path"] for item in assets}
+            if found != manifest_expected or len(assets) != len(found):
+                raise RuntimeError(f"unexpected support assets for {selector}: {found ^ manifest_expected}")
+            for item in assets:
+                relative = Path(item["path"])
+                if relative.is_absolute() or ".." in relative.parts:
+                    raise RuntimeError(f"invalid support path: {relative}")
+                source = cache / "support" / relative
+                dest = context / "support" / relative
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+                if _sha256_file(dest) != item["sha256"]:
+                    raise RuntimeError(f"support checksum mismatch: {relative}")
+        for rel in sorted(pinned_expected):
+            spec = PINNED_COMMON_SOURCES[rel]
+            source = _ensure_pinned_source(cache, rel, spec)
+            dest = context / "support" / Path(rel)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
-            digest = hashlib.sha256()
-            with dest.open("rb") as handle:
-                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            if digest.hexdigest() != item["sha256"]:
-                raise RuntimeError(f"support checksum mismatch: {relative}")
+            if _sha256_file(dest) != spec["sha256"]:
+                raise RuntimeError(f"support checksum mismatch: {rel}")
 
 
 def image_name(selector, tag):
-    tag = tag or ({"controller": "v3", "s6": "v2"}.get(selector, "v1"))
+    tag = tag or ("v4" if selector == "controller" else "v1")
     if selector == "agent":
         return f"ldmrl-db87-agent:{tag}"
     if selector == "controller":
@@ -192,6 +271,7 @@ def docker_build(selector, tag, cache, tasks, delta):
         for key in (
             "DEBIAN_MIRROR", "UBUNTU_MIRROR", "UV_INDEX_URL", "CONDA_FORGE_CHANNEL",
             "JULIA_PKG_SERVER", "NPM_REGISTRY", "NODE_IMAGE", "UV_PYTHON_INSTALL_MIRROR",
+            "PYTORCH_CPU_INDEX",
         ):
             if os.environ.get(key):
                 cmd += ["--build-arg", f"{key}={os.environ[key]}"]
@@ -216,7 +296,7 @@ def verify_basic(selector, image, delta=None):
     if selector == "agent":
         program = "test ! -e /opt/bench && test ! -e /opt/db_tasks && test ! -e /root/.delta-infra && test -z \"$(find /opt /workspace -name _verifier_refs -print -quit)\" && test $(pi --version) = 0.85.1 && python -c 'import numpy, scipy, pandas, sklearn, rdkit, networkx, cv2, imageruler'"
     else:
-        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && test ! -e /root/.delta-infra && python3 /opt/ldm-rl/rl/docker/db87/controller_probe.py"
+        program = "test ! -e /opt/bench && test ! -e /opt/ldm-rl/rl/tests && test ! -e /opt/ldm-rl/rl/docker/db87/scorer_manifest.json && test ! -e /opt/ldm-rl/rl/scripts/sync_db87_public.py && test ! -e /root/.delta-infra && python3 /opt/ldm-rl/rl/docker/db87/controller_probe.py"
         if delta:
             program += " --expect-delta-cli"
     docker_run(["--network=none", image, "sh", "-ec", program])
@@ -352,7 +432,7 @@ def main():
     args = parser.parse_args()
     selected = args.images.split(",")
     if not selected or len(set(selected)) != len(selected) or any(x not in {"agent", "controller", *NAMES} for x in selected):
-        parser.error("--images must be a unique comma-separated subset of agent,controller,s1,...,s17")
+        parser.error("--images must be a unique comma-separated subset of agent,controller,s1,...,s6")
     if args.delta_cli and not args.delta_cli.is_file():
         parser.error("--delta-cli must be a file")
     all_tasks = json.loads((HERE / "scorer_manifest.json").read_text(encoding="utf-8"))["tasks"]

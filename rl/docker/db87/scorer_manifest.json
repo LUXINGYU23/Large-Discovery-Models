@@ -2,7 +2,7 @@
   "version": 1,
   "tasks": {
     "D049": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np123/bin/python",
       "adapter": "model_objective",
       "valid_key": null,
@@ -21,7 +21,7 @@
       }
     },
     "D218": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np123/bin/python",
       "adapter": "score_grade_path",
       "valid_key": "valid",
@@ -40,7 +40,7 @@
       }
     },
     "D304": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np24_fc/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -57,7 +57,7 @@
       }
     },
     "D305": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -74,7 +74,7 @@
       }
     },
     "D313": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np126/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -91,7 +91,7 @@
       }
     },
     "D507": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -108,7 +108,7 @@
       }
     },
     "D512": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -129,7 +129,7 @@
       }
     },
     "D513": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -150,7 +150,7 @@
       }
     },
     "D514": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -170,7 +170,7 @@
       }
     },
     "D515": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -190,7 +190,7 @@
       }
     },
     "D516": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -210,7 +210,7 @@
       }
     },
     "D517": {
-      "pack": "s5_aero_struct",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/aero/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -232,7 +232,7 @@
       }
     },
     "D518": {
-      "pack": "s5_aero_struct",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/aero/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -254,7 +254,7 @@
       }
     },
     "D525": {
-      "pack": "s7_py312_optics",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna312/bin/python",
       "adapter": "evaluate_py_d525",
       "valid_key": null,
@@ -271,7 +271,7 @@
       }
     },
     "D533": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/andes/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -288,7 +288,7 @@
       }
     },
     "D560": {
-      "pack": "s7_py312_optics",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/epanet/bin/python",
       "adapter": "batch_score_stdin",
       "valid_key": "valid",
@@ -311,7 +311,7 @@
       }
     },
     "D562": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "batch_score_stdin",
       "valid_key": "valid",
@@ -328,7 +328,7 @@
       }
     },
     "D564": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "batch_score_stdin",
       "valid_key": "valid",
@@ -345,7 +345,7 @@
       }
     },
     "D682": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/simsopt/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -362,7 +362,7 @@
       }
     },
     "D684": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/invrs/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -383,7 +383,7 @@
       }
     },
     "D689": {
-      "pack": "s5_aero_struct",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/aero/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -405,7 +405,7 @@
       }
     },
     "D713": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna_cobra/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -422,7 +422,7 @@
       }
     },
     "D717": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd25/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -439,7 +439,7 @@
       }
     },
     "D718": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd25/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -456,7 +456,7 @@
       }
     },
     "D761": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -473,7 +473,7 @@
       }
     },
     "D766": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np24_pybamm/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -498,7 +498,7 @@
       }
     },
     "D767": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -521,7 +521,7 @@
       }
     },
     "D791": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -538,7 +538,7 @@
       }
     },
     "D792": {
-      "pack": "s4_chem_mol",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rd24/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -555,7 +555,7 @@
       }
     },
     "D793": {
-      "pack": "s7_py312_optics",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/deeplens/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -572,7 +572,7 @@
       }
     },
     "D794": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/vmec/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -592,7 +592,7 @@
       }
     },
     "D801": {
-      "pack": "s7_py312_optics",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/deeplens/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -609,7 +609,7 @@
       }
     },
     "D802": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/vmec/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -629,7 +629,7 @@
       }
     },
     "D827": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np126/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -646,7 +646,7 @@
       }
     },
     "D830": {
-      "pack": "s2_pysci_np1",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np126/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -669,7 +669,7 @@
       }
     },
     "D834": {
-      "pack": "s5_aero_struct",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/aero/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -692,7 +692,7 @@
       }
     },
     "D839": {
-      "pack": "s5_aero_struct",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/aero/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -715,7 +715,7 @@
       }
     },
     "D853": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -732,7 +732,7 @@
       }
     },
     "D900": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -749,7 +749,7 @@
       }
     },
     "D901": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "input_parser": "score_read_json",
@@ -767,7 +767,7 @@
       }
     },
     "D903": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_dict",
       "input_parser": "score_parse",
@@ -785,7 +785,7 @@
       }
     },
     "D912": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -802,7 +802,7 @@
       }
     },
     "D913": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -819,7 +819,7 @@
       }
     },
     "D914": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -836,7 +836,7 @@
       }
     },
     "D916": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_dict",
       "input_parser": "score_parse",
@@ -854,7 +854,7 @@
       }
     },
     "D919": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -871,7 +871,7 @@
       }
     },
     "D920": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -894,7 +894,7 @@
       }
     },
     "D921": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -911,7 +911,7 @@
       }
     },
     "D934": {
-      "pack": "s1_pysci_np2",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_evaluate_tuple",
       "input_parser": "decimal",
@@ -929,7 +929,7 @@
       }
     },
     "D956": {
-      "pack": "s3_bio_rna",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -946,7 +946,7 @@
       }
     },
     "D789": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/invrs/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -970,7 +970,7 @@
       "pids_limit": 1024
     },
     "D797": {
-      "pack": "s6_fusion_jax",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/venvs/vmec/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -988,7 +988,7 @@
       "cpus": 1
     },
     "D018": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np123/bin/python",
       "adapter": "d018_evaluate_path",
       "valid_key": "feasible",
@@ -1008,7 +1008,7 @@
       "cpus": 1
     },
     "D294": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np123/bin/python",
       "adapter": "d294_evaluate_path",
       "valid_key": null,
@@ -1034,7 +1034,7 @@
       "cpus": 1
     },
     "D043": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np126/bin/python",
       "adapter": "d043_model_reflectance",
       "valid_key": null,
@@ -1052,7 +1052,7 @@
       "cpus": 1
     },
     "D561": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/pystorms/bin/python",
       "adapter": "batch_score_stdin",
       "valid_key": "valid",
@@ -1076,7 +1076,7 @@
       "cpus": 1
     },
     "D854": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/neuron/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1100,7 +1100,7 @@
       "cpus": 1
     },
     "D856": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/calphad/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1124,7 +1124,7 @@
       "cpus": 1
     },
     "D861": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/xsuite/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1148,7 +1148,7 @@
       "cpus": 1
     },
     "D862": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np126/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1180,7 +1180,7 @@
       "numba_seed_cache": "/opt/numba_cache"
     },
     "D865": {
-      "pack": "s8_pysci_ext",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/np22/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1204,7 +1204,7 @@
       "cpus": 1
     },
     "D857": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1231,7 +1231,7 @@
       "cpus": 2
     },
     "D859": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1255,7 +1255,7 @@
       "cpus": 1
     },
     "D860": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1273,7 +1273,7 @@
       "cpus": 1
     },
     "D863": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1302,7 +1302,7 @@
       "cpus": 1
     },
     "D864": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1326,7 +1326,7 @@
       "cpus": 1
     },
     "D866": {
-      "pack": "s9_geo_cfor",
+      "pack": "s1_pysci_core",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1352,7 +1352,7 @@
       "cpus": 1
     },
     "D526": {
-      "pack": "s10_py312_bio",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/rna312/bin/python",
       "adapter": "evaluate_py_d525",
       "valid_key": null,
@@ -1370,7 +1370,7 @@
       "cpus": 1
     },
     "D858": {
-      "pack": "s10_py312_bio",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/amici/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1394,7 +1394,7 @@
       "cpus": 1
     },
     "D660": {
-      "pack": "s11_pyscf_dft",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/pyscf28/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1420,7 +1420,7 @@
       "memory_gb": 16
     },
     "D669": {
-      "pack": "s11_pyscf_dft",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/pyscf28/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1446,7 +1446,7 @@
       "memory_gb": 24
     },
     "D790": {
-      "pack": "s11_pyscf_dft",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/tartarus/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1470,7 +1470,7 @@
       "cpus": 1
     },
     "D814": {
-      "pack": "s11_pyscf_dft",
+      "pack": "s1_pysci_core",
       "venv_python": "/opt/venvs/pyscf215/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1498,8 +1498,8 @@
       "memory_gb": 16
     },
     "D772": {
-      "pack": "s12_julia",
-      "venv_python": "/usr/bin/python3",
+      "pack": "s2_phys_heavy",
+      "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
       "objective_key": "objective",
@@ -1519,8 +1519,8 @@
       "cpus": 1
     },
     "D773": {
-      "pack": "s12_julia",
-      "venv_python": "/usr/bin/python3",
+      "pack": "s2_phys_heavy",
+      "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
       "objective_key": "objective",
@@ -1540,8 +1540,8 @@
       "cpus": 1
     },
     "D811": {
-      "pack": "s12_julia",
-      "venv_python": "/usr/bin/python3",
+      "pack": "s2_phys_heavy",
+      "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
       "objective_key": "objective",
@@ -1561,7 +1561,7 @@
       "cpus": 1
     },
     "D812": {
-      "pack": "s13_ubuntu_sim",
+      "pack": "s3_ubuntu_sim",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1579,7 +1579,7 @@
       "cpus": 1
     },
     "D813": {
-      "pack": "s13_ubuntu_sim",
+      "pack": "s3_ubuntu_sim",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_candidate_dict",
       "valid_key": "feasible",
@@ -1603,7 +1603,7 @@
       "cpus": 1
     },
     "D817": {
-      "pack": "s13_ubuntu_sim",
+      "pack": "s3_ubuntu_sim",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1631,7 +1631,7 @@
       "cpus": 4
     },
     "D855": {
-      "pack": "s13_ubuntu_sim",
+      "pack": "s3_ubuntu_sim",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1657,7 +1657,7 @@
       "cpus": 1
     },
     "D816": {
-      "pack": "s14_conda_phys",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/conda/envs/meep/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1683,7 +1683,7 @@
       "cpus": 1
     },
     "D821": {
-      "pack": "s14_conda_phys",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/conda/envs/openyield/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1710,7 +1710,7 @@
       "cpus": 1
     },
     "D822": {
-      "pack": "s14_conda_phys",
+      "pack": "s2_phys_heavy",
       "venv_python": "/opt/conda/envs/calculix/bin/python",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1739,7 +1739,7 @@
       "cpus": 1
     },
     "D777": {
-      "pack": "s15_openfoam",
+      "pack": "s4_openfoam",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1762,7 +1762,7 @@
       "cpus": 1
     },
     "D815": {
-      "pack": "s16_dafoam",
+      "pack": "s5_dafoam",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1795,7 +1795,7 @@
       "tmpfs_exec": true
     },
     "D819": {
-      "pack": "s16_dafoam",
+      "pack": "s5_dafoam",
       "venv_python": "/usr/local/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
@@ -1828,7 +1828,7 @@
       "tmpfs_exec": true
     },
     "D823": {
-      "pack": "s17_openmkm",
+      "pack": "s6_openmkm",
       "venv_python": "/usr/bin/python3",
       "adapter": "score_grade_dict",
       "valid_key": "feasible",
