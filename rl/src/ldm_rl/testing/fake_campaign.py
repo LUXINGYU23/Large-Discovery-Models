@@ -445,6 +445,22 @@ def _synthetic_mixed(case, params, spec, index):
             pos = index % len(adms)
             adms[pos][0] = (int(adms[pos][0]) + 1) % 14
         return doc
+    if mode == "d910_pesp":
+        doc = copy.deepcopy(starter)
+        if index > 0:
+            csv_path = Path(case.root) / "public" / params["activities_file"]
+            durs = list(doc[params["key"]])
+            flex = []
+            with csv_path.open(encoding="utf-8", newline="") as fh:
+                for i, row in enumerate(csv.DictReader(fh)):
+                    lo, hi = int(row["lower"]), int(row["upper"])
+                    if hi > lo:
+                        flex.append((i, lo, hi))
+            pos, lo, hi = flex[(index - 1) % len(flex)]
+            cur = int(durs[pos])
+            durs[pos] = cur + 1 if cur < hi else lo
+            doc[params["key"]] = durs
+        return doc
     raise ValueError(f"unsupported mixed mode {mode!r}")
 
 

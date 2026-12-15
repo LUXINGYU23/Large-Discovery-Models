@@ -1,0 +1,129 @@
+{
+  "name": "Florianópolis seven-pump daily scheduling (D560)",
+  "objective": "Minimize daily electricity cost (currency as in the published Cantú-Funes & Coelho 2022 benchmark), subject to strict 24-hour EPANET 2.2.0 hydraulic feasibility.",
+  "design": {
+    "keys": [
+      "B1",
+      "B2",
+      "B3",
+      "B4",
+      "B5",
+      "B6",
+      "B2b"
+    ],
+    "value": "Exactly 24 ASCII '0'/'1' characters per pump key (hours 00:00 through 23:00; '1' = pump ON, '0' = pump OFF)."
+  },
+  "sampling": "One 24-hour historical design day; hourly pump ON/OFF commands, 600 s maximum hydraulic step, EPANET 2.2.0.",
+  "system_overview": {
+    "network_scale": "Municipal gravity-pumped distribution network (619 junctions, 648 pipes, 6 source reservoirs, 5 elevated storage tanks, 7 controllable pumps). Exact pipe topology, demand curves, and pump head/efficiency curves remain sealed in the external verifier.",
+    "tanks": {
+      "48": {
+        "role": "Main trunk storage tank",
+        "elevation_m": 69.0,
+        "initial_level_m": 2.22,
+        "bounds_m": [
+          0.0,
+          4.2
+        ],
+        "diameter_m": 39.0
+      },
+      "61": {
+        "role": "Mid-elevation storage tank (upstream of local booster B5)",
+        "elevation_m": 52.93,
+        "initial_level_m": 0.54,
+        "bounds_m": [
+          0.0,
+          3.5
+        ],
+        "diameter_m": 20.6
+      },
+      "74": {
+        "role": "Lower-zone storage tank (near local booster B6)",
+        "elevation_m": 39.95,
+        "initial_level_m": 0.0,
+        "bounds_m": [
+          0.0,
+          5.0
+        ],
+        "diameter_m": 25.0
+      },
+      "355": {
+        "role": "Upper-zone storage tank (served by booster B3)",
+        "elevation_m": 71.66,
+        "initial_level_m": 2.66,
+        "bounds_m": [
+          0.0,
+          5.0
+        ],
+        "diameter_m": 22.6
+      },
+      "431": {
+        "role": "Highest-elevation storage tank (served by booster B4)",
+        "elevation_m": 78.12,
+        "initial_level_m": 1.65,
+        "bounds_m": [
+          0.0,
+          5.0
+        ],
+        "diameter_m": 16.0
+      }
+    },
+    "pumps": {
+      "B1": {
+        "role": "Primary high-flow intake pump from Reservoir 42 toward main trunk / Tank 48",
+        "tariff_class": "Azul TOU",
+        "tariff_peak_17_19": 0.3377,
+        "tariff_offpeak": 0.2265
+      },
+      "B2": {
+        "role": "Coastal wellfield source pump (parallel twin of B2b sharing discharge header toward Tank 48 / main trunk)",
+        "tariff_class": "Verde TOU",
+        "tariff_peak_17_19": 0.9795,
+        "tariff_offpeak": 0.2857
+      },
+      "B2b": {
+        "role": "Coastal wellfield source pump (identical parallel twin of B2 sharing discharge header)",
+        "tariff_class": "Verde TOU",
+        "tariff_peak_17_19": 0.9795,
+        "tariff_offpeak": 0.2857
+      },
+      "B3": {
+        "role": "Intermediate zone booster serving upper-zone Tank 355",
+        "tariff_class": "Convencional flat",
+        "tariff_flat": 0.2393
+      },
+      "B4": {
+        "role": "Upper-zone booster serving highest-elevation Tank 431",
+        "tariff_class": "Monômio flat",
+        "tariff_flat": 0.3516
+      },
+      "B5": {
+        "role": "Local dead-end pressure booster downstream of Tank 61 (no downstream tank; maintains local junction pressure during high-demand hours)",
+        "tariff_class": "Monômio flat",
+        "tariff_flat": 0.3516
+      },
+      "B6": {
+        "role": "Local booster near Tank 74 (supports local demand pressure during peak hours)",
+        "tariff_class": "Convencional flat",
+        "tariff_flat": 0.2393
+      }
+    }
+  },
+  "physics": [
+    "All positive base-demand junctions require nonnegative pressure (>= 0 m) at every EPANET hydraulic event.",
+    "All five tanks (48, 61, 74, 355, 431) must remain within their [min, max] level bounds throughout the 24-hour horizon.",
+    "Each of the five tanks must finish at hour 24 at or above its own initial level (end_level - initial_level >= 0 m).",
+    "The full 24-hour simulation (86,400 s) must complete with zero EPANET hydraulic warnings."
+  ],
+  "prior": "Peak TOU tariff applies 17:00-19:59: B2 and B2b jump ~3.4x (0.9795 vs 0.2857/kWh), B1 rises ~1.5x (0.3377 vs 0.2265/kWh), while B3/B6 (0.2393/kWh) and B4/B5 (0.3516/kWh) have flat tariffs. Hydraulic coupling means simultaneously turning off all pumps causes negative pressures or tank deficits.",
+  "feedback": "Each candidate receives daily electricity cost, feasibility status, explicit physical violation diagnostics (if infeasible), minimum demand pressure (m), tank bounds flag, and flattened 24-hour terminal level deltas (tank_48_end_delta_m, tank_61_end_delta_m, tank_74_end_delta_m, tank_355_end_delta_m, tank_431_end_delta_m, min_tank_end_delta_m).",
+  "starter_baseline_candidate": {
+    "B1": "111111111111111111111111",
+    "B2": "111111111111111111111111",
+    "B3": "111111111111111111111111",
+    "B4": "111111111111111111111111",
+    "B5": "111111111111111111111111",
+    "B6": "111111111111111111111111",
+    "B2b": "111111111111111111111111"
+  }
+}

@@ -137,7 +137,7 @@ class SandboxEpisodeRunner:
                         cur_case_id = (spec.snapshot.split("/", 1)[0] if getattr(spec, "snapshot", None) else "").lower()
                         cur_backend = case.get("backend") if isinstance(case, Mapping) else getattr(case, "backend", None)
                         if cur_backend == "discovery_bench":
-                            # DB87 tasks share one universal agent image; exclude non-DB87 cases (e.g. d609, dev_d085).
+                            # DB36 tasks share one universal agent image; exclude non-DB36 cases (e.g. d609, dev_d085).
                             rem_after = sum(
                                 1 for r in pending_rows
                                 if (tid := str(r.get("task_id") or "")).startswith(f"episode:{spec.run_id}/")

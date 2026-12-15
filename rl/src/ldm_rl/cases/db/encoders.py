@@ -143,7 +143,7 @@ class BaseDBEncoder:
         self.dimension = cat + tan + cont
 
     def describe(self):
-        return SurrogateSpaceSpec(kind='vector', representation='DB87 features', dimension_policy='fixed',
+        return SurrogateSpaceSpec(kind='vector', representation='DB36 features', dimension_policy='fixed',
                                   dimension=self.dimension, encoder=type(self).__name__, version=self.version)
 
     def canonicalize(self, raw):
@@ -389,6 +389,22 @@ class MixedVectorEncoder(BaseDBEncoder):
             self._dims(cont=len(self.keys) + 4)
         elif mode == 'd916_hospital':
             self._dims(cat=p['n_patients'] * 3, cont=35)
+        elif mode == 'd910_pesp':
+            import csv as _csv
+            csv_path = Path(self.root) / 'public' / p['activities_file']
+            lowers, uppers = [], []
+            with csv_path.open(encoding='utf-8', newline='') as fh:
+                for row in _csv.DictReader(fh):
+                    lowers.append(int(row['lower']))
+                    uppers.append(int(row['upper']))
+            if len(lowers) != int(p['length']):
+                raise ValueError(f"expected {p['length']} activities, got {len(lowers)}")
+            self.pesp_lower = np.asarray(lowers, dtype=np.int64)
+            self.pesp_upper = np.asarray(uppers, dtype=np.int64)
+            self.pesp_flex = np.flatnonzero(self.pesp_upper > self.pesp_lower)
+            self.pesp_span = (self.pesp_upper[self.pesp_flex] - self.pesp_lower[self.pesp_flex]).astype(float)
+            self.pesp_buckets = np.array_split(np.arange(len(self.pesp_flex)), int(p.get('n_buckets', 64)))
+            self._dims(cont=len(self.pesp_buckets) + 4)
         elif mode == 'd018_oven':
             self._dims(cont=35, groups=[range(16), range(16, 20), range(20, 35)])
         elif mode == 'd294_zones':
@@ -462,6 +478,25 @@ class MixedVectorEncoder(BaseDBEncoder):
             values = [norm_starts[k] for k in self.keys]
             values += [min(values), max(values), float(np.mean(values)), float(np.std(values))]
             doc = {p['key']: norm_starts}
+        elif mode == 'd910_pesp':
+            _require_keys(doc, [p['key']])
+            raw = doc[p['key']]
+            if not isinstance(raw, list) or len(raw) != len(self.pesp_lower):
+                raise ValueError('invalid durations length')
+            norm_durs = [_exact_int(x) for x in raw]
+            arr = np.asarray(norm_durs, dtype=np.int64)
+            if bool(np.any(arr < self.pesp_lower)) or bool(np.any(arr > self.pesp_upper)):
+                raise ValueError('duration out of bounds')
+            slack = arr - self.pesp_lower
+            flex_slack = slack[self.pesp_flex]
+            rel = flex_slack / self.pesp_span
+            bucket_means = [float(rel[b].mean()) if len(b) else 0.0 for b in self.pesp_buckets]
+            total_slack = float(slack.sum())
+            mean_rel = float(rel.mean()) if len(rel) else 0.0
+            frac_pos = float(np.mean(flex_slack > 0)) if len(flex_slack) else 0.0
+            frac_hi = float(np.mean(arr[self.pesp_flex] == self.pesp_upper[self.pesp_flex])) if len(flex_slack) else 0.0
+            values = bucket_means + [total_slack / 60000.0, mean_rel, frac_pos, frac_hi]
+            doc = {p['key']: norm_durs}
         else:
             _require_keys(doc, [p['admissions_key'], p['staff_key']])
             admissions = doc[p['admissions_key']]

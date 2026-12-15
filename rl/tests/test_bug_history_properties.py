@@ -332,7 +332,7 @@ def test_prop_family3_oracle_anchor_scrubbing_is_idempotent_and_leak_free(secret
     remove every forbidden anchor key while preserving safe domain keys."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "sync_db87_public", Path(__file__).resolve().parents[1] / "scripts/sync_db87_public.py"
+        "sync_db36_public", Path(__file__).resolve().parents[1] / "scripts/sync_db36_public.py"
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

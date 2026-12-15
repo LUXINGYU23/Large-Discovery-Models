@@ -163,7 +163,7 @@ def test_expired_lease_reuses_record_after_worker_killed(tmp_path):
     assert json.loads(record.read_text())["status"] == "ok"
 
 
-def test_legacy_db50_group_plan_can_replan_against_db87(tmp_path):
+def test_legacy_db50_and_db87_group_plan_can_replan_against_db36(tmp_path):
     import pytest
 
     from ldm_rl.cases.config import load_case, resolve_case_config_path
@@ -172,10 +172,10 @@ def test_legacy_db50_group_plan_can_replan_against_db87(tmp_path):
     from ldm_rl.scheduler.planning import save_group
     from ldm_rl.storage import LocalStorage
 
-    d304_path = resolve_case_config_path("d304")
     d305_path = resolve_case_config_path("d305")
-    d304 = load_case(d304_path)
+    d525_path = resolve_case_config_path("d525")
     d305 = load_case(d305_path)
+    d525 = load_case(d525_path)
     profile = tmp_path / "profile.yaml"
     profile.write_text("version: v1\n", encoding="utf-8")
 
@@ -188,26 +188,28 @@ def test_legacy_db50_group_plan_can_replan_against_db87(tmp_path):
                               models={"m1": model})
     ctx = SimpleNamespace(data_root=tmp_path, storage=LocalStorage(tmp_path / "store"), index=index,
                           providers={"p": provider}, gateway_url="http://127.0.0.1:9")
-    legacy_case = "@rl/src/ldm_rl/cases/db50/D304/case.yaml"
-    saved_task = Task("episode:run/d304/r1/g/p0-a0", "episode", "run", "p", {
-        "spec": {"run_id": "run", "snapshot": "d304/r1", "endpoint": {"provider": "p", "model": "m1", "gateway_url": "http://127.0.0.1:9"},
-                 "seed": 0, "group_id": "g", "path_idx": 0},
-        "case": legacy_case, "profile": plan_path(profile), "m": 1,
-    })
-    group_file = tmp_path / "groups/run/d304/r1/g/group.json"
-    group_file.parent.mkdir(parents=True)
-    group_file.write_text(json.dumps({
-        "m": 1, "failure_reward": 0.0, "tasks": [asdict(saved_task)],
-        "close_payload": {"case": legacy_case, "snapshot": "d304/r1", "group_id": "g", "m": 1,
-                          "failure_reward": 0.0, "reward_types": ["measured"], "n_mc": 8, "seed": 0, "scorer_parallel": 1},
-    }), encoding="utf-8")
+    for legacy_suite in ("db50", "db87"):
+        run_id = f"run-{legacy_suite}"
+        legacy_case = f"@rl/src/ldm_rl/cases/{legacy_suite}/D305/case.yaml"
+        saved_task = Task(f"episode:{run_id}/d305/r1/g/p0-a0", "episode", run_id, "p", {
+            "spec": {"run_id": run_id, "snapshot": "d305/r1", "endpoint": {"provider": "p", "model": "m1", "gateway_url": "http://127.0.0.1:9"},
+                     "seed": 0, "group_id": "g", "path_idx": 0},
+            "case": legacy_case, "profile": plan_path(profile), "m": 1,
+        })
+        group_file = tmp_path / f"groups/{run_id}/d305/r1/g/group.json"
+        group_file.parent.mkdir(parents=True)
+        group_file.write_text(json.dumps({
+            "m": 1, "failure_reward": 0.0, "tasks": [asdict(saved_task)],
+            "close_payload": {"case": legacy_case, "snapshot": "d305/r1", "group_id": "g", "m": 1,
+                              "failure_reward": 0.0, "reward_types": ["measured"], "n_mc": 8, "seed": 0, "scorer_parallel": 1},
+        }), encoding="utf-8")
 
-    assert load_case(resolve_path(legacy_case)).case_id == "d304"
-    tasks = save_group(ctx, queue, case_path=d304_path, case=d304, run_id="run", snapshot="d304/r1", group_id="g",
+        assert load_case(resolve_path(legacy_case)).case_id == "d305"
+        tasks = save_group(ctx, queue, case_path=d305_path, case=d305, run_id=run_id, snapshot="d305/r1", group_id="g",
+                           model_ref="p/m1", m=1, seed=0, profile=profile, failure_reward=0.0, reward_types=["measured"],
+                           n_mc=8, scorer_parallel=1)
+        assert len(tasks) == 1 and tasks[0].payload["case"] == legacy_case
+        with pytest.raises(ValueError, match="differs from the existing plan"):
+            save_group(ctx, queue, case_path=d525_path, case=d525, run_id=run_id, snapshot="d305/r1", group_id="g",
                        model_ref="p/m1", m=1, seed=0, profile=profile, failure_reward=0.0, reward_types=["measured"],
                        n_mc=8, scorer_parallel=1)
-    assert len(tasks) == 1 and tasks[0].payload["case"] == legacy_case
-    with pytest.raises(ValueError, match="differs from the existing plan"):
-        save_group(ctx, queue, case_path=d305_path, case=d305, run_id="run", snapshot="d304/r1", group_id="g",
-                   model_ref="p/m1", m=1, seed=0, profile=profile, failure_reward=0.0, reward_types=["measured"],
-                   n_mc=8, scorer_parallel=1)

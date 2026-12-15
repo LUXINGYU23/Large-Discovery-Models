@@ -49,11 +49,12 @@ def test_load_case_checks_both_pool_limits(tmp_path):
         load_case(path, m=1)
 
 
-def test_legacy_db50_case_paths_map_to_db87():
+def test_legacy_db50_and_db87_case_paths_map_to_db36():
     from ldm_rl.cases.config import CASES_DIR, resolve_case_config_path
 
-    expected = CASES_DIR / "db87" / "D304" / "case.yaml"
-    assert resolve_case_config_path(CASES_DIR / "db50" / "D304" / "case.yaml") == expected
-    assert resolve_case_config_path(CASES_DIR / "db50" / "d304" / "case.yaml") == expected
-    case = load_case(CASES_DIR / "db50" / "D304" / "case.yaml")
-    assert case.case_id == "d304" and case.root == expected.parent.resolve()
+    expected = CASES_DIR / "db36" / "D305" / "case.yaml"
+    for legacy in ("db50", "db87"):
+        assert resolve_case_config_path(CASES_DIR / legacy / "D305" / "case.yaml") == expected
+        assert resolve_case_config_path(CASES_DIR / legacy / "d305" / "case.yaml") == expected
+        case = load_case(CASES_DIR / legacy / "D305" / "case.yaml")
+        assert case.case_id == "d305" and case.root == expected.parent.resolve()

@@ -8,7 +8,7 @@ resolve_path = lambda path: ROOT / path[len(PREFIX):] if path.startswith(PREFIX)
 
 
 def canonical_case_path(path: str) -> str:
-    """Normalize persisted case plan paths across legacy directory renames (db50 -> db87)."""
+    """Normalize persisted case plan paths across legacy directory renames (db50/db87 -> db36)."""
     resolved = resolve_path(path)
     if not resolved.is_file():
         from ldm_rl.cases.config import resolve_case_config_path

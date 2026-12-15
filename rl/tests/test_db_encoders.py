@@ -555,8 +555,8 @@ _NEW_IDS = (
     'D862 D863 D864 D865 D866'
 ).split()
 _CASES_ROOT = Path(__file__).resolve().parents[1] / 'src/ldm_rl/cases'
-_CONFIG_ROOT = _CASES_ROOT / ('db87' if (_CASES_ROOT / 'db87').is_dir() else 'db50')
-_DB50_IDS = sorted(p.parent.name for p in _CONFIG_ROOT.glob('D*/case.yaml') if p.parent.name not in _NEW_IDS)
+_CONFIG_ROOT = _CASES_ROOT / 'db36'
+_DB36_IDS = sorted(p.parent.name for p in _CONFIG_ROOT.glob('D*/case.yaml'))
 
 
 def _new_fixture(tmp_path, tid):
@@ -720,31 +720,27 @@ def test_db87_new_task_fixtures_standalone(tmp_path, tid):
 
 
 def _reference_root():
-    explicit = os.environ.get('DB87_FIXTURE_ROOT') or os.environ.get('DB50_FIXTURE_ROOT')
-    root = Path(explicit) if explicit else Path('/Aidata/shared/xingyulu/ldm-rl/cache/hf_db87_97314680/final/tasks')
+    explicit = os.environ.get('DB36_FIXTURE_ROOT')
+    root = Path(explicit) if explicit else Path('/Aidata/shared/xingyulu/ldm-rl/cache/hf_db36_e1f0b5a2/final_human/tasks')
     if not root.exists():
         if explicit:
             raise FileNotFoundError(f'fixture root does not exist: {root}')
         return None
-    if (root / 'final/tasks').is_dir():
-        root = root / 'final/tasks'
+    if (root / 'final_human/tasks').is_dir():
+        root = root / 'final_human/tasks'
     return root
 
 
 def test_fixture_id_coverage():
-    assert len(_DB50_IDS) == 50
-    assert len(_NEW_IDS) == 37
-    assert len(set(_DB50_IDS + _NEW_IDS)) == 87
+    assert len(_DB36_IDS) == 36
+    assert 'D910' in _DB36_IDS
 
 
-@pytest.mark.parametrize('tid', _DB50_IDS + _NEW_IDS)
-def test_db87_real_reference_candidates(tmp_path, tid):
+@pytest.mark.parametrize('tid', _DB36_IDS)
+def test_db36_real_reference_candidates(tmp_path, tid):
     root = _reference_root()
     if root is None:
-        pytest.skip('DB87 fixture cache unavailable')
-    legacy = (root / 'db50').is_dir() and (root / 'baselines').is_dir()
-    if legacy and tid in _NEW_IDS:
-        pytest.skip('legacy DB50 fixture bundle has no references for new DB87 tasks')
+        pytest.skip('DB36 fixture cache unavailable')
     import yaml
 
     path = _CONFIG_ROOT / tid / 'case.yaml'
@@ -752,10 +748,8 @@ def test_db87_real_reference_candidates(tmp_path, tid):
     enc = make_encoder(SimpleNamespace(root=path.parent, case_id=tid, bo=config['bo']))
     if type(enc).__name__ == 'MolecularSMILESEncoder':
         pytest.importorskip('rdkit')
-    for label in (('baseline',) if legacy else ('baseline', 'incumbent')):
+    for label in ('baseline', 'incumbent'):
         path = root / tid / 'tests/_verifier_refs' / f'{label}.json'
-        if not path.exists() and label == 'baseline' and (root / 'baselines').is_dir():
-            path = root / 'baselines' / f'{tid}.json'
         candidate = json.loads(path.read_text())
         canonical = enc.canonicalize(candidate)
         assert canonical is not None, f'{tid} {label} rejected'
@@ -833,17 +827,14 @@ def test_db87_equivalence_and_admission_regressions(tmp_path):
     gb1['core_atoms'][0][0] = gb1['core_atoms'][0][0] + 31.859561054101164
     assert d813.canonicalize(gb0) == d813.canonicalize(gb1)
 
-    # 3b. D218: >8192 raw bytes rejected even when compacted JSON is small.
-    d218_case = load_case('D218')
-    d218_adapter = CaseAdapter(d218_case)
-    d218_cand = {
-        k: {'damping': 2.74, 'stiffness': -32.31, 'filters': []}
-        for k in ('ISS1', 'ISS2', 'ISS3')
-    }
-    p218 = tmp_path / 'd218_big.json'
-    raw218 = json.dumps(d218_cand)
-    p218.write_bytes(raw218.encode('utf-8') + b' ' * (8193 - len(raw218)))
-    assert d218_adapter.admit([p218], [])[0]['reason'] == 'invalid_candidate_file'
+    # 3b. D791 CRLF raw byte limit check via CaseAdapter.admit (>8192 bytes rejected).
+    d791_case = load_case('D791')
+    d791_adapter = CaseAdapter(d791_case)
+    raw_d791 = json.dumps({'smiles': 'CCO'}, separators=(',', ':')).encode('utf-8')
+    p791 = tmp_path / 'd791_crlf.json'
+    p791.write_bytes(raw_d791 + b'\r\n' * 4100)
+    assert p791.stat().st_size > 8192
+    assert d791_adapter.admit([p791], [])[0]['reason'] == 'invalid_candidate_file'
 
     # 3c. D790 fake_campaign preserves syn-sesquinorbornene core across multiple indices.
     from ldm_rl.testing.fake_campaign import synthetic_db_candidate
@@ -852,43 +843,40 @@ def test_db87_equivalence_and_admission_regressions(tmp_path):
     seen790 = {synthetic_db_candidate(d790_case, i)['smiles'] for i in range(6)}
     assert len(seen790) == 6 and all('C=C1C23C4CCC(C4)C12C1C=CC3C1(N)C' in s for s in seen790)
 
-    # 4. D866: LAFR=0.99999 is admitted and re-encodes as representable (no .0000 lower-bound rejection).
-    d866_case = load_case('D866')
-    d866_adapter = CaseAdapter(d866_case)
-    d866_spec = json.loads((d866_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
-    cand866 = json.loads(json.dumps(d866_spec['baseline_candidate']))
-    cand866['params']['LAFR'] = 0.99999
-    p866 = tmp_path / 'd866.json'
-    p866.write_text(json.dumps(cand866), encoding='utf-8')
-    res866 = d866_adapter.admit([p866], [])[0]
-    assert res866['reason'] is None and res866['canonical_id'] is not None
+    # 4. D854 65,537B rejected and D853 300,000B admitted (upstream raw byte parity).
+    d854_case = load_case('D854')
+    d854_adapter = CaseAdapter(d854_case)
+    d854_spec = json.loads((d854_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
+    raw_d854 = json.dumps(d854_spec['baseline_candidate'], separators=(',', ':')).encode('utf-8')
+    p854 = tmp_path / 'd854_over.json'
+    p854.write_bytes(raw_d854 + b' ' * (65537 - len(raw_d854)))
+    assert d854_adapter.admit([p854], [])[0]['reason'] == 'invalid_candidate_file'
 
-    # 5. D018 CRLF raw byte limit check via CaseAdapter.admit (>8192 bytes rejected despite universal newlines).
-    d018_case = load_case('D018')
-    d018_adapter = CaseAdapter(d018_case)
-    d018_spec = json.loads((d018_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
-    raw_d018 = json.dumps(d018_spec['starter_baseline_candidate'], separators=(',', ':')).encode('utf-8')
-    padded_crlf = tmp_path / 'd018_crlf.json'
-    padded_crlf.write_bytes(raw_d018 + b'\r\n' * 4000)
-    assert padded_crlf.stat().st_size > 8192
-    assert d018_adapter.admit([padded_crlf], [])[0]['reason'] == 'invalid_candidate_file'
+    d853_case = load_case('D853')
+    d853_adapter = CaseAdapter(d853_case)
+    d853_spec = json.loads((d853_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
+    raw_d853 = json.dumps(d853_spec['baseline_candidate'], separators=(',', ':')).encode('utf-8')
+    p853 = tmp_path / 'd853_300k.json'
+    p853.write_bytes(raw_d853 + b' ' * (300000 - len(raw_d853)))
+    assert d853_adapter.admit([p853], [])[0]['reason'] is None
 
-    # 6. D862 65,537B rejected and D777 300,000B admitted (upstream raw byte parity).
-    d862_case = load_case('D862')
-    d862_adapter = CaseAdapter(d862_case)
-    d862_spec = json.loads((d862_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
-    raw_d862 = json.dumps(d862_spec['baseline_candidate'], separators=(',', ':')).encode('utf-8')
-    p862 = tmp_path / 'd862_over.json'
-    p862.write_bytes(raw_d862 + b' ' * (65537 - len(raw_d862)))
-    assert d862_adapter.admit([p862], [])[0]['reason'] == 'invalid_candidate_file'
-
-    d777_case = load_case('D777')
-    d777_adapter = CaseAdapter(d777_case)
-    d777_spec = json.loads((d777_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
-    raw_d777 = json.dumps(d777_spec['baseline_candidate'], separators=(',', ':')).encode('utf-8')
-    p777 = tmp_path / 'd777_300k.json'
-    p777.write_bytes(raw_d777 + b' ' * (300000 - len(raw_d777)))
-    assert d777_adapter.admit([p777], [])[0]['reason'] is None
+    # 5. D910 d910_pesp encoder: 68 dims, whole-float canonicalization, bounds/type rejections.
+    d910_case = load_case('D910')
+    d910 = make_encoder(d910_case)
+    assert d910.dimension == 68
+    d910_spec = json.loads((d910_case.root / 'public/public_spec.json').read_text(encoding='utf-8'))
+    base910 = d910_spec['baseline_candidate']
+    c910 = d910.canonicalize(base910)
+    assert c910 is not None
+    as_float = {'durations': [float(x) for x in base910['durations']]}
+    assert d910.canonicalize(as_float) == c910
+    assert len(check(d910, base910).values) == 68
+    bad_len = {'durations': base910['durations'][:-1]}
+    assert d910.canonicalize(bad_len) is None
+    bad_oob = {'durations': [999999] + base910['durations'][1:]}
+    assert d910.canonicalize(bad_oob) is None
+    bad_frac = {'durations': [base910['durations'][0] + 0.5] + base910['durations'][1:]}
+    assert d910.canonicalize(bad_frac) is None
 
 
 def test_d790_trailing_whitespace_smiles_admitted():
