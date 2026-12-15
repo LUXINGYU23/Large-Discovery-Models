@@ -1,0 +1,215 @@
+{
+  "task_id": "D862",
+  "name": "WASP-43b JWST/MIRI 4-Phase Exoplanet Atmospheric 2D Radiative Transfer Retrieval (16D, NEMESISPY Correlated-k)",
+  "discipline": "Exoplanet atmospheric radiative transfer & spectroscopy / NEMESISPY correlated-k",
+  "objective_name": "jwst_miri_4phase_chi2_44",
+  "objective_direction": "minimize",
+  "objective_units": "dimensionless chi-squared (44 JWST/MIRI spectral bins, fixed uncertainties)",
+  "baseline_objective": 7275.942131,
+  "baseline_candidate": {
+    "params": {
+      "delta": 0.0,
+      "epsilon": 1.0,
+      "n": 1.0,
+      "log_kappa_day": -2.0,
+      "log_gamma_day": -0.5,
+      "log_f_day": -0.301,
+      "T_int_day": 200.0,
+      "log_kappa_night": -2.0,
+      "log_gamma_night": -0.5,
+      "log_f_night": -1.0,
+      "T_int_night": 200.0,
+      "log_vmr_H2O": -3.3,
+      "log_vmr_CO2": -6.0,
+      "log_vmr_CO": -3.3,
+      "log_vmr_CH4": -6.0,
+      "log_vmr_NH3": -6.0
+    }
+  },
+  "dim": 16,
+  "experiment": {
+    "target": "Tidally locked hot Jupiter WASP-43b (M=2.034 M_Jup, R=1.036 R_Jup, a=0.0153 AU, T_star=4300 K, R_star=0.667 R_sun)",
+    "observations": "44 real JWST/MIRI LRS phase-resolved thermal emission flux-ratio measurements Fp/Fs (4 orbital phases: 0.00 nightside, 0.25 evening terminator, 0.50 dayside eclipse, 0.75 morning terminator x 11 wavelength bins from 5.25 to 10.25 um, excluding the 10.6-11.8 um shadowed region; Bell et al. Nature Astronomy 2024)",
+    "simulator": "Numba-compiled NEMESISPY 2D correlated-k disc-integrated radiative transfer (nmu=5 Gauss-Lobatto quadrature, 40 pressure layers 20 bar -> 1e-3 bar, H2O/CO2/CO/CH4/NH3 correlated-k opacity tables + H2-H2/H2-He CIA, PHOENIX 4300 K stellar spectrum)",
+    "thermal_model": "2D Guillot (2010) double-grey dayside/nightside T-P profiles blended across longitude with eastward hotspot offset delta, dayside width scaling epsilon, and cosine exponent n (Yang et al. MNRAS 2024 Eq. 1-3)",
+    "uncertainty_protocol": "Fixed Bell et al. (2024) observational error bars (b=1.0, zero free error-inflation parameters)."
+  },
+  "parameters": [
+    {
+      "name": "delta",
+      "group": "THERMAL_MAP",
+      "units": "deg",
+      "bounds": [
+        -45.0,
+        45.0
+      ],
+      "baseline": 0.0,
+      "description": "Dayside longitudinal hotspot offset (positive = eastward)"
+    },
+    {
+      "name": "epsilon",
+      "group": "THERMAL_MAP",
+      "units": "-",
+      "bounds": [
+        0.5,
+        1.2
+      ],
+      "baseline": 1.0,
+      "description": "Dayside longitudinal width scaling factor"
+    },
+    {
+      "name": "n",
+      "group": "THERMAL_MAP",
+      "units": "-",
+      "bounds": [
+        0.0,
+        2.0
+      ],
+      "baseline": 1.0,
+      "description": "Dayside longitudinal cosine power-law exponent"
+    },
+    {
+      "name": "log_kappa_day",
+      "group": "TP_DAY",
+      "units": "log10(m^2/kg)",
+      "bounds": [
+        -4.0,
+        2.0
+      ],
+      "baseline": -2.0,
+      "description": "Log10 mean thermal infrared opacity (dayside)"
+    },
+    {
+      "name": "log_gamma_day",
+      "group": "TP_DAY",
+      "units": "log10(-)",
+      "bounds": [
+        -4.0,
+        1.0
+      ],
+      "baseline": -0.5,
+      "description": "Log10 visible-to-infrared opacity ratio (dayside)"
+    },
+    {
+      "name": "log_f_day",
+      "group": "TP_DAY",
+      "units": "log10(-)",
+      "bounds": [
+        -4.0,
+        1.0
+      ],
+      "baseline": -0.301,
+      "description": "Log10 radiative heat redistribution factor (dayside)"
+    },
+    {
+      "name": "T_int_day",
+      "group": "TP_DAY",
+      "units": "K",
+      "bounds": [
+        100.0,
+        1000.0
+      ],
+      "baseline": 200.0,
+      "description": "Internal heat flux temperature (dayside)"
+    },
+    {
+      "name": "log_kappa_night",
+      "group": "TP_NIGHT",
+      "units": "log10(m^2/kg)",
+      "bounds": [
+        -4.0,
+        2.0
+      ],
+      "baseline": -2.0,
+      "description": "Log10 mean thermal infrared opacity (nightside)"
+    },
+    {
+      "name": "log_gamma_night",
+      "group": "TP_NIGHT",
+      "units": "log10(-)",
+      "bounds": [
+        -4.0,
+        1.0
+      ],
+      "baseline": -0.5,
+      "description": "Log10 visible-to-infrared opacity ratio (nightside)"
+    },
+    {
+      "name": "log_f_night",
+      "group": "TP_NIGHT",
+      "units": "log10(-)",
+      "bounds": [
+        -4.0,
+        1.0
+      ],
+      "baseline": -1.0,
+      "description": "Log10 radiative heat redistribution factor (nightside)"
+    },
+    {
+      "name": "T_int_night",
+      "group": "TP_NIGHT",
+      "units": "K",
+      "bounds": [
+        100.0,
+        1000.0
+      ],
+      "baseline": 200.0,
+      "description": "Internal heat flux temperature (nightside)"
+    },
+    {
+      "name": "log_vmr_H2O",
+      "group": "CHEMISTRY",
+      "units": "log10(VMR)",
+      "bounds": [
+        -10.0,
+        -2.0
+      ],
+      "baseline": -3.3,
+      "description": "Log10 volume mixing ratio of H2O"
+    },
+    {
+      "name": "log_vmr_CO2",
+      "group": "CHEMISTRY",
+      "units": "log10(VMR)",
+      "bounds": [
+        -10.0,
+        -2.0
+      ],
+      "baseline": -6.0,
+      "description": "Log10 volume mixing ratio of CO2"
+    },
+    {
+      "name": "log_vmr_CO",
+      "group": "CHEMISTRY",
+      "units": "log10(VMR)",
+      "bounds": [
+        -10.0,
+        -2.0
+      ],
+      "baseline": -3.3,
+      "description": "Log10 volume mixing ratio of CO"
+    },
+    {
+      "name": "log_vmr_CH4",
+      "group": "CHEMISTRY",
+      "units": "log10(VMR)",
+      "bounds": [
+        -10.0,
+        -2.0
+      ],
+      "baseline": -6.0,
+      "description": "Log10 volume mixing ratio of CH4"
+    },
+    {
+      "name": "log_vmr_NH3",
+      "group": "CHEMISTRY",
+      "units": "log10(VMR)",
+      "bounds": [
+        -10.0,
+        -2.0
+      ],
+      "baseline": -6.0,
+      "description": "Log10 volume mixing ratio of NH3"
+    }
+  ]
+}

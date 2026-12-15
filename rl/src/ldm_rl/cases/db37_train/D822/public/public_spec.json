@@ -1,0 +1,11 @@
+{
+  "task_id": "D822",
+  "objective_name": "buckling_load_factor",
+  "objective_direction": "maximize",
+  "objective_units": "BLF",
+  "n_plies_half": 27,
+  "n_plies_full": 54,
+  "alphabet": [-60, -45, -30, 0, 30, 45, 60, 90],
+  "baseline_half_stack": [0, 30, 60, 90, -60, -30, 0, 45, 90, -45, 0, 45, 90, -45, 0, 45, 90, -45, 0, 45, 90, -45, 0, 45, 90, -45, 90],
+  "baseline_obj": 2.762123
+}

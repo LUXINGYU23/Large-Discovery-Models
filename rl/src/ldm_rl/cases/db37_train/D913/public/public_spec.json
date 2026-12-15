@@ -1,0 +1,191 @@
+{
+  "task_id": "D913",
+  "version": "1.0.0",
+  "title": "3D Full-Wave Dual-Band (2.40–2.48 GHz + 5.15–5.85 GHz) Slotted Patch + Parasitic RF Antenna (openEMS FDTD)",
+  "substrate": {
+    "material": "Rogers RO4350B",
+    "eps_r": 3.48,
+    "kappa_s_m": 0.003,
+    "board_footprint_mm": "68 x 68 (-34..+34 mm)",
+    "ground": "PEC at z=0"
+  },
+  "target_bands_ghz": {
+    "band1": [
+      2.4,
+      2.48
+    ],
+    "band2": [
+      5.15,
+      5.85
+    ],
+    "z0_ohm": 50.0
+  },
+  "objective": {
+    "direction": "maximize",
+    "definition": "score = min(min_{f in B1} RL_dB(f), min_{f in B2} RL_dB(f)) + 0.15 * mean_{f in B1 U B2} RL_dB(f), where RL_dB = -20*log10(|S11(f)|)",
+    "units": "dual_band_return_loss_db"
+  },
+  "hard_constraints": {
+    "feed_inside_patch": "coaxial feed probe (snapped to 2 mm grid) must be >= 2.0 mm inside all 4 main-patch edges",
+    "slot_feed_clearance": "every etched rectangular slot must maintain >= 1.5 mm clearance from coaxial feed probe",
+    "parasitic_footprint": "all 3 parasitic resonator strips must lie within [-34, +34] mm in both x and y",
+    "passivity": "max |S11(f)| <= 1.05 across all target frequencies"
+  },
+  "candidate_schema": {
+    "type": "object",
+    "required": [
+      "patch_feed",
+      "slots",
+      "parasitics"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "patch_feed": {
+        "length": 8,
+        "names": [
+          "px_neg_mm",
+          "px_pos_mm",
+          "py_neg_mm",
+          "py_pos_mm",
+          "xf_frac",
+          "yf_frac",
+          "h_sub_mm",
+          "pad_r_mm"
+        ],
+        "lower_bounds": [
+          6.0,
+          6.0,
+          6.0,
+          6.0,
+          -0.75,
+          -0.75,
+          1.0,
+          1.0
+        ],
+        "upper_bounds": [
+          24.0,
+          24.0,
+          24.0,
+          24.0,
+          0.75,
+          0.75,
+          3.2,
+          4.0
+        ]
+      },
+      "slots": {
+        "shape": [
+          3,
+          4
+        ],
+        "columns": [
+          "cx_frac",
+          "cy_frac",
+          "wx_mm",
+          "wy_mm"
+        ],
+        "lower_bounds": [
+          -0.7,
+          -0.7,
+          1.0,
+          1.0
+        ],
+        "upper_bounds": [
+          0.7,
+          0.7,
+          14.0,
+          14.0
+        ]
+      },
+      "parasitics": {
+        "shape": [
+          3,
+          4
+        ],
+        "columns": [
+          "cx_mm",
+          "cy_mm",
+          "wx_mm",
+          "wy_mm"
+        ],
+        "lower_bounds": [
+          -30.0,
+          -30.0,
+          1.5,
+          1.5
+        ],
+        "upper_bounds": [
+          30.0,
+          30.0,
+          16.0,
+          16.0
+        ]
+      }
+    }
+  },
+  "anchors": {
+    "baseline_score": 0.9196816451963257,
+    "baseline_diagnostics": {
+      "score_db": 0.9197,
+      "rl_b1_min_db": 0.879,
+      "rl_b2_min_db": 0.424,
+      "rl_b1_peak_db": 1.6,
+      "rl_b2_peak_db": 15.16,
+      "rl_mean_db": 3.306,
+      "max_s11": 0.9524,
+      "viol": 0.0
+    },
+    "baseline_candidate": {
+      "patch_feed": [
+        16.0,
+        16.0,
+        15.0,
+        15.0,
+        -0.45,
+        0.0,
+        2.0,
+        2.0
+      ],
+      "slots": [
+        [
+          0.5,
+          0.5,
+          2.0,
+          2.0
+        ],
+        [
+          0.5,
+          -0.5,
+          2.0,
+          2.0
+        ],
+        [
+          -0.55,
+          0.55,
+          2.0,
+          2.0
+        ]
+      ],
+      "parasitics": [
+        [
+          26.0,
+          0.0,
+          3.0,
+          8.0
+        ],
+        [
+          -26.0,
+          0.0,
+          3.0,
+          8.0
+        ],
+        [
+          0.0,
+          27.0,
+          8.0,
+          3.0
+        ]
+      ]
+    }
+  }
+}

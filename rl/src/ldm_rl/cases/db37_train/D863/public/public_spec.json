@@ -1,0 +1,209 @@
+{
+  "task_id": "D863",
+  "name": "Mediterranean Sea North Elba 12D Matched-Field Geoacoustic Seabed Inversion (SAGA 5.5 / SNAP Fortran)",
+  "discipline": "Ocean & underwater acoustics / matched-field normal-mode geoacoustic inversion",
+  "objective_name": "bartlett_matched_field_misfit",
+  "objective_direction": "minimize",
+  "objective_units": "dimensionless Bartlett misfit in [0, 1]",
+  "baseline_objective": 0.930349,
+  "baseline_candidate": {
+    "params": {
+      "r_s": 6500.0,
+      "z_s": 50.0,
+      "c_p1": 1520.0,
+      "c_p2": 1580.0,
+      "c_b": 1600.0,
+      "H_w": 127.0,
+      "z_r1": 112.72,
+      "rho_s": 1.75,
+      "rho_b": 1.8,
+      "alpha_s": 0.13,
+      "alpha_b": 0.15,
+      "h_s": 2.5
+    }
+  },
+  "dim": 12,
+  "experiment": {
+    "site": "North Elba Island, Mediterranean Sea (SACLANTCEN shallow-water sea trial, Oct 1993)",
+    "frequency_Hz": 169.9219,
+    "hydrophones": 48,
+    "aperture_top_depth_m": 18.72,
+    "water_sound_speed_profile_m_vs_ms": [
+      [
+        0.0,
+        1525.5
+      ],
+      [
+        56.46,
+        1526.35
+      ],
+      [
+        60.12,
+        1525.81
+      ],
+      [
+        66.61,
+        1522.16
+      ],
+      [
+        70.67,
+        1517.73
+      ],
+      [
+        77.98,
+        1510.32
+      ],
+      [
+        86.1,
+        1509.12
+      ],
+      [
+        93.0,
+        1508.88
+      ],
+      [
+        101.12,
+        1508.34
+      ],
+      [
+        120.61,
+        1508.4
+      ]
+    ],
+    "forward_model": "SACLANTCEN Normal-Mode Acoustic Propagation (SNAP, Fortran) in SAGA 5.5"
+  },
+  "parameters": [
+    {
+      "name": "r_s",
+      "group": "source_geometry",
+      "units": "m",
+      "bounds": [
+        4500.0,
+        6500.0
+      ],
+      "baseline": 6500.0,
+      "description": "Source-to-array horizontal range"
+    },
+    {
+      "name": "z_s",
+      "group": "source_geometry",
+      "units": "m",
+      "bounds": [
+        50.0,
+        90.0
+      ],
+      "baseline": 50.0,
+      "description": "Acoustic source depth"
+    },
+    {
+      "name": "c_p1",
+      "group": "sediment",
+      "units": "m/s",
+      "bounds": [
+        1450.0,
+        1550.0
+      ],
+      "baseline": 1520.0,
+      "description": "Sediment top compressional sound speed"
+    },
+    {
+      "name": "c_p2",
+      "group": "sediment",
+      "units": "m/s",
+      "bounds": [
+        1500.0,
+        1600.0
+      ],
+      "baseline": 1580.0,
+      "description": "Sediment bottom compressional sound speed"
+    },
+    {
+      "name": "c_b",
+      "group": "basement",
+      "units": "m/s",
+      "bounds": [
+        1550.0,
+        1650.0
+      ],
+      "baseline": 1600.0,
+      "description": "Sub-bottom basement compressional sound speed"
+    },
+    {
+      "name": "H_w",
+      "group": "water_column",
+      "units": "m",
+      "bounds": [
+        127.0,
+        128.0
+      ],
+      "baseline": 127.0,
+      "description": "Water column depth"
+    },
+    {
+      "name": "z_r1",
+      "group": "array_geometry",
+      "units": "m",
+      "bounds": [
+        111.0,
+        113.0
+      ],
+      "baseline": 112.72,
+      "description": "Deepest hydrophone depth of 48-element vertical line array"
+    },
+    {
+      "name": "rho_s",
+      "group": "sediment",
+      "units": "g/cm^3",
+      "bounds": [
+        1.5,
+        2.0
+      ],
+      "baseline": 1.75,
+      "description": "Sediment bulk density"
+    },
+    {
+      "name": "rho_b",
+      "group": "basement",
+      "units": "g/cm^3",
+      "bounds": [
+        1.7,
+        2.2
+      ],
+      "baseline": 1.8,
+      "description": "Basement bulk density"
+    },
+    {
+      "name": "alpha_s",
+      "group": "sediment",
+      "units": "dB/lambda",
+      "bounds": [
+        0.0,
+        0.4
+      ],
+      "baseline": 0.13,
+      "description": "Sediment compressional attenuation"
+    },
+    {
+      "name": "alpha_b",
+      "group": "basement",
+      "units": "dB/lambda",
+      "bounds": [
+        0.0,
+        0.4
+      ],
+      "baseline": 0.15,
+      "description": "Basement compressional attenuation"
+    },
+    {
+      "name": "h_s",
+      "group": "sediment",
+      "units": "m",
+      "bounds": [
+        0.0,
+        10.0
+      ],
+      "baseline": 2.5,
+      "description": "Sediment layer thickness"
+    }
+  ]
+}

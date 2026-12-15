@@ -32,17 +32,18 @@ class CaseConfig:
 
 
 def _legacy_case_path(path: Path) -> Path | None:
-    """Map legacy cases/db50 or cases/db87 <id>/case.yaml paths onto their renamed cases/db36/ target."""
+    """Map legacy cases/db50 or cases/db87 <id>/case.yaml paths onto db36/ or db37_train/."""
     parts = path.parts
     for idx in range(len(parts) - 1):
         if parts[idx] == "cases" and parts[idx + 1] in ("db50", "db87"):
             tail = parts[idx + 2 :]
-            candidates = [Path(*parts[: idx + 1], "db36", *tail)]
-            if tail:
-                candidates.append(Path(*parts[: idx + 1], "db36", tail[0].upper(), *tail[1:]))
-            for migrated in candidates:
-                if migrated.is_file():
-                    return migrated
+            for suite in ("db36", "db37_train"):
+                candidates = [Path(*parts[: idx + 1], suite, *tail)]
+                if tail:
+                    candidates.append(Path(*parts[: idx + 1], suite, tail[0].upper(), *tail[1:]))
+                for migrated in candidates:
+                    if migrated.is_file():
+                        return migrated
     return None
 
 
@@ -62,6 +63,9 @@ def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = No
         root / "db36" / name / "case.yaml",
         root / "db36" / name.upper() / "case.yaml",
         root / "db36" / name.lower() / "case.yaml",
+        root / "db37_train" / name / "case.yaml",
+        root / "db37_train" / name.upper() / "case.yaml",
+        root / "db37_train" / name.lower() / "case.yaml",
     )
     seen: set[Path] = set()
     for candidate in candidates:

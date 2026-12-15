@@ -1,0 +1,129 @@
+{
+  "task_id": "D718",
+  "equation_of_state": "Heterosegmented GC-PC-SAFT (Rehner et al. 2023 polar/non-polar parameters) + Joback-Reid ideal gas heat capacity (FeOs 0.8.0)",
+  "process_parameters": {
+    "heat_source_inlet_C": 175.0,
+    "heat_source_cp_rate_kW_per_K": 65.0,
+    "heat_source_min_outlet_C": 125.0,
+    "min_approach_dt_heat_source_K": 20.0,
+    "cooling_water_inlet_C": 25.0,
+    "cooling_water_outlet_C": 40.0,
+    "min_approach_dt_condenser_K": 10.0,
+    "pump_isentropic_efficiency": 0.8,
+    "turbine_isentropic_efficiency": 0.65,
+    "pressure_bounds_bar": [
+      1.0,
+      50.0
+    ],
+    "reduced_pressure_bounds_p_over_pcrit": [
+      0.001,
+      0.8
+    ]
+  },
+  "molecular_design_space_description": "Non-associating organic molecules up to 6 heavy segments (alkanes, alkenes, alkynes, ethers, aldehydes, ketones) from Rehner, Schilling & Bardow (2025)",
+  "allowed_canonical_smiles": [
+    "C#CC",
+    "C#CC(C)(C)C",
+    "C#CC(C)C",
+    "C#CC(C)CC",
+    "C#CCC",
+    "C#CCC(C)C",
+    "C#CCCC",
+    "C#CCCCC",
+    "C=C(C)C",
+    "C=C(C)C(C)C",
+    "C=C(C)CC",
+    "C=C(C)CCC",
+    "C=C(CC)CC",
+    "C=CC",
+    "C=CC(C)(C)C",
+    "C=CC(C)C",
+    "C=CC(C)CC",
+    "C=CCC",
+    "C=CCC(C)C",
+    "C=CCCC",
+    "C=CCCCC",
+    "CC(=O)C(C)C",
+    "CC(C)(C)C",
+    "CC(C)(C)C=O",
+    "CC(C)=C(C)C",
+    "CC(C)=O",
+    "CC(C)C",
+    "CC(C)C(C)C",
+    "CC(C)C=O",
+    "CC(C)CC=O",
+    "CC=C(C)C",
+    "CC=C(C)CC",
+    "CC=CC",
+    "CC=CC(C)C",
+    "CC=CCC",
+    "CC=CCCC",
+    "CC=O",
+    "CCC",
+    "CCC(=O)CC",
+    "CCC(C)(C)C",
+    "CCC(C)=O",
+    "CCC(C)C",
+    "CCC(C)C=O",
+    "CCC(C)CC",
+    "CCC(C)OC",
+    "CCC=C(C)C",
+    "CCC=CCC",
+    "CCC=O",
+    "CCCC",
+    "CCCC(C)=O",
+    "CCCC(C)C",
+    "CCCC=O",
+    "CCCCC",
+    "CCCCC=O",
+    "CCCCCC",
+    "CCCCOC",
+    "CCCOC",
+    "CCOC",
+    "COC",
+    "COC(C)(C)C",
+    "COC(C)C",
+    "COCC(C)C"
+  ],
+  "submission_schema": {
+    "type": "object",
+    "required": [
+      "smiles_pair",
+      "p_cond_bar",
+      "p_evap_bar",
+      "dt_superheat_K",
+      "mole_fraction_1"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "smiles_pair": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 2,
+        "items": {
+          "type": "string"
+        }
+      },
+      "p_cond_bar": {
+        "type": "number",
+        "minimum": 1.0,
+        "maximum": 50.0
+      },
+      "p_evap_bar": {
+        "type": "number",
+        "minimum": 1.0,
+        "maximum": 50.0
+      },
+      "dt_superheat_K": {
+        "type": "number",
+        "minimum": 0.0,
+        "maximum": 50.0
+      },
+      "mole_fraction_1": {
+        "type": "number",
+        "minimum": 0.01,
+        "maximum": 0.99
+      }
+    }
+  }
+}

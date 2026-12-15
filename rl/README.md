@@ -20,7 +20,7 @@ The runner uses committed `HEAD`, not uncommitted edits, and reports `HEAD` and 
 
 ## Bundled cases and images
 
-`src/ldm_rl/cases/` bundles **90 cases** resolvable by bare case ID (`--case d609`, `--cases d815`) or YAML path: `d609` (dual-target peptide binding), `dev_d085`, `dev_d313`, and 87 Discovery-Bench tasks under `src/ldm_rl/cases/db87/` (indexed in `registry.yaml`). Use `scripts/build_db87_images.sh` to build and verify the consolidated 8-image set: controller (`ldmrl-controller:v4`), DB87 agent (`ldmrl-db87-agent:v1`), and 6 scorer packs (`s1`–`s6`), or `scripts/build_d609_images.sh` for D609 images.
+`src/ldm_rl/cases/` bundles **76 cases** resolvable by bare case ID (`--case d609`, `--cases d815`, `--cases d018`) or YAML path: `d609` (dual-target peptide binding), `dev_d085`, `dev_d313`, **36** curated `final_human` Discovery-Bench evaluation tasks under `src/ldm_rl/cases/db36/`, and **37** disjoint RL training rollout tasks under `src/ldm_rl/cases/db37_train/` (each indexed in its own `registry.yaml`). Use `scripts/build_db36_images.sh` to build and verify the 6-image DB36 suite (`ldmrl-controller:v5`, `ldmrl-db36-agent:v1`, and 4 `:v2` scorer packs `s1`–`s4`), or pass `--images controller --tag v6` to bundle both `db36` and `db37_train` (the 37 training tasks reuse the `db87-v2` agent and 5 `:v1` scorer packs `s1/s2/s3/s4/s6`, staged independently at `oss://<BUCKET>/images/db37-train-v1/`). Use `scripts/build_d609_images.sh` for D609 images.
 
 ## Where to go next
 

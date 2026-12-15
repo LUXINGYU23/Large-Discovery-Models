@@ -1,0 +1,237 @@
+{
+  "task_id": "D912",
+  "version": "1.0.0",
+  "title": "12-Actuator 3D Quadruped Morphology + IMU Reflex + Rough-Terrain CPG Co-Design (MuJoCo 3.3.7)",
+  "objective": {
+    "direction": "maximize",
+    "definition": "score = dist_x / (1 + 0.18 * CoT) over 6.0 s (3000 steps, dt=2 ms) across 28 uneven stepped/sloped terrain obstacles",
+    "units": "efficiency_weighted_distance_m"
+  },
+  "hard_constraints": {
+    "no_fall_or_flip": "torso height z >= 0.14 m and upright cosine R_zz >= 0.50 after t=0.30 s",
+    "min_clearance_m": ">= 0.16 m after t=0.30 s",
+    "max_lateral_drift_m": "|y| <= 1.50 m",
+    "max_cost_of_transport": "CoT <= 6.0",
+    "max_actuator_rms_torque_nm": "tau_rms <= 18.0 N*m",
+    "min_forward_progress_m": "dist_x >= 0.60 m"
+  },
+  "candidate_schema": {
+    "type": "object",
+    "required": [
+      "morphology_pd",
+      "imu_reflex",
+      "cpg_gait"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "morphology_pd": {
+        "length": 8,
+        "names": [
+          "torso_half_x",
+          "torso_half_y",
+          "upper_len",
+          "lower_len",
+          "foot_rad",
+          "abd_kp",
+          "hip_kp",
+          "knee_kp"
+        ],
+        "lower_bounds": [
+          0.16,
+          0.09,
+          0.15,
+          0.15,
+          0.018,
+          15.0,
+          20.0,
+          20.0
+        ],
+        "upper_bounds": [
+          0.3,
+          0.18,
+          0.27,
+          0.27,
+          0.042,
+          75.0,
+          95.0,
+          95.0
+        ]
+      },
+      "imu_reflex": {
+        "length": 8,
+        "names": [
+          "joint_kd",
+          "k_roll_p",
+          "k_roll_d",
+          "k_pitch_p",
+          "k_pitch_d",
+          "k_yaw_d",
+          "abd_stance",
+          "freq_hz"
+        ],
+        "lower_bounds": [
+          0.6,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          -0.2,
+          1.2
+        ],
+        "upper_bounds": [
+          4.5,
+          2.5,
+          0.6,
+          2.0,
+          0.5,
+          0.8,
+          0.25,
+          4.5
+        ]
+      },
+      "cpg_gait": {
+        "length": 32,
+        "description": "[phase_FR, phase_RL, phase_RR, abd_amp] + 4 legs (FL, FR, RL, RR) x [hip_off, hip_a1, hip_b1, hip_a2, knee_off, knee_a1, knee_b1]",
+        "lower_bounds": [
+          0.0,
+          0.0,
+          0.0,
+          -0.25,
+          -0.9,
+          -0.75,
+          -0.75,
+          -0.35,
+          -1.3,
+          -0.85,
+          -0.85,
+          -0.9,
+          -0.75,
+          -0.75,
+          -0.35,
+          -1.3,
+          -0.85,
+          -0.85,
+          -0.9,
+          -0.75,
+          -0.75,
+          -0.35,
+          -1.3,
+          -0.85,
+          -0.85,
+          -0.9,
+          -0.75,
+          -0.75,
+          -0.35,
+          -1.3,
+          -0.85,
+          -0.85
+        ],
+        "upper_bounds": [
+          6.283,
+          6.283,
+          6.283,
+          0.25,
+          0.9,
+          0.75,
+          0.75,
+          0.35,
+          1.6,
+          0.85,
+          0.85,
+          0.9,
+          0.75,
+          0.75,
+          0.35,
+          1.6,
+          0.85,
+          0.85,
+          0.9,
+          0.75,
+          0.75,
+          0.35,
+          1.6,
+          0.85,
+          0.85,
+          0.9,
+          0.75,
+          0.75,
+          0.35,
+          1.6,
+          0.85,
+          0.85
+        ]
+      }
+    }
+  },
+  "anchors": {
+    "baseline_score": 0.29110228224468926,
+    "baseline_diagnostics": {
+      "score": 0.2911,
+      "dist_x_m": 0.604,
+      "cot": 5.974,
+      "tau_rms": 8.95,
+      "min_z_m": 0.208,
+      "max_lat_m": 0.105,
+      "mass_kg": 14.18,
+      "fell": false,
+      "viol": 0.0
+    },
+    "baseline_candidate": {
+      "morphology_pd": [
+        0.2795438529826044,
+        0.18,
+        0.2661109024538858,
+        0.15,
+        0.028996320557534715,
+        49.47900848260801,
+        22.539999499788987,
+        34.004060270352454
+      ],
+      "imu_reflex": [
+        4.060070550346427,
+        2.5,
+        0.0,
+        0.32283237290244904,
+        0.027594695780615887,
+        0.25382986074032704,
+        -0.2,
+        4.1064552892478545
+      ],
+      "cpg_gait": [
+        0.42178522176282846,
+        0.5089019314017373,
+        2.6526218267978026,
+        0.17374252447306004,
+        0.9,
+        0.17473024286683514,
+        -0.5398263558870333,
+        0.2806745737863412,
+        1.4009593646376965,
+        -0.06002810922978996,
+        0.01299327637171177,
+        0.9,
+        -0.75,
+        0.6499489016803603,
+        0.17688719139701037,
+        -1.3,
+        0.5776404150523903,
+        -0.36077649585053084,
+        -0.4788534608896755,
+        0.2724045634329699,
+        -0.47038103003072756,
+        -0.35,
+        1.0129829337397072,
+        0.5056580417951942,
+        -0.0861143762661184,
+        -0.5145177848044744,
+        0.05847395606844574,
+        -0.5041581776478606,
+        -0.13240427612041175,
+        0.36031763172963593,
+        -0.11667419963643066,
+        0.12932717896328982
+      ]
+    }
+  }
+}

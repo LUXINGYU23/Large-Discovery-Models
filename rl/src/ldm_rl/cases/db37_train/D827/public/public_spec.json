@@ -1,0 +1,150 @@
+{
+  "task_id": "D827",
+  "name": "Superconducting Coupled 3-Level Transmon Qutrit Robust 2-Qubit CZ Gate Optimal Control (QuTiP)",
+  "physics_engine": "QuTiP 5.0.4 exact 9-level (3x3 qutrit) time-ordered unitary propagator across a 5-point realistic hardware noise ensemble",
+  "hardware_hamiltonian": {
+    "hilbert_space": "3 x 3 = 9D coupled transmon qutrits (|0>, |1>, |2> per transmon); computational subspace {|00>, |01>, |10>, |11>}",
+    "drift_parameters_MHz": {
+      "alpha1_anharmonicity": -310.0,
+      "alpha2_anharmonicity": -330.0,
+      "delta1_bare_detuning": 150.0,
+      "g_capacitive_coupling": 12.0
+    },
+    "gate_duration_ns": 40.0,
+    "awg_sampling": "160 piecewise-constant slices (dt = 0.25 ns, 4 GS/s AWG)",
+    "target_gate": "Exact canonical CZ = diag(1, 1, 1, -1) in computational subspace {|00>, |01>, |10>, |11>} (global phase free, NO free single-qubit Z phases)",
+    "noise_ensemble_5pt": [
+      {
+        "label": "nominal",
+        "amp_scale": 1.0,
+        "flux_offset_MHz": 0.0
+      },
+      {
+        "label": "amp_+2pct",
+        "amp_scale": 1.02,
+        "flux_offset_MHz": 0.0
+      },
+      {
+        "label": "amp_-2pct",
+        "amp_scale": 0.98,
+        "flux_offset_MHz": 0.0
+      },
+      {
+        "label": "flux_+1.5MHz",
+        "amp_scale": 1.0,
+        "flux_offset_MHz": 1.5
+      },
+      {
+        "label": "flux_-1.5MHz",
+        "amp_scale": 1.0,
+        "flux_offset_MHz": -1.5
+      }
+    ]
+  },
+  "control_parameterization_60D": {
+    "basis": "u_m(t_n) = sum_{k=1..12} c_{m,k} * sin(pi * k * t_n / T_g), evaluated at slice midpoints t_n = (n + 0.5) * dt",
+    "channels": {
+      "u1x": "12 sine harmonic amplitudes [MHz] for 0.5*(a1 + a1^dag) microwave drive on Qubit 1",
+      "u1y": "12 sine harmonic amplitudes [MHz] for 0.5i*(a1^dag - a1) DRAG quadrature drive on Qubit 1",
+      "u2x": "12 sine harmonic amplitudes [MHz] for 0.5*(a2 + a2^dag) microwave drive on Qubit 2",
+      "u2y": "12 sine harmonic amplitudes [MHz] for 0.5i*(a2^dag - a2) DRAG quadrature drive on Qubit 2",
+      "dz1": "12 sine harmonic amplitudes [MHz] for a1^dag*a1 fast Z-flux detuning on Qubit 1"
+    }
+  },
+  "hard_constraints": {
+    "peak_microwave_drive": "max_t |u1x(t)|, |u1y(t)|, |u2x(t)|, |u2y(t)| <= 80.0 MHz",
+    "peak_flux_detuning": "max_t |dz1(t)| <= 350.0 MHz",
+    "worst_case_leakage": "max_s L1(M_s) = max_s (1 - Tr(M_s^dag M_s)/4) <= 0.05 across all 5 noise ensemble points"
+  },
+  "objective": "Maximize -log10(mean_s (1 - F_avg(M_s))) (robust average gate fidelity nines across the 5-point noise ensemble)",
+  "baseline_starting_point": {
+    "u1x": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "u1y": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "u2x": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "u2y": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "dz1": [
+      100.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "baseline_metrics": {
+    "nines": 0.162123,
+    "mean_inf": 0.6884566398648435,
+    "nom_inf": 0.691407472757105,
+    "max_leak": 0.003533,
+    "max_mw": 0.0,
+    "max_fl": 99.995
+  },
+  "output_schema": {
+    "path": "/workspace/candidate.json",
+    "required_keys": {
+      "u1x": "list of 12 finite floats [MHz]",
+      "u1y": "list of 12 finite floats [MHz]",
+      "u2x": "list of 12 finite floats [MHz]",
+      "u2y": "list of 12 finite floats [MHz]",
+      "dz1": "list of 12 finite floats [MHz]"
+    }
+  }
+}

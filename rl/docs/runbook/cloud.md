@@ -62,6 +62,14 @@ single-use pre-warmed standby pool. Set `scorer_pool.mode: ephemeral` or
      26 tasks, `phys-heavy:v2` 6 tasks, `ubuntu-sim:v2` 2, `dafoam:v2` 2;
      verified by offline non-root oracle probes and exported as
      `.tar.gz` archives alongside `manifest.json` and `SHA256SUMS.txt`).
+   - For standalone **DB37-train** RL rollout sampling (37 tasks in
+     `src/ldm_rl/cases/db37_train/`, strictly disjoint from `db36`), reuse the
+     pinned `db87-v2` agent (`ldmrl-db87-agent:v1`) and 5 `:v1` scorer packs
+     (`pysci-core:v1` 29, `phys-heavy:v1` 4, `ubuntu-sim:v1` 2,
+     `openfoam:v1` 1, `openmkm:v1` 1; `dafoam` omitted) alongside
+     `ldmrl-controller:v6` (built via
+     `rl/scripts/build_db36_images.sh --images controller --tag v6 --delta-cli /path/to/delta-cli --export-dir <export_dir>`),
+     staged independently at `oss://<BUCKET>/images/db37-train-v1/`.
    - For **D609** agent/scorer images, build with `rl/scripts/build_d609_images.sh`
      (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and legacy
      `ldmrl-controller:v1`).

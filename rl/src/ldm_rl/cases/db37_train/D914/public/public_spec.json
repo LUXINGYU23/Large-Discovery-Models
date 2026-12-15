@@ -1,0 +1,259 @@
+{
+  "task_id": "D914",
+  "version": "1.0.0",
+  "title": "Industrial PET-Recycling Hydrolase (Ideonella sakaiensis PETase, PDB 6EQE) 36-Site 3D Core-Cluster Thermostability Redesign",
+  "enzyme_scaffold": {
+    "pdb_id": "6EQE",
+    "organism": "Ideonella sakaiensis (non-pathogenic plastic-degrading soil bacterium)",
+    "protected_residues": "Catalytic triad (S160, D206, H237), oxyanion hole (Y87, M161), and both native disulfide bonds (C203-C239, C273-C289) are strictly frozen; all 36 designable sites lie >= 7.5 A from the catalytic center.",
+    "designable_sites": [
+      {
+        "index": 0,
+        "pdb_resno": 63,
+        "chain": "A",
+        "wt_aa": "Y"
+      },
+      {
+        "index": 1,
+        "pdb_resno": 65,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 2,
+        "pdb_resno": 77,
+        "chain": "A",
+        "wt_aa": "T"
+      },
+      {
+        "index": 3,
+        "pdb_resno": 78,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 4,
+        "pdb_resno": 80,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 5,
+        "pdb_resno": 82,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 6,
+        "pdb_resno": 84,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 7,
+        "pdb_resno": 91,
+        "chain": "A",
+        "wt_aa": "Q"
+      },
+      {
+        "index": 8,
+        "pdb_resno": 107,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 9,
+        "pdb_resno": 109,
+        "chain": "A",
+        "wt_aa": "I"
+      },
+      {
+        "index": 10,
+        "pdb_resno": 110,
+        "chain": "A",
+        "wt_aa": "T"
+      },
+      {
+        "index": 11,
+        "pdb_resno": 111,
+        "chain": "A",
+        "wt_aa": "I"
+      },
+      {
+        "index": 12,
+        "pdb_resno": 112,
+        "chain": "A",
+        "wt_aa": "D"
+      },
+      {
+        "index": 13,
+        "pdb_resno": 113,
+        "chain": "A",
+        "wt_aa": "T"
+      },
+      {
+        "index": 14,
+        "pdb_resno": 126,
+        "chain": "A",
+        "wt_aa": "Q"
+      },
+      {
+        "index": 15,
+        "pdb_resno": 130,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 16,
+        "pdb_resno": 134,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 17,
+        "pdb_resno": 135,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 18,
+        "pdb_resno": 138,
+        "chain": "A",
+        "wt_aa": "N"
+      },
+      {
+        "index": 19,
+        "pdb_resno": 145,
+        "chain": "A",
+        "wt_aa": "I"
+      },
+      {
+        "index": 20,
+        "pdb_resno": 148,
+        "chain": "A",
+        "wt_aa": "K"
+      },
+      {
+        "index": 21,
+        "pdb_resno": 149,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 22,
+        "pdb_resno": 150,
+        "chain": "A",
+        "wt_aa": "D"
+      },
+      {
+        "index": 23,
+        "pdb_resno": 151,
+        "chain": "A",
+        "wt_aa": "T"
+      },
+      {
+        "index": 24,
+        "pdb_resno": 156,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 25,
+        "pdb_resno": 166,
+        "chain": "A",
+        "wt_aa": "S"
+      },
+      {
+        "index": 26,
+        "pdb_resno": 167,
+        "chain": "A",
+        "wt_aa": "L"
+      },
+      {
+        "index": 27,
+        "pdb_resno": 168,
+        "chain": "A",
+        "wt_aa": "I"
+      },
+      {
+        "index": 28,
+        "pdb_resno": 169,
+        "chain": "A",
+        "wt_aa": "S"
+      },
+      {
+        "index": 29,
+        "pdb_resno": 170,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 30,
+        "pdb_resno": 171,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 31,
+        "pdb_resno": 179,
+        "chain": "A",
+        "wt_aa": "A"
+      },
+      {
+        "index": 32,
+        "pdb_resno": 191,
+        "chain": "A",
+        "wt_aa": "F"
+      },
+      {
+        "index": 33,
+        "pdb_resno": 194,
+        "chain": "A",
+        "wt_aa": "V"
+      },
+      {
+        "index": 34,
+        "pdb_resno": 198,
+        "chain": "A",
+        "wt_aa": "T"
+      },
+      {
+        "index": 35,
+        "pdb_resno": 218,
+        "chain": "A",
+        "wt_aa": "I"
+      }
+    ],
+    "pairwise_contacts_le_6p5A": 75
+  },
+  "objective": {
+    "direction": "maximize",
+    "definition": "ddG_gain = E_WT - E_mut [EvoEF2 REU] computed by 3D rotamer repacking (BuildMutant) + full physical energy evaluation (ComputeStability)",
+    "units": "evoef2_reu_gain"
+  },
+  "hard_constraints": {
+    "alphabet": "20 canonical uppercase amino acids ACDEFGHIKLMNPQRSTVWY",
+    "max_mutations_from_wt": 18,
+    "max_net_charge_shift": "|net_charge(mut) - net_charge(WT)| <= 2 (D/E=-1, K/R=+1)"
+  },
+  "candidate_schema": {
+    "type": "object",
+    "required": [
+      "sequence_36"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "sequence_36": {
+        "type": "string",
+        "length": 36
+      }
+    }
+  },
+  "anchors": {
+    "wt_energy_reu": -1401.02,
+    "baseline_score": 0.0,
+    "baseline_candidate": {
+      "sequence_36": "YATVAAVQVITIDTQAVANIKVDTVSLISAAAFVTI"
+    }
+  }
+}

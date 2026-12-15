@@ -1,0 +1,173 @@
+{
+  "task_id": "D855",
+  "name": "Whole-Building Large Office Envelope-Fenestration-HVAC-Control Co-Optimization (US DOE EnergyPlus v26.2.0)",
+  "discipline": "Building energy physics / whole-building coupled thermal-HVAC-daylighting simulation",
+  "objective_name": "penalized_annual_source_eui",
+  "objective_direction": "minimize",
+  "objective_units": "MJ/m2/yr",
+  "baseline_objective": 1164.36,
+  "baseline_candidate": {
+    "x": [
+      0.9146,
+      2.2,
+      0.9146,
+      2.2,
+      0.9146,
+      2.2,
+      0.9146,
+      2.2,
+      12.8,
+      15.6,
+      15.6,
+      26.7,
+      26.7
+    ]
+  },
+  "dim": 13,
+  "min_window_height_m": 0.5488,
+  "variables": [
+    {
+      "index": 0,
+      "name": "x1_north_win_z_min_m",
+      "bounds": [
+        0.8,
+        1.25
+      ],
+      "units": "m",
+      "description": "North facade window sill height (bottom z)",
+      "baseline": 0.9146
+    },
+    {
+      "index": 1,
+      "name": "x2_north_win_z_max_m",
+      "bounds": [
+        1.35,
+        2.2
+      ],
+      "units": "m",
+      "description": "North facade window head height (top z)",
+      "baseline": 2.2
+    },
+    {
+      "index": 2,
+      "name": "x3_east_win_z_min_m",
+      "bounds": [
+        0.8,
+        1.25
+      ],
+      "units": "m",
+      "description": "East facade window sill height (bottom z)",
+      "baseline": 0.9146
+    },
+    {
+      "index": 3,
+      "name": "x4_east_win_z_max_m",
+      "bounds": [
+        1.35,
+        2.2
+      ],
+      "units": "m",
+      "description": "East facade window head height (top z)",
+      "baseline": 2.2
+    },
+    {
+      "index": 4,
+      "name": "x5_south_win_z_min_m",
+      "bounds": [
+        0.8,
+        1.25
+      ],
+      "units": "m",
+      "description": "South facade window sill height (bottom z)",
+      "baseline": 0.9146
+    },
+    {
+      "index": 5,
+      "name": "x6_south_win_z_max_m",
+      "bounds": [
+        1.35,
+        2.2
+      ],
+      "units": "m",
+      "description": "South facade window head height (top z)",
+      "baseline": 2.2
+    },
+    {
+      "index": 6,
+      "name": "x7_west_win_z_min_m",
+      "bounds": [
+        0.8,
+        1.25
+      ],
+      "units": "m",
+      "description": "West facade window sill height (bottom z)",
+      "baseline": 0.9146
+    },
+    {
+      "index": 7,
+      "name": "x8_west_win_z_max_m",
+      "bounds": [
+        1.35,
+        2.2
+      ],
+      "units": "m",
+      "description": "West facade window head height (top z)",
+      "baseline": 2.2
+    },
+    {
+      "index": 8,
+      "name": "x9_cooling_supply_temp_C",
+      "bounds": [
+        12.0,
+        18.0
+      ],
+      "units": "degC",
+      "description": "VAV cooling design supply-air temperature (coupled psychrometric humidity ratio)",
+      "baseline": 12.8
+    },
+    {
+      "index": 9,
+      "name": "x10_wkday_sat_htg_setback_C",
+      "bounds": [
+        13.0,
+        21.0
+      ],
+      "units": "degC",
+      "description": "Weekday/Saturday unoccupied heating setback temperature",
+      "baseline": 15.6
+    },
+    {
+      "index": 10,
+      "name": "x11_sun_hol_htg_setback_C",
+      "bounds": [
+        13.0,
+        21.0
+      ],
+      "units": "degC",
+      "description": "Sunday/Holiday all-day heating setback temperature",
+      "baseline": 15.6
+    },
+    {
+      "index": 11,
+      "name": "x12_wkday_sat_clg_setback_C",
+      "bounds": [
+        24.0,
+        36.0
+      ],
+      "units": "degC",
+      "description": "Weekday/Saturday unoccupied cooling setback temperature",
+      "baseline": 26.7
+    },
+    {
+      "index": 12,
+      "name": "x13_sun_hol_clg_setback_C",
+      "bounds": [
+        24.0,
+        36.0
+      ],
+      "units": "degC",
+      "description": "Sunday/Holiday all-day cooling setback temperature",
+      "baseline": 26.7
+    }
+  ]
+}

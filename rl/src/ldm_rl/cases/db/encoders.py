@@ -282,15 +282,13 @@ class ContinuousVectorEncoder(BaseDBEncoder):
             if p.get('formatter') == 'dssat5':
                 formatted_clean = {}
                 for key, value in clean.items():
+                    # Unpatched upstream D866 score.py _fmt_dssat5 slices f"{v:.4f}"[1:],
+                    # turning [0.99995, 1.0) into ".0000" (0.0); reject that wraparound sliver.
+                    if 0 < value < 1 and f'{value:.4f}'.startswith('1.'):
+                        raise ValueError('dssat5 formatter wraps [0.99995, 1.0) to 0.0')
                     lo, hi = p['bounds'][key]
                     fv = _dssat5(value)
-                    if lo <= fv <= hi:
-                        formatted_clean[key] = fv
-                    else:
-                        # Upstream _fmt_dssat5(v) wraps 0.99995 <= v < 1.0 to ".0000" (0.0);
-                        # preserve a legal in-bounds canonical representative that formats identically.
-                        rep = 0.99996
-                        formatted_clean[key] = rep if (lo <= rep <= hi and _dssat5(rep) == fv) else value
+                    formatted_clean[key] = fv if lo <= fv <= hi else value
                 clean = formatted_clean
             values = []
             for key in p['param_names']:
