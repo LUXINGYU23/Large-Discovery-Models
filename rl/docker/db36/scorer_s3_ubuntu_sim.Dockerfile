@@ -5,6 +5,7 @@ RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then sed -i "s|http://arch
     && apt-get update && apt-get install -y --no-install-recommends software-properties-common ca-certificates gnupg && rm -rf /var/lib/apt/lists/*
 RUN for i in 1 2 3 4 5; do add-apt-repository -y ppa:opm/ppa && break; sleep 5; done \
     && apt-get update && apt-get install -y --no-install-recommends libopm-simulators-bin python3 python3-numpy python3-opm-common lammps libgomp1 libx11-6 libxext6 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3-mako && rm -rf /var/lib/apt/lists/*
 COPY tasks/ /opt/db_tasks/
 COPY scorer_manifest.json ldm_grade.py /opt/bench/
 COPY prepare_task_payloads.py /tmp/prepare_task_payloads.py
