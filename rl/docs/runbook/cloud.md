@@ -70,14 +70,22 @@ single-use pre-warmed standby pool. Set `scorer_pool.mode: ephemeral` or
    - For **D609** agent/scorer images, build with `rl/scripts/build_d609_images.sh`
      (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and legacy
      `ldmrl-controller:v1`).
-   - Upload the tarballs to the platform registry (or stage via OSS, e.g.
-     `oss://<BUCKET>/images/db-suite-v1/` with `shared/`, `scorers/db36/`, and
-     `scorers/db37-train/`) so all required images appear in
-     `delta-cli sandbox images` with `cpu_only=True`.
+   - Push the built images directly to the platform Harbor/OCI registry with
+     `rl/scripts/push_registry.py --config ~/.config/ldm-rl/<registry>.json`
+     (streams credentials over stdin into an ephemeral `/dev/shm`
+     `DOCKER_CONFIG` removed on exit, leaving no password on the build host and
+     avoiding OSS tarball staging). Pushed images under the configured project
+     (e.g. `opensandbox/<name>:<tag>`) automatically appear in
+     `delta-cli sandbox images --cpu-only` as `<name>:<tag>`. Passing
+     `--export-dir` to `build_db36_images.sh` is only needed for offline
+     tarball backups.
 3. **Prepare secrets outside the repository** (all `0600` on the trusted host):
    - `~/.delta-infra/config.json` — Delta CLI credentials
    - `~/.config/ldm-rl/aliyun_oss.json` — Aliyun RAM user key (`sts:AssumeRole`
      only; see [oss.md](oss.md))
+   - `~/.config/ldm-rl/registry.json` — optional OCI/Harbor registry
+     credentials (`registry`, `project`, `username`, `password`) for direct
+     image push via `rl/scripts/push_registry.py`
    - `~/.config/ldm-rl/<provider>_api_key` — upstream model provider key (for
      example `deepseek_api_key`)
 
