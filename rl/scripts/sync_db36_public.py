@@ -30,7 +30,7 @@ import yaml
 
 HF_REPO = "Disvovery-Bench/Discovery-Bench"
 HF_COMMIT = "e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154"
-AGENT_IMAGE = "ldmrl-db36-agent:v1"
+AGENT_IMAGE = "ldmrl-db-agent:v1"
 
 SCORER_IMAGES = {
     "S1": "ldmrl-scorer-pysci-core:v2",

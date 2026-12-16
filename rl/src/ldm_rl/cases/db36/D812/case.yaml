@@ -11,7 +11,7 @@ candidate:
   submit_max: 32
 images:
   scorer: ldmrl-scorer-ubuntu-sim:v2
-  agent: ldmrl-db36-agent:v1
+  agent: ldmrl-db-agent:v1
 scorer:
   argv:
   - python3

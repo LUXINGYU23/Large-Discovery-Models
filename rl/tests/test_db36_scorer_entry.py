@@ -111,12 +111,12 @@ def test_d910_pesp_network_adapter(monkeypatch, tmp_path):
 
 def test_image_names_and_explicit_tags():
     assert len(build.NAMES) == 4
-    assert build.image_name("controller", None) == "ldmrl-controller:v5"
+    assert build.image_name("controller", None) == "ldmrl-controller:v7"
     assert build.image_name("s1", None) == "ldmrl-scorer-pysci-core:v2"
     assert build.image_name("s2", None) == "ldmrl-scorer-phys-heavy:v2"
     assert build.image_name("s2", "custom") == "ldmrl-scorer-phys-heavy:custom"
     assert build.image_name("s4", None) == "ldmrl-scorer-dafoam:v2"
-    assert build.image_name("agent", None) == "ldmrl-db36-agent:v1"
+    assert build.image_name("agent", None) == "ldmrl-db-agent:v1"
 
 
 def _stage_minimal_s1_cache(cache, monkeypatch):

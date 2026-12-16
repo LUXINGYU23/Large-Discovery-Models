@@ -56,8 +56,8 @@ def _db87_cache_tasks() -> Path | None:
 def test_db37_train_registry_disjoint_and_loadable():
     reg = _load_registry()
     assert reg["suite"] == "db37_train"
-    assert reg["agent_image"] == "ldmrl-db87-agent:v1"
-    assert reg["controller_image"] == "ldmrl-controller:v6"
+    assert reg["agent_image"] == "ldmrl-db-agent:v1"
+    assert reg["controller_image"] == "ldmrl-controller:v7"
     assert reg["scorer_images"] == EXPECTED_SCORER_IMAGES
     assert reg["counts"]["total"] == 37
     assert reg["counts"]["train"] == 37
@@ -89,7 +89,7 @@ def test_db37_train_registry_disjoint_and_loadable():
         case = load_case(tid)
         assert case.case_id == cid
         assert case.backend == "discovery_bench"
-        assert case.images["agent"] == "ldmrl-db87-agent:v1"
+        assert case.images["agent"] == "ldmrl-db-agent:v1"
         assert case.images["scorer"] == row["scorer_image"]
         assert case.bo["encoder"]["version"] == f"db37-train-{cid}-v1"
         assert (case.root / case.public["instruction"]).is_file()

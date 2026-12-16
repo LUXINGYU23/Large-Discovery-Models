@@ -11,20 +11,20 @@ For schema details, see [sandbox configuration](../config/sandbox.md) and
 A full cloud deployment splits execution across three unprivileged container
 images plus an external object store (Aliyun OSS):
 
-1. **Controller sandbox (`ldmrl-controller:v5`, or `v1` for D609-only legacy clusters)**:
+1. **Controller sandbox (`ldmrl-controller:v7`, or `v1` for D609-only legacy clusters)**:
    - Runs the recording gateway (`0.0.0.0:8900`, advertised via
      `sandbox_expose` and protected by a random path token `/k/<token>`).
    - Runs the scheduler, SQLite index, sandbox ledger, Pi sidecar as a bare
      Node process (`ProcessTransport`), `RemoteToolHost`, and `DeltaCliSandbox`.
    - Holds short-lived credentials in memory-backed `/dev/shm` (`0600`) only.
-2. **Agent sandbox (`ldmrl-db36-agent:v1` or `<case>-agent:v1`, e.g. `ldmrl-d609-agent:v1`)**:
+2. **Agent sandbox (`ldmrl-db-agent:v1` shared by DB36 and DB37-train, or `<case>-agent:v1`, e.g. `ldmrl-d609-agent:v1`)**:
    - Runs as non-root `ldmagent` with `readonly: permissions`, `egress: open`,
      and `hide_platform_dirs: false`.
    - Single-layer flattened with all evaluator code and hidden references
      removed. Receives **zero** API keys, Delta tokens, or OSS credentials.
    - Serves both TTS Route B remote tool turns (`open` / `exec` / file ops /
      `sync`) and Student episodes (`EpisodeRunner`).
-3. **Scorer sandbox (`ldmrl-scorer-<pack>:v2` for DB36 packs `s1`–`s4`, or `ldmrl-d609-scorer:v1`)**:
+3. **Scorer sandbox (`ldmrl-scorer-<pack>:v2` for DB36 packs `s1`–`s4`, `:v1` for DB37-train packs `s1/s2/s3/s4/s6`, or `ldmrl-d609-scorer:v1`)**:
    - Black-box ground-truth evaluator. Only receives `/input/candidate.json`
      and returns `/output/report.json`. Never used as an agent image and holds
      zero credentials.
@@ -57,24 +57,22 @@ single-use pre-warmed standby pool. Set `scorer_pool.mode: ephemeral` or
 2. **Build and register the custom images**:
    - For unified **DB36 + D609** deployments, build and export on a Docker host with
      `rl/scripts/build_db36_images.sh --export-dir <export_dir> --delta-cli /path/to/delta-cli`
-     (produces the slimmed 6-image set: `ldmrl-controller:v5`,
-     `ldmrl-db36-agent:v1`, and 4 DB36 scorer packs `s1`–`s4`: `pysci-core:v2`
+     (produces the shared `ldmrl-controller:v7` and `ldmrl-db-agent:v1`,
+     plus the 4 DB36 `:v2` scorer packs `s1`–`s4`: `pysci-core:v2`
      26 tasks, `phys-heavy:v2` 6 tasks, `ubuntu-sim:v2` 2, `dafoam:v2` 2;
      verified by offline non-root oracle probes and exported as
      `.tar.gz` archives alongside `manifest.json` and `SHA256SUMS.txt`).
-   - For standalone **DB37-train** RL rollout sampling (37 tasks in
-     `src/ldm_rl/cases/db37_train/`, strictly disjoint from `db36`), reuse the
-     pinned `db87-v2` agent (`ldmrl-db87-agent:v1`) and 5 `:v1` scorer packs
-     (`pysci-core:v1` 29, `phys-heavy:v1` 4, `ubuntu-sim:v1` 2,
-     `openfoam:v1` 1, `openmkm:v1` 1; `dafoam` omitted) alongside
-     `ldmrl-controller:v6` (built via
-     `rl/scripts/build_db36_images.sh --images controller --tag v6 --delta-cli /path/to/delta-cli --export-dir <export_dir>`),
-     staged independently at `oss://<BUCKET>/images/db37-train-v1/`.
+   - For **DB37-train** RL rollout sampling (37 tasks in
+     `src/ldm_rl/cases/db37_train/`, strictly disjoint from `db36`), share the
+     same `ldmrl-controller:v7` and `ldmrl-db-agent:v1` alongside the 5 `:v1`
+     scorer packs (`pysci-core:v1` 29, `phys-heavy:v1` 4, `ubuntu-sim:v1` 2,
+     `openfoam:v1` 1, `openmkm:v1` 1; `dafoam` omitted).
    - For **D609** agent/scorer images, build with `rl/scripts/build_d609_images.sh`
      (produces `ldmrl-d609-agent:v1`, `ldmrl-d609-scorer:v1`, and legacy
      `ldmrl-controller:v1`).
    - Upload the tarballs to the platform registry (or stage via OSS, e.g.
-     `oss://<BUCKET>/images/db36-v1/`) so all required images appear in
+     `oss://<BUCKET>/images/db-suite-v1/` with `shared/`, `scorers/db36/`, and
+     `scorers/db37-train/`) so all required images appear in
      `delta-cli sandbox images` with `cpu_only=True`.
 3. **Prepare secrets outside the repository** (all `0600` on the trusted host):
    - `~/.delta-infra/config.json` — Delta CLI credentials
@@ -207,7 +205,7 @@ for `providers.yaml` (point `auth.key_file` to `/dev/shm/<provider>_api_key`).
 
 ```sh
 CREATE_OUT=$(delta-cli sandbox create \
-  --image-name ldmrl-controller:v5 \
+  --image-name ldmrl-controller:v7 \
   --cpu 4 --memory 8Gi --gpu 0 \
   --max-life 240 \
   --shared-workspace=false \
@@ -340,7 +338,7 @@ python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote 
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
   `options ndots:5` into `/etc/resolv.conf`, causing external lookups
   (`delta-cli`, OSS, provider APIs) to try multiple search domains first.
-  `ldmrl-controller:v5` (and `v1`/`v3`/`v4`) sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
+  `ldmrl-controller:v7` (and `v1`/`v3`–`v6`) sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
   glibc/Python clients. Because `delta-cli` is a static Go binary that reads
   `/etc/resolv.conf` directly, ask cluster infra to configure
   `dnsConfig.options: [{name: ndots, value: "1"}]` (and ensure all CoreDNS

@@ -4,11 +4,12 @@ source_suite: db87
 hf_repo: Disvovery-Bench/Discovery-Bench
 hf_commit: 9731468090b6d43b7a1e1544b71dc46f1ac3ba73
 audited_against_hf_commit: e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154
-controller_image: ldmrl-controller:v6
-agent_image: ldmrl-db87-agent:v1
+controller_image: ldmrl-controller:v7
+agent_image: ldmrl-db-agent:v1
 agent_python: '3.11'
-agent_python_note: Reuses the pinned db87-v2 agent image (Python 3.11; byte-identical
-  Dockerfile to ldmrl-db36-agent:v1) and 5 db87-v2 :v1 scorer packs (S5 dafoam omitted).
+agent_python_note: Shares the unified Discovery-Bench agent image ldmrl-db-agent:v1
+  (Python 3.11; re-tagged from the byte-identical db36/db87 agent Dockerfile) and
+  reuses 5 db87-v2 :v1 scorer packs (S5 dafoam omitted).
 scorer_images:
   S1: ldmrl-scorer-pysci-core:v1
   S2: ldmrl-scorer-phys-heavy:v1

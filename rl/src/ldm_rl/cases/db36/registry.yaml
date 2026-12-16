@@ -1,7 +1,7 @@
 schema_version: 1
 hf_repo: Disvovery-Bench/Discovery-Bench
 hf_commit: e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154
-agent_image: ldmrl-db36-agent:v1
+agent_image: ldmrl-db-agent:v1
 agent_python: '3.11'
 agent_python_note: Unified agent image uses Python 3.11 (upstream D794, D797, and
   D802 agent Dockerfiles used Python 3.12; all 36 agent payloads require only pure

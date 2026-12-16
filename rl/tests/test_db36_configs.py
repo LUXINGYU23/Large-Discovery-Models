@@ -187,7 +187,7 @@ def _install_bo_stubs(monkeypatch):
 def test_registry_and_all_36_case_yamls_load():
     registry = yaml.safe_load(REGISTRY_PATH.read_text(encoding="utf-8"))
     assert registry["hf_commit"] == EXPECTED_HF_COMMIT
-    assert registry["agent_image"] == "ldmrl-db36-agent:v1"
+    assert registry["agent_image"] == "ldmrl-db-agent:v1"
     tasks = registry["tasks"]
     assert len(tasks) == 36
     assert sum(1 for t in tasks if t["split"] == "train") == 26
@@ -240,7 +240,7 @@ def test_registry_and_all_36_case_yamls_load():
         assert case.metric == "objective"
         assert case.direction in {"minimize", "maximize"}
         assert case.direction == entry["direction"]
-        assert case.images["agent"] == "ldmrl-db36-agent:v1"
+        assert case.images["agent"] == "ldmrl-db-agent:v1"
         assert case.images["scorer"] in VALID_SCORER_IMAGES
         assert case.images["scorer"] == entry["scorer_image"]
         assert case.scorer["argv"] == [
