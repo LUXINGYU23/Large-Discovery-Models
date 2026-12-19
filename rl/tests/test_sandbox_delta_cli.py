@@ -231,3 +231,37 @@ def test_concurrency_transient_429_503_retries_with_backoff_and_excludes_quota(m
     assert provider.expose("s-burst", 18080) == "http://1.2.3.4:18080"
     from ldm_rl.sandbox.base import unregister
     unregister(provider, "s-burst")
+
+
+def test_create_empty_sandbox_id_retries_and_kill_empty_is_noop(monkeypatch):
+    from ldm_rl.sandbox.base import SandboxCreateError, _live, unregister
+
+    provider = DeltaCliSandbox()
+    sleeps = []
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", sleeps.append)
+
+    # Empty sandbox_id on create retries and recovers without registering "".
+    replies = iter([
+        (0, {"ok": True, "data": {"sandbox_id": "", "status": "creating"}}),
+        (0, {"ok": True, "data": {"sandbox_id": "s-recovered"}}),
+    ])
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: next(replies))
+    assert provider.create(SandboxSpec("img", 2, "4Gi")) == "s-recovered"
+    assert len(sleeps) == 1
+    assert all(sid != "" for _, sid in _live.values())
+    unregister(provider, "s-recovered")
+
+    # Exhausting retries with empty sandbox_id raises retryable SandboxCreateError and leaves ledger clean.
+    sleeps.clear()
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: (0, {"ok": True, "data": {"sandbox_id": ""}}))
+    with pytest.raises(SandboxCreateError, match="empty sandbox_id") as exc:
+        provider.create(SandboxSpec("img", 2, "4Gi"))
+    assert exc.value.retryable is True
+    assert len(sleeps) == 3
+    assert all(sid != "" for _, sid in _live.values())
+
+    # kill("") must return without invoking the CLI.
+    called = []
+    monkeypatch.setattr(provider, "_call", lambda *a, **kw: called.append(a))
+    provider.kill("")
+    assert called == []

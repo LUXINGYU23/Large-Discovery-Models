@@ -18,6 +18,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import yaml
 
 from ldm_rl._util import read_json, read_jsonl, write_json
+from ldm_rl.gateway.client import resolve_local_gateway_url
 from ldm_rl.index.schema import columns
 from ldm_rl.normalize import classify_call, normalize_responses, request_view
 from ldm_rl.providers.config import resolve
@@ -167,7 +168,8 @@ def _run_episode_locked(spec, case, profile, ctx) -> EpisodeRecord:
             raise ValueError("session ID must match rollout_id")
         spec = replace(spec, rollout_id=ident, endpoint=replace(spec.endpoint, api_key=ident))
     write_json(out / "spec.json", asdict(spec))
-    gw_url, snapshot = getattr(ctx, "gateway_url", None) or spec.endpoint.gateway_url, data_root / "snapshots" / spec.snapshot
+    gw_url = resolve_local_gateway_url(ctx.deploy, fallback=getattr(ctx, "gateway_url", None) or spec.endpoint.gateway_url)
+    snapshot = data_root / "snapshots" / spec.snapshot
     lease_sec = (ctx.deploy or {}).get("scheduler", {}).get("lease_sec")
     route, base_url, host = _register(spec, provider, model, proxy, data_root, gw_url, lease_sec) if lease_sec is not None else _register(spec, provider, model, proxy, data_root, gw_url)
     token, closed, close_stats = _CANCEL_TOKEN.get(), threading.Event(), {}

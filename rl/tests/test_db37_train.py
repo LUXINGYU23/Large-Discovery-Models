@@ -57,7 +57,7 @@ def test_db37_train_registry_disjoint_and_loadable():
     reg = _load_registry()
     assert reg["suite"] == "db37_train"
     assert reg["agent_image"] == "ldmrl-db-agent:v1"
-    assert reg["controller_image"] == "ldmrl-controller:v7"
+    assert reg["controller_image"] == "ldmrl-controller:v8"
     assert reg["scorer_images"] == EXPECTED_SCORER_IMAGES
     assert reg["counts"]["total"] == 37
     assert reg["counts"]["train"] == 37

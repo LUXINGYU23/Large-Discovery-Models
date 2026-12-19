@@ -8,7 +8,8 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PiSessionPool, PersistentProfileSession, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
+import { PiSessionPool, PersistentProfileSession, initializationConfiguration, sessionTools, sessionModelSettings, sessionModelEntry } from "./session.js";
+import { pinInitialization } from "./session-store.js";
 import { promptCwdExtension } from "./prompt-cwd.js";
 import { TurnExecutionError } from "./protocol.js";
 import { HistoryController, HistoryRecoveryError } from "./history.js";
@@ -729,6 +730,39 @@ test("same-turn retry invalidates prior synced=true and requires matching attemp
 		const committed = await attempt1.runTurn(turn, async () => ({ decision: "accept", errors: [] }), async () => true);
 		assert.equal(committed.replayed, true);
 		assert.equal(committed.submissionStatus, "accepted");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("initialization identity ignores ephemeral baseUrl across controller restarts but pins model config", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-init-baseurl-"));
+	try {
+		const baseConfig = {
+			type: "initialize",
+			requestId: "req-1",
+			protocolVersion: "1",
+			campaignId: "camp-1",
+			artifactRoot: root,
+			baseUrl: "http://frp-1.example:18900/k/tok1/r/camp-1",
+			model: "deepseek-reasoner",
+			thinking: "high",
+			seed: 0,
+		} as never;
+		const digest = await pinInitialization(root, { configuration: initializationConfiguration(baseConfig) });
+		// Resuming on a replacement controller sandbox changes requestId, artifactRoot, and baseUrl.
+		const resumed = {
+			...(baseConfig as Record<string, unknown>),
+			requestId: "req-2",
+			artifactRoot: join(root, "other-path"),
+			baseUrl: "http://frp-2.example:29999/k/tok2/r/camp-1",
+		} as never;
+		assert.equal(await pinInitialization(root, { configuration: initializationConfiguration(resumed) }), digest);
+		// Changing model or thinking must still be rejected.
+		await assert.rejects(
+			pinInitialization(root, { configuration: initializationConfiguration({ ...(resumed as Record<string, unknown>), model: "other-model" } as never) }),
+			/identity changed/,
+		);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

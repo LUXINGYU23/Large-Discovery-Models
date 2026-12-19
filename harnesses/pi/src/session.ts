@@ -833,6 +833,11 @@ export class PersistentProfileSession {
 	}
 }
 
+export function initializationConfiguration(config: InitializeFrame): Omit<InitializeFrame, "requestId" | "artifactRoot" | "baseUrl"> {
+	const { requestId: _requestId, artifactRoot: _artifactRoot, baseUrl: _baseUrl, ...configuration } = config;
+	return configuration;
+}
+
 export class PiSessionPool {
 	private readonly sessions = new Map<string, PersistentProfileSession>();
 	private readonly proxy: ProviderProxy;
@@ -853,7 +858,7 @@ export class PiSessionPool {
 			? undefined
 			: await resolveGuestRuntime(this.config.taskId, this.config.guestRuntime!);
 		const packages = await runtimePackages();
-		const { requestId: _requestId, artifactRoot: _artifactRoot, ...configuration } = this.config;
+		const configuration = initializationConfiguration(this.config);
 		const identity: Record<string, unknown> = {
 			configuration,
 			...(remote

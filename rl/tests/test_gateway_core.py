@@ -254,3 +254,50 @@ def test_encoded_path_and_query(tmp_path):
                     assert paths == ['/v1/a%2Fb?x=a%20b&z=%2F']
                     assert rows(tmp_path / 'records/r1/index.jsonl')[0]['path'] == '/a%2Fb'
     asyncio.run(run())
+
+
+def test_restarted_gateway_allows_takeover_of_idle_leased_route(tmp_path):
+    async def run():
+        async def upstream(request):
+            return web.Response(body=b'ok')
+        app = web.Application()
+        app.router.add_post('/path', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none')
+            settings = ({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')
+            base_spec = {
+                'route': 'campaign-c1-r1', 'provider': 'p', 'model': 'model',
+                'record_prefix': 'records/c1', 'record': 'index', 'output_cap': None,
+                'lease_sec': 600.0, 'lease_token': 'tok-old',
+                'tags': {'run_id': 'r1', 'kind': 'campaign', 'task_id': 'c1', 'lease_id': 'tok-old'},
+            }
+            async with ClientSession() as client:
+                async with TestServer(create_app(*settings)) as gw:
+                    base = str(gw.make_url('/')).rstrip('/')
+                    await register(client, base, base_spec)
+                    # While live and within lease_sec, a different lease_token is rejected with 409.
+                    conflict = await client.post(base + '/_routes', json={
+                        **base_spec, 'lease_token': 'tok-new',
+                        'tags': {**base_spec['tags'], 'lease_id': 'tok-new'},
+                    })
+                    assert conflict.status == 409
+                # After gateway restart, idle reloaded route must NOT block immediate resume takeover.
+                async with TestServer(create_app(*settings)) as gw:
+                    base = str(gw.make_url('/')).rstrip('/')
+                    takeover = await client.post(base + '/_routes', json={
+                        **base_spec, 'lease_token': 'tok-new',
+                        'tags': {**base_spec['tags'], 'lease_id': 'tok-new'},
+                    })
+                    assert takeover.status == 201
+                # If a reloaded route receives live traffic after restart, it becomes busy again.
+                async with TestServer(create_app(*settings)) as gw:
+                    base = str(gw.make_url('/')).rstrip('/')
+                    async with client.post(base + '/r/campaign-c1-r1/path', data=b'{}',
+                                           headers={'Authorization': 'Bearer tok-new'}) as resp:
+                        assert resp.status == 200 and await resp.read() == b'ok'
+                    conflict = await client.post(base + '/_routes', json={
+                        **base_spec, 'lease_token': 'tok-third',
+                        'tags': {**base_spec['tags'], 'lease_id': 'tok-third'},
+                    })
+                    assert conflict.status == 409
+    asyncio.run(run())

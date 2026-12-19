@@ -11,7 +11,7 @@ For schema details, see [sandbox configuration](../config/sandbox.md) and
 A full cloud deployment splits execution across three unprivileged container
 images plus an external object store (Aliyun OSS):
 
-1. **Controller sandbox (`ldmrl-controller:v7`, or `v1` for D609-only legacy clusters)**:
+1. **Controller sandbox (`ldmrl-controller:v8`, or `v1` for D609-only legacy clusters)**:
    - Runs the recording gateway (`0.0.0.0:8900`, advertised via
      `sandbox_expose` and protected by a random path token `/k/<token>`).
    - Runs the scheduler, SQLite index, sandbox ledger, Pi sidecar as a bare
@@ -57,14 +57,14 @@ single-use pre-warmed standby pool. Set `scorer_pool.mode: ephemeral` or
 2. **Build and register the custom images**:
    - For unified **DB36 + D609** deployments, build and export on a Docker host with
      `rl/scripts/build_db36_images.sh --export-dir <export_dir> --delta-cli /path/to/delta-cli`
-     (produces the shared `ldmrl-controller:v7` and `ldmrl-db-agent:v1`,
+     (produces the shared `ldmrl-controller:v8` and `ldmrl-db-agent:v1`,
      plus the 4 DB36 `:v2` scorer packs `s1`–`s4`: `pysci-core:v2`
      26 tasks, `phys-heavy:v2` 6 tasks, `ubuntu-sim:v2` 2, `dafoam:v2` 2;
      verified by offline non-root oracle probes and exported as
      `.tar.gz` archives alongside `manifest.json` and `SHA256SUMS.txt`).
    - For **DB37-train** RL rollout sampling (37 tasks in
      `src/ldm_rl/cases/db37_train/`, strictly disjoint from `db36`), share the
-     same `ldmrl-controller:v7` and `ldmrl-db-agent:v1` alongside the 5 `:v1`
+     same `ldmrl-controller:v8` and `ldmrl-db-agent:v1` alongside the 5 `:v1`
      scorer packs (`pysci-core:v1` 29, `phys-heavy:v1` 4, `ubuntu-sim:v1` 2,
      `openfoam:v1` 1, `openmkm:v1` 1; `dafoam` omitted).
    - For **D609** agent/scorer images, build with `rl/scripts/build_d609_images.sh`
@@ -213,7 +213,7 @@ for `providers.yaml` (point `auth.key_file` to `/dev/shm/<provider>_api_key`).
 
 ```sh
 CREATE_OUT=$(delta-cli sandbox create \
-  --image-name ldmrl-controller:v7 \
+  --image-name ldmrl-controller:v8 \
   --cpu 4 --memory 8Gi --gpu 0 \
   --max-life 240 \
   --shared-workspace=false \
@@ -346,7 +346,7 @@ python3 rl/scripts/remote_run.py --remote-config /path/to/targets.json --remote 
 - **Cluster DNS latency (`ndots:5`)**: Kubernetes clusters often inject
   `options ndots:5` into `/etc/resolv.conf`, causing external lookups
   (`delta-cli`, OSS, provider APIs) to try multiple search domains first.
-  `ldmrl-controller:v7` (and `v1`/`v3`–`v6`) sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
+  `ldmrl-controller:v8` (and `v1`/`v3`–`v7`) sets `RES_OPTIONS="ndots:1 timeout:1 attempts:5"` for
   glibc/Python clients. Because `delta-cli` is a static Go binary that reads
   `/etc/resolv.conf` directly, ask cluster infra to configure
   `dnsConfig.options: [{name: ndots, value: "1"}]` (and ensure all CoreDNS

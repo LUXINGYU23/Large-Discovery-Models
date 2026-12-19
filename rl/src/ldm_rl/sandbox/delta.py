@@ -86,7 +86,11 @@ class DeltaCliSandbox:
         for i in range(4):
             rc, res = self._call(args, timeout=spec.ready_timeout_sec + 60)
             if rc == 0 and res.get("ok"):
-                return register(self, sid := res["data"]["sandbox_id"]) or sid
+                if sid := (res.get("data") or {}).get("sandbox_id"):
+                    return register(self, sid) or sid
+                status = (res.get("data") or {}).get("status")
+                res = {"ok": False, "error": {"type": "api", "message": f"empty sandbox_id (status={status})", "details": {"retryable": True}}}
+                rc = 1
             err, txt = (e := res.get("error") or {}), json.dumps(e).upper()
             retryable = (bool((err.get("details") or {}).get("retryable")) or "NOT CACHED" in txt or _TRANSIENT(rc, res)) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)
             if not retryable or i == 3:
@@ -137,6 +141,8 @@ class DeltaCliSandbox:
                 raise FileNotFoundError(path)
             self._check(src, sres)
     def kill(self, sandbox_id):
+        if not sandbox_id:
+            return
         for i in range(4):
             try:
                 rc, res = self._call(["kill", sandbox_id])

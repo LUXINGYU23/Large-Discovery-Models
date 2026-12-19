@@ -12,7 +12,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 from ldm_rl.normalize import classify_call, normalize_responses
 
 read_json = lambda path: json.loads(Path(path).read_text(encoding="utf-8"))
-read_jsonl = lambda path: [json.loads(ln) for ln in p.read_text(encoding="utf-8").splitlines() if ln.strip()] if (p := Path(path)).exists() else []
+read_jsonl = lambda path: [json.loads(ln) for ln in p.read_text(encoding="utf-8").split("\n") if ln.strip()] if (p := Path(path)).exists() else []
 
 
 def write_json(path: Path | str, value, *, indent: int | None = 2) -> None:

@@ -111,7 +111,7 @@ def test_d910_pesp_network_adapter(monkeypatch, tmp_path):
 
 def test_image_names_and_explicit_tags():
     assert len(build.NAMES) == 4
-    assert build.image_name("controller", None) == "ldmrl-controller:v7"
+    assert build.image_name("controller", None) == "ldmrl-controller:v8"
     assert build.image_name("s1", None) == "ldmrl-scorer-pysci-core:v2"
     assert build.image_name("s2", None) == "ldmrl-scorer-phys-heavy:v2"
     assert build.image_name("s2", "custom") == "ldmrl-scorer-phys-heavy:custom"

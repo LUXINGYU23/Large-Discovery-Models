@@ -129,6 +129,10 @@ def test_resolvers_and_empty_token(tmp_path):
     thread.join()
     del deploy['gateway']['local_url']
     assert resolve_local_gateway_url(deploy) == 'http://published/k/access-token'
+    assert resolve_local_gateway_url({}, fallback='http://ctx-gw/k/tok') == 'http://ctx-gw/k/tok'
+    deploy['gateway']['local_url'] = 'http://localhost:123/'
+    assert resolve_local_gateway_url(deploy, fallback='http://ctx-gw/k/tok') == 'http://localhost:123/k/access-token'
+    del deploy['gateway']['local_url']
     token.write_text('  \n')
     with pytest.raises(ValueError, match='empty'):
         create_app({}, tmp_path, tmp_path / 'state', 'http://gateway', access_token_file=token)

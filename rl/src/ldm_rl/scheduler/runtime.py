@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from ldm_rl._util import append_no_proxy, open_storage
-from ldm_rl.gateway.client import resolve_gateway_url
+from ldm_rl.gateway.client import resolve_gateway_url, resolve_local_gateway_url
 from ldm_rl.index import PostgresIndex, PostgresQueue, SqliteIndex, SqliteQueue
 from ldm_rl.providers import load_deploy, load_providers
 from ldm_rl.sandbox.config import load_scorer_pool_config, load_standby_pool_config
@@ -62,6 +62,6 @@ def open_deployment(path):
     ), queue
 def scheduler(ctx, queue):
     def status():
-        with build_opener(ProxyHandler({})).open(ctx.gateway_url.rstrip("/") + "/_status", timeout=10) as resp:
+        with build_opener(ProxyHandler({})).open(resolve_local_gateway_url(ctx.deploy, fallback=ctx.gateway_url).rstrip("/") + "/_status", timeout=10) as resp:
             return json.load(resp)
     return Scheduler(queue, build_backend(ctx.deploy), ctx, status)

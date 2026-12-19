@@ -152,3 +152,35 @@ def test_four_api_thinking_text_and_tool_call(tmp_path, api):
     assert "".join(part["text"] for part in message["content"] if part["type"] == "text") == "hello"
     calls = [part for part in message["content"] if part["type"] == "toolCall"]
     assert len(calls) == 1 and calls[0]["name"] == "f" and calls[0]["arguments"] == {"x": 1}
+
+
+def test_normalize_responses_chunks_large_batches(monkeypatch):
+    from ldm_rl.normalize import replay
+
+    batches = []
+
+    def fake_exchange(proc, buf, tail, payload, timeout_sec):
+        rows = json.loads(payload.decode("utf-8"))
+        batches.append(([r["id"] for r in rows], timeout_sec))
+        return (json.dumps([{"id": r["id"], "message": {"ok": True}, "overflow": False} for r in rows]) + "\n").encode("utf-8")
+
+    monkeypatch.setattr(replay, "_get_worker", lambda: (None, None, None, None))
+    monkeypatch.setattr(replay, "_exchange", fake_exchange)
+    items = [{"id": f"r{i}"} for i in range(5)]
+    out = normalize_responses(items, timeout_sec=120.0, chunk_size=2)
+    assert set(out) == {f"r{i}" for i in range(5)}
+    assert batches == [(["r0", "r1"], 120.0), (["r2", "r3"], 120.0), (["r4"], 120.0)]
+
+
+def test_read_jsonl_preserves_embedded_unicode_line_separators(tmp_path):
+    from ldm_rl._util import read_jsonl
+
+    path = tmp_path / "binary_chars.jsonl"
+    # Raw control/Unicode line-break characters inside a JSON string (e.g. from reading binary files)
+    # split lines if parsed with str.splitlines(), but are valid JSONL when split only on '\n'.
+    rows_in = [
+        {"id": 1, "text": "a\x85b\x1cc\u2028d\u2029e"},
+        {"id": 2, "text": "plain"},
+    ]
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows_in) + "\n", encoding="utf-8")
+    assert read_jsonl(path) == rows_in

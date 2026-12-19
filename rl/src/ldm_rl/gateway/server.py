@@ -70,12 +70,12 @@ class Limiter:
     cool = lambda self, s: (setattr(self, "cooldown", max(self.cooldown, time.monotonic() + s)), self.changed.set())[1]
     status = lambda self: (self.refill(), {"inflight": self.inflight, "queued": len(self.waiters), "cooldown_until": time.time() + rem if (rem := self.cooldown - time.monotonic()) > 0 else None, "max_inflight": self.maximum, "rpm_left": self.requests if self.rpm else None, "tpm_left": self.tokens if self.tpm else None})[1]
 class Route:
-    def __init__(self, spec, directory):
+    def __init__(self, spec, directory, *, restored=False):
         self.spec, self.directory = spec, directory
         directory.mkdir(parents=True, exist_ok=True)
         seqs = [int(p.name.split(".", 1)[0]) for p in directory.iterdir() if p.name.split(".", 1)[0].isdigit()] + [r["seq"] for r in read_jsonl(directory / "index.jsonl")]
         self.next_seq, self.calls, self.attempts, self.inflight, self.queued, self.active = max(max(seqs, default=0) + 1, spec["start_seq"]), 0, 0, 0, 0, 0
-        self.queue_wait, self.closing, self.done, self.last_activity, self.revoked = 0.0, False, asyncio.Event(), time.monotonic(), False
+        self.queue_wait, self.closing, self.done, self.last_activity, self.revoked = 0.0, False, asyncio.Event(), float("-inf") if restored else time.monotonic(), False
         self.done.set()
     stats = lambda self: {"calls": self.calls, "attempts": self.attempts, "inflight": self.active, "queued": self.queued, "queue_wait_sec": self.queue_wait}
 class Gateway:
@@ -85,7 +85,7 @@ class Gateway:
         self.state.mkdir(parents=True, exist_ok=True)
         for ev in read_jsonl(self.state / "routes.jsonl"):
             if ev["event"] == "open":
-                self.routes[ev["spec"]["route"]] = Route(ev["spec"], self.root / ev["spec"]["record_prefix"])
+                self.routes[ev["spec"]["route"]] = Route(ev["spec"], self.root / ev["spec"]["record_prefix"], restored=True)
             elif ev["event"] == "close":
                 self.routes.pop(ev["route"], None)
     async def start(self, app):

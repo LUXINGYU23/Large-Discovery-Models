@@ -20,6 +20,7 @@ from ldm_rl._util import code_commit, gateway_json, read_json, read_jsonl, repla
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner, scorer_dispatch_hook
 from ldm_rl.episode.run_episode import _CANCEL_TOKEN, EpisodeBusyError, EpisodeCancelledError
+from ldm_rl.gateway.client import resolve_local_gateway_url
 from ldm_rl.profile import load_profile
 from ldm_rl.providers.config import resolve
 from ldm_rl.sandbox.config import build_provider, load_sandbox_config, resolve_profile
@@ -186,8 +187,9 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             "tags": {"run_id": run_dir.name, "kind": "campaign", "task_id": case.case_id, "lease_id": lease_token}}
     if lease_sec is not None:
         spec["lease_sec"] = float(lease_sec)
+    ctl_gw = resolve_local_gateway_url(ctx.deploy, fallback=ctx.gateway_url)
     try:
-        endpoint = SimpleNamespace(base_url=_gateway(ctx.gateway_url, "POST", "/_routes", spec)["base_url"], model=model.id, api_key=lease_token)
+        endpoint = SimpleNamespace(base_url=_gateway(ctl_gw, "POST", "/_routes", spec)["base_url"], model=model.id, api_key=lease_token)
     except HTTPError as exc:
         if exc.code == 409:
             raise EpisodeBusyError(f"campaign route already active on gateway: {route}") from exc
@@ -198,9 +200,9 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             route_closed.set()
             try:
                 if force:
-                    gateway_json("DELETE", f"{ctx.gateway_url.rstrip('/')}/_routes/{route}?lease_token={lease_token}&force=1", timeout=5.0)
+                    gateway_json("DELETE", f"{ctl_gw.rstrip('/')}/_routes/{route}?lease_token={lease_token}&force=1", timeout=5.0)
                 else:
-                    _gateway(ctx.gateway_url, "DELETE", f"/_routes/{route}?lease_token={lease_token}")
+                    _gateway(ctl_gw, "DELETE", f"/_routes/{route}?lease_token={lease_token}")
             except HTTPError as exc:
                 if exc.code not in (403, 404):
                     raise

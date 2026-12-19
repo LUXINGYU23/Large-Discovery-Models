@@ -466,6 +466,21 @@ def test_campaign_registers_route_and_persists_checkpoints(tmp_path, monkeypatch
     assert "lease_token=" in requests[-1][1]
     assert ctx.index.query("campaigns")[0]["state"] == "completed"
 
+    # When gateway.local_url is configured, /_routes POST/DELETE use loopback while endpoint keeps public base_url.
+    local_urls, seen_endpoints = [], []
+    ctx.deploy["gateway"] = {"url": "http://gateway:8000", "local_url": "http://127.0.0.1:8900"}
+    def gateway_local(url, method, path, body=None):
+        local_urls.append((url, method, path.split("?", 1)[0]))
+        return {"base_url": "http://public-frp:18900/r/campaign-dev_d085-run2"}
+    monkeypatch.setattr(module, "_gateway", gateway_local)
+    monkeypatch.setattr(module, "TeacherPi", lambda case, profile, ep, *a, **kw: seen_endpoints.append(ep.base_url) or nullcontext(runtime))
+    module.run_tts_campaign(case, "fake/model", root / "campaigns" / case.case_id / "run2", ctx)
+    assert local_urls == [
+        ("http://127.0.0.1:8900", "POST", "/_routes"),
+        ("http://127.0.0.1:8900", "DELETE", "/_routes/campaign-dev_d085-run2"),
+    ]
+    assert seen_endpoints == ["http://public-frp:18900/r/campaign-dev_d085-run2"]
+
 
 def _gateway_server(providers, root, port, probe=None, advertised_host="localhost"):
     import asyncio

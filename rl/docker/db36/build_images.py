@@ -202,7 +202,7 @@ def image_name(selector, tag):
     if selector == "agent":
         return f"ldmrl-db-agent:{tag or 'v1'}"
     if selector == "controller":
-        return f"ldmrl-controller:{tag or 'v7'}"
+        return f"ldmrl-controller:{tag or 'v8'}"
     return f"ldmrl-scorer-{NAMES[selector]}:{tag or 'v2'}"
 
 

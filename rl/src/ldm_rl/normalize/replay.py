@@ -89,9 +89,14 @@ def _exchange(proc: subprocess.Popen, buf: bytearray, tail: deque, payload: byte
             buf.extend(chunk)
 
 
-def normalize_responses(items: list[dict], *, timeout_sec: float = 60.0) -> dict:
+def normalize_responses(items: list[dict], *, timeout_sec: float = 300.0, chunk_size: int = 50) -> dict:
     if not items:
         return {}
+    if chunk_size > 0 and len(items) > chunk_size:
+        merged = {}
+        for i in range(0, len(items), chunk_size):
+            merged.update(normalize_responses(items[i:i + chunk_size], timeout_sec=timeout_sec, chunk_size=chunk_size))
+        return merged
     payload = (json.dumps(items) + "\n").encode("utf-8")
     with _LOCK:
         for attempt in range(2):

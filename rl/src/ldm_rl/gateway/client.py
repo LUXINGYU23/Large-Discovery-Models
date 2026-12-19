@@ -22,4 +22,7 @@ def resolve_gateway_url(deploy: dict, *, wait_sec: float = 0.0) -> str:
             break
         time.sleep(min(0.05, rem))
     return _with_token(cfg["url"], deploy)
-resolve_local_gateway_url = lambda deploy: _with_token(u, deploy) if (u := deploy["gateway"].get("local_url")) else resolve_gateway_url(deploy)
+def resolve_local_gateway_url(deploy: dict | None, *, fallback: str | None = None) -> str:
+    if u := ((deploy or {}).get("gateway") or {}).get("local_url"):
+        return _with_token(u, deploy)
+    return fallback if fallback is not None else resolve_gateway_url(deploy)

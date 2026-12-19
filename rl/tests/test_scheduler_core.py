@@ -166,3 +166,30 @@ def test_scheduled_close_honors_scorer_parallel_within_cap(tmp_path, monkeypatch
     )
     assert result2.state == "done"
     assert seen == [4, 2]
+
+
+def test_scheduler_status_prefers_local_gateway_url(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from ldm_rl.scheduler import runtime as rt
+
+    seen_urls = []
+
+    class FakeOpener:
+        def open(self, url, timeout=None):
+            seen_urls.append(url)
+            return BytesIO(b'{"providers": {}}')
+
+    monkeypatch.setattr(rt, "build_opener", lambda *a, **kw: FakeOpener())
+    token = tmp_path / "tok"
+    token.write_text("secret-tok\n")
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        gateway_url="http://public-frp:18900/k/secret-tok",
+        deploy={"gateway": {"url": "http://public-frp:18900", "local_url": "http://127.0.0.1:8900", "access_token_file": str(token)},
+                "scheduler": {"slots": {"campaign": 1}}},
+        providers={},
+    )
+    sched = rt.scheduler(ctx, SqliteQueue(tmp_path / "queue.sqlite"))
+    assert sched.gateway_status() == {"providers": {}}
+    assert seen_urls == ["http://127.0.0.1:8900/k/secret-tok/_status"]

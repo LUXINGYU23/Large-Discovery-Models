@@ -4,7 +4,7 @@ source_suite: db87
 hf_repo: Disvovery-Bench/Discovery-Bench
 hf_commit: 9731468090b6d43b7a1e1544b71dc46f1ac3ba73
 audited_against_hf_commit: e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154
-controller_image: ldmrl-controller:v7
+controller_image: ldmrl-controller:v8
 agent_image: ldmrl-db-agent:v1
 agent_python: '3.11'
 agent_python_note: Shares the unified Discovery-Bench agent image ldmrl-db-agent:v1
