@@ -1,0 +1,13 @@
+{
+  "deployed_at": 1797701782.4324906,
+  "old_pid": 2178754,
+  "new_pid": 3505525,
+  "config": "/Aidata/shared/ldm/antibody-poc/deployments/hub-shared-gpu-20261220/config/hub/h20-resources.production.json",
+  "calibration": "/Aidata/shared/ldm/antibody-poc/runs/hidden-concurrency-20261220",
+  "session_config_hashes": {
+    "/Aidata/shared/ldm/antibody-poc/runs/gated-four-affinity075-20261219/bo-gated4-affinity075-seed42/run.yaml": "7ccaf45698c9ed061ee7e9a62bc4c89a3d5dec37d807f2bc79a5a2db53cd7de6",
+    "/Aidata/shared/ldm/antibody-poc/runs/gated-four-affinity075-20261219/pure-deepseek-affinity075-seed42/run.yaml": "e775a89f6dfa697a23d2a4e3cf0372a32c2090712649fd099b46b988ebbb5f74",
+    "/Aidata/shared/ldm/antibody-poc/runs/gated-four-affinity075-20261219/ldm-deepseek-gated4-affinity075-sync-seed42/run.yaml": "68368de7ee782dcaee82aa3c0494983c5c66b7f8475c659bcabb05fb78c22c2a"
+  },
+  "protocols_unchanged": true
+}

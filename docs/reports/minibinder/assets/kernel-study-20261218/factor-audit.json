@@ -1,0 +1,1831 @@
+{
+  "version": "two-axis-report-correction-v1",
+  "note": "Existing raw results unchanged. ICM kernel comparisons and heterogeneous LMC configuration must be reported separately.",
+  "results": [
+    {
+      "file": "steps200-cluster_dev_42-gap_icm.json",
+      "sha256": "8ba45d6b9a4361142f7cb1b35dbb15af42d1f4c83402b2bffe902b38ade2e449",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-hamming_icm.json",
+      "sha256": "76c05bd8c1639beef1e7881c54ccdd272cf9ec24578033199fb42430e8dead92",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-kmer_icm.json",
+      "sha256": "912cc9383a256e2f58ec97c6d2f6a083ca60649f9330ef19ac7c143cfafadfd2",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-kmer_radial_icm.json",
+      "sha256": "2ce62688c732aca061e27f2057db4953baf921831802c7ccf8e333b5ba77f72e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-mixture_icm.json",
+      "sha256": "99fe828ad011c2986b8f647f735ee39a97ef3c547481b7f264a5ba7d3f96a68d",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-mixture_lmc.json",
+      "sha256": "dd44fd4cda56b9583a600ccd5884a8afb037449f18651b95b1374ebac6754100",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-product_icm.json",
+      "sha256": "c1309b1b1187605b866099c90c93ca752d71e237e8c6d025e9c1bc502fe6dd73",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-protbert_icm.json",
+      "sha256": "82cec4b6228be5f6e38da5c1fbdbd7004de16b31aee044154ce1df00f62519ac",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-protbert_matern_icm.json",
+      "sha256": "2d4b55febfd9fe92c0ea1c5013db3a4595e888577aa49fe93ec427baf3b3f01e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-splitssk05_icm.json",
+      "sha256": "3251438ebbc0afb0ba2841da3dcba41756ce4d315479c3fac447178e08aaf0a2",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-splitssk09_icm.json",
+      "sha256": "8229eae2c77e22ae9dee40008420209ae9197a0dc090bb92da8615712fb8f348",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-ssk05_icm.json",
+      "sha256": "381368b05c8137c4137c852d56504e758b6f348b74ee61d37137041e4e890c7e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_42-ssk09_icm.json",
+      "sha256": "fbea09c871eb5757ff25c4290f86a4d27eee9f2372f769cf539165dd61156c01",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-gap_icm.json",
+      "sha256": "1b50f181a91f06cac30e4636617c89a927388420d144e4897fdddab0858fba2d",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-hamming_icm.json",
+      "sha256": "b40feed3df0cccb21dccdaa8d2fac3ebca1e9aa13f5f6a163223a0ee9897c243",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-kmer_icm.json",
+      "sha256": "602be4c0fcea619dca4f8e84b63202372357feb28bbb60436745cc9b05e28448",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-kmer_radial_icm.json",
+      "sha256": "343c1c959affbc0c5809962eaad4c96e1f962479ab67b153131aa2ebe36ae8b9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-mixture_icm.json",
+      "sha256": "8767f7639e601ab2303cca5637f10c5755ba7b3a055177f15677435d9f16c7b2",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-mixture_lmc.json",
+      "sha256": "b87276774689744be2bd76c9f5c796687579e2b45ddc044805e497eb13426428",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-product_icm.json",
+      "sha256": "5a276073763f9fe767436e68c36b80867d4e338350e9e56331086132fb9f1087",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-protbert_icm.json",
+      "sha256": "253ac687e58e3898e7f038cb530ad73c1c868b386cf96db3ad71a06c7918e863",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-protbert_matern_icm.json",
+      "sha256": "1fa86574adcc208f04feced625d57ce3c0f2c7cf1af17680a37b95dd46dc61b7",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-splitssk05_icm.json",
+      "sha256": "6396ec4e4551bb2ab9e39ea44207e41d497bb44fceb7947916cc09912b8e0b64",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-splitssk09_icm.json",
+      "sha256": "88a53000207f90d935252986ef77c80fb57ad424454170c8a1692017d76fb99b",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-ssk05_icm.json",
+      "sha256": "0ed0be94af9d22b04e4f2e289870a400fc91e9c320cfc6217ca0a71a1600ea7c",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-cluster_dev_43-ssk09_icm.json",
+      "sha256": "1b5f3fd25f070812803d028a29fb9e9910f0776ef7ff633e0e08aafaf558e32c",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-gap_icm.json",
+      "sha256": "d32cf98c2d1aec741913b15da15871ba08ec9914bc86ec3181291d291870d388",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-hamming_icm.json",
+      "sha256": "2e705281ddb6c74192b3624266e99e406a2e0a96821af5d05f9c8ebba87f1134",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-kmer_icm.json",
+      "sha256": "62ba6fc461193b4721a600ce3228f3b1c76db7924d00be28811ef1e826664acb",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-kmer_radial_icm.json",
+      "sha256": "0634694253b4e6580eb15a095b9f0b41b7fe3372925c900fb78ac7bb07aad6f9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-mixture_icm.json",
+      "sha256": "804108c8d1e5175647b0a8a4919277a63b9b337e73a4201ba085bcd239cb3e20",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-mixture_lmc.json",
+      "sha256": "1891c301c74642010f62b9a76c28f1ca4ecbe596f4a9dc2ca4316fe06c0ce1ef",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_00-product_icm.json",
+      "sha256": "2dcfed0eff23ddf99f89265364be2f1ff3c3b993e4e344839f581cab6a2439f1",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-protbert_icm.json",
+      "sha256": "f1eb9a3bd1e7dc3447627b169b691f93f095aaf940e31dfab00169924c0f70dc",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-protbert_matern_icm.json",
+      "sha256": "0af4d81f4c10255a3f60390288f3f2d964d2b4bfc24059c9f2d8ee77e4020075",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-splitssk05_icm.json",
+      "sha256": "611cc1f73683ccfd06de6499903b78a72a47abf4740fbc5ed7588986f49cf8be",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-splitssk09_icm.json",
+      "sha256": "7b1bd211dfdd89aacbdb68b30d0d66c964e0ac22f7e94e9c998851710e398259",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-ssk05_icm.json",
+      "sha256": "4a92642104314c5661ec5d45e5ffd790f35c9646241791b97cc514909d7d284d",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_00-ssk09_icm.json",
+      "sha256": "8b77a0428bd756108ccd383f0eebd6d260004f619629d8c6e1a8981a94c73f34",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-gap_icm.json",
+      "sha256": "e158d2f4d2eb740b8e901bfa0bc9ab5faed9fad41fdfa75c67606ce175d54452",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-hamming_icm.json",
+      "sha256": "dfcb8936402914b72478562a7b0afd716b1b673ce47222bf2337b20a039681e0",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-kmer_icm.json",
+      "sha256": "4519eb07ecd0b679ff836227a305e72c02cffa10bb5d68ff1da1e96d50b07877",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-kmer_radial_icm.json",
+      "sha256": "81229469ef45b0bd01cc9ed1140dbdfbc5603c5bfad3098531ab97f16e78a284",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-mixture_icm.json",
+      "sha256": "676fc9003ad840dafd7c2518006c9cba0e4cadbda2ca514d7226af96bf6dc04c",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-mixture_lmc.json",
+      "sha256": "912720cb97ea96a2f9accbc5ba3f6d708c1d86a1e35492da070ed9ec751e3eb7",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_01-product_icm.json",
+      "sha256": "0118344050e09781083b1a9ee8f10171718e00d77f28bf6ce3453419b0628a25",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-protbert_icm.json",
+      "sha256": "964999bc145e4d621b2622ca8c0f25abe6156764f8e8e361ab81a10223b62c96",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-protbert_matern_icm.json",
+      "sha256": "d54031eb9c23ecb15131598fc6edf965b019c0fd69e9411466d845ec2c95a434",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-splitssk05_icm.json",
+      "sha256": "b4664ce3c91bc6ad4645994cd14929c52e932f4016b242351dfa4ee48f771e24",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-splitssk09_icm.json",
+      "sha256": "3cbcbdabf760ee1ddd4a771ad1d99fa84f8f681f22f6634719a669f822ab374a",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-ssk05_icm.json",
+      "sha256": "e76a29e61dc6306d452256afd3a07c080d713f2f54a5a51f7d13eb34d2f22b38",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_01-ssk09_icm.json",
+      "sha256": "45bebef932f9f427220a8ef95839d3ccb4d0e6e071419102b803cf3618ae3e73",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-gap_icm.json",
+      "sha256": "7151456a37545543b53b179e8e3e9f17301385fafbe2edc6c7c8c507625e602f",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-hamming_icm.json",
+      "sha256": "34b3423193ec28bab4454af5f958fcfaeb44769b53865ebad75a29a4fcfa7937",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-kmer_icm.json",
+      "sha256": "87598f20c705c0099068a0f0d8f553ae0178213d62132816d3f1b4d3f5fb69f5",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-kmer_radial_icm.json",
+      "sha256": "6f7d9c3c5f791c9db4acbe570ed9493cb7be9484e33afbbaccd9c7f20f9cc7ca",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-mixture_icm.json",
+      "sha256": "939eb1a994d5f29bd7b37a6643a00e7712d5f00f34a8b4d1cf572181df59f96e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-mixture_lmc.json",
+      "sha256": "6bf9e454c005009527ee4d06f0416dd846a0ed5354711ed3ec4c9187fdaa33de",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_02-product_icm.json",
+      "sha256": "c2335c0425baeb4a5c9285e42b05bf9ce6f30e9a3704ee645ad30e7af1a04e1d",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-protbert_icm.json",
+      "sha256": "a6948f09ca5ebfd5b46a702a4019c5f940713ccffa3606ed04b7511a366d8a77",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-protbert_matern_icm.json",
+      "sha256": "a4164da081f5ad1107215ffef802f3227bf1987bed452d069908a5858fe00c94",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-splitssk05_icm.json",
+      "sha256": "73c11f7b6d622e03c07ac21c7c9c1ee0dd479341d2f194547eac08834638f3a2",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-splitssk09_icm.json",
+      "sha256": "e9310f4e8dedaa7c5904f34631b4297cf245041b9d58b0f64952f6ac0957c765",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-ssk05_icm.json",
+      "sha256": "1f64c7e7ad9cb7195331e392521a54178e70bb6462d5606893abfd54fd71ac4e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_02-ssk09_icm.json",
+      "sha256": "02acd82e41055abc5542922d3a5893ff6dbd86c9211eac4f3cabc2937a4affee",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-gap_icm.json",
+      "sha256": "19a4bf1e5f6d28c8246a94c2f54a88a61ba9d44bccec3df8241ac304307bded9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-hamming_icm.json",
+      "sha256": "bc361c81396820f5b997d19ff9e5cf2bb46dc3ea50be5b06cdde92235bb4acd9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-kmer_icm.json",
+      "sha256": "a72c7f1c18b1ab9c6a49cdaf2058b9eef4a284da4635ef83c134aecae4ce1f23",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-kmer_radial_icm.json",
+      "sha256": "e1f373e1184849872d2923840431c04b1aeb5f1e485244b7d8ed9267503528e9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-mixture_icm.json",
+      "sha256": "fd56e7a3781a1777b6cec477a3a420075e0b1c9dc7674fcb57e764d21e7dfa1a",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-mixture_lmc.json",
+      "sha256": "5509553607697d55e48c9a39ae8a492148d4cd7bc207798368ba62651b13775c",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_03-product_icm.json",
+      "sha256": "823044a0c1becc2d399df30f975023023d277e58912c5a601a3cb5cb2f3b18b2",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-protbert_icm.json",
+      "sha256": "7292b0857d882a0ccf2398a985edd0340936277dbdeff9bd8c40101f00389eaf",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-protbert_matern_icm.json",
+      "sha256": "44759cdce27c39136656e02c9503d6663aa874953496d1a0d220732e020d6017",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-splitssk05_icm.json",
+      "sha256": "1f6feecb63811ccd015d7fa4e5e058134e0a4b82c3b66094bacf9542681db853",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-splitssk09_icm.json",
+      "sha256": "5be1487b0ebc2588f8f4e4d8782d9c2f9df0271924d4c2a77a511bce736f9d4e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-ssk05_icm.json",
+      "sha256": "d8daeeba5bea460d9b57d855f758cf90eeb9bbd6bfb133cddec905fabd406465",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_03-ssk09_icm.json",
+      "sha256": "a9cc861fa8aae14f284caa5513e05feb0762836d44df9233abe493323d77c6e9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-gap_icm.json",
+      "sha256": "58c146bac714ffa595edf6c248b318d73e22ef26cd80030659b00c5f161f6e6d",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-hamming_icm.json",
+      "sha256": "9a67654836eaa7d7940b50a2ffa6d9e1bc0e44d77b270e478c463225405568eb",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-kmer_icm.json",
+      "sha256": "a649c92dc1b9e8b21017723a0f10977b41c700ef6adcba026f3f426fb00abebf",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-kmer_radial_icm.json",
+      "sha256": "866fa530059a0b8da0a66858b2da2800df60e30417f51cd0c939adc09a038200",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-mixture_icm.json",
+      "sha256": "94d86015766f0f0fe7bac165aee991e3462532aba3edf94a28872ebfe7f9f843",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-mixture_lmc.json",
+      "sha256": "6d4a482a27b37e0d3ecb2bd8631d8e73a33ae6f7493fc14aa6e121fc92629ab5",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_04-product_icm.json",
+      "sha256": "08cc8e262813cbcba0d1ea6a8e5acb50198494095bf1c936eaabbeed6a0a3626",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-protbert_icm.json",
+      "sha256": "3ad54e3b8f9e80e65a510f11954be296a643fde53a7c83dc9343933ff211cf98",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-protbert_matern_icm.json",
+      "sha256": "29dc819bd421d8f6b3ffe9b24e81d14451bd7543c2d46d128b5c8c360b7fa996",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-splitssk05_icm.json",
+      "sha256": "e47f404e6febee79a41745d932c5a69ba72b0d2dfee0e761492edf671f39474a",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-splitssk09_icm.json",
+      "sha256": "2307ebe4f326361475c31099ec06bb33315a71550c6bac7116544ac0ff7cf1fd",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-ssk05_icm.json",
+      "sha256": "81936689cd514005f46c7b55bc917a2dff9ef1dbd8df8a003610fda08220f57e",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_04-ssk09_icm.json",
+      "sha256": "7d4c936c312212d510b6074f202421783be78f8328217e424b574895955deba1",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-gap_icm.json",
+      "sha256": "aad5e0e5009274b37843e6e59321a954bf81278ccb05dbdd9b859c45118fb3cd",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-hamming_icm.json",
+      "sha256": "94a72862d5717734866e1b9c3a40b152e06247e30a05ea32ab6747dd8f70c2c6",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-kmer_icm.json",
+      "sha256": "30efd7ea8fff79149cd923f17b35f0a2ad5d42e19ce99ddf41680c7622d61029",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-kmer_radial_icm.json",
+      "sha256": "0b653751a98cae8b00902ad162dd39148343e843b56f8ae8e2068a4d4a46baed",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-mixture_icm.json",
+      "sha256": "dcfeb89b3507553a96b6fa0f6e29e327a02a0f428bf4264687597a66b2ad46ae",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-mixture_lmc.json",
+      "sha256": "faa083fa73a625ca24bc35394aeecd46c0cd0b886879ec6aed6e4ba7d6390c3b",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_05-product_icm.json",
+      "sha256": "3e0b5d383a505ce7ddcc754e67983b6548754aafa63b51b8f6d96e9f7c72c533",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-protbert_icm.json",
+      "sha256": "47f7d18669609637f38641f9eb68cea49bae2a7ff3ab5dc6e6caf53a681c20f9",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-protbert_matern_icm.json",
+      "sha256": "7bd6781599ab18651399f8e30907757073c1eb834f4797e7f1db20e21a5f403a",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-splitssk05_icm.json",
+      "sha256": "170d67810e84014984c5a728774983296686267bbcd45828fd4833b5390daace",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-splitssk09_icm.json",
+      "sha256": "a657a558084de1da917c3599395945fcac09c6d4550ec65eaa55f43509e3827b",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-ssk05_icm.json",
+      "sha256": "ea38b1f06f9aca6003bacf5634d5664feadb9336e7e369b6c4677dae265f678b",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_05-ssk09_icm.json",
+      "sha256": "543c1bc52e6140b7e20d568daaf0696f45fbae5a2749fcdbbf189e36a42d28dc",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-gap_icm.json",
+      "sha256": "8f3091df19b85ea94af3fb01b14015f9b787b2952ac76d0584ae47299f0844a1",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "gap",
+        "component_kernels": [
+          "gap"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-hamming_icm.json",
+      "sha256": "76a94546782b5eeb4636560d38036c5c0e748345e0d4a2b5bb8e2601cac2d162",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "hamming",
+        "component_kernels": [
+          "hamming"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-kmer_icm.json",
+      "sha256": "da0eb19e3dd8ceb163b9716906f06183f5854003b4a445ae1db2722db2d75252",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer",
+        "component_kernels": [
+          "kmer"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-kmer_radial_icm.json",
+      "sha256": "359fe4affc0599ed88e65cfe0a17ba312ac89ec8ed0d5918695838a52d69f85c",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "kmer_radial",
+        "component_kernels": [
+          "kmer_radial"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-mixture_icm.json",
+      "sha256": "00185c35be6689821cf938d96519599e80007d16c002b10b5d09782ec418fafb",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "mixture",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-mixture_lmc.json",
+      "sha256": "2c9e1d32d75bcd919a8f67537fc04cbaae35064cafb9d030cc9e19c587bd5def",
+      "experiment_factors": {
+        "channel_model": "lmc",
+        "lmc_components": 5,
+        "sequence_kernel": "heterogeneous_component_basis",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "additional_heterogeneous_lmc_configuration"
+      }
+    },
+    {
+      "file": "steps200-session_06-product_icm.json",
+      "sha256": "0b6e49e9536326126a88dbbe5c2f46987f59709223adcd00039fc03730072d38",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "product",
+        "component_kernels": [
+          "kmer",
+          "ssk05",
+          "splitssk05",
+          "hamming",
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-protbert_icm.json",
+      "sha256": "5920c7da9ed86e1033ae40927d16dad85b561b849f856eabc47fc4b745ae02aa",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert",
+        "component_kernels": [
+          "protbert"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-protbert_matern_icm.json",
+      "sha256": "33200f4659a7090197442afdab1f99861dfc9428f27a1295612286f3db736553",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "protbert_matern",
+        "component_kernels": [
+          "protbert_matern"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-splitssk05_icm.json",
+      "sha256": "17964998816a7c1aa4d558bbcd6e8550d30038a61770ba23849ea764a2c398e0",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk05",
+        "component_kernels": [
+          "splitssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-splitssk09_icm.json",
+      "sha256": "1a1ede10ff76d234d60e7ff5063674c10ea9c53a94c6cdcfe5f3a03b91584d62",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "splitssk09",
+        "component_kernels": [
+          "splitssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-ssk05_icm.json",
+      "sha256": "cfedb0a3044300981d54cc3cd9cda3b76bf964e83d0b49a2ad4c5e530fc3329f",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk05",
+        "component_kernels": [
+          "ssk05"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    },
+    {
+      "file": "steps200-session_06-ssk09_icm.json",
+      "sha256": "58c45b872adcace629f7a578c5a44c7857c2223e2d64dd262326ab02406adea6",
+      "experiment_factors": {
+        "channel_model": "icm",
+        "lmc_components": 1,
+        "sequence_kernel": "ssk09",
+        "component_kernels": [
+          "ssk09"
+        ],
+        "comparison_group": "sequence_kernel_with_fixed_icm"
+      }
+    }
+  ],
+  "session_macro_summary": [
+    {
+      "method": "gap_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "gap",
+      "component_kernels": [
+        "gap"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.173302765817934,
+      "q_hit_brier": 0.3973614456074779,
+      "b_brier": 0.2603501926483585
+    },
+    {
+      "method": "hamming_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "hamming",
+      "component_kernels": [
+        "hamming"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 4.116006150664577,
+      "q_hit_brier": 0.535572438802255,
+      "b_brier": 0.28665051611099157
+    },
+    {
+      "method": "kmer_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "kmer",
+      "component_kernels": [
+        "kmer"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.254834957889255,
+      "q_hit_brier": 0.4201360617798398,
+      "b_brier": 0.27977878066409423
+    },
+    {
+      "method": "kmer_radial_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "kmer_radial",
+      "component_kernels": [
+        "kmer_radial"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.0357142689194565,
+      "q_hit_brier": 0.2874619627893613,
+      "b_brier": 0.22990125302263373
+    },
+    {
+      "method": "mixture_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "mixture",
+      "component_kernels": [
+        "kmer",
+        "ssk05",
+        "splitssk05",
+        "hamming",
+        "protbert"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 3.034990361832915,
+      "q_hit_brier": 0.3143299806023258,
+      "b_brier": 0.23784473800803135
+    },
+    {
+      "method": "mixture_lmc",
+      "channel_model": "lmc",
+      "lmc_components": 5,
+      "sequence_kernel": "heterogeneous_component_basis",
+      "component_kernels": [
+        "kmer",
+        "ssk05",
+        "splitssk05",
+        "hamming",
+        "protbert"
+      ],
+      "comparison_group": "additional_heterogeneous_lmc_configuration",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.5955469778028615,
+      "q_hit_brier": 0.314222656231555,
+      "b_brier": 0.21242478195590497
+    },
+    {
+      "method": "product_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "product",
+      "component_kernels": [
+        "kmer",
+        "ssk05",
+        "splitssk05",
+        "hamming",
+        "protbert"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.10062964669226,
+      "q_hit_brier": 0.2701289183341463,
+      "b_brier": 0.22350246736139948
+    },
+    {
+      "method": "protbert_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "protbert",
+      "component_kernels": [
+        "protbert"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.6281651435882094,
+      "q_hit_brier": 0.30307552255214276,
+      "b_brier": 0.22015274936124027
+    },
+    {
+      "method": "protbert_matern_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "protbert_matern",
+      "component_kernels": [
+        "protbert_matern"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 2.45554258087718,
+      "q_hit_brier": 0.2879624212913475,
+      "b_brier": 0.21640270817476237
+    },
+    {
+      "method": "splitssk05_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "splitssk05",
+      "component_kernels": [
+        "splitssk05"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 3.297899874721724,
+      "q_hit_brier": 0.38871237636593226,
+      "b_brier": 0.25931933315073785
+    },
+    {
+      "method": "splitssk09_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "splitssk09",
+      "component_kernels": [
+        "splitssk09"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 3.297102108383369,
+      "q_hit_brier": 0.3844611623513048,
+      "b_brier": 0.2622986178788198
+    },
+    {
+      "method": "ssk05_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "ssk05",
+      "component_kernels": [
+        "ssk05"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 3.152706259486749,
+      "q_hit_brier": 0.33956753564149145,
+      "b_brier": 0.2336949033862912
+    },
+    {
+      "method": "ssk09_icm",
+      "channel_model": "icm",
+      "lmc_components": 1,
+      "sequence_kernel": "ssk09",
+      "component_kernels": [
+        "ssk09"
+      ],
+      "comparison_group": "sequence_kernel_with_fixed_icm",
+      "session_count": 7,
+      "q_negative_log_predictive": 3.4225327915670483,
+      "q_hit_brier": 0.3575230066875491,
+      "b_brier": 0.239453051629177
+    }
+  ]
+}

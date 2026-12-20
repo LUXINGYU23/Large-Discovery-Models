@@ -1,0 +1,138 @@
+{
+  "model": "google/gemini-4-neon",
+  "api": "chat_completions",
+  "results": [
+    {
+      "effort": "none",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 2,
+        "completion_tokens_details": {
+          "reasoning_tokens": 14
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 55
+      },
+      "seconds": 14.07
+    },
+    {
+      "effort": "minimal",
+      "http": 400,
+      "error": "[{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Thinking level is unsupported: THINKING_LEVEL_MINIMAL\",\n    \"status\": \"INVALID_ARGUMENT\"\n  }\n}\n]",
+      "seconds": 14.38
+    },
+    {
+      "effort": "low",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 2,
+        "completion_tokens_details": {
+          "reasoning_tokens": 17
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 58
+      },
+      "seconds": 12.75
+    },
+    {
+      "effort": "medium",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 1,
+        "completion_tokens_details": {
+          "reasoning_tokens": 102
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 142
+      },
+      "seconds": 10.65
+    },
+    {
+      "effort": "high",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 2,
+        "completion_tokens_details": {
+          "reasoning_tokens": 21
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 62
+      },
+      "seconds": 66.07
+    },
+    {
+      "effort": "xhigh",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 2,
+        "completion_tokens_details": {
+          "reasoning_tokens": 26
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 67
+      },
+      "seconds": 19.23
+    },
+    {
+      "effort": "max",
+      "http": 200,
+      "answer": "OK",
+      "finish_reason": "stop",
+      "usage": {
+        "completion_tokens": 2,
+        "completion_tokens_details": {
+          "reasoning_tokens": 31
+        },
+        "extra_properties": {
+          "google": {
+            "traffic_type": "ON_DEMAND"
+          }
+        },
+        "prompt_tokens": 39,
+        "total_tokens": 72
+      },
+      "seconds": 11.31
+    },
+    {
+      "effort": "invalid_control",
+      "http": 400,
+      "error": "[{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"Expected 'reasoning_effort' to be one of: 'high', 'low', 'max', 'medium', 'minimal', 'none', 'xhigh'; found 'invalid_control'.\",\n    \"status\": \"INVALID_ARGUMENT\"\n  }\n}\n]",
+      "seconds": 1.48
+    }
+  ]
+}

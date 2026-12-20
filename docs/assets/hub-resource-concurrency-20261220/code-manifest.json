@@ -1,0 +1,8 @@
+{
+  "ldm_tts/hub/resource_policy.py": "e22e4a37d1f547d57a249d22d0eaa9268e862749d7bd480b3282d9f768d9d1b0",
+  "ldm_tts/hub/resource_dispatch.py": "ab832a6a24c676944ea58dd186802096b4206d1781ea4ea5f6f0f6735cea4e9c",
+  "ldm_tts/hub/resource_telemetry.py": "02831e190eaa66164f0d4ac476f7dab6cbb9cf42004a44c5b524ee09787565c0",
+  "ldm_tts/hub/web/app.js": "b70152c9f4cc9405435f99c43b71507a7d1efa5caff5a8ac6b3c60fbfe5c65b0",
+  "tests/test_hub_resource_policy.py": "e3986ae32cfab603f8be3f5ef1e66dbdbd67be2be19a7fcb93a504bc463f92d0",
+  "tests/test_hub_resource_dispatch.py": "2b3c8b2e59b3238965c88b09d0ac8538d4ecd16a562741b5d879722ac84316c1"
+}

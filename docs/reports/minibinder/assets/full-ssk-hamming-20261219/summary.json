@@ -1,0 +1,193 @@
+{
+  "updated_at": 1797664938.8932495,
+  "design": "paired-small-data-source-v1",
+  "manifest_sha256": "494216cf3dcf06c57aae11e4f7750978cba2b4c28ef8fd90b70e0c4cefe82803",
+  "logical_cells": 2160,
+  "unique_fits": 2020,
+  "completed_fits": 2020,
+  "states": {
+    "max_steps": 1934,
+    "converged": 66,
+    "prior_only": 20
+  },
+  "complete": true,
+  "scored_cells": 2160,
+  "paired_converged": 28,
+  "effects": [
+    {
+      "protocol": "pooled-5409fd181c43",
+      "round": 4,
+      "kernel": "gated_kmer_splitssk_protbert",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 5,
+      "gain": 0.012180168541976765,
+      "resampling_low": -0.190414580661972,
+      "resampling_high": 0.21591041646940923
+    },
+    {
+      "protocol": "pooled-5409fd181c43",
+      "round": 4,
+      "kernel": "gated_no_full_ssk",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 1,
+      "gain": -0.04205819296612212,
+      "resampling_low": -0.04205819296612212,
+      "resampling_high": -0.04205819296612212
+    },
+    {
+      "protocol": "pooled-5409fd181c43",
+      "round": 4,
+      "kernel": "gated_no_hamming",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 5,
+      "gain": 0.011371383632008758,
+      "resampling_low": -0.18843816025280374,
+      "resampling_high": 0.2157350566952708
+    },
+    {
+      "protocol": "pooled-5409fd181c43",
+      "round": 4,
+      "kernel": "product",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 1,
+      "gain": -0.033231326141674344,
+      "resampling_low": -0.033231326141674344,
+      "resampling_high": -0.033231326141674344
+    },
+    {
+      "protocol": "pooled-76d4ca94f750",
+      "round": 4,
+      "kernel": "gated_kmer_splitssk_protbert",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 3,
+      "gain": 0.1081342131549549,
+      "resampling_low": -0.28118622729788667,
+      "resampling_high": 0.33975459536008534
+    },
+    {
+      "protocol": "pooled-76d4ca94f750",
+      "round": 4,
+      "kernel": "gated_kmer_splitssk_protbert",
+      "model": "icm",
+      "contrast": "Q+B+C32 minus Q+B",
+      "metric": "nll",
+      "n_cases": 1,
+      "gain": -9.23245010028651,
+      "resampling_low": -9.23245010028651,
+      "resampling_high": -9.23245010028651
+    },
+    {
+      "protocol": "pooled-76d4ca94f750",
+      "round": 4,
+      "kernel": "gated_no_full_ssk",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 1,
+      "gain": -0.29078526774561597,
+      "resampling_low": -0.29078526774561597,
+      "resampling_high": -0.29078526774561597
+    },
+    {
+      "protocol": "pooled-76d4ca94f750",
+      "round": 4,
+      "kernel": "gated_no_hamming",
+      "model": "icm",
+      "contrast": "Q+B minus Q",
+      "metric": "nll",
+      "n_cases": 2,
+      "gain": 0.36454155140573397,
+      "resampling_low": 0.25692110763711806,
+      "resampling_high": 0.47216199517434987
+    },
+    {
+      "protocol": "pooled-76d4ca94f750",
+      "round": 6,
+      "kernel": "gated_kmer_splitssk_protbert",
+      "model": "icm",
+      "contrast": "Q+B+C32 minus Q+B",
+      "metric": "nll",
+      "n_cases": 1,
+      "gain": -0.012119690090689028,
+      "resampling_low": -0.012119690090689028,
+      "resampling_high": -0.012119690090689028
+    }
+  ],
+  "exclusions": [
+    {
+      "id": "astra62-preflight-compute-score",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "id": "astra62-preflight-supernatant_binding",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "id": "astra62-preflight-purified_affinity",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "id": "ldm-research-boltz-prodigy-weighted-seed42.bo.ea34c511481922739ddd2b86",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "id": "ldm-research-boltz-prodigy-weighted-seed42.bo.8946d2b1b980ec427105e85a",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a4eecee26d1433d7371c5394",
+      "reason": "failed or unavailable public measurement"
+    },
+    {
+      "compute_protocol": "d1b61de5515fe809feabd79a1937efa2c4f397c5dcc35be0b009396d79d3a836",
+      "reason": "compute/assay conditions differ"
+    },
+    {
+      "cohort": "9836747d351d",
+      "reason": "insufficient distinct sequences for full small-data design",
+      "B": 3,
+      "Q": 3,
+      "C": 1958
+    },
+    {
+      "compute_protocol": "d1b61de5515fe809feabd79a1937efa2c4f397c5dcc35be0b009396d79d3a836",
+      "reason": "compute/assay conditions differ"
+    },
+    {
+      "compute_protocol": "d1b61de5515fe809feabd79a1937efa2c4f397c5dcc35be0b009396d79d3a836",
+      "reason": "compute/assay conditions differ"
+    },
+    {
+      "compute_protocol": "2e9edea846f34c87a209203597d48fbaa3a11811b94acc98219bc6f9b0b5f2bf",
+      "reason": "compute/assay conditions differ"
+    },
+    {
+      "cohort": "a6625283ae6f",
+      "reason": "insufficient distinct sequences for full small-data design",
+      "B": 1,
+      "Q": 1,
+      "C": 1
+    },
+    {
+      "cohort": "a79497b873a3",
+      "reason": "insufficient distinct sequences for full small-data design",
+      "B": 57,
+      "Q": 3,
+      "C": 1958
+    },
+    {
+      "compute_protocol": "d1b61de5515fe809feabd79a1937efa2c4f397c5dcc35be0b009396d79d3a836",
+      "reason": "compute/assay conditions differ"
+    }
+  ]
+}

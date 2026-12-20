@@ -1,0 +1,52 @@
+{
+  "ok": true,
+  "durationSeconds": 84.965,
+  "toolReads": 2,
+  "authorized": 5,
+  "usage": {
+    "providerCalls": 5,
+    "artifactBytes": 1188868,
+    "tokens": {
+      "input": 205239,
+      "cachedInput": 57352,
+      "output": 1412,
+      "reasoning": 980
+    }
+  },
+  "byModelAndPurpose": [
+    {
+      "model": "gpt-6.3-astra",
+      "purpose": "compaction",
+      "calls": 1,
+      "tokens": {
+        "input": 120307,
+        "cachedInput": 0,
+        "output": 643,
+        "reasoning": 377
+      }
+    },
+    {
+      "model": "google/gemini-4-carbon",
+      "purpose": "research",
+      "calls": 4,
+      "tokens": {
+        "input": 84932,
+        "cachedInput": 57352,
+        "output": 769,
+        "reasoning": 603
+      }
+    }
+  ],
+  "summaryCharacters": 1113,
+  "evaluationRequests": 0,
+  "test_date": "2026-12-18",
+  "native_harness_tests": 47,
+  "python_tests": {
+    "passed": 92,
+    "initial_passed": 90,
+    "remaining_after_fixture_preparation_fix": 2
+  },
+  "session_id": "pure-gemini4-carbon-high-astra-compact-weighted-seed42",
+  "image_digest": "sha256:8b30f9afe14f20b3021685cf850d417157c29350932a7a149091c5290a0f7e3b",
+  "note": "Generic long-history compaction and main-model tool use before/after reopening; no experiment evaluation requests. Six-round session started separately."
+}

@@ -1,0 +1,959 @@
+{
+  "collected_at": "2026-12-17T16:18:03.389526+08:00",
+  "purpose": "Supplement frozen result analysis with completed-session settings; no new evaluations.",
+  "sessions": [
+    {
+      "session_id": "pure-deepseek-boltz-prodigy-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/session-branch-20261215/hub/sessions/pure-deepseek-boltz-prodigy-weighted-seed42",
+      "settings": {
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ],
+        "protein_design_budget": 64
+      },
+      "sources": {
+        "session-runtime.json": "da7fbc191e11cfba5009f53073bb63dd1c157e819b8c7cc7a4ea87edeb13a8d9",
+        "research/direct/manifest.json": "1a27dc531b1286fc263fedd8beeefadeec19c1f82fc19d537a8dc09286410486"
+      },
+      "runtime": {
+        "features": null,
+        "bo_acquisition_horizon": "remaining_rounds",
+        "research_wet_override_until_q": null,
+        "compute_ceiling": 100000,
+        "protein_design_budget": 64,
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ]
+      },
+      "profile": {
+        "model": "deepseek-flash",
+        "thinking": null,
+        "max_provider_calls": 4000,
+        "wall_time_seconds": 86400,
+        "turn_seconds": 3600,
+        "max_output_tokens": 16384,
+        "bash_timeout_seconds": 300,
+        "branch_repairs": 3
+      },
+      "manifests": [
+        {
+          "path": "research/direct/manifest.json",
+          "model": "deepseek-flash",
+          "thinking": "off",
+          "tools": [
+            [
+              "register_candidates",
+              "simulate_binding",
+              "simulation_status"
+            ],
+            [
+              "list_design_tools",
+              "design_binder",
+              "design_sequence",
+              "tool_status",
+              "get_artifact"
+            ]
+          ],
+          "limits": {
+            "wallTimeSeconds": 3600,
+            "bashTimeoutSeconds": 300,
+            "toolCallBudgets": {
+              "bash": 64,
+              "design_binder": 256,
+              "design_sequence": 256,
+              "get_artifact": 256,
+              "list_design_tools": 256,
+              "read": 32,
+              "register_candidates": 64,
+              "simulate_binding": 64,
+              "simulation_status": 256,
+              "tool_status": 256,
+              "web_fetch": 0,
+              "web_search": 0,
+              "write": 32
+            }
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "ldm-research-boltz-prodigy-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/ldm-weighted-deepseek-20261216/ldm-research-boltz-prodigy-weighted-seed42",
+      "settings": {
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ],
+        "protein_design_budget": 64,
+        "batch_optimizer": "local_search",
+        "candidate_source": "research",
+        "components": 1,
+        "compute_controller": "agent",
+        "compute_stop_rule": "remaining_rounds_batch",
+        "final_policy": "hit_probability",
+        "fit_steps": 80,
+        "hit_kd_nm": 10.0,
+        "independent_confirmation_paths": 100,
+        "kernel": "kmer_tk",
+        "model": "ICM",
+        "oracle_paths": 100,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "prior_pkd": 5.5,
+        "quantitative_noise_sd": 0.2,
+        "quantitative_pkd_bounds": [
+          5.5,
+          8.5
+        ],
+        "refit_every": 32,
+        "screening_paths": 16,
+        "search": "sequence",
+        "search_iterations": 30,
+        "search_lengths": [
+          40,
+          60,
+          80,
+          100
+        ],
+        "search_restarts": 4,
+        "seed": 42,
+        "support_size": 512,
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "threshold": 0.1,
+        "wet_group": 4
+      },
+      "sources": {
+        "sequence-bo-config.json": "df930167ecbc94a8470a93501c2ffdffd7c50713beda0dc372b86545ce97c95e",
+        "session-runtime.json": "e6b3997bb319e9881ac4f2bafb8620ab2b643907578f67e0eaefc1d0db2c98e5",
+        "research-agent/tree/main/manifest.json": "ee28ed8506799524358f891cdfe2ac31ca925827ea930f1beca710e47448ddde",
+        "research-progress.json": "19c9ab7a7f582ea4c4a64262f2ff6f26acc0f11ecd69e888d43e910c2ad09fd0"
+      },
+      "runtime": {
+        "features": null,
+        "bo_acquisition_horizon": "remaining_rounds",
+        "research_wet_override_until_q": null,
+        "compute_ceiling": 100000,
+        "protein_design_budget": 64,
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ]
+      },
+      "profile": {
+        "model": "deepseek-flash",
+        "thinking": null,
+        "max_provider_calls": 4000,
+        "wall_time_seconds": 86400,
+        "turn_seconds": 3600,
+        "max_output_tokens": 16384,
+        "bash_timeout_seconds": 300,
+        "branch_repairs": 3
+      },
+      "manifests": [
+        {
+          "path": "research-agent/tree/main/manifest.json",
+          "model": "deepseek-flash",
+          "thinking": "off",
+          "tools": [
+            [
+              "get_public_observations",
+              "get_gp_recommendation",
+              "get_research_status"
+            ],
+            [
+              "list_design_tools",
+              "design_binder",
+              "design_sequence",
+              "tool_status",
+              "get_artifact"
+            ]
+          ],
+          "limits": {
+            "wallTimeSeconds": 3600,
+            "bashTimeoutSeconds": 300,
+            "toolCallBudgets": {
+              "bash": 96,
+              "design_binder": 256,
+              "design_sequence": 256,
+              "get_artifact": 256,
+              "get_gp_recommendation": 8,
+              "get_public_observations": 8,
+              "get_research_status": 8,
+              "list_design_tools": 256,
+              "read": 96,
+              "tool_status": 256,
+              "web_fetch": 8,
+              "web_search": 4,
+              "write": 96
+            }
+          }
+        }
+      ],
+      "feature_count": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "target_review",
+              "action": "submit_target_review",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.13
+            },
+            {
+              "phase": "wet_review",
+              "action": "research_wet",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": -0.13,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "skip_compute",
+              "advisory_gain_hits": 0.02
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "exchange_2_6",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 0.58,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.15
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 4,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "exchange_2_0",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 0.06,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.17
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 5,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "hit_probability",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 1.85,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.06
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 6,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "hit_probability",
+            "decision": "terminal_probability",
+            "mean_gain_hits": null,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.08
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "session_id": "pure-gpt63-astra-max-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/astra63-weighted-20261216/pure-gpt63-astra-max-weighted-seed42",
+      "settings": {
+        "hit_kd_nm": 10,
+        "model": "gpt-6.3-astra",
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ],
+        "protein_design_budget": 64,
+        "target": "il7ra-7opb-public-benchmark-v1"
+      },
+      "sources": {
+        "session-runtime.json": "cb61cb545eb5a8ba383be58206c30cfd90fccec2118ff03e162e75f8f503f517",
+        "research/direct/manifest.json": "f0b2d8851f64825eff0f3bfdc0de8fd48650747a5da98ac505f79acbb0f93599"
+      },
+      "runtime": {
+        "features": null,
+        "bo_acquisition_horizon": "remaining_rounds",
+        "research_wet_override_until_q": null,
+        "compute_ceiling": 100000,
+        "protein_design_budget": 64,
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ]
+      },
+      "profile": {
+        "model": "gpt-6.3-astra",
+        "thinking": "max",
+        "max_provider_calls": 4000,
+        "wall_time_seconds": 86400,
+        "turn_seconds": 3600,
+        "max_output_tokens": 16384,
+        "bash_timeout_seconds": 300,
+        "branch_repairs": 3
+      },
+      "manifests": [
+        {
+          "path": "research/direct/manifest.json",
+          "model": "gpt-6.3-astra",
+          "thinking": "max",
+          "tools": [
+            [
+              "register_candidates",
+              "simulate_binding",
+              "simulation_status"
+            ],
+            [
+              "list_design_tools",
+              "design_binder",
+              "design_sequence",
+              "tool_status",
+              "get_artifact"
+            ]
+          ],
+          "limits": {
+            "wallTimeSeconds": 3600,
+            "bashTimeoutSeconds": 300,
+            "toolCallBudgets": {
+              "bash": 64,
+              "design_binder": 256,
+              "design_sequence": 256,
+              "get_artifact": 256,
+              "list_design_tools": 256,
+              "read": 32,
+              "register_candidates": 64,
+              "simulate_binding": 64,
+              "simulation_status": 256,
+              "tool_status": 256,
+              "web_fetch": 0,
+              "web_search": 0,
+              "write": 32
+            }
+          }
+        }
+      ]
+    },
+    {
+      "session_id": "ldm-gpt63-astra-max-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/ldm-astra63-weighted-20261216/ldm-gpt63-astra-max-weighted-seed42",
+      "settings": {
+        "hit_kd_nm": 10.0,
+        "model": "ICM",
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ],
+        "protein_design_budget": 64,
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "batch_optimizer": "local_search",
+        "candidate_source": "research",
+        "components": 1,
+        "compute_controller": "agent",
+        "compute_stop_rule": "remaining_rounds_batch",
+        "final_policy": "hit_probability",
+        "fit_steps": 80,
+        "independent_confirmation_paths": 100,
+        "kernel": "kmer_tk",
+        "oracle_paths": 100,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "prior_pkd": 5.5,
+        "quantitative_noise_sd": 0.2,
+        "quantitative_pkd_bounds": [
+          5.5,
+          8.5
+        ],
+        "refit_every": 32,
+        "screening_paths": 16,
+        "search": "sequence",
+        "search_iterations": 30,
+        "search_lengths": [
+          40,
+          60,
+          80,
+          100
+        ],
+        "search_restarts": 4,
+        "seed": 42,
+        "support_size": 512,
+        "threshold": 0.1,
+        "wet_group": 4
+      },
+      "sources": {
+        "sequence-bo-config.json": "90a6641e3949c8567e96b65b17db3150e5140fa8eee9ec4d7e1c98686f7444f2",
+        "session-runtime.json": "6633fd597d88dcab1e8c3b02d7a2859b5f0e8f1a879018ad13dfaf8021ded2c4",
+        "research-agent/tree/main/manifest.json": "2fc9e4c3cd30ba0e89428857c0486f04d5eadd0795d171acd4025893afcc998f",
+        "research-progress.json": "44d73890e1b19a5ddc005e52917bcc09666aa7032e8c5a9e7997a093ae16122d"
+      },
+      "runtime": {
+        "features": null,
+        "bo_acquisition_horizon": "remaining_rounds",
+        "research_wet_override_until_q": null,
+        "compute_ceiling": 100000,
+        "protein_design_budget": 64,
+        "protein_design_backends": [
+          "rfd3",
+          "rfdiffusion",
+          "pxdesign",
+          "boltzgen",
+          "genie3",
+          "proteina_complexa",
+          "proteinmpnn",
+          "solublempnn",
+          "solublecaliby"
+        ]
+      },
+      "profile": {
+        "model": "gpt-6.3-astra",
+        "thinking": "max",
+        "max_provider_calls": 4000,
+        "wall_time_seconds": 86400,
+        "turn_seconds": 3600,
+        "max_output_tokens": 16384,
+        "bash_timeout_seconds": 300,
+        "branch_repairs": 3
+      },
+      "manifests": [
+        {
+          "path": "research-agent/tree/main/manifest.json",
+          "model": "gpt-6.3-astra",
+          "thinking": "max",
+          "tools": [
+            [
+              "get_public_observations",
+              "get_gp_recommendation",
+              "get_research_status"
+            ],
+            [
+              "list_design_tools",
+              "design_binder",
+              "design_sequence",
+              "tool_status",
+              "get_artifact"
+            ]
+          ],
+          "limits": {
+            "wallTimeSeconds": 3600,
+            "bashTimeoutSeconds": 300,
+            "toolCallBudgets": {
+              "bash": 96,
+              "design_binder": 256,
+              "design_sequence": 256,
+              "get_artifact": 256,
+              "get_gp_recommendation": 8,
+              "get_public_observations": 8,
+              "get_research_status": 8,
+              "list_design_tools": 256,
+              "read": 96,
+              "tool_status": 256,
+              "web_fetch": 8,
+              "web_search": 4,
+              "write": 96
+            }
+          }
+        }
+      ],
+      "feature_count": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": -0.05,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "target_review",
+              "action": "submit_target_review",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "skip_compute",
+              "advisory_gain_hits": -0.36
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "exchange_2_7",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 1.39,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.33
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 3,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "exchange_0_0",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 1.36,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "skip_compute",
+              "advisory_gain_hits": -0.06
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 4,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "exchange_3_1",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 2.94,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "execute_compute",
+              "advisory_gain_hits": 0.6
+            },
+            {
+              "phase": "wet_review",
+              "action": "research_wet",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 5,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "hit_probability",
+            "decision": "replace_baseline",
+            "mean_gain_hits": 0.63,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "skip_compute",
+              "advisory_gain_hits": 0.04
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        },
+        {
+          "round": 6,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "hit_probability",
+            "decision": "terminal_probability",
+            "mean_gain_hits": null,
+            "confirmed": true
+          },
+          "main_actions": [
+            {
+              "phase": "plan",
+              "action": "prepare_pool",
+              "advisory_gain_hits": null
+            },
+            {
+              "phase": "compute_review",
+              "action": "skip_compute",
+              "advisory_gain_hits": 0.02
+            },
+            {
+              "phase": "wet_review",
+              "action": "accept_wet",
+              "advisory_gain_hits": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "session_id": "bo-portfolio-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/override-bo-20261217/bo-portfolio-weighted-seed42",
+      "settings": {
+        "components": 1,
+        "compute_list_policy": "rollout_portfolio",
+        "compute_stop_rule": "remaining_rounds_batch",
+        "final_policy": "hit_probability",
+        "fit_steps": 80,
+        "hit_kd_nm": 10.0,
+        "independent_confirmation_paths": 100,
+        "kernel": "kmer_tk",
+        "model": "ICM",
+        "oracle_paths": 100,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "prior_pkd": 5.5,
+        "protein_design_backends": [],
+        "protein_design_budget": 0,
+        "quantitative_noise_sd": 0.2,
+        "quantitative_pkd_bounds": [
+          5.5,
+          8.5
+        ],
+        "refit_every": 32,
+        "search": "sequence",
+        "search_iterations": 30,
+        "search_lengths": [
+          40,
+          60,
+          80,
+          100
+        ],
+        "search_restarts": 4,
+        "seed": 42,
+        "support_size": 512,
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "threshold": 0.1,
+        "wet_group": 4,
+        "wet_policy": "rollout_portfolio"
+      },
+      "sources": {
+        "sequence-bo-config.json": "8d88fe3ed958d2cb5789fbaeaf4bca9bda9bdbbd5602472d1b8261934dda9b39",
+        "sequence-bo-progress.json": "ed0f7fe02349186da2e5f7fdc7718832b854533be095bcdc1b142d8ffdbc8a5f"
+      },
+      "manifests": [],
+      "feature_count": 0,
+      "rounds": [
+        {
+          "round": 1,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": null
+          },
+          "main_actions": []
+        },
+        {
+          "round": 2,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": null
+          },
+          "main_actions": []
+        },
+        {
+          "round": 3,
+          "compute_requests": 64,
+          "wet_policy": {
+            "selected_policy": "positivity",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": null
+          },
+          "main_actions": []
+        },
+        {
+          "round": 4,
+          "compute_requests": 32,
+          "wet_policy": {
+            "selected_policy": "ucb",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": null
+          },
+          "main_actions": []
+        },
+        {
+          "round": 5,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": "ucb",
+            "decision": "keep_baseline",
+            "mean_gain_hits": 0.0,
+            "confirmed": null
+          },
+          "main_actions": []
+        },
+        {
+          "round": 6,
+          "compute_requests": 0,
+          "wet_policy": {
+            "selected_policy": null,
+            "decision": null,
+            "mean_gain_hits": null,
+            "confirmed": null
+          },
+          "main_actions": []
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "captured_at": "2026-12-17T22:39:14.277576+08:00",
+  "input_sha256": "72c6781359e1136986c04233bd3b4364628f8fe3a42b489f67dc50046cda7eae",
+  "analysis_source_sha256": "318e97a5b57a95fe1b51445da6d458523c499eb83c6525321c139780bc4dd29f",
+  "complete_sessions": 6,
+  "purified_measurements": 576,
+  "protocol_facets": [
+    "2f71f2b4bb3da29dbaa0",
+    "4ff1c1ed326a90ddb182"
+  ],
+  "method_documentation": {
+    "audit_date": "2026-12-17",
+    "sources": {
+      "method-settings.json": "de2d685c2f92ba41e24ddfdcf482caacb82372407e8da5dcf84369f93675b0a2",
+      "kernel-audit.json": "4848a48f4c5ab128c5b72579810ee7ad8b0827b72f6a7969f49dabfa1aab77a1",
+      "override-completed.json": "62f4e9c987ae541b749a630eef1df2ebdd290c11650e722024c1619a0c3739b2"
+    },
+    "result_statistics_changed": "sixth method appended; original five unchanged"
+  },
+  "input": "public-snapshot-with-override.json",
+  "baseline_input": "public-snapshot.json",
+  "baseline_input_sha256": "768a9951240ab9c2555b19afcd4d6c0a42362598b2e1a7dd82661d38eca92da7",
+  "validation": {
+    "original_five_metrics_unchanged": true,
+    "complete_sessions": 6,
+    "purified_measurements": 576,
+    "new_variant_hits10": 84,
+    "new_variant_hit_clusters90": 1,
+    "all_new_batches_32": true,
+    "real_evaluation_requests": 0,
+    "pdf_pages": 17,
+    "statistics_tests_passed": 2,
+    "rendered_all_pages_reviewed": true
+  },
+  "report_files": {
+    "docs\\reports\\minibinder\\minibinder-multiview-analysis-20261217.md": "96d982e63b336386a6fa42efdd34ed8eadf915f083043686d80ccb661d88bac9",
+    "output\\pdf\\minibinder-multiview-analysis-20261217.pdf": "82147ab303d8c82b4e0a65ecb204f5aaf212f2300b7ee7c05b4e83c0b689e307"
+  }
+}

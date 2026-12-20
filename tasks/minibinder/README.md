@@ -1,5 +1,33 @@
 # Minibinder assay contract and sequence models
 
+[Session 节点快照与 CRO 分支操作](../../docs/session-branching.md)：Pure Agent 与 Research LDM 共用。
+
+## 决策编码与时间保护
+
+四分量正式配置使用 `--encoder-device hub`。同机运行器向 Hub 的 `encoder` 资源池
+申请 GPU，和设计／评分作业统一排队；没有设备时等待，不静默改用 CPU。
+显式 `cpu` 或 `cuda:<设备>` 仍可用于隔离离线验收。Hub 模式释放 GPU 后才归还租约；
+进程被硬超时终止时，Hub 按 PID 和启动时间回收，避免 PID 复用导致误释放。
+表征缓存仅包含冻结编码器产物，不含评分或实验标签。
+
+`--bo-decision-timeout` 包含子进程启动、候选搜索与编码、联合后验、组批和 rollout。
+portfolio 在推演前回传基准名单，超时可返回已有基准，并记录未知收益与超时阶段；
+若连基准都未生成则暂停报错。不会在超时后重新做无时间限制的扩池。
+日志分别记录 `search_s`、`posterior_s`、`batch_s`、`rollout_s` 和编码统计。
+
+## 序列长度参与搜索
+
+正式离散搜索使用反馈契约定义的完整合法域（当前40–100 aa），不再配置40/60/80/100等长度档位。
+全局提案先在所有合法整数长度上均匀采样；局部邻域做1–2次替换、插入或删除。
+每次搜索仍为64条全局提案、最多192条局部提案；扩展长度范围不会扩大评估预算。
+含插入或删除的提案不继承亲本的位置对齐信息，避免将移位残基当作已有骨架对齐。
+
+`--bo-search-lengths` 已退役，显式传入时报告错误。内部长度集合由任务契约推导，
+供在线选点、前瞻代表集和离线诊断共同使用。运行记录保存
+`sequence_search_domain.version=task-domain-substitution-insertion-deletion-v1`。
+旧长度网格实验保留原部署与结果；新算法不能在旧会话中途无标记切换。
+这解除长度搜索限制，但累计命中目标本身不要求家族或长度多样性，仍可能集中到高收益邻域。
+
 ## 运行级纯化达标目标
 
 `--bo-hit-kd-nm` 是 GP 和 Pure Agent 共用的运行参数，单位 nM，关系为 `Kd <= 参数值`。
@@ -253,6 +281,73 @@ python scripts/run_ldm_tts.py config/minibinder/research.yaml \
 结果逐条入账，恢复读取已提交动作和名单，已完成会话不重新发单。
 同一公开快照比较使用 `--bo-diagnostic research --rollout-snapshot ...`，禁止 Hub 与网络调用。
 验收范围和结果见 [Research Loop 验收记录](../../docs/reports/minibinder/minibinder-research-loop-report.md)。
+
+### 数据不足时允许主 Agent 覆盖湿实验名单（可选）
+
+在已有 research 启动命令上增加一个参数即可启用：
+
+```bash
+python -m ldm_tts.cli.runner config/minibinder/research.yaml --set args.research-wet-override-until-q=32
+```
+
+实际运行仍需提供上文的 profile、Hub、靶点及独立运行目录。直接任务入口对应
+`--research-wet-override-until-q 32`；`research_one_step.yaml` 同样适用。
+默认 `0` 表示关闭。正整数同时启用权限并指定门槛，不需要另一个开关。
+仅支持 research 候选源、Agent 计算控制的 sequence BO；参数不能用于 Pure Agent 或脚本 BO。
+
+每次 `wet_review` 按当时已入账的有效 Q 回执计数。少于门槛时，主 Agent 可接受
+GP 名单、要求重新研究，或用 `override_wet` 提交自己的完整湿实验名单。
+合法单侧／双侧检测界限计入有效 Q；失败、待回和同一回执的重复入账不计。
+达到 32 条（含恰好 32）后关闭覆盖；若首轮纯化有失败，下一轮可能仍允许覆盖。
+B、C 的数量不触发此权限，计算名单始终由 GP 产生。
+
+`get_gp_recommendation` 提供当次 `wet_override` 权限和 `model_evidence`：
+
+- C/B/Q 的有效、失败及独立序列数，B 阳性／阴性数，Q 精确／单侧界限／区间数。
+- 原 GP 名单逐条预测，以及只读 `candidate_table.path` 指向的全候选 JSON 文件。
+  文件包含候选 ID、序列、本检测项目是否可选、已有公开测量及各通道预测。
+  文件发布到 `/workspace/.ldm-resources/model-evidence/<sha256>.json`，通过既有
+  guest 只读资源挂载访问。只复制当次引用且哈希校验通过的公开表，不挂载整个运行目录。
+  旧回执中的外层容器路径在实时工具响应中转换，冻结决策和对话记录不重写。
+- 预测均值、方差和标准差均为正式拟合后、fantasy 前的潜变量统计量。
+  C 单位为 ipSAE，B 为 probit 潜变量并另外提供边际阳性概率，Q 为绝对 pKd，
+  另提供运行阈值下的达标概率及换算的 Kd **中位数**（nM），不是 Kd 均值。
+- 先验通道均值、当前相关矩阵、尺度、可学习通道和仍固定先验的项。
+  数据少与模型方差小都不是预测可靠性的保证，Agent 应结合已回实验记录判断。
+
+真实沙箱证据接线验收（Linux、已安装 sidecar 和 guest 缓存）：
+
+```bash
+python -m tasks.minibinder.repro.diagnostics.guest_evidence_smoke \
+  --profile /path/to/research-profile.json \
+  --out /path/to/new/guest-evidence-acceptance
+```
+
+验收使用512条数字测试记录，调用真实沙箱的注册 `read`／`write`／`bash` 工具，
+检查完整文件哈希、禁止修改及两次沙箱启动后的读取。不会调用模型或评估服务；
+profile只用于选择镜像和缓存，凭据不复制进验收目录或沙箱。
+
+覆盖动作必须提供非空理由、当前候选版本／模型版本，以及恰好等于本轮配额的
+`candidate_ids`（当前协议为 32 条）。只可选本次冻结池内的合法候选；检测项目内去重，
+允许 B→Q 复用。新序列应先请求 `research_wet`，不能直接绕过候选校验。
+校验逐条报告错误位置、原因和修复提示；不会因 GP 不赞同 Agent 的判断而否决合法覆盖。
+
+提交字段示意（ID 列表须补齐本轮配额）：
+
+```json
+{
+  "action": "override_wet",
+  "reason": "定量数据尚不足，优先选择已有上清证据支持的候选。",
+  "candidate_version": "从 wet_override 原样读取",
+  "model_version": 8,
+  "candidate_ids": ["从只读候选表选取的 ID"]
+}
+```
+
+`research-decisions/` 保存候选预测表及摘要哈希；决策记录同时保留原 GP 名单、最终名单、
+增删序列、理由、权限计数和模型版本。名单在发单前持久化，恢复沿用已冻结动作。
+门槛写入 experiment settings 和运行身份，不能在原 session 恢复时改变；新变体使用新目录。
+此参数不影响已部署的当前 Astra 会话，也不会自行启动新实验。
 
 ## LDM Hub 操作
 
@@ -777,24 +872,58 @@ python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --se
 当前诊断只比较额外命中要求 0、0.05、0.1、0.25、0.5 条，不自动选择线上阈值，
 不启动或重启线上实验。实际停止日志通过 `utility_version`、`unit` 和 `denominator` 区分口径。
 
-## 上清先验阳性率
+## Kernel与表征的运行记录
 
-序列 BO 与两个离线诊断入口共用 `--bo-prior-binding-probability`，默认 **0.1**。
-该参数表示无观测时的边际阳性概率，不是 probit 潜变量均值。初始总潜变量方差为 1，
-因此 B 均值为 `sqrt(2) * NormalQuantile(0.1) = -1.8123876049`。
-ICM 与 LMC 各分量的总先验方差均为 1，概率换算一致。
-C 均值仍为 0.5，Q 仍由 `--bo-prior-pkd` 控制，默认 6；本次未调整尺度或相关性。
-收到反馈后，后验阳性率正常更新，不被固定为 10%。
+`--bo-kernel=kmer_tk` 是“归一化2/3-mer＋有条件的同谱系对齐TK”配置，不保证TK实际启用。
+没有显式对齐输入时，实际只有8400维归一化计数内积。谱系标识本身不证明相同结构骨架；
+ProtBERT仅在明确选择对应核且加载冻结编码器时使用。
+
+新运行的 `sequence-bo-config.json.kernel_specification` 保存配置核、表征、维数、归一化、
+核分量幂次、对齐输入数量、特征文件SHA-256和实现SHA-256。`bo-events.jsonl` 的
+`kernel_startup`、`kernel_fit`、`refit`及选点事件分别记录启动、拟合及实际名单覆盖。
+Research的冻结selection记录另存 `kernel_audit`，区分模型输入域、已观测训练序列、
+候选池和最终名单，不把它们混成同一个覆盖比例。
+
+`TK_diagonal_active` 与 `TK_distinct_sequence_pairs` 分别表示TK对角贡献和不同序列的
+同谱系配对数。后者为0不代表前者为0；初始参考／诱导点的TK也不能因候选无映射而忽略。
+恢复旧配置不改写原始JSON；补充信息记录在带时间的事件中，并注明原配置是否有审计字段。
+历史实验证据与限制见 [核审计](../../docs/reports/minibinder/minibinder-kernel-audit-20261217.md)。
+
+## B／Q 先验参数
+
+序列 BO、Research LDM 与离线诊断共用以下运行参数。默认值集中定义于
+`bo/modeling/priors.py`，当前在线启动模板继承这些默认值；显式参数覆盖默认值。
+
+| 参数 | 新运行默认值 | 含义 |
+|---|---:|---|
+| `--bo-prior-binding-probability` | **0.05** | 无观测时，上清边际阳性概率为 5%，要求在 0 与 1 之间 |
+| `--bo-prior-pkd` | **5.5** | 定量潜在 pKd 的先验均值，必须有限；对应 Kd 中位数约 3.16 µM |
+
+B 的参数不是 probit 潜变量均值。初始总潜变量方差为 1，B 均值按
+`sqrt(2) * NormalQuantile(0.05)` 换算，约为 −2.326。ICM 与 LMC 各分量合计
+先验方差均为 1，边际概率换算一致。Q 初始标准差为 1 时，潜在 pKd ≥ 8
+（Kd ≤ 10 nM）的先验概率约为 **0.62%**。收到反馈后后验仍正常更新。
+
+C 均值保持 0.5；尺度、相关矩阵和采集策略不因这两个参数改变。
+达标阈值由独立的 `--bo-hit-kd-nm` 指定，当前在线模板明确使用 10 nM。
+Pure Agent 不使用 GP，当前运行中的 Pure DeepSeek 不受影响。
 
 ```powershell
-# 使用 10% B 先验，重跑同一份公开快照；不创建评估客户端。
-python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.bo-prior-binding-probability=0.1 --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.out-dir=output/rollout-hits-b10-replay/S1
-# 复现此前 B 均值为 0、边际阳性率为 50% 的结果，显式覆盖为 0.5。
-# --set args.bo-prior-binding-probability=0.5
+# 配合其余必需的 Hub、候选及 Agent 配置，显式指定新先验。
+python -m ldm_tts.cli.runner config/minibinder/research.yaml --set args.bo-prior-binding-probability=0.05 --set args.bo-prior-pkd=5.5
+
+# 对历史公开快照使用新先验做离线诊断，不创建评估请求。
+python -m ldm_tts.cli.runner config/minibinder/rollout_hits_diagnostic.yaml --set args.bo-prior-binding-probability=0.05 --set args.bo-prior-pkd=5.5 --set args.bo-hit-kd-nm=10 --set args.rollout-snapshot=output/rollout-hits-acceptance/snapshots/S1.json --set args.out-dir=output/rollout-hits-b05-q55/S1
 ```
 
+`batch_compute_diagnostic.yaml`、`compute_history_replay.yaml`、`final_policy_compare.yaml`
+及 `rollout_hits_diagnostic.yaml` 保留历史复现用途，明确固定 **B=0.1、Q=6**；
+需要新先验时必须同时覆盖这两个值。旧实验的实际配置和报告不改写。
+
 运行元数据保存 `prior_binding_probability`、`prior_binding_latent_variance`、
-`prior_channel_means` 和版本 `marginal-probit-probability-v1`。既有历史结果不改写。
+转换后的 `prior_channel_means` 及版本 `marginal-probit-probability-v1`，并记录定量均值。
+probit 变换没有改变，因此保留其版本号；复现以保存的实际参数为准。
+会话快照保存已解析参数，恢复时沿用原值，不使用新默认值覆盖既有会话。
 
 ## 指定先验相关矩阵的离线对照
 
@@ -1019,6 +1148,121 @@ Harness 保存 `implementation-upgrade-*.json`，不覆盖旧提交；外层 pro
 
 ## 蛋白设计工具
 
+### 同步与异步调用
+
+统一启动参数 `--protein-design-mode=sync|async` 控制 Pure Agent、Research LDM
+主会话和所有研究分支的设计工具行为；不是 Agent 自行选择的工具参数。
+
+| 模式 | 设计工具返回 | 候选提交 |
+|---|---|---|
+| `sync` | 等整批完成，返回每项成功、失败或取消结果 | 存在未完成设计请求时拒绝提交；中断用原请求 ID 恢复 |
+| `async` | 立即返回请求 ID，允许 `pending`；用 `tool_status` 查询当前状态 | 保留异步研究行为，不因设计仍在途施加同步提交限制 |
+
+Hub 两种模式均使用同一队列和物理缓存；同步模式的内部查询不会再次提交设计，
+也不增加模型调用。异步接口和查询能力没有删除。评分协议、GP选点规则和实验轮次
+不受该参数影响；它控制的是 `design_binder`、`design_sequence`、`tool_status`。
+
+为保留旧配置语义，未指定参数时使用 `async`。本次四分量新亲和力对照的
+`gated4_ldm_affinity.yaml`、`gated4_bo_affinity.yaml`、`pure_deepseek_affinity.yaml`
+均显式指定 `sync`；脚本 BO 不调用设计工具，因此该设置不改变其计算门控。
+
+```bash
+python -m ldm_tts.cli.runner config/minibinder/gated4_ldm_affinity.yaml \
+  --set args.protein-design-mode=sync
+```
+
+Agent运行保存 `protein-design-interface.json`，主会话／分支上下文、工具说明、
+提交校验均读取同一配置；文件随检查点保存。已有会话不能在恢复时切换模式，
+没有此记录的旧运行按异步处理，切换同步须启动独立会话。配置模板的修改不会
+自动改变当前云端会话或重跑已完成轮次。
+
+### 可选的模拟 benchmark 语境说明
+
+主模型与历史摘要模型也可独立配置：在 runtime profile 中设置
+`"compaction_profile": "summary-profile.json"`。Pure Agent 与 Research LDM 共用该接口，
+支持 Responses／Chat 两种协议交叉组合，摘要调用计入同一预算。
+参见 [Pi 独立摘要模型](../../docs/pi-compaction-profile.md)。
+
+Research Agent 与 Pure Agent 的 profile 均可设置以下字段，按模型全名精确启用，默认关闭：
+
+```json
+"research_benchmark_context": {"models": ["gpt-6.3-astra"]}
+```
+
+它向启动调研、持续主会话、全部研究分支（包括 `explore_alternatives`）以及修复 turn
+提供同一份事实说明：这是使用模拟 oracle 回执的算法 benchmark，不下发 CRO 订单。
+靶点、序列优化目标、工具权限、校验和停止机制不变；不向模型提供隐藏分或评分实现。
+该说明不是要求模型忽略安全限制，模型仍可明确报告限制或拒绝。
+
+仅允许在 `mock`／`prodigy` 后端启用；启动方还须核对 Hub 的实际实验路由为模拟回执。
+不能将此配置用于真实 CRO 会话。最终说明保存到 `research-agent/benchmark-context.json`，
+可通过 `get_research_status` 读取。已有会话改变说明配置时拒绝恢复，须使用新 session ID。
+重新开始研究必须从空历史启动，不继承旧研究记忆、GP 状态、名单或实验反馈。
+已有公共物理缓存可继续复用，逻辑请求按新 session 记账。
+
+Pure Agent 同样将说明注入系统提示、每轮输入及修复 turn；其记录位于运行目录根部的
+`benchmark-context.json`。例如 Carbon 使用 `{"models": ["google/gemini-4-carbon"]}`。
+已有 Pure Agent 会话也不能在恢复时增删或改变说明，必须新建独立 session；
+可以在 provider 请求产物中核对系统消息和用户消息实际携带的说明。
+
 现有 Research Loop 和 Pure Agent 可通过 Hub 调用结构生成与序列设计工具。
 工具目录、安装 profile、session 额度、产物引用与实际验收状态见
 [蛋白设计工具指南](protein_tools/README.md)。生成结果不自动进入 GP 的正式评分历史。
+
+### 加权三构象隐藏评分（2026-12-15）
+
+Router 新增 `mock.boltz_prodigy_weighted`，配置示例见
+[`boltz-prodigy-weighted.example.json`](../../config/hub/boltz-prodigy-weighted.example.json)。
+它复用 `mock.boltz_prodigy_worst` 的三个 Boltz-2 预测及逐构象 PRODIGY 缓存；
+所有构象必须成功，失败不能通过丢弃构象降级。
+
+将三个预测按最弱到最强排序：`q = sorted(-log10(Kd_M))`，
+`q_weighted = 0.6*q[0] + 0.3*q[1] + 0.1*q[2]`。
+`affinity_weights_worst_to_best` 可配置，必须为三个非负有限数且和为 1。
+加权 Kd 为 `10**(-q_weighted)` M（加权的是 pKd，不是对 Kd 做算术平均）。
+
+上清使用 `detection_rule=inverse_kd`：`p = min(1, binding_certain_nm / Kd_nm)`，
+默认 `binding_certain_nm=10`。10、100、1000 nM 对应 100%、10%、1%；
+1000 nM 以上仍保留递减概率。每次检测只返回一次 Bernoulli 标签。
+纯化在同一加权 pKd 上加标准差 0.2 的测量噪声，保留原 pKd 5.5–8.5 的量程与检测界限。
+实验达标阈值仍单独配置为 10 nM。
+
+物理缓存与聚合缓存分开：更改权重不重新预测已有构象；聚合版本、权重及检测规则
+参与相应缓存/请求身份。原单构象 `mock.prodigy` 和最弱构象路由的科学行为保持不变。
+隐藏的三个 Kd、加权值及概率只留在 oracle 私有产物中，不作为 Agent 工具结果返回。
+
+更换实验回执协议时，从 `round-01-wet_frozen` 建立独立分支，再显式启动。
+首轮名单、节点前 Agent 状态及公开计算可以继承；旧上清/纯化反馈不继承。
+父会话保留，继承成本和子会话新增成本分别统计，不能把两个版本拼成同一条运行轨迹。
+
+## 小数据多保真 GP 离线对照
+
+历史 session 仅用于收集公开数据；当前小数据实验不要求恢复 C 的入账顺序。
+按协议汇总后随机构造嵌套 C32/C64 和六轮规模的 B/Q 训练集，交叉比较序列核与跨通道模型。
+入口为 `python -m tasks.minibinder.repro.diagnostics.kernel_benchmark small_data`，子命令依次是
+`design`、`features`、`pilot`、`run`、`report`。不会创建 Hub 评分请求。
+配置、数据隔离与指标详见 [实验设计](../../docs/reports/minibinder/minibinder-small-data-gp-design.md)。
+
+新版公开计算：结构／ipSAE／PRODIGY 独立工具，正式 C 为 ESMFold2＋PRODIGY pKd。接口、参数和验收见 [公开计算说明](../../docs/minibinder-public-compute.md)。旧配置保持 ipSAE 协议。
+
+## 四分量正式 ICM
+
+`gated4_ldm_affinity.yaml` 与 `gated4_bo_affinity.yaml` 使用共同模型入口。
+`--bo-kernel gated_kmer_splitssk_hamming_protbert` 表示归一化 2/3-mer、
+四段 BOSS SSK（gap=0.5）、同长度位置 Hamming 指数核、冻结 ProtBERT RBF
+的 `∏((1-gᵢ)+gᵢkᵢ)`；门控由 0.5 开始学习，不含完整 SSK 或 TK。
+序列注册表支持动态扩池，原始特征按序列缓存；每次拟合固定 ProtBERT 的
+中心、尺度及距离中位数，后续候选使用同一个变换。
+
+该核要求 `--bo-acquisition-optimizer discrete_local --bo-full-observed`。
+变分位置覆盖全部实际观测的序列／通道对，重复位置合并，但保留各条似然。
+`--bo-fit-steps` 是最大拟合步数（此模式默认 2000，至少 200），Adam 0.03；
+每 50 步检查最佳 ELBO，连续三次相对改善低于 1e-5 才报告收敛。
+`--bo-fit-timeout 300` 限制拟合，`--bo-decision-timeout 300` 单独限制名单决策。
+到步数／时间上限可以使用有限的最佳训练状态，并记录 `max_steps`／`timeout`；
+非有限损失、梯度或后验显式报错。C/Q 噪声标准差均固定为 0.2 pKd。
+
+新配置显式采用 C/Q 先验均值 5.5、B 边际阳性率 0.05、10 nM 达标阈值，
+并关闭名单覆盖（`research-wet-override-until-q=0`）。Pure Agent 不使用 GP。
+运行目录的 `hub-routing.json` 固定已安装路由版本；更换评分协议应创建新会话。
+部署验收与会话索引见 [启动记录](../../docs/reports/minibinder/minibinder-gated4-affinity075-launch-20261219.md)。

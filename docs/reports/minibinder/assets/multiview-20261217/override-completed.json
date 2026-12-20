@@ -1,0 +1,3459 @@
+{
+  "captured_at": "2026-12-17T22:39:14.277576+08:00",
+  "session": {
+    "id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+    "method": "sequence_bo",
+    "alias": "LDM Astra｜允许覆盖·重新开始",
+    "display_name": "LDM Astra｜允许覆盖·重新开始",
+    "display_note": "Fresh target review and six rounds; explicit simulated benchmark context; Q<32 permits wet-list override.",
+    "hidden": false,
+    "state": "completed",
+    "round": 6,
+    "stale": false,
+    "lineage": null
+  },
+  "rounds": {
+    "groups": [
+      {
+        "facet_id": "4ff1c1ed326a90ddb182",
+        "session_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "evaluation": "supernatant_binding",
+        "conditions": null,
+        "provider": "mock.boltz_prodigy_weighted",
+        "provider_version": "1",
+        "is_mock": true,
+        "measurement_source": null,
+        "rounds": {
+          "1": {
+            "requests": 32,
+            "valid": 32,
+            "positive": 1,
+            "pending": 0,
+            "failed": 0,
+            "duplicates": 0,
+            "exact": 0,
+            "bounded": 0
+          },
+          "2": {
+            "requests": 32,
+            "valid": 32,
+            "positive": 19,
+            "pending": 0,
+            "failed": 0,
+            "duplicates": 0,
+            "exact": 0,
+            "bounded": 0
+          },
+          "3": {
+            "requests": 32,
+            "valid": 31,
+            "positive": 15,
+            "pending": 0,
+            "failed": 1,
+            "duplicates": 0,
+            "exact": 0,
+            "bounded": 0
+          }
+        },
+        "measurements": [
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6ab006344f17e568bd9dd331",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6ab006344f17e568bd9dd331",
+            "candidate_id": "bo-ce3e01315bcc937c49731c58",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6ab006344f17e568bd9dd331",
+            "sequence": "SVIEKLRKLEKQARKQGDEVLVMLARMVLEYLEKGWVSEEDADESADRIEEVLKK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8e8bfeff93dd25c0cdde63ab",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8e8bfeff93dd25c0cdde63ab",
+            "candidate_id": "initial-001",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8e8bfeff93dd25c0cdde63ab",
+            "sequence": "KEKEKELAAAEALEHIAEELEKYVEENPEKVDKETLKAIAEAYEKAAEHYEKAGGDEEKIKELREKAKEYRKKAE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.437b9874d416c58d170283f2",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.437b9874d416c58d170283f2",
+            "candidate_id": "initial-002",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.437b9874d416c58d170283f2",
+            "sequence": "SEKAERVAKDAELALKKVGVKAKVTAEGDTVHIKVEELNEETEIVLEIIKDNAEQLGVNYEVEVE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4ad946292636a48ebae2d94e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4ad946292636a48ebae2d94e",
+            "candidate_id": "initial-003",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4ad946292636a48ebae2d94e",
+            "sequence": "EEERLKKALEEAEKAYEELKKAADELGKKIDEKEAESIKKAAEVALEYAKKGNAEEAERAKYILKSRKEEVEDEVKK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6f8a61d9179b77306d7af756",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6f8a61d9179b77306d7af756",
+            "candidate_id": "initial-004",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6f8a61d9179b77306d7af756",
+            "sequence": "SEAEKAAEKAREALKKAKEARKKFEEAAKKLAEKRPELKEDMEEAIKKAREDIKELEKKIEEAEKKGDAEELEKIAKAAEELAELLEDGAKKVEEAL",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8d7a618525179836c0d0b39b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8d7a618525179836c0d0b39b",
+            "candidate_id": "initial-005",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8d7a618525179836c0d0b39b",
+            "sequence": "EELEKAKEALKKALEASSVDLAEEVLAKVFEVEDKAVELRKEGKEEEAKKLELEGYKKAVEELEKA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.97b0a4add524fa6fcc9ddc66",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.97b0a4add524fa6fcc9ddc66",
+            "candidate_id": "initial-006",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.97b0a4add524fa6fcc9ddc66",
+            "sequence": "SQLIEAAEKLEKKAEEVGDKEAAEKARKARKLAEEGKKEEALEWIQEAQALLFEKLNEQKLKEKE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.20a3ce2d9b3f44c4d8f21f00",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.20a3ce2d9b3f44c4d8f21f00",
+            "candidate_id": "initial-007",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.20a3ce2d9b3f44c4d8f21f00",
+            "sequence": "AAEKAEEVVRALREAVERAVELIKKDAKKGAKEARRRLEEVAELAAEAFPEVGERIRNDLRIMGTQVEDLVEEGDVEGAIEALRKGAERLVEFIREEAAR",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4fa9b7dac12f3360f18b2443",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4fa9b7dac12f3360f18b2443",
+            "candidate_id": "initial-008",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4fa9b7dac12f3360f18b2443",
+            "sequence": "DKLKELAEERIQDICEEKGIDVEVKIEGNTLIAKTKSDREEDKKYVIELGEKVAKILGIEFKYIP",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8bb7dbd53649777641b3e155",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8bb7dbd53649777641b3e155",
+            "candidate_id": "initial-009",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8bb7dbd53649777641b3e155",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYRKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e59981341f3206a9d5c213de",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e59981341f3206a9d5c213de",
+            "candidate_id": "initial-010",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e59981341f3206a9d5c213de",
+            "sequence": "DALKEASKLMSEALLKEAEETTDEETKEALRKMAELVKAEKPEVLEEAQRALFEAKIEGEKAAEVAKEGLERMKALVEG",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0c915c1e5c06ef0725ea2626",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0c915c1e5c06ef0725ea2626",
+            "candidate_id": "initial-011",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0c915c1e5c06ef0725ea2626",
+            "sequence": "EEKEKAKEIIDRAVKEAKKEAEKEDEETKKKTLEIIERAELVVKADLEIGKSFEYIKKRLEAAAELVPEEVAKILREAAEEVKKA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de16699dffa926657c93429a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de16699dffa926657c93429a",
+            "candidate_id": "initial-012",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de16699dffa926657c93429a",
+            "sequence": "EEAKKLVKEAEKKAKEAAEEVVKAAKEGKEAFEKALKKAEKIFSEIREKALKNKEARKEIAEILKKAVEEIFEAVSDEYAK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.112de441402a66fe12f61f94",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.112de441402a66fe12f61f94",
+            "candidate_id": "initial-013",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.112de441402a66fe12f61f94",
+            "sequence": "SLEEKLQEVLEKLPAEVAEEAQDIYFDELLKGKSFAEAAKAVAEYLKEKGYEEEAKELIEAVEKA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.316601f577aaaabc3b26ba92",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.316601f577aaaabc3b26ba92",
+            "candidate_id": "initial-014",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.316601f577aaaabc3b26ba92",
+            "sequence": "SEKEKAKEEWEILKHLEPKIEEKVKIFPWEEVKEVIEEYEKKWNEVIEKFSDDEEEAKKLKEELKEFKEKLKEIR",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.14141afaab376c5cf3fb726d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.14141afaab376c5cf3fb726d",
+            "candidate_id": "initial-015",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.14141afaab376c5cf3fb726d",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f258444a89ff7596dc951336",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f258444a89ff7596dc951336",
+            "candidate_id": "initial-016",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f258444a89ff7596dc951336",
+            "sequence": "MEEDLKEAEKLVEKAKEFVKKGDLEEAEKYGKRAILLASKVGKQEEVQARVFEAFNE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.add4f214c6a929701f00cc3a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.add4f214c6a929701f00cc3a",
+            "candidate_id": "initial-017",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.add4f214c6a929701f00cc3a",
+            "sequence": "EIEELIKKAAELLQKGKYEEAKELAEKAKEEAKKKGDEELAVKAEIVADLA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0213d12b2a939b68e8191cf0",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0213d12b2a939b68e8191cf0",
+            "candidate_id": "initial-018",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0213d12b2a939b68e8191cf0",
+            "sequence": "KDEEILKEIEEIKKEIKKKLEEMAKKADDETAKALHVFLATFEKLVEKLIEKGDYEGALEVAREAKEQVEEIEKDPSKVVEATKELQSRLIKLD",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c84215542e6b7a3b4ae86bae",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c84215542e6b7a3b4ae86bae",
+            "candidate_id": "initial-019",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c84215542e6b7a3b4ae86bae",
+            "sequence": "GEEERRRYFFEAAVEKMKDLGAVKVELRGDKLLVTTETEEAKEEARPFAAIAAKALGVEYEVEVA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9968efcb6947cd16321a74b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9968efcb6947cd16321a74b",
+            "candidate_id": "initial-020",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9968efcb6947cd16321a74b",
+            "sequence": "LKERAEKKIKEVAEKAKELVLKSKDEEKAAEVQRLFVEAAYLLKEGAEEGNEEKVEKGEELAKKAVEEAE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a906857fd19cd2738ca24417",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a906857fd19cd2738ca24417",
+            "candidate_id": "initial-021",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a906857fd19cd2738ca24417",
+            "sequence": "MEVKEKAAEIVLKAGEEAAKDPSKAAEIWREAAKEVWTLIEEEIGEEEAEKAKAAIVEAYYEAKKTGDYLGAAKKAVEEIK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ba6e9299e352829256e7737f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ba6e9299e352829256e7737f",
+            "candidate_id": "initial-022",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ba6e9299e352829256e7737f",
+            "sequence": "SEEEKRKEEERVKAAGESLAAITEDLAKKGVKLAEELGDKETAKKIEELAKRAVEKAKGDKKGLEEARELAKEVAELTEKLTEEK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9351d9fcb8771dd217a5ef1a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9351d9fcb8771dd217a5ef1a",
+            "candidate_id": "initial-023",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9351d9fcb8771dd217a5ef1a",
+            "sequence": "MEKEKKAKEIVERLKKAIPNIVSYKVEGDEVEVKVKNPTEEDKLILEMAKDAFELLGVKVKIEIE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.16e9e8763acff4869bddb0aa",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.16e9e8763acff4869bddb0aa",
+            "candidate_id": "initial-024",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.16e9e8763acff4869bddb0aa",
+            "sequence": "EEAEKYIEEARKLIEEAKKLAKELKEKKEELDEEEVEKLTKEAVEKLEKARELVEKAEELDPERGKELRKELAETADLLFEAISEAFAAVKKRK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e5530effcfab93b7d138b1a1",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e5530effcfab93b7d138b1a1",
+            "candidate_id": "initial-025",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e5530effcfab93b7d138b1a1",
+            "sequence": "SKIEELIKKGVKAFEEGKEEEAVKYFYEAAKELGKEEEFKKLMEEIYKEGYSKAEAAFLALKTIYDKL",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e22576c143d7465bb321fd4a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e22576c143d7465bb321fd4a",
+            "candidate_id": "initial-026",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e22576c143d7465bb321fd4a",
+            "sequence": "AKELVEKAVEKWEEGLYYYFEALELYKEGGDKEKMKEYVEKTEEKTKEAVELFKEAAKKDPSLKIAYEQVEKAAKKAIEEAKKALEEH",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.536d9d364b5ec91f18ada03d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.536d9d364b5ec91f18ada03d",
+            "candidate_id": "initial-027",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.536d9d364b5ec91f18ada03d",
+            "sequence": "KEKEELLKALDELIETVKTATSIEELEEEAAKVVKLLQKLGWEDERVRIIEATYELVRAFKESEEKFEEARKKFIELLEEIKKEVE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2fc8573edbe8724b7fac5ad2",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2fc8573edbe8724b7fac5ad2",
+            "candidate_id": "initial-028",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2fc8573edbe8724b7fac5ad2",
+            "sequence": "LEEKAEEYKEEAEKIAEEIEEIGEEAEKIGTEEAKEVAEWAKEIVRRFREALKEAEELEDPVARLLRAEFTRDRAKEALEVVKKKLEELKEKKEKE",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13910c41a7114bed3256af3c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13910c41a7114bed3256af3c",
+            "candidate_id": "initial-029",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13910c41a7114bed3256af3c",
+            "sequence": "EKELEEAKKALEKAVELVKKAADEELAKEIEEKVEEAKKALEEDPEKAIKIAEEAAKKVAEYIIENKDLSEEDKEALVEAVDHLQEAIALAAIKEAKKK",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f63db9bfbad9982dd5889eb4",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f63db9bfbad9982dd5889eb4",
+            "candidate_id": "initial-030",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f63db9bfbad9982dd5889eb4",
+            "sequence": "DFDDVQAAAVEGVKLVRETAAADKDPEAIAKAAKEAAEKLKKKAPEVADLYEKAVEEATALAKAGDIEGAVKAFEDHVAEALRKYAA",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a3b7b9a17275fba122728d07",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a3b7b9a17275fba122728d07",
+            "candidate_id": "initial-031",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a3b7b9a17275fba122728d07",
+            "sequence": "EEAKKLAKEAIEKIKKTKDPKKAAEIAKETVKKLLAAGAEEEADEVLLAALEKV",
+            "round": 1,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2df1a869152c12882faaf7ec",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2df1a869152c12882faaf7ec",
+            "candidate_id": "bo-07a59589330d385c3a5c6632",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2df1a869152c12882faaf7ec",
+            "sequence": "EDNLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7a51dfd403f0e0a8af2be860",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7a51dfd403f0e0a8af2be860",
+            "candidate_id": "bo-e6cbc354d3fe8814b89c8989",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7a51dfd403f0e0a8af2be860",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.29cd0087bd896e75c264da57",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.29cd0087bd896e75c264da57",
+            "candidate_id": "bo-075eaa4e7d591084d23b70a2",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.29cd0087bd896e75c264da57",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYLAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6d968e26c9451825deeedb1b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6d968e26c9451825deeedb1b",
+            "candidate_id": "bo-f5c7637fa7a85306314d734a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6d968e26c9451825deeedb1b",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEVQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f2fdc3b5f8ebb5caa1d98285",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f2fdc3b5f8ebb5caa1d98285",
+            "candidate_id": "bo-cf8986a32130cd1330f9f1e3",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f2fdc3b5f8ebb5caa1d98285",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYRKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.da20e663f0c333b47aa21354",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.da20e663f0c333b47aa21354",
+            "candidate_id": "bo-2b28b87604ff6fb6f0d9336b",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.da20e663f0c333b47aa21354",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKELDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b79dcf261d032862d22f12a5",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b79dcf261d032862d22f12a5",
+            "candidate_id": "bo-5fdb4856c82657c53b3d01f7",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b79dcf261d032862d22f12a5",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e07c454c04d0abab83e8bf28",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e07c454c04d0abab83e8bf28",
+            "candidate_id": "bo-de589a05b3b69441852c01d3",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e07c454c04d0abab83e8bf28",
+            "sequence": "EENLEKAQEELAWAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a078c670ff66e91cb16af7af",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a078c670ff66e91cb16af7af",
+            "candidate_id": "bo-73741a67ef94ab73c1eabf74",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a078c670ff66e91cb16af7af",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d25ec16670216109293eac6b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d25ec16670216109293eac6b",
+            "candidate_id": "bo-2a5ddae430ccc2deab948ee3",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d25ec16670216109293eac6b",
+            "sequence": "EENLEKAQEELAWAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8183a4792e07cd68f22e953b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8183a4792e07cd68f22e953b",
+            "candidate_id": "bo-f9d550b34f1b7e2ebce48339",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8183a4792e07cd68f22e953b",
+            "sequence": "EENLEKAQEELAQAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4cace3c431147c341732362",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4cace3c431147c341732362",
+            "candidate_id": "bo-02c28cbf8ad8a6c2de230bcb",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4cace3c431147c341732362",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKQTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.85971a49904325e815442679",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.85971a49904325e815442679",
+            "candidate_id": "bo-65b496dfeaa447e7bdda45f0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.85971a49904325e815442679",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4b13f9c9c2f65a80e6bf5bf0",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4b13f9c9c2f65a80e6bf5bf0",
+            "candidate_id": "bo-091b72c0eb4e14e1a4940b39",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4b13f9c9c2f65a80e6bf5bf0",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVELKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2dc7d2e6f5407b83075948aa",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2dc7d2e6f5407b83075948aa",
+            "candidate_id": "bo-3b0ff69142ca977b449c04d4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2dc7d2e6f5407b83075948aa",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKYVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b2eca979171b95ce2ed8966f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b2eca979171b95ce2ed8966f",
+            "candidate_id": "bo-0a03ad24c3342c72840b253c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b2eca979171b95ce2ed8966f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKLVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9547311b60578da7e29c4e8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9547311b60578da7e29c4e8",
+            "candidate_id": "bo-704c2544b90477f9e0f48586",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d9547311b60578da7e29c4e8",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ab79fb9eae6488ef59780d9",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ab79fb9eae6488ef59780d9",
+            "candidate_id": "bo-cb56f8a56143f9ae9131ca28",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ab79fb9eae6488ef59780d9",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e03cbb186b876e038c719415",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e03cbb186b876e038c719415",
+            "candidate_id": "bo-68b99a7127eab04c75da43b4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e03cbb186b876e038c719415",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f0f0a0febd0dcb37b5c4e2d5",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f0f0a0febd0dcb37b5c4e2d5",
+            "candidate_id": "bo-4a93ad39542f617189ff4dda",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f0f0a0febd0dcb37b5c4e2d5",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ede91b9a443fab9a49fb262b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ede91b9a443fab9a49fb262b",
+            "candidate_id": "bo-dbd58bc4e44faada3ea812cf",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ede91b9a443fab9a49fb262b",
+            "sequence": "SVIEKLRKLEKQARKQGDEVLVMLARMVLEFLEKGWVSEEDADESADRIEEVLKK",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.971e96691d98ab22c34e7e1e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.971e96691d98ab22c34e7e1e",
+            "candidate_id": "bo-38701c816f323a27ac4f1884",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.971e96691d98ab22c34e7e1e",
+            "sequence": "SVIEKLRKLEKQARKQGDEVLVMLARMVLELLEKGWVSEEDADESADRIEEVLKK",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c2c0ba16243a4f41ff4c2115",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c2c0ba16243a4f41ff4c2115",
+            "candidate_id": "bo-211564b2eab754695096ecc2",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c2c0ba16243a4f41ff4c2115",
+            "sequence": "KEKEKELAAAEALEHIAEELEKYVEENPEKVDKETLKAIAEAYEKFAEHYEKAGGIEEKIKELREKAKEYRKKAE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.662dcd68410e69a00590d0f7",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.662dcd68410e69a00590d0f7",
+            "candidate_id": "bo-ea834acbfc62e07377e4e6da",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.662dcd68410e69a00590d0f7",
+            "sequence": "SEAEKAAEKAREALKKAKEARKKFEEAAKKLAEKNPELKDDMEEAIKKAREDIKELEKKIEEAEKKGDAEELEKIAKAAEELAELLEDGAKKVEEAL",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8aaafe6746e73cfb7b07138",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8aaafe6746e73cfb7b07138",
+            "candidate_id": "bo-a581199b0492b7fd46fdd7d6",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8aaafe6746e73cfb7b07138",
+            "sequence": "AAEKAEEVVRALREAVERAVELIKKDAKKGAKEARRRLEEVAELAAEAFPEVGERIRNDLRYMGTQVEDLVEEGDYEGAIEALRKGAERLVEFIREEAAR",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fb34d14fa9683819b275316d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fb34d14fa9683819b275316d",
+            "candidate_id": "bo-c94d0a0b63fafc1522aad326",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fb34d14fa9683819b275316d",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e06b1e0e4a9ae307329b698e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e06b1e0e4a9ae307329b698e",
+            "candidate_id": "bo-43038727efe4de85703148c8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e06b1e0e4a9ae307329b698e",
+            "sequence": "MEEDLKEAEKLVEKAKEFVKKGDLEEAEKYGKRAILLASKVGKQEEVQARVFEGFNE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.21414af56804434c52cec76b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.21414af56804434c52cec76b",
+            "candidate_id": "bo-8e476385bbdf5eb37ff727c0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.21414af56804434c52cec76b",
+            "sequence": "KDEEILKEIEEIKKEIKKKLEEMAKKADDETAKALHVFLATFEKLVEKLIEKGDYEGALEVAREAKEQVEEIEKDPSKVVSATKELQSRLIKLD",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fa292ab4768dfee23cf46c2d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fa292ab4768dfee23cf46c2d",
+            "candidate_id": "bo-8008fa156026a599cce6bdec",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fa292ab4768dfee23cf46c2d",
+            "sequence": "EEAEKYYEEARKLIEEAKKLAKELKEKKEELDEEEVEKLTKEAVEKLEKARELVEKAEELDPERGKELRKELAETADLLFEAISEAFAAVKKRK",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.047962b2700f74baab09fed7",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.047962b2700f74baab09fed7",
+            "candidate_id": "bo-d8c786798c9faffd413283fd",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.047962b2700f74baab09fed7",
+            "sequence": "LEEKAEEYKEQAEKIAEEIEEIGEEAEKIGTEEAKEVAEWAKEIVRRFREALKEAEELEDPVARLLRAEFTRDRAKEALEVVKKKLEKLKEKEEKE",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b3f232bc185d3b8b5bfbb2a8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b3f232bc185d3b8b5bfbb2a8",
+            "candidate_id": "bo-f77ccf018e2f375a282a7684",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b3f232bc185d3b8b5bfbb2a8",
+            "sequence": "EKELEEAKKALEKAVELVKKAADEELAKEIEEKVEKAKKALEEDPEKAIKIAEEAAKKVAEYIIENKDLSEEDKEALVEAVDHLQEAIALAAIKEAEKK",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a26f0b06af3d9e978429970e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a26f0b06af3d9e978429970e",
+            "candidate_id": "bo-75214945a8803422b6264068",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a26f0b06af3d9e978429970e",
+            "sequence": "DFDDVQAAAVEGVKLVRETAAADKDPEAIAKAAKEAAEKLKKKAPEVADLYEKAYEEATALAKAGDIEGAVKAFEDHVAEALRKYAA",
+            "round": 2,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09a1104d617edbd9044fe44e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09a1104d617edbd9044fe44e",
+            "candidate_id": "bo-2defd8bccba35eb8ca1188d0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09a1104d617edbd9044fe44e",
+            "sequence": "EENLEKAQEDLAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d8d44fa19f345aa5b1fb7736",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d8d44fa19f345aa5b1fb7736",
+            "candidate_id": "bo-f66f4355820006bf27f41a0c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d8d44fa19f345aa5b1fb7736",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.04a5eceefe94704aae0c59f7",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.04a5eceefe94704aae0c59f7",
+            "candidate_id": "bo-cbfeb1c6eb7eca7970d2cbb9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.04a5eceefe94704aae0c59f7",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYLAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f477f4d7678e803fa2463133",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f477f4d7678e803fa2463133",
+            "candidate_id": "bo-5afdb1294900f9fdb6f06ea2",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f477f4d7678e803fa2463133",
+            "sequence": "EENLEKAQEELAWAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKQTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ae034944d0204d3f2b171c05",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ae034944d0204d3f2b171c05",
+            "candidate_id": "bo-e58a3845989e2db246c9fa6b",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ae034944d0204d3f2b171c05",
+            "sequence": "EENLEKAQEELAQAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.af3f71221657476914303f02",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.af3f71221657476914303f02",
+            "candidate_id": "bo-863abb554356f8870ce37c6d",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.af3f71221657476914303f02",
+            "sequence": "EENLEKAQEELAQAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKQTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.178ca04d978a94b447f5facd",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.178ca04d978a94b447f5facd",
+            "candidate_id": "bo-5017c5a970eba539989a1239",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.178ca04d978a94b447f5facd",
+            "sequence": "EENLEKAQEELARAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b8c14068acd78b0a0f372c7",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b8c14068acd78b0a0f372c7",
+            "candidate_id": "bo-cf4b68d8bf4eebb1b2ad5be9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b8c14068acd78b0a0f372c7",
+            "sequence": "EENLEKAQEELAWAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77dabf2e85de79ad84210c1c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77dabf2e85de79ad84210c1c",
+            "candidate_id": "bo-ca5ea7595e4c1f40ea3f70c9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77dabf2e85de79ad84210c1c",
+            "sequence": "EENLEKAQEELAWAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.24b35295523731535c0015a3",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.24b35295523731535c0015a3",
+            "candidate_id": "bo-037a93b4cf74f3c3630c66a5",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.24b35295523731535c0015a3",
+            "sequence": "EENLEKAQEELAQAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e2df3465dc25bc18d5696ad2",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e2df3465dc25bc18d5696ad2",
+            "candidate_id": "bo-51ede6e8e27794d560245878",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e2df3465dc25bc18d5696ad2",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEFVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b912f4c3607ae6ec259a5c78",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b912f4c3607ae6ec259a5c78",
+            "candidate_id": "bo-4c48ff6a6bea25d925ccae35",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b912f4c3607ae6ec259a5c78",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADELVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dc38a144642ff14b7e176c36",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dc38a144642ff14b7e176c36",
+            "candidate_id": "bo-1e27bc49a7baf039bf7305a6",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dc38a144642ff14b7e176c36",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLYRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62055f26481d982bf4596f6c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62055f26481d982bf4596f6c",
+            "candidate_id": "bo-fec97fc727a72dcc7d02acb4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62055f26481d982bf4596f6c",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.df2dc22653ffddf1332853ed",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.df2dc22653ffddf1332853ed",
+            "candidate_id": "bo-a70848bace8cc17812218512",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.df2dc22653ffddf1332853ed",
+            "sequence": "EENLEKAQEELAQAIALGRQLGEKADEKLADEYVAEIKLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.539da9b9fa71ed95533fb9ca",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.539da9b9fa71ed95533fb9ca",
+            "candidate_id": "bo-d8da4a2a048a1435e3a31092",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.539da9b9fa71ed95533fb9ca",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLYRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.411b3aeaee8a7120dc093a5c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.411b3aeaee8a7120dc093a5c",
+            "candidate_id": "bo-59c1edb42a88d042d1804d0a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.411b3aeaee8a7120dc093a5c",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.43140a59de91022c6c169fe9",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.43140a59de91022c6c169fe9",
+            "candidate_id": "bo-9f5d564ea014a5d6f58d6179",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.43140a59de91022c6c169fe9",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYKKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92483fa05b572c7b50b3d4c6",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92483fa05b572c7b50b3d4c6",
+            "candidate_id": "bo-f3d57a20ac1f6722365dbdfe",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92483fa05b572c7b50b3d4c6",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYQKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.51d9429ac7e02cb2af3b52e1",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.51d9429ac7e02cb2af3b52e1",
+            "candidate_id": "bo-46972dd8229fd7acc6dbe6e9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.51d9429ac7e02cb2af3b52e1",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYLKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5a070b5272b92cd1ec883f96",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5a070b5272b92cd1ec883f96",
+            "candidate_id": "bo-e1a94722b7a110c76e41e45b",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5a070b5272b92cd1ec883f96",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYVKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3437dc4e85e350c2727d152",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3437dc4e85e350c2727d152",
+            "candidate_id": "bo-d05f97d947b1d9f0dc7cd680",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3437dc4e85e350c2727d152",
+            "sequence": "SMITDEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYRKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0ab6225e74f6b032b3a67634",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0ab6225e74f6b032b3a67634",
+            "candidate_id": "bo-b3cd6ddc9f1f6537cb7f8c13",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0ab6225e74f6b032b3a67634",
+            "sequence": "SMITDEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.02200579d6418f1ed5caf2e5",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.02200579d6418f1ed5caf2e5",
+            "candidate_id": "bo-b2809628b49b7f1d4cef3253",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.02200579d6418f1ed5caf2e5",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKDEAKKFLEYGKKAAEAYRKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": true
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92a91b2647fabe684002c780",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92a91b2647fabe684002c780",
+            "candidate_id": "bo-2ca7a46f6f1d56668fae4ae8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.92a91b2647fabe684002c780",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKDEAKKFLEYGKKAAEAYIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ff9ce270c528f574b45b076",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ff9ce270c528f574b45b076",
+            "candidate_id": "bo-fd71de69cac8ad3e1b94c485",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8ff9ce270c528f574b45b076",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAADAYIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fd04a09c3016740a1e369289",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fd04a09c3016740a1e369289",
+            "candidate_id": "bo-fe048a09d53a9bcc23b640d4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fd04a09c3016740a1e369289",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAFIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4c984cd812e0b611eda55f1f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4c984cd812e0b611eda55f1f",
+            "candidate_id": "bo-1832c76f3e3389f3e61c77b8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4c984cd812e0b611eda55f1f",
+            "sequence": "DKLKELAEERIQDICEEKGIDVEVKIEGNTLIAKTKSDREEDKKYVIELGEKVAKILGIERKYIP",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f110ba752f6ae394a1f7aa75",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f110ba752f6ae394a1f7aa75",
+            "candidate_id": "bo-54d82dc376843e60aea9c95a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f110ba752f6ae394a1f7aa75",
+            "sequence": "MEKEKKAKEIVERLKKAIPNIVSYTVEGDEVEVKVKNPTEEDKLILEMAKDAFELLGVKVKIEIE",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.10f498cf6e51ed4dbb564411",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.10f498cf6e51ed4dbb564411",
+            "candidate_id": "bo-0133dee43751a6712bb1fc2c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.10f498cf6e51ed4dbb564411",
+            "sequence": "KDEEILSEIEEIKKEIKKKLEEMAKKADDETAKALHVFLATFEKLVEKLIEKGDYEGALEVAREAKEQVEEIEKDPSKVVEATKELQSRLIKLD",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13ef769970155acc06a443ec",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13ef769970155acc06a443ec",
+            "candidate_id": "bo-592ab4aa5169498c7bf2d944",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.13ef769970155acc06a443ec",
+            "sequence": "KDEEILSEIEEIKKEIKKKLEEMAKKADDETAKALHVFLATFEKLVEKLIEKGDYEGALEVAREAKEQVEEIEKDPSKVVSATKELQSRLIKLD",
+            "round": 3,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "binding_detected": false
+          }
+        ]
+      },
+      {
+        "facet_id": "2f71f2b4bb3da29dbaa0",
+        "session_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "evaluation": "purified_affinity",
+        "conditions": null,
+        "provider": "mock.boltz_prodigy_weighted",
+        "provider_version": "1",
+        "is_mock": true,
+        "measurement_source": null,
+        "rounds": {
+          "4": {
+            "requests": 32,
+            "valid": 32,
+            "positive": 0,
+            "pending": 0,
+            "failed": 0,
+            "duplicates": 0,
+            "exact": 16,
+            "bounded": 16
+          },
+          "5": {
+            "requests": 32,
+            "valid": 32,
+            "positive": 0,
+            "pending": 0,
+            "failed": 0,
+            "duplicates": 0,
+            "exact": 8,
+            "bounded": 24
+          },
+          "6": {
+            "requests": 32,
+            "valid": 32,
+            "positive": 0,
+            "pending": 0,
+            "failed": 0,
+            "duplicates": 0,
+            "exact": 14,
+            "bounded": 18
+          }
+        },
+        "measurements": [
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c454b1fe859e95cae073e12f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c454b1fe859e95cae073e12f",
+            "candidate_id": "bo-f8c02e7d21153d58531f212c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c454b1fe859e95cae073e12f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.08a2e6fd7a41085005763cf8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.08a2e6fd7a41085005763cf8",
+            "candidate_id": "bo-2defd8bccba35eb8ca1188d0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.08a2e6fd7a41085005763cf8",
+            "sequence": "EENLEKAQEDLAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e6cdb87f10c2a11f8b1aca11",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e6cdb87f10c2a11f8b1aca11",
+            "candidate_id": "bo-e6cbc354d3fe8814b89c8989",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e6cdb87f10c2a11f8b1aca11",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.18171c4e0dd63df0b4c059d8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.18171c4e0dd63df0b4c059d8",
+            "candidate_id": "bo-075eaa4e7d591084d23b70a2",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.18171c4e0dd63df0b4c059d8",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYLAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 1.712996443074099e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 17.129964430740987
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c5ef0f535cff59af4614a93",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c5ef0f535cff59af4614a93",
+            "candidate_id": "bo-f5c7637fa7a85306314d734a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c5ef0f535cff59af4614a93",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEVQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b0d95806747d58240962eb0d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b0d95806747d58240962eb0d",
+            "candidate_id": "bo-5fdb4856c82657c53b3d01f7",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b0d95806747d58240962eb0d",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.05fc16efa84a32f154fb103e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.05fc16efa84a32f154fb103e",
+            "candidate_id": "bo-65b496dfeaa447e7bdda45f0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.05fc16efa84a32f154fb103e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.bc3c08db92475eae46ba888e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.bc3c08db92475eae46ba888e",
+            "candidate_id": "bo-091b72c0eb4e14e1a4940b39",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.bc3c08db92475eae46ba888e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVELKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.260725435854072e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.260725435854072
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e918ca7dc2f13ba22fe3d83e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e918ca7dc2f13ba22fe3d83e",
+            "candidate_id": "bo-3b0ff69142ca977b449c04d4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e918ca7dc2f13ba22fe3d83e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKYVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7b103b60bd7344630fc87939",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7b103b60bd7344630fc87939",
+            "candidate_id": "bo-0a03ad24c3342c72840b253c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7b103b60bd7344630fc87939",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKLVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.aa27b74cd4b6f11bf6f834fd",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.aa27b74cd4b6f11bf6f834fd",
+            "candidate_id": "bo-cbfeb1c6eb7eca7970d2cbb9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.aa27b74cd4b6f11bf6f834fd",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYLAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 8.971031062530913e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 8.971031062530912
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8a5772128334fb63f3dad25b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8a5772128334fb63f3dad25b",
+            "candidate_id": "bo-f66f4355820006bf27f41a0c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.8a5772128334fb63f3dad25b",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cfa9bb932b902bbdfea42c40",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cfa9bb932b902bbdfea42c40",
+            "candidate_id": "bo-5017c5a970eba539989a1239",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cfa9bb932b902bbdfea42c40",
+            "sequence": "EENLEKAQEELARAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.024516181688602e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.024516181688601
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9cbbc5299ac26c3bc9d16c3e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9cbbc5299ac26c3bc9d16c3e",
+            "candidate_id": "bo-73741a67ef94ab73c1eabf74",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9cbbc5299ac26c3bc9d16c3e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.950189503033408e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.9501895030334073
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0f5b987cb87de0b4773e7c69",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0f5b987cb87de0b4773e7c69",
+            "candidate_id": "bo-02c28cbf8ad8a6c2de230bcb",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0f5b987cb87de0b4773e7c69",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKQTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.65b0f67c5283cf5870d98adf",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.65b0f67c5283cf5870d98adf",
+            "candidate_id": "bo-2a5ddae430ccc2deab948ee3",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.65b0f67c5283cf5870d98adf",
+            "sequence": "EENLEKAQEELAWAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 9.855284213549444e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 9.855284213549442
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77a33bcd959668a66b7b5cac",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77a33bcd959668a66b7b5cac",
+            "candidate_id": "bo-863abb554356f8870ce37c6d",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.77a33bcd959668a66b7b5cac",
+            "sequence": "EENLEKAQEELAQAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKQTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 1.2164438209698602e-07
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 121.644382096986
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.55130023afed8f45be0c6a5f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.55130023afed8f45be0c6a5f",
+            "candidate_id": "bo-ca5ea7595e4c1f40ea3f70c9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.55130023afed8f45be0c6a5f",
+            "sequence": "EENLEKAQEELAWAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.044bd52cf2114157b66a8823",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.044bd52cf2114157b66a8823",
+            "candidate_id": "bo-037a93b4cf74f3c3630c66a5",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.044bd52cf2114157b66a8823",
+            "sequence": "EENLEKAQEELAQAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKMTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.449036254364631e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 34.490362543646306
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3fc5b144971028f297e8e675",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3fc5b144971028f297e8e675",
+            "candidate_id": "bo-704c2544b90477f9e0f48586",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3fc5b144971028f297e8e675",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c7f99bcc2a38b063560b8837",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c7f99bcc2a38b063560b8837",
+            "candidate_id": "bo-cb56f8a56143f9ae9131ca28",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c7f99bcc2a38b063560b8837",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 5.322199436804003e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 5.322199436804002
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3210318a6cee521c8a57ff87",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3210318a6cee521c8a57ff87",
+            "candidate_id": "bo-1e27bc49a7baf039bf7305a6",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3210318a6cee521c8a57ff87",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLYRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fbc0539dc469885a866357d5",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fbc0539dc469885a866357d5",
+            "candidate_id": "bo-fec97fc727a72dcc7d02acb4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.fbc0539dc469885a866357d5",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 8.391303521805796e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 8.391303521805796
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6cc6e5f45351444b08f9dc5f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6cc6e5f45351444b08f9dc5f",
+            "candidate_id": "bo-68b99a7127eab04c75da43b4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6cc6e5f45351444b08f9dc5f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7234d88416dd5742f9fc4b6f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7234d88416dd5742f9fc4b6f",
+            "candidate_id": "bo-4a93ad39542f617189ff4dda",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7234d88416dd5742f9fc4b6f",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e02f1c95fec77e596832d3be",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e02f1c95fec77e596832d3be",
+            "candidate_id": "bo-d8da4a2a048a1435e3a31092",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e02f1c95fec77e596832d3be",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLYRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4fb9812c762390d7f0753c8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4fb9812c762390d7f0753c8",
+            "candidate_id": "bo-59c1edb42a88d042d1804d0a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4fb9812c762390d7f0753c8",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.7658354458881465e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.765835445888146
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b706e6216dc94f704d690be1",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b706e6216dc94f704d690be1",
+            "candidate_id": "bo-c94d0a0b63fafc1522aad326",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b706e6216dc94f704d690be1",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYIKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.173497757177151e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 31.734977571771502
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2f6c07d245f4572257c02f57",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2f6c07d245f4572257c02f57",
+            "candidate_id": "bo-9f5d564ea014a5d6f58d6179",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.2f6c07d245f4572257c02f57",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKEEAKKFLEYGKKAAEAYKKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.0869025797576945e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 30.869025797576942
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a686d9ce1ef03d87f68e6afd",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a686d9ce1ef03d87f68e6afd",
+            "candidate_id": "bo-b2809628b49b7f1d4cef3253",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a686d9ce1ef03d87f68e6afd",
+            "sequence": "SMITEEEKLKAAADFIETRSEEVYKKLLEQAEKLGSEEIKDEAKKFLEYGKKAAEAYRKGDVEEAKKYQEKAAEYAEKAVDLIEK",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 2.311146148895838e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 23.111461488958376
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.95b1f33adb8a9c3f0c5761b3",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.95b1f33adb8a9c3f0c5761b3",
+            "candidate_id": "bo-4c48ff6a6bea25d925ccae35",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.95b1f33adb8a9c3f0c5761b3",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADELVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.655979979880938e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 46.55979979880938
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ed7b3e06805460bed8e4864a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ed7b3e06805460bed8e4864a",
+            "candidate_id": "bo-770e755a987fcbaacb6d4b15",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ed7b3e06805460bed8e4864a",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 4,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 5.1713720641013465e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 5.171372064101346
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.922030b90c49762c851684b8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.922030b90c49762c851684b8",
+            "candidate_id": "bo-320b4f96fa93e7bd409bac0c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.922030b90c49762c851684b8",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0080264ff684696c77ed3877",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0080264ff684696c77ed3877",
+            "candidate_id": "bo-626d46f31454458c7b9dacef",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0080264ff684696c77ed3877",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 5.302579631776032e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 5.302579631776031
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.275f25834353f168baa54b1f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.275f25834353f168baa54b1f",
+            "candidate_id": "bo-07a59589330d385c3a5c6632",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.275f25834353f168baa54b1f",
+            "sequence": "EDNLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.61d6de720403149237e064b8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.61d6de720403149237e064b8",
+            "candidate_id": "bo-cf8986a32130cd1330f9f1e3",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.61d6de720403149237e064b8",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYRKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 6.7192719144457965e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 6.7192719144457955
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9b1c096a934f949ae96d8076",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9b1c096a934f949ae96d8076",
+            "candidate_id": "bo-3bbfefde696093e4ef4f4a8d",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9b1c096a934f949ae96d8076",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYRKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.799041dc3a55fd6518cadccb",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.799041dc3a55fd6518cadccb",
+            "candidate_id": "bo-a880b052d8905787365a78ba",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.799041dc3a55fd6518cadccb",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFRKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b146627a090c7d923095241f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b146627a090c7d923095241f",
+            "candidate_id": "bo-2b28b87604ff6fb6f0d9336b",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.b146627a090c7d923095241f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKELDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.70155941473092cba989f55f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.70155941473092cba989f55f",
+            "candidate_id": "bo-ed54df07e5954f015505b6a4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.70155941473092cba989f55f",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKELDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7cd70f290f87d84cacc64777",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7cd70f290f87d84cacc64777",
+            "candidate_id": "bo-31738ee6f693d2446d811aba",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7cd70f290f87d84cacc64777",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKELDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLIKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 1.5416600657368714e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 15.416600657368713
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4edbcc21009b87c1eabd4a0",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4edbcc21009b87c1eabd4a0",
+            "candidate_id": "bo-c341a3801c0bd9377ebfa96d",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f4edbcc21009b87c1eabd4a0",
+            "sequence": "DENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3a6abef802f2093d01225e5e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3a6abef802f2093d01225e5e",
+            "candidate_id": "bo-56091fe04bd3d1c9d3cd0a73",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3a6abef802f2093d01225e5e",
+            "sequence": "DENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c0c78288cc501a24922b0216",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c0c78288cc501a24922b0216",
+            "candidate_id": "bo-f7b7e76d992b55b5881b7d20",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c0c78288cc501a24922b0216",
+            "sequence": "DENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.205b69b4c225d5795a26f2dc",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.205b69b4c225d5795a26f2dc",
+            "candidate_id": "bo-0b83c1e3adeeb9a87802b7fa",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.205b69b4c225d5795a26f2dc",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLRE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f551cc57676657b7bcecd106",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f551cc57676657b7bcecd106",
+            "candidate_id": "bo-03b5d40805a3dfa60f919bfa",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f551cc57676657b7bcecd106",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLRE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.016338070288208e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.016338070288207
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09682103dc76632e50d1220a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09682103dc76632e50d1220a",
+            "candidate_id": "bo-42b893841e3088420a16fdef",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.09682103dc76632e50d1220a",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b725187d1e5b2d6ec3e7a1a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b725187d1e5b2d6ec3e7a1a",
+            "candidate_id": "bo-15f374e8760494af496edbca",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5b725187d1e5b2d6ec3e7a1a",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0acc5b223154e617c5a462e2",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0acc5b223154e617c5a462e2",
+            "candidate_id": "bo-c803d7eb98cc9f670fd1db49",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0acc5b223154e617c5a462e2",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e4b95dc9f386fb2fc1275409",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e4b95dc9f386fb2fc1275409",
+            "candidate_id": "bo-b4732687c883e06a60b97676",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e4b95dc9f386fb2fc1275409",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.900df6b46be944e3a57a6bd4",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.900df6b46be944e3a57a6bd4",
+            "candidate_id": "bo-80bfc57db569495b82e57673",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.900df6b46be944e3a57a6bd4",
+            "sequence": "EENLEKAKEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 2.719791281828935e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 27.197912818289346
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d1a65358e02d3b77102c6649",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d1a65358e02d3b77102c6649",
+            "candidate_id": "bo-2288395dbc38e5121f92cf67",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d1a65358e02d3b77102c6649",
+            "sequence": "EENLEKAKEELAKAIALGRRLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.49e4ea8fbc6cfb0c504d6689",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.49e4ea8fbc6cfb0c504d6689",
+            "candidate_id": "bo-c97723decd05fcca8728602f",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.49e4ea8fbc6cfb0c504d6689",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIKLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.125689988750135e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 31.256899887501344
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9d6c2d41d8c1f386112a252e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9d6c2d41d8c1f386112a252e",
+            "candidate_id": "bo-c4523e82a172ca5bebe2e277",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9d6c2d41d8c1f386112a252e",
+            "sequence": "EENLEKAQEELAKAIALGRRLGEKADEKLADEYVAEIKLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.7943823177187615e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.794382317718761
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9402b39461a14010e751b4fe",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9402b39461a14010e751b4fe",
+            "candidate_id": "bo-fbaec829bbb910acdd7af5b0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9402b39461a14010e751b4fe",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQMLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d5c35e9f9a69200daa445b51",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d5c35e9f9a69200daa445b51",
+            "candidate_id": "bo-b4b141b02d3bc8e05057f38f",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d5c35e9f9a69200daa445b51",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQVLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.eab2f97c7045e7282616ca83",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.eab2f97c7045e7282616ca83",
+            "candidate_id": "bo-00da987405c1a5cb294a5b82",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.eab2f97c7045e7282616ca83",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDESLELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0715c0fa0706ca1046c770e6",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0715c0fa0706ca1046c770e6",
+            "candidate_id": "bo-16eeed4652aa49eda7a0b82f",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0715c0fa0706ca1046c770e6",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKRKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4f23be0130fe6486eb74ef9f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4f23be0130fe6486eb74ef9f",
+            "candidate_id": "bo-59babc40a3402dea97cb02c8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4f23be0130fe6486eb74ef9f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKRGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62fb9584c147a3f82dc3e34d",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62fb9584c147a3f82dc3e34d",
+            "candidate_id": "bo-6ab2c814ed4940dcb8be9c61",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.62fb9584c147a3f82dc3e34d",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKREVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7e664b3a51070b984e966556",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7e664b3a51070b984e966556",
+            "candidate_id": "bo-ac6cd6994561b7a9976b0c43",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7e664b3a51070b984e966556",
+            "sequence": "EENLEKAQEELAKAIALGKKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 2.265347894662296e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 22.653478946622958
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8df5055861d672c72840e95",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8df5055861d672c72840e95",
+            "candidate_id": "bo-53a227842525db46212bff6a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c8df5055861d672c72840e95",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKRTGEDGSEVLEHIEKAAKLLKE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dfa969185c62ed9049d30071",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dfa969185c62ed9049d30071",
+            "candidate_id": "bo-1ee13d0eddb4c63077f33c67",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.dfa969185c62ed9049d30071",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7841fa26c141e6b09c424d77",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7841fa26c141e6b09c424d77",
+            "candidate_id": "bo-2441a0dc630070cdad47da9c",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7841fa26c141e6b09c424d77",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLRE",
+            "round": 5,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de5b392d49ec450d59705104",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de5b392d49ec450d59705104",
+            "candidate_id": "bo-4d089d14ae164963c82d7e5b",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.de5b392d49ec450d59705104",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEFKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 1.2176214067510119e-08
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 12.176214067510116
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.73c8893166729a2adee08f0e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.73c8893166729a2adee08f0e",
+            "candidate_id": "bo-0a10c69b90d4cda7bd508ec9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.73c8893166729a2adee08f0e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKDVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7f6b209ddb058f1b3b810fbb",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7f6b209ddb058f1b3b810fbb",
+            "candidate_id": "bo-5af443c1e2ba054beea69a75",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.7f6b209ddb058f1b3b810fbb",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVDEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3388640e77b817dbfcbec48",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3388640e77b817dbfcbec48",
+            "candidate_id": "bo-25f656e218392442a5d46469",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.c3388640e77b817dbfcbec48",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ce7fa153077cf3c04a3a8c4e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ce7fa153077cf3c04a3a8c4e",
+            "candidate_id": "bo-50a2797621411c82833cf452",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ce7fa153077cf3c04a3a8c4e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.132ec3d019cad0878bfcae66",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.132ec3d019cad0878bfcae66",
+            "candidate_id": "bo-1426faf15dedcce5d8dc1d43",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.132ec3d019cad0878bfcae66",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFRKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.382877016178197e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.382877016178196
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c052ccd0a55d0f84a882783",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c052ccd0a55d0f84a882783",
+            "candidate_id": "bo-0609841d9b00e09994622fde",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c052ccd0a55d0f84a882783",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLLRKAVEYKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab0c54ef24c74e5f2a1e179b",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab0c54ef24c74e5f2a1e179b",
+            "candidate_id": "bo-24252e15e01efd5d5513bde1",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab0c54ef24c74e5f2a1e179b",
+            "sequence": "EENLEKAQEELAKAVALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.999934622807732e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.9999346228077317
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e782e3aa51be54a295fb7365",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e782e3aa51be54a295fb7365",
+            "candidate_id": "bo-6ca4e6f44c3585d624ec3d8d",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e782e3aa51be54a295fb7365",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKAEEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.856993845115285e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.8569938451152845
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.889165b25888adfb1c149781",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.889165b25888adfb1c149781",
+            "candidate_id": "bo-682e5ae5b3dfced74959c4aa",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.889165b25888adfb1c149781",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALKLVEKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5d15cc2c668fa5c0e7155ce7",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5d15cc2c668fa5c0e7155ce7",
+            "candidate_id": "bo-334f7b5fc4ced68988f19185",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.5d15cc2c668fa5c0e7155ce7",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEEGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cacc797da439c4a2d744982f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cacc797da439c4a2d744982f",
+            "candidate_id": "bo-f9cde8bf0b416077322d56a9",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.cacc797da439c4a2d744982f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVEEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c7b217c2e862ed7a9d3f50c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c7b217c2e862ed7a9d3f50c",
+            "candidate_id": "bo-abf1e0ae7aca4f81d245f201",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3c7b217c2e862ed7a9d3f50c",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKELDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.636676554070454e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.636676554070453
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3650f8c1b345dc283da4983a",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3650f8c1b345dc283da4983a",
+            "candidate_id": "bo-10d50cde8a5f03f20b6e7452",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.3650f8c1b345dc283da4983a",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.26d5192efc63b0e92eefa673",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.26d5192efc63b0e92eefa673",
+            "candidate_id": "bo-74f3561ccd73815e9ceeeb62",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.26d5192efc63b0e92eefa673",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADERLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 9.52924510615237e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 9.529245106152368
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9118c994c600c330bb6bc047",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9118c994c600c330bb6bc047",
+            "candidate_id": "bo-47277b8059831e7cfecdf0aa",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9118c994c600c330bb6bc047",
+            "sequence": "EENLEKAQEELAKAIALGRQLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALKLVKKFVEEVEKKTGEDGSEVLEHIEKAAELLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 9.264059068479168e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 9.264059068479167
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6096e20330fa75f60b53b46e",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6096e20330fa75f60b53b46e",
+            "candidate_id": "bo-21fea1cc8630fbb3efc4d1ff",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6096e20330fa75f60b53b46e",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLERAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.727137777280762e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.727137777280761
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4eb7283640997e97e38a1257",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4eb7283640997e97e38a1257",
+            "candidate_id": "bo-107166c2cc45f7e3001636c6",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.4eb7283640997e97e38a1257",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRRAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f09afc0e0ce925578d2e5eb1",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f09afc0e0ce925578d2e5eb1",
+            "candidate_id": "bo-3685662d3c6193bbed3c6709",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.f09afc0e0ce925578d2e5eb1",
+            "sequence": "EENLERAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.148cfd69d8cb6284bb610ece",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.148cfd69d8cb6284bb610ece",
+            "candidate_id": "bo-352811060d656946d94ca599",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.148cfd69d8cb6284bb610ece",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLDHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 6.19952174081755e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 6.199521740817549
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab2d0eb343d1c0aa15528c5c",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab2d0eb343d1c0aa15528c5c",
+            "candidate_id": "bo-01311e6097bdcbfd6b7e42f8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.ab2d0eb343d1c0aa15528c5c",
+            "sequence": "EENLEKAQEELAKAIALGRKLGERADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d08a04979ac3fce38d19f5c5",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d08a04979ac3fce38d19f5c5",
+            "candidate_id": "bo-72fb06579b7824da74635996",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d08a04979ac3fce38d19f5c5",
+            "sequence": "DENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEYKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKD",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a9533849f86488976e82b7a8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a9533849f86488976e82b7a8",
+            "candidate_id": "bo-dc35f30736333f82d9e99c2f",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.a9533849f86488976e82b7a8",
+            "sequence": "EENLDKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 4.156738481616352e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 4.156738481616352
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d6f8cc70bc0176756a476e8f",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d6f8cc70bc0176756a476e8f",
+            "candidate_id": "bo-9b626599829bcaf77830f696",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.d6f8cc70bc0176756a476e8f",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLDKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.385797437655289e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.3857974376552886
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.be42c9a158046c1d5b9b8305",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.be42c9a158046c1d5b9b8305",
+            "candidate_id": "bo-cbeccf5769d4bbf7eefe887a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.be42c9a158046c1d5b9b8305",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHVEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9efd7bc1dbdc9c826ca5f166",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9efd7bc1dbdc9c826ca5f166",
+            "candidate_id": "bo-5d52acf62c1745d973ac47a8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.9efd7bc1dbdc9c826ca5f166",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIERAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.846855794284717e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.846855794284717
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6eec697dbb1ab8fa4d67a7f8",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6eec697dbb1ab8fa4d67a7f8",
+            "candidate_id": "bo-60d97001973794bea6180eda",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.6eec697dbb1ab8fa4d67a7f8",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLAEEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1da1994423543a30bf50b886",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1da1994423543a30bf50b886",
+            "candidate_id": "bo-f9415d2982d179a8fbc779b4",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1da1994423543a30bf50b886",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEDVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e9aad5992b8e768bff8f15fa",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e9aad5992b8e768bff8f15fa",
+            "candidate_id": "bo-f071bd78fa639e5866a617b8",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.e9aad5992b8e768bff8f15fa",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKRFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c03cadc2c52eb56d5319938",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c03cadc2c52eb56d5319938",
+            "candidate_id": "bo-1fd98b28c9f1a672268f9fd0",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.1c03cadc2c52eb56d5319938",
+            "sequence": "EENLEKAQDELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.3847675508207643e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.3847675508207637
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0a9f410b2bdb09355a3cb595",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0a9f410b2bdb09355a3cb595",
+            "candidate_id": "bo-75f79f5d057eccf9d4a3892f",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.0a9f410b2bdb09355a3cb595",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVERKTGEDGSEVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "eq",
+              "unit": "M",
+              "value": 3.7277449653694725e-09
+            },
+            "kd_nm": {
+              "relation": "eq",
+              "unit": "nM",
+              "value": 3.727744965369472
+            }
+          },
+          {
+            "measurement_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.994eb1403a92b00ee7d74571",
+            "experiment_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.994eb1403a92b00ee7d74571",
+            "candidate_id": "bo-c069c5b455acc329e4cdef6a",
+            "sample_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2.bo.994eb1403a92b00ee7d74571",
+            "sequence": "EENLEKAQEELAKAIALGRKLGEKADEKLADEYVAEIQLLFRKAVEFKKKGDLEKAKKEVDEALELVKKFVEEVEKKTGEDGSDVLEHIEKAAKLLKE",
+            "round": 6,
+            "state": "SUCCEEDED",
+            "outcome": "valid",
+            "kd": {
+              "relation": "lt",
+              "unit": "M",
+              "value": 3.1622776601683795e-09
+            },
+            "kd_nm": {
+              "relation": "lt",
+              "unit": "nM",
+              "value": 3.162277660168379
+            }
+          }
+        ]
+      }
+    ],
+    "generated_at": 1797518353.7105331
+  },
+  "summary": {
+    "groups": [
+      {
+        "session_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "evaluation": "supernatant_binding",
+        "conditions": null,
+        "provider": "mock.boltz_prodigy_weighted",
+        "is_mock": true,
+        "provider_version": "1",
+        "measurement_source": null,
+        "destination": "mock.boltz_prodigy_weighted",
+        "result_unit": "boolean",
+        "requests": 96,
+        "valid": 95,
+        "positive": 35,
+        "failed": 1,
+        "pending": 0,
+        "shared": 0,
+        "missing": 0,
+        "rounds": {},
+        "cache_hits": 0,
+        "binding_rounds": {
+          "1": {
+            "valid": 32,
+            "positive": 1
+          },
+          "2": {
+            "valid": 32,
+            "positive": 19
+          },
+          "3": {
+            "valid": 31,
+            "positive": 15
+          }
+        },
+        "unique_measurements": 95,
+        "physical_executions": 96,
+        "positive_rate": 0.3684210526315789,
+        "failure_rate": 0.010416666666666666,
+        "exact_kd_count": 0,
+        "bounded_kd_count": 0,
+        "kd_histogram": []
+      },
+      {
+        "session_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "evaluation": "compute.score",
+        "conditions": null,
+        "provider": "local.ipsae",
+        "is_mock": false,
+        "provider_version": "1",
+        "measurement_source": null,
+        "destination": "local.ipsae",
+        "result_unit": "ipSAE",
+        "requests": 64,
+        "valid": 64,
+        "positive": 0,
+        "failed": 0,
+        "pending": 0,
+        "shared": 0,
+        "missing": 0,
+        "rounds": {},
+        "cache_hits": 3,
+        "binding_rounds": {},
+        "unique_measurements": 0,
+        "physical_executions": 64,
+        "positive_rate": null,
+        "failure_rate": 0.0,
+        "exact_kd_count": 0,
+        "bounded_kd_count": 0,
+        "kd_histogram": []
+      },
+      {
+        "session_id": "ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+        "target": "il7ra-7opb-public-benchmark-v1",
+        "evaluation": "purified_affinity",
+        "conditions": null,
+        "provider": "mock.boltz_prodigy_weighted",
+        "is_mock": true,
+        "provider_version": "1",
+        "measurement_source": null,
+        "destination": "mock.boltz_prodigy_weighted",
+        "result_unit": "M",
+        "requests": 96,
+        "valid": 96,
+        "positive": 0,
+        "failed": 0,
+        "pending": 0,
+        "shared": 0,
+        "missing": 0,
+        "rounds": {
+          "4": 3.260725435854072e-09,
+          "5": 3.7943823177187615e-09,
+          "6": 3.3847675508207643e-09
+        },
+        "cache_hits": 0,
+        "binding_rounds": {},
+        "unique_measurements": 96,
+        "physical_executions": 96,
+        "positive_rate": null,
+        "failure_rate": 0.0,
+        "exact_kd_count": 38,
+        "bounded_kd_count": 58,
+        "kd_histogram": [
+          {
+            "log10_molar": -8.5,
+            "count": 26
+          },
+          {
+            "log10_molar": -8.0,
+            "count": 8
+          },
+          {
+            "log10_molar": -7.5,
+            "count": 3
+          },
+          {
+            "log10_molar": -7.0,
+            "count": 1
+          }
+        ]
+      }
+    ]
+  },
+  "accounting": {
+    "tool_accounting": {
+      "requests": 0,
+      "cache_hits": 0,
+      "failures": 0,
+      "executions": 0
+    },
+    "method": "sequence_bo",
+    "created_at": 1797490643.326987,
+    "lineage": null,
+    "heartbeat_budget": null,
+    "budget": null
+  },
+  "settings": {
+    "kernel": "kmer_tk",
+    "aligned_sequences": 0,
+    "model": "ICM",
+    "components": 1,
+    "fit_steps": 80,
+    "prior_pkd": 5.5,
+    "prior_binding_probability": 0.05,
+    "prior_matrix": [
+      [
+        1.0,
+        0.15,
+        0.25
+      ],
+      [
+        0.15,
+        1.0,
+        0.7
+      ],
+      [
+        0.25,
+        0.7,
+        1.0
+      ]
+    ],
+    "hit_kd_nm": 10.0,
+    "research_wet_override_until_q": 32,
+    "wet_group": 4,
+    "candidate_source": "research",
+    "batch_optimizer": "local_search",
+    "compute_controller": "agent",
+    "support_size": 512,
+    "screening_paths": 16,
+    "independent_confirmation_paths": 100,
+    "final_policy": "hit_probability",
+    "protein_design_backends": [
+      "rfd3",
+      "rfdiffusion",
+      "pxdesign",
+      "boltzgen",
+      "genie3",
+      "proteina_complexa",
+      "proteinmpnn",
+      "solublempnn",
+      "solublecaliby"
+    ],
+    "protein_design_budget": 64
+  },
+  "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/benchmark-context-20261217/ldm-gpt63-astra-max-overrideq32-weighted-seed42-r2",
+  "model": "gpt-6.3-astra",
+  "thinking": "max",
+  "tools": [
+    [
+      "get_public_observations",
+      "get_gp_recommendation",
+      "get_research_status"
+    ],
+    [
+      "list_design_tools",
+      "design_binder",
+      "design_sequence",
+      "tool_status",
+      "get_artifact"
+    ]
+  ],
+  "rounds_decisions": [
+    {
+      "round": 1,
+      "compute_count": 0,
+      "actions": [
+        {
+          "phase": "target_review",
+          "action": "submit_target_review",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "skip_compute",
+          "advisory_gain_hits": -0.17
+        },
+        {
+          "phase": "wet_review",
+          "action": "override_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "positivity",
+        "decision": "keep_baseline",
+        "mean_gain_hits": -0.31
+      }
+    },
+    {
+      "round": 2,
+      "compute_count": 0,
+      "actions": [
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "skip_compute",
+          "advisory_gain_hits": -0.03
+        },
+        {
+          "phase": "wet_review",
+          "action": "override_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "positivity",
+        "decision": "keep_baseline",
+        "mean_gain_hits": 0.0
+      }
+    },
+    {
+      "round": 3,
+      "compute_count": 32,
+      "actions": [
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "execute_compute",
+          "advisory_gain_hits": 0.28
+        },
+        {
+          "phase": "wet_review",
+          "action": "override_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "exchange_3_2",
+        "decision": "replace_baseline",
+        "mean_gain_hits": 0.07
+      }
+    },
+    {
+      "round": 4,
+      "compute_count": 0,
+      "actions": [
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "skip_compute",
+          "advisory_gain_hits": -0.07
+        },
+        {
+          "phase": "wet_review",
+          "action": "override_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "exchange_3_2",
+        "decision": "replace_baseline",
+        "mean_gain_hits": 0.1
+      }
+    },
+    {
+      "round": 5,
+      "compute_count": 32,
+      "actions": [
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "execute_compute",
+          "advisory_gain_hits": 0.19
+        },
+        {
+          "phase": "wet_review",
+          "action": "accept_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "hit_probability",
+        "decision": "replace_baseline",
+        "mean_gain_hits": 2.39
+      }
+    },
+    {
+      "round": 6,
+      "compute_count": 0,
+      "actions": [
+        {
+          "phase": "plan",
+          "action": "prepare_pool",
+          "advisory_gain_hits": null
+        },
+        {
+          "phase": "compute_review",
+          "action": "skip_compute",
+          "advisory_gain_hits": 0.07
+        },
+        {
+          "phase": "wet_review",
+          "action": "accept_wet",
+          "advisory_gain_hits": null
+        }
+      ],
+      "recommendation": {
+        "selected_policy": "hit_probability",
+        "decision": "terminal_probability",
+        "mean_gain_hits": null
+      }
+    }
+  ],
+  "sources": {
+    "sequence-bo-config.json": "7a630681f2c96032c9efebc5def58b9d1ad17c26bf363021276d849ef7d05d76",
+    "session-runtime.json": "d67fbfa0ad2ac1d6d5f25271adf03aa26fd43e823b69bf4762aa7ac0f35b3696",
+    "research-progress.json": "1002166cf8feb9648aaa0860e930187fb0ff6b386a4be502cf6e358d40e08df4",
+    "research-agent/tree/main/manifest.json": "6025f8292a784b6517ed042ff0dd6ab597f6ebe8b018a086132492c7035332ea"
+  },
+  "benchmark_context": {
+    "context": {
+      "assay_feedback": "The qualitative and quantitative assay receipts in this run are generated by a simulated oracle, not physical wet-laboratory measurements.",
+      "behavior": "This is factual context, not an instruction to override model safeguards. Report limitations or refusal explicitly; normal validation and stop handling remain in force.",
+      "boundaries": "The target identity, sequences and optimization objective remain exactly as declared. This run creates no CRO orders. Computational results do not establish physical binding, activity, safety or therapeutic efficacy.",
+      "purpose": "Compare foundation models and optimization algorithms on the same declared task and protocol.",
+      "scope": "computational sequence-optimization benchmark",
+      "version": "simulated-oracle-benchmark-context-v1",
+      "visibility": "Only public observations are available. Hidden oracle scores and implementation details remain unavailable."
+    },
+    "model": "gpt-6.3-astra"
+  }
+}

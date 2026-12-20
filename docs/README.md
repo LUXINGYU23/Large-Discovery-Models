@@ -6,6 +6,9 @@ technical and operational contracts.
 
 ## Where to put documents
 
+See [source, configuration and artifact versioning](repository-artifact-policy.md)
+for what belongs in Git, what stays in local run storage, and the current Minibinder cleanup inventory.
+
 Start drafts, temporary analyses, rendering scripts, intermediate files and
 one-off exports in `tmp/<topic>/` at the repository root. Move material into
 `docs/` once the team confirms it needs ongoing maintenance or archival.
@@ -67,6 +70,7 @@ directories. Published guides should link to files available in a fresh checkout
 
 ### Minibinder
 
+- [Weighted three-conformer multiview comparison](reports/minibinder/minibinder-multiview-analysis-20261217.md): affinity quantiles, threshold curves, batch quality, successful-sequence diversity and compute usage.
 - [Research loop integration and acceptance](reports/minibinder/minibinder-research-loop-report.md)
 - [Purified hit rollout](reports/minibinder/minibinder-purified-hit-rollout-report.md)
 - [Portfolio rollout](reports/minibinder/minibinder-portfolio-rollout-report.md)

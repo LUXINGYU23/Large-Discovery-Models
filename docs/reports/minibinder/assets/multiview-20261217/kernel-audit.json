@@ -1,0 +1,1293 @@
+{
+  "audited_at": "2026-12-17T08:36:45.888937+00:00",
+  "provenance": "Retrospective read-only audit, not metadata recorded at historical launch.",
+  "sessions": [
+    {
+      "label": "BO C32 (100 nM)",
+      "session_id": "gp-icm-c32-hit01-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/minibinder-c32-hit01-seed42-20261211/gp-icm-c32-hit01-seed42",
+      "group": "historical",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-c32-hit01-seed42-20261211/gp-icm-c32-hit01-seed42/sequence-bo-config.json": "c6569a39bfaff55d51ab4b7b4f3337cf1376124173f47f22f136078f4a61d2b5",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-c32-hit01-seed42-20261211/manifest.json": "699fadb01b6489d66546cffe8815f0cae627e4eb3a92a30966e0a05731dba3b7",
+        "/Aidata/shared/ldm/antibody-poc/services/ldm-hub/features.json": "aabb26d3d995e84604b09fb3d2349693ccbff561dbb8f6149756e597b81e7cc8",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-c32-hit01-seed42-20261211/gp-icm-c32-hit01-seed42/sequence-bo-progress.json": "2ea47363500e551d96b8bf08ca16245a26331f9a4ac816f5b4cf5e1f0335ea07"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 64,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 6.0,
+        "prior_binding_probability": 0.1,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 100.0
+      },
+      "feature_provenance": "Declared feature input re-read at audit; input itself is not an immutable launch snapshot.",
+      "recorded_feature_mapping_count": 64,
+      "final_sequence_domain": {
+        "sequences": 266,
+        "aligned": 64,
+        "families": 64,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 235,
+        "aligned": 33,
+        "families": 33,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 64,
+            "families": 64,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 22,
+            "families": 22,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 96,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 46,
+            "families": 46,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 32,
+            "families": 32,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 48,
+            "families": 48,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 2,
+            "families": 2,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 32,
+            "families": 32,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 20,
+            "families": 20,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "BO portfolio (100 nM)",
+      "session_id": "gp-icm-portfolio-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/minibinder-portfolio-seed42-20261211/gp-icm-portfolio-seed42",
+      "group": "historical",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-portfolio-seed42-20261211/gp-icm-portfolio-seed42/sequence-bo-config.json": "ad20be4b4e4afd3704f3e5a4fbe8d84842ac2ba37de49bea04d3afdc011f5461",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-portfolio-seed42-20261211/manifest.json": "fd993b74769782ef12fe02e802601e5049649ce9cd2036252fbe53dd43ebe5fd",
+        "/Aidata/shared/ldm/antibody-poc/services/ldm-hub/features.json": "aabb26d3d995e84604b09fb3d2349693ccbff561dbb8f6149756e597b81e7cc8",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-portfolio-seed42-20261211/gp-icm-portfolio-seed42/sequence-bo-progress.json": "f3f4c4ef97f0d1a0c6f1412950b8e23f188006319c2e6b450fba950bce6e88d7"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 64,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 6.0,
+        "prior_binding_probability": 0.1,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 100.0
+      },
+      "feature_provenance": "Declared feature input re-read at audit; input itself is not an immutable launch snapshot.",
+      "recorded_feature_mapping_count": 3262,
+      "final_sequence_domain": {
+        "sequences": 508,
+        "aligned": 149,
+        "families": 64,
+        "distinct_TK_pairs": 1998
+      },
+      "final_observed_training_sequences": {
+        "sequences": 464,
+        "aligned": 105,
+        "families": 24,
+        "distinct_TK_pairs": 1915
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 95,
+            "families": 64,
+            "distinct_TK_pairs": 190
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 1,
+            "families": 1,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 68,
+            "families": 64,
+            "distinct_TK_pairs": 10
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 4,
+            "families": 1,
+            "distinct_TK_pairs": 6
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 50,
+            "families": 8,
+            "distinct_TK_pairs": 747
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 192,
+            "aligned": 75,
+            "families": 21,
+            "distinct_TK_pairs": 754
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 94,
+            "families": 20,
+            "distinct_TK_pairs": 2495
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 2,
+            "families": 1,
+            "distinct_TK_pairs": 1
+          },
+          "calls": {
+            "sequences": 128,
+            "aligned": 26,
+            "families": 5,
+            "distinct_TK_pairs": 177
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 38,
+            "families": 13,
+            "distinct_TK_pairs": 202
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 18,
+            "families": 9,
+            "distinct_TK_pairs": 45
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "LDM DeepSeek R5 (100 nM)",
+      "session_id": "ldm-research-gp-seed42-r5",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-seed42-20261212-r5/ldm-research-gp-seed42-r5",
+      "group": "historical",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-seed42-20261212-r5/ldm-research-gp-seed42-r5/sequence-bo-config.json": "67b730e934dd88e87b714386e6ae260d758eda4bf8252528a92b82af5cb84ef4",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-seed42-20261212-r5/manifest.json": "a7f81652597bd362daeac57a4508784b9d4e196a5affa7b90f35b9061fbfaa91",
+        "/Aidata/shared/ldm/antibody-poc/services/ldm-hub/features.json": "aabb26d3d995e84604b09fb3d2349693ccbff561dbb8f6149756e597b81e7cc8",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-seed42-20261212-r5/ldm-research-gp-seed42-r5/research-progress.json": "e91801dd6d5d7bb86edd4fa737c1758e52ebab065d5dc79e327992aa118dad59"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 64,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 6.0,
+        "prior_binding_probability": 0.1,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 100.0
+      },
+      "feature_provenance": "Declared feature input re-read at audit; input itself is not an immutable launch snapshot.",
+      "recorded_feature_mapping_count": 64,
+      "final_sequence_domain": {
+        "sequences": 315,
+        "aligned": 64,
+        "families": 64,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 251,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "LDM DeepSeek one-step (100 nM)",
+      "session_id": "ldm-research-gp-onestep-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-onestep-seed42-20261213/ldm-research-gp-onestep-seed42",
+      "group": "historical",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-onestep-seed42-20261213/ldm-research-gp-onestep-seed42/sequence-bo-config.json": "6b68c72d6ba66027b25485d27f9db4522d119fa96ed3b6141f60a2fad41ef9cd",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-onestep-seed42-20261213/manifest.json": "040221e8814df7baa5a4ccbe72601b4516c82b02bda03f0662e7acbe462b5ca5",
+        "/Aidata/shared/ldm/antibody-poc/services/ldm-hub/features.json": "aabb26d3d995e84604b09fb3d2349693ccbff561dbb8f6149756e597b81e7cc8",
+        "/Aidata/shared/ldm/antibody-poc/runs/minibinder-research-onestep-seed42-20261213/ldm-research-gp-onestep-seed42/research-progress.json": "8d1cda1aef18767daec7652a79cb1fe24ff7bc0c5ec5702287dff62d4fac1aaa"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 64,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 6.0,
+        "prior_binding_probability": 0.1,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 100.0
+      },
+      "feature_provenance": "Declared feature input re-read at audit; input itself is not an immutable launch snapshot.",
+      "recorded_feature_mapping_count": 64,
+      "final_sequence_domain": {
+        "sequences": 286,
+        "aligned": 64,
+        "families": 64,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 236,
+        "aligned": 14,
+        "families": 14,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 22,
+            "families": 22,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 10,
+            "families": 10,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 13,
+            "families": 13,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "pure-deepseek-boltz-prodigy-weighted-seed42",
+      "session_id": "pure-deepseek-boltz-prodigy-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/session-branch-20261215/hub/sessions/pure-deepseek-boltz-prodigy-weighted-seed42",
+      "group": "current",
+      "sources": {},
+      "configured_kernel": null,
+      "effective_kernel": "not_applicable_no_GP",
+      "representation": null
+    },
+    {
+      "label": "ldm-research-boltz-prodigy-weighted-seed42",
+      "session_id": "ldm-research-boltz-prodigy-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/ldm-weighted-deepseek-20261216/ldm-research-boltz-prodigy-weighted-seed42",
+      "group": "current",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-weighted-deepseek-20261216/ldm-research-boltz-prodigy-weighted-seed42/sequence-bo-config.json": "df930167ecbc94a8470a93501c2ffdffd7c50713beda0dc372b86545ce97c95e",
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-weighted-deepseek-20261216/ldm-research-boltz-prodigy-weighted-seed42/session-runtime.json": "e6b3997bb319e9881ac4f2bafb8620ab2b643907578f67e0eaefc1d0db2c98e5",
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-weighted-deepseek-20261216/ldm-research-boltz-prodigy-weighted-seed42/research-progress.json": "19c9ab7a7f582ea4c4a64262f2ff6f26acc0f11ecd69e888d43e910c2ad09fd0"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 0,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 5.5,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 10.0
+      },
+      "recorded_feature_mapping_count": 0,
+      "final_sequence_domain": {
+        "sequences": 370,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 325,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "pure-gpt63-astra-max-weighted-seed42",
+      "session_id": "pure-gpt63-astra-max-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/astra63-weighted-20261216/pure-gpt63-astra-max-weighted-seed42",
+      "group": "current",
+      "sources": {},
+      "configured_kernel": null,
+      "effective_kernel": "not_applicable_no_GP",
+      "representation": null
+    },
+    {
+      "label": "ldm-gpt63-astra-max-weighted-seed42",
+      "session_id": "ldm-gpt63-astra-max-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/ldm-astra63-weighted-20261216/ldm-gpt63-astra-max-weighted-seed42",
+      "group": "current",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-astra63-weighted-20261216/ldm-gpt63-astra-max-weighted-seed42/sequence-bo-config.json": "90a6641e3949c8567e96b65b17db3150e5140fa8eee9ec4d7e1c98686f7444f2",
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-astra63-weighted-20261216/ldm-gpt63-astra-max-weighted-seed42/session-runtime.json": "6633fd597d88dcab1e8c3b02d7a2859b5f0e8f1a879018ad13dfaf8021ded2c4",
+        "/Aidata/shared/ldm/antibody-poc/runs/ldm-astra63-weighted-20261216/ldm-gpt63-astra-max-weighted-seed42/research-progress.json": "44d73890e1b19a5ddc005e52917bcc09666aa7032e8c5a9e7997a093ae16122d"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 0,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 5.5,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 10.0
+      },
+      "recorded_feature_mapping_count": 0,
+      "final_sequence_domain": {
+        "sequences": 283,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 223,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    },
+    {
+      "label": "bo-portfolio-weighted-seed42",
+      "session_id": "bo-portfolio-weighted-seed42",
+      "run_dir": "/Aidata/shared/ldm/antibody-poc/runs/override-bo-20261217/bo-portfolio-weighted-seed42",
+      "group": "current",
+      "sources": {
+        "/Aidata/shared/ldm/antibody-poc/runs/override-bo-20261217/bo-portfolio-weighted-seed42/sequence-bo-config.json": "8d88fe3ed958d2cb5789fbaeaf4bca9bda9bdbbd5602472d1b8261934dda9b39",
+        "/Aidata/shared/ldm/antibody-poc/runs/override-bo-20261217/bo-portfolio-weighted-seed42/sequence-bo-progress.json": "ed0f7fe02349186da2e5f7fdc7718832b854533be095bcdc1b142d8ffdbc8a5f"
+      },
+      "configuration": {
+        "kernel": "kmer_tk",
+        "aligned_sequences": 0,
+        "model": "ICM",
+        "components": 1,
+        "fit_steps": 80,
+        "prior_pkd": 5.5,
+        "prior_binding_probability": 0.05,
+        "prior_matrix": [
+          [
+            1.0,
+            0.15,
+            0.25
+          ],
+          [
+            0.15,
+            1.0,
+            0.7
+          ],
+          [
+            0.25,
+            0.7,
+            1.0
+          ]
+        ],
+        "hit_kd_nm": 10.0
+      },
+      "recorded_feature_mapping_count": 0,
+      "final_sequence_domain": {
+        "sequences": 310,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "final_observed_training_sequences": {
+        "sequences": 256,
+        "aligned": 0,
+        "families": 0,
+        "distinct_TK_pairs": 0
+      },
+      "interpretation_limit": "Coverage reconstructed from public state and feature mappings; historical encoded covariance matrices were not saved. Candidate-only coverage does not establish an identical whole-GP kernel when inducing/reference sequences are aligned.",
+      "rounds": [
+        {
+          "round": 1,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 2,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 3,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 64,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 4,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 5,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        },
+        {
+          "round": 6,
+          "support": {
+            "sequences": 512,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "wet": {
+            "sequences": 32,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          },
+          "calls": {
+            "sequences": 0,
+            "aligned": 0,
+            "families": 0,
+            "distinct_TK_pairs": 0
+          }
+        }
+      ]
+    }
+  ]
+}

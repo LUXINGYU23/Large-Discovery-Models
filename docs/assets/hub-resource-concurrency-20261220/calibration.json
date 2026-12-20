@@ -1,0 +1,347 @@
+{
+  "concurrency": 8,
+  "memory_mib_per_worker": 8192,
+  "host_memory_mib_per_worker": 7605,
+  "results": [
+    {
+      "concurrency": 1,
+      "seconds": 1082.472513792105,
+      "throughput_per_hour": 26.605756389239094,
+      "peak_gpu_mib": 6377,
+      "mean_utilization": 15.105337078651685,
+      "peak_worker_gpu_mib": 4148,
+      "peak_worker_rss_mib": 5055.3984375,
+      "completed": [
+        {
+          "case": 0,
+          "seconds": 140.45532759511843,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 1,
+          "seconds": 128.93794174399227,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 2,
+          "seconds": 130.37412107829005,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 3,
+          "seconds": 133.20867494912818,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 4,
+          "seconds": 136.92592531768605,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 5,
+          "seconds": 122.38647648598999,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 6,
+          "seconds": 134.27420895686373,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 7,
+          "seconds": 151.05226823687553,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        }
+      ],
+      "safe": true
+    },
+    {
+      "concurrency": 2,
+      "seconds": 627.7752633807249,
+      "throughput_per_hour": 45.876289939977696,
+      "peak_gpu_mib": 8273,
+      "mean_utilization": 28.495238095238093,
+      "peak_worker_gpu_mib": 4148,
+      "peak_worker_rss_mib": 5065.3046875,
+      "completed": [
+        {
+          "case": 0,
+          "seconds": 149.47807961609215,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 1,
+          "seconds": 149.47713294718415,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 2,
+          "seconds": 156.4936196920462,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 3,
+          "seconds": 156.49287855718285,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 4,
+          "seconds": 164.03872238565236,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 5,
+          "seconds": 164.03801907319576,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 7,
+          "seconds": 144.72861063107848,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 6,
+          "seconds": 154.56788101093844,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        }
+      ],
+      "safe": true
+    },
+    {
+      "concurrency": 4,
+      "seconds": 355.64131022710353,
+      "throughput_per_hour": 80.98046872453892,
+      "peak_gpu_mib": 15074,
+      "mean_utilization": 49.10344827586207,
+      "peak_worker_gpu_mib": 4148,
+      "peak_worker_rss_mib": 5069.39453125,
+      "completed": [
+        {
+          "case": 0,
+          "seconds": 154.73504059994593,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 1,
+          "seconds": 187.65231928694993,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 2,
+          "seconds": 189.5697834333405,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 3,
+          "seconds": 189.5690353224054,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 4,
+          "seconds": 156.96554712112993,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 5,
+          "seconds": 144.51452771713957,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 6,
+          "seconds": 151.5448587257415,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 7,
+          "seconds": 163.45254399674013,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        }
+      ],
+      "safe": true
+    },
+    {
+      "concurrency": 6,
+      "seconds": 321.01035961695015,
+      "throughput_per_hour": 89.71673074465878,
+      "peak_gpu_mib": 22999,
+      "mean_utilization": 54.39170506912443,
+      "peak_worker_gpu_mib": 4148,
+      "peak_worker_rss_mib": 5048.85546875,
+      "completed": [
+        {
+          "case": 1,
+          "seconds": 163.37422463390976,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 5,
+          "seconds": 173.31423910101876,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 0,
+          "seconds": 186.09334962721914,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 2,
+          "seconds": 200.05123390629888,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 4,
+          "seconds": 205.6597500941716,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 3,
+          "seconds": 214.05994617100805,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 6,
+          "seconds": 145.5068821068853,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 7,
+          "seconds": 145.41592998895794,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        }
+      ],
+      "safe": true
+    },
+    {
+      "concurrency": 8,
+      "seconds": 268.21608337713405,
+      "throughput_per_hour": 107.37611122113364,
+      "peak_gpu_mib": 31242,
+      "mean_utilization": 68.16666666666667,
+      "peak_worker_gpu_mib": 4148,
+      "peak_worker_rss_mib": 5064.83203125,
+      "completed": [
+        {
+          "case": 0,
+          "seconds": 209.15531216887757,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 2,
+          "seconds": 210.54108881112188,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 1,
+          "seconds": 223.51234153704718,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 3,
+          "seconds": 234.0506396801211,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 6,
+          "seconds": 260.8784938971512,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 4,
+          "seconds": 263.6581714232452,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 5,
+          "seconds": 265.0325901308097,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        },
+        {
+          "case": 7,
+          "seconds": 266.4152247910388,
+          "code": 0,
+          "failure": null,
+          "measurement_matches": true
+        }
+      ],
+      "safe": true
+    }
+  ]
+}

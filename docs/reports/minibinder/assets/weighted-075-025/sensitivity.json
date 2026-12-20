@@ -1,0 +1,32 @@
+{
+  "source": "/Aidata/shared/ldm/antibody-poc/runs/session-branch-20261215/hub/oracle-private/artifacts/boltz-worst",
+  "created_epoch": 1797656343.3515186,
+  "scope": "All existing valid cached ensembles; selected historical designs, not a random or session-matched evaluation.",
+  "old_weights": [
+    0.6,
+    0.3,
+    0.1
+  ],
+  "trial_weights": [
+    0.75,
+    0.25,
+    0
+  ],
+  "old": {
+    "n": 1218,
+    "median_kd_nm": 8.05350864108912,
+    "hit_10nm": 624,
+    "hit_100nm": 839,
+    "expected_binding_probability": 0.5814740603371266
+  },
+  "trial": {
+    "n": 1218,
+    "median_kd_nm": 17.038518979703774,
+    "hit_10nm": 553,
+    "hit_100nm": 749,
+    "expected_binding_probability": 0.5272175677513008
+  },
+  "excluded": 0,
+  "median_kd_ratio": 1.6612439602356561,
+  "new_physical_requests": 0
+}

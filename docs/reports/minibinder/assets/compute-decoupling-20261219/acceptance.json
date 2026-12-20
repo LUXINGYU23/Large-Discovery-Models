@@ -1,0 +1,57 @@
+{
+  "status": "passed",
+  "seconds": 4.8981273411773145,
+  "structure_id": "0006cf0e74a29eae9a49b5341b4b11862a112d30fa978ed00de3f16edf2cfaae",
+  "source_public_structure": "/Aidata/shared/ldm/antibody-poc/services/ldm-hub/data/compute/artifacts/esmfold2/0006cf0e74a29eae9a49b5341b4b11862a112d30fa978ed00de3f16edf2cfaae/attempt-md3y1vq1/prediction/model.cif",
+  "score_protocol": "esmfold2-prodigy-pkd-v1",
+  "compute_score": 11.318758762624412,
+  "unit": "pKd",
+  "affinity": {
+    "delta_g_kcal_mol": -15.4,
+    "kd_molar": 4.8e-12,
+    "method": "prodigy",
+    "temperature_c": 25.0,
+    "version": "2.5.1"
+  },
+  "ipsae": {
+    "target_to_binder": {
+      "ipSAE": 0.0,
+      "LIS": 0.0,
+      "pDockQ": 0.1632,
+      "pDockQ2": 0.0103,
+      "chain_1_contact_residues": 0,
+      "chain_2_contact_residues": 0,
+      "chain_1": "A",
+      "chain_2": "B"
+    },
+    "binder_to_target": {
+      "ipSAE": 0.0,
+      "LIS": 0.0,
+      "pDockQ": 0.1632,
+      "pDockQ2": 0.01,
+      "chain_1_contact_residues": 0,
+      "chain_2_contact_residues": 0,
+      "chain_1": "B",
+      "chain_2": "A"
+    },
+    "max": {
+      "ipSAE": 0.0,
+      "LIS": 0.0,
+      "pDockQ": 0.1632,
+      "pDockQ2": 0.0103,
+      "chain_1_contact_residues": 0,
+      "chain_2_contact_residues": 0,
+      "chain_1": "A",
+      "chain_2": "B"
+    }
+  },
+  "hub_requests": 0,
+  "gpu_predictions": 0,
+  "hidden_oracle_reads": 0,
+  "cache_reuse_verified": true,
+  "tested_source_sha256": {
+    "tasks\\minibinder\\structure_provider.py": "746424b517930c8d5a7b2cc700d4d608bc2d02537ebecaeadfe24b3c05eb4680",
+    "tasks\\minibinder\\structure_artifacts.py": "cb3b07d061cc343d69e382bcd3493d2b0cb86d6da74897a600c7c8db938aab90",
+    "tasks\\minibinder\\repro\\accept_affinity_compute.py": "95a7e6f4ff84ab9012f4401ec8b292de6513f654b2575116205d623de391e309"
+  }
+}

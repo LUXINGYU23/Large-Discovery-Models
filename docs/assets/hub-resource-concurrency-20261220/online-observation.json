@@ -1,0 +1,302 @@
+{
+  "started": 1797701782.4940455,
+  "finished": 1797703583.2443683,
+  "seconds": 1800.750322818756,
+  "samples": 177,
+  "poll_errors": [],
+  "telemetry_stale_samples": 0,
+  "device_samples": {
+    "6": {
+      "peak_used_mib": 59113,
+      "minimum_free_mib": 38758,
+      "mean_utilization": 43.22598870056497
+    },
+    "7": {
+      "peak_used_mib": 27269,
+      "minimum_free_mib": 70602,
+      "mean_utilization": 88.2090395480226
+    }
+  },
+  "peak_pool_leases": {
+    "boltz": 8,
+    "fold": 6,
+    "design": 0,
+    "cpu": 0
+  },
+  "outcomes": [
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "evaluation": "compute.score",
+      "state": "SUCCEEDED",
+      "count": 30
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "evaluation": "purified_affinity",
+      "state": "RUNNING",
+      "count": 4
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "evaluation": "purified_affinity",
+      "state": "SUCCEEDED",
+      "count": 28
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "evaluation": "supernatant_binding",
+      "state": "FAILED",
+      "count": 11
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "evaluation": "supernatant_binding",
+      "state": "SUCCEEDED",
+      "count": 18
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "evaluation": "compute.score",
+      "state": "SUCCEEDED",
+      "count": 32
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "evaluation": "supernatant_binding",
+      "state": "SUCCEEDED",
+      "count": 24
+    }
+  ],
+  "successful_physical_jobs": {
+    "mock.boltz_prodigy_weighted": 70,
+    "local.esmfold2_prodigy": 62
+  },
+  "failure_causes": {
+    "prodigy_missing_delta_g": 11
+  },
+  "latest_session_metrics": [
+    {
+      "session_id": "bo-gated4-affinity075-seed42",
+      "queued": 0,
+      "running": 4,
+      "oldest_wait_seconds": 0,
+      "completed_physical_last_hour": 60
+    },
+    {
+      "session_id": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "queued": 0,
+      "running": 0,
+      "oldest_wait_seconds": 0,
+      "completed_physical_last_hour": 19
+    },
+    {
+      "session_id": "pure-deepseek-affinity075-seed42",
+      "queued": 0,
+      "running": 0,
+      "oldest_wait_seconds": 0,
+      "completed_physical_last_hour": 56
+    }
+  ],
+  "dispatch_order": [
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701782.5028443
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701782.5722098
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701782.649075
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701782.712117
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701782.7774765
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701782.8523076
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701782.9194894
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701782.9833982
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701783.0415306
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701783.108497
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701783.17083
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701783.231393
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701783.2892625
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701783.3492572
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701908.2416666
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701934.0554454
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701934.1129856
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701934.1710482
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701962.9169798
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701965.1552756
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797701966.5302813
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797701998.602707
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702004.5434048
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702004.597264
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702004.6458151
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702012.6965365
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702014.7527692
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702025.247473
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702032.7829762
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702034.5976543
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702035.2481935
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702049.4452982
+    },
+    {
+      "session": "pure-deepseek-affinity075-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702050.675891
+    },
+    {
+      "session": "ldm-deepseek-gated4-affinity075-sync-seed42",
+      "provider": "mock.boltz_prodigy_weighted",
+      "started": 1797702050.9519687
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702075.0716023
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702075.114208
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702075.1589055
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702102.4065976
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702104.1294932
+    },
+    {
+      "session": "bo-gated4-affinity075-seed42",
+      "provider": "local.esmfold2_prodigy",
+      "started": 1797702104.8162684
+    }
+  ]
+}

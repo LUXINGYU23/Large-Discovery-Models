@@ -1,0 +1,9 @@
+{
+  "original_five_metrics_unchanged": true,
+  "complete_sessions": 6,
+  "purified_measurements": 576,
+  "new_variant_hits10": 84,
+  "new_variant_hit_clusters90": 1,
+  "all_new_batches_32": true,
+  "real_evaluation_requests": 0
+}

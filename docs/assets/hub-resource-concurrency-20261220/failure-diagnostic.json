@@ -1,0 +1,11 @@
+{
+  "experiment_id": "ldm-deepseek-gated4-affinity075-sync-seed42.bo.44920f76f51e441c46932052",
+  "seed": 43,
+  "returncode": 0,
+  "diagnostic_lines": [
+    "Error processing model: No contacts found for selection"
+  ],
+  "has_predicted_affinity": false,
+  "structure_reused": true,
+  "new_hub_requests": 0
+}

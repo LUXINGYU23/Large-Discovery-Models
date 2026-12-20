@@ -80,6 +80,8 @@ ldm-hub sessions stop experiment-a
 
 预算默认每 session 最多 32 次模型请求，每次最多 4096 输出 token，累计墙钟 2700 秒，每研究 turn 600 秒。配置项分别为 `max_provider_calls`、`max_output_tokens`、`wall_time_seconds`、`turn_seconds`。总调用额度按计划轮数均分，为后续反馈迭代保留额度；可用 `max_calls_per_turn` 限制单个研究 turn，用 `tool_budgets` 配置工具调用次数。多分支研究需要为主 Agent 和各分支预留调用，默认额度不保证任意计划完成。
 
+Vertex Gemini 可用 `wire_api=chat_completions`、`provider_auth=google_api_key` 接入同一 Harness；默认仍为 Responses 与 Bearer。H20 配置、网络代理及工具签名验收见 [Vertex Gemini 接入说明](vertex-gemini-integration.md)。
+
 调用前持久化授权；新的 provider 请求（包括使用新请求编号的重试）计入预算，同一授权编号和内容的重复校验不重复扣减。恢复不重置开始时间或调用数量。额度到期保留记录，不自动转为脚本或随机候选。计算工具对快速返回合并等待最多两秒，较慢任务仍返回任务编号并异步查询。
 
 ```bash
@@ -508,3 +510,110 @@ Minibinder 新增 `design_binder` 和 `design_sequence`，仍经
 
 部署 profile、原生模型兼容性及真实验收记录见
 [蛋白设计工具指南](../tasks/minibinder/protein_tools/README.md)。未安装或未验收的后端不能仅因出现在 catalog 中就宣称已调通。
+
+## Boltz 多构象隐藏评分与并发
+
+`mock.boltz_prodigy_worst` 为上清和纯化提供独立隐藏后端。相同靶点和候选分别用
+Boltz-2 的固定种子 19、43、101 预测三个复合物，不使用设计姿势、模板或远程 MSA。
+每份结构校验 A/B 链序列后分别运行 PRODIGY，以最大的 Kd（最弱结合）作为共同隐藏参考。
+任一构象失败均使该次评估失败，不丢弃失败构象后聚合；重试可复用已经成功的阶段。
+上清继续使用 100–10 nM 的对数概率窗口，纯化继续使用 pKd 噪声和检测界限。
+模型、结构、原始分只保存在私有 oracle 目录，公开回执仅含相应实验测量。
+
+路由与安装配置分别见 [路由模板](../config/hub/boltz-prodigy-worst.example.json) 和
+[profile 模板](../config/hub/boltz-oracle-profile.example.json)。模板须填写已确认靶点序列和本机路径。
+它与 `mock.prodigy` 是不同评分协议；不能混合解释为同一 oracle 下的方法优劣。
+
+未启用资源调度时，Hub 的 `serve --oracle-workers N` 控制私有评分子进程并发，
+默认1；Python入口对应 `running(..., oracle_workers=N)`。该旧模式按profile的
+`gpu_pool`对每张卡加独占锁。一条候选的三个种子仍串行完成。
+
+启用 `--resource-config` 后，由Hub统一分配GPU和资源租约，按session轮转并
+同时检查显存、worker名额、CPU及主机内存。私有执行器上限也从资源配置推导，
+不再被旧的 `oracle_workers` 参数限制。Boltz可配置共享同卡，设计池仍独占；
+公开ESMFold2常驻池保留独立容量。每次实际启动前复核资源，不依赖显存除法推断安全并发。
+2026-12-20的H20实测选择GPU7八并发，完整三构象评分约107.4条/小时，
+相同八条冷缓存单并发基线约26.6条/小时。配置、适用范围及验收记录见
+[Hub资源调度](hub-resource-scheduling.md)和
+[实测资源配置](../config/hub/h20-resources.measured-20261220.json)。
+
+可用以下入口做资源验收；它创建隔离 Hub，依次测试单条冷计算、两条并发、跨检测复用和
+Hub 重启后的缓存，不启动 Agent 或正式六轮实验：
+
+```bash
+python -m tasks.minibinder.repro.benchmarks.boltz_oracle_resources \
+  --out /path/to/probe --profile /path/to/boltz-oracle-profile.json \
+  --initial /path/to/initial.json
+```
+
+输出包括逐秒 GPU/进程资源记录、HTTP 逐条回执和分阶段耗时。显存统计为采样峰值，
+不是 CUDA 分配器的精确瞬时最大值；尚未实测的同卡多进程容量不能仅按显存除法推断。
+
+### 三构象加权协议
+
+`mock.boltz_prodigy_weighted` 使用与最弱构象版本相同的三构象物理缓存，
+按弱到强将 pKd 以 0.6/0.3/0.1 加权。上清按 `min(1,10/Kd_nm)` 产生标签，
+纯化沿用加权 pKd 的带噪、删失回执。B/Q 必须配置同一权重和结构协议。
+公开亲和力路由仍禁止与该隐藏评分同时对相同靶点开放。
+参数与缓存语义见 [Minibinder README](../tasks/minibinder/README.md#加权三构象隐藏评分2026-12-15)，
+路由模板见 [weighted example](../config/hub/boltz-prodigy-weighted.example.json)。
+
+### Session 别名与默认监控范围
+
+在 **Sessions → 点击会话 → 显示别名／方法说明** 中编辑并保存。
+勾选“从默认监控隐藏”后，会话从总览、默认会话列表及对比选择器移出；
+在 Sessions 或对比页勾选“显示隐藏历史”即可再次查阅。
+隐藏是显示设置，不停止运行、不删除请求、回执或缓存。停止运行仍须单独操作。
+
+命令行同样可设置：
+
+```bash
+python -m ldm_tts.hub --url http://127.0.0.1:52414 sessions display \
+  bo-portfolio-weighted-seed42 --alias 'BO｜Rollout选点' \
+  --note '无 LLM；C/B/Q 名单比较；C32 增益 >0.1 才计算'
+python -m ldm_tts.hub --url http://127.0.0.1:52414 sessions display SESSION_ID --hidden
+python -m ldm_tts.hub --url http://127.0.0.1:52414 sessions display SESSION_ID --no-hidden
+```
+
+HTTP：`PUT /api/v1/sessions/{id}/display`，JSON 字段为 `alias`、`note`、`hidden`，
+支持部分更新。别名上限120字符，说明上限1000字符；空别名恢复显示原 ID。
+设置保存在当前 Hub，链接的历史数据库保持只读。别名不作为请求、缓存或预算标识；
+恢复、重新注册及 Hub 重启不覆盖设置。界面搜索同时匹配别名、原 ID 和说明。
+原始 `/api/v1/sessions` 和 CLI `sessions list` 仍返回全部登记记录；
+摘要视图默认隐藏，`?view=summary&include_hidden=1` 返回完整列表。
+对比摘要同样支持 `include_hidden=1`；原有 `exclude_comparison` 排除规则继续生效。
+
+2026-12-17 当前加权三构象对照保留以下六组（seed 42、10 nM 达标口径）：
+
+| 显示别名 | Session ID | 方法 |
+|---|---|---|
+| BO｜Rollout选点 | `bo-portfolio-weighted-seed42` | 脚本 BO；计算、上清和定量备选名单以 rollout 比较 |
+| LDM Astra｜允许覆盖 | `ldm-gpt63-astra-max-overrideq32-weighted-seed42` | Astra 6.3 max 研究扩池；有效 Q 少于32条时允许覆盖湿实验名单 |
+| LDM Astra｜GP名单 | `ldm-gpt63-astra-max-weighted-seed42` | Astra 6.3 max 研究扩池；GP 决定湿实验名单 |
+| LDM DeepSeek｜GP名单 | `ldm-research-boltz-prodigy-weighted-seed42` | DeepSeek 研究扩池；GP 决定湿实验名单 |
+| Pure Astra｜自主决策 | `pure-gpt63-astra-max-weighted-seed42` | Astra 6.3 max 自主计算与提交名单，无 GP |
+| Pure DeepSeek｜自主决策 | `pure-deepseek-boltz-prodigy-weighted-seed42` | DeepSeek 自主计算与提交名单，无 GP |
+
+覆盖版从第二轮起补充了 benchmark 语境说明，不能当作仅改变覆盖权限的严格消融。
+默认隐藏：单构象版 `pure-deepseek-tools-seed42`、最弱构象版
+`pure-deepseek-boltz-prodigy-worst3-seed42`、三个预检
+`astra62-backend-preflight`／`astra62-pxdesign-check`／`deepseek-tools-preflight`，
+以及已停止作废的 `pure-gpt62-astra-max-seed42`。
+
+## 2026-12-19：独立结构评分与亲和力 C 通道
+
+新增 `score_ipsae` 和 `local.esmfold2_prodigy`，公开 ESMFold2／Boltz 结构均可独立运行 PRODIGY。此页较早的 `compute.score=max.ipSAE` 描述适用于历史协议；新版接口、路由、单位和兼容边界见 [Minibinder 公开计算说明](minibinder-public-compute.md)。现有线上路由不会自动切换。
+## 启动时限定跟踪的 Session
+
+`serve --track-session ID` 可重复指定。省略该参数时跟踪全部已登记会话；指定时仅采集这些会话的运行状态，并在 Session、对比分析、请求、工具请求、待办和交接列表及汇总中使用同一范围。历史数据库仍完整保留，不写入或修改 Session 的 `hidden` 属性。`include_hidden=1` 也不会扩大启动范围。
+
+```bash
+python -m ldm_tts.hub serve --data-dir /data/hub --port 52414 \
+  --track-session experiment-pure \
+  --track-session experiment-ldm \
+  --track-session experiment-bo
+```
+
+认证沿用 `LDM_HUB_TOKEN_FILE` 等既有配置。链接数据库的会话使用 `来源ID::会话ID`。程序接口为 `running(..., tracked_sessions=[...])`；`None` 表示全部，空列表表示不跟踪任何会话。`GET /api/v1/health` 的 `tracking` 字段返回实际范围。启动参数可以列出尚未登记的会话，登记后自动纳入。
+
+这是监控范围，不是权限或任务取消机制。共享资源调度继续处理所有已接受的请求，已知 ID 的回执查询和历史详情仍可访问。更改跟踪列表需更新启动参数并重启 Hub；不会停止实验进程、删除数据或清理共享缓存。
