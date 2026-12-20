@@ -367,10 +367,12 @@ class HarnessClient:
             raise self._process_error("harness sidecar exited")
         self._send_frame(frame)
         timeout = self.response_timeout_seconds if timeout_seconds is None else timeout_seconds
-        deadline = time.monotonic() + timeout
+        from .turn_timeout import response_deadline_seconds
+        timeout = response_deadline_seconds(frame['type'], timeout)
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
                 _terminate(process)
                 raise self._process_error("harness sidecar response timed out")
             try:

@@ -156,9 +156,10 @@ def _child(connection, context, args, seconds):
         connection.close()
 
 
-def bounded_decide(context, args, seconds=60):
+def bounded_decide(context, args, seconds=None):
     """Deadline includes process setup. Keep a baseline/confirmed result across timeout."""
     from types import SimpleNamespace
+    seconds = getattr(args, 'bo_decision_timeout', 60) if seconds is None else seconds
     safe = SimpleNamespace(bo_mf_quadrature=args.bo_mf_quadrature,
                            bo_acquisition_horizon=getattr(args, 'bo_acquisition_horizon', 'remaining_rounds'),
                            bo_batch_optimizer=getattr(args, 'bo_batch_optimizer', 'local_search'),

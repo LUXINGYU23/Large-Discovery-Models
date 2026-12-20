@@ -151,12 +151,51 @@ export interface HistoryQueryRequest {
 
 export type HistoryQuerier = (request: HistoryQueryRequest) => Promise<HistoryQueryAnswer>;
 
+export interface CompactionConfig {
+	baseUrl: string;
+	model: string;
+	wireApi: "responses" | "chat_completions";
+	providerAuth: "bearer" | "google_api_key";
+	thinking: ThinkingLevel;
+	contextWindow: number;
+	maxOutputTokens: number;
+	timeoutSeconds: number;
+	providerRequestBody: Record<string, unknown>;
+}
+
+export function parseCompactionConfig(value: unknown): CompactionConfig {
+	const c = record(value, "compaction");
+	exactKeys(c, ["baseUrl", "model", "wireApi", "providerAuth", "thinking", "contextWindow",
+		"maxOutputTokens", "timeoutSeconds", "providerRequestBody"], "compaction");
+	const url = new URL(string(c.baseUrl, "compaction.baseUrl"));
+	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
+		throw new ProtocolError("invalid_frame", "invalid compaction baseUrl");
+	if (!["responses", "chat_completions"].includes(String(c.wireApi))
+		|| !["bearer", "google_api_key"].includes(String(c.providerAuth))
+		|| !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(String(c.thinking)))
+		throw new ProtocolError("invalid_frame", "invalid compaction provider settings");
+	for (const name of ["contextWindow", "maxOutputTokens", "timeoutSeconds"])
+		if (nonnegativeInteger(c[name], `compaction.${name}`) === 0) throw new ProtocolError("invalid_frame", `invalid compaction ${name}`);
+	if (Number(c.contextWindow) < 262144 - 65536 + 8192 + Number(c.maxOutputTokens))
+		throw new ProtocolError("invalid_frame", "compaction context cannot accommodate main history and output reserve");
+	const body = record(c.providerRequestBody, "compaction.providerRequestBody");
+	if (["model", "input", "messages", "stream", "tools", "instructions", "tool_choice", "max_tokens",
+		"max_output_tokens", "max_completion_tokens", "reasoning", "reasoning_effort"].some(k => k in body))
+		throw new ProtocolError("invalid_frame", "compaction options cannot override protocol, thinking or output settings");
+	return { baseUrl: String(c.baseUrl), model: string(c.model, "compaction.model"),
+		wireApi: c.wireApi as CompactionConfig["wireApi"], providerAuth: c.providerAuth as CompactionConfig["providerAuth"],
+		thinking: c.thinking as ThinkingLevel, contextWindow: Number(c.contextWindow), maxOutputTokens: Number(c.maxOutputTokens),
+		timeoutSeconds: Number(c.timeoutSeconds), providerRequestBody: body };
+}
+
 export interface InitializeFrame extends CommonFrame {
 	type: "initialize";
 	history?: HarnessHistoryConfig;
 	artifactRoot: string;
 	baseUrl: string;
-	wireApi: "responses";
+	wireApi: "responses" | "chat_completions";
+	providerAuth?: "bearer" | "google_api_key";
+	compaction?: CompactionConfig;
 	model: string;
 	thinking: ThinkingLevel;
 	providerRequestBody?: Record<string, unknown>;
@@ -833,6 +872,8 @@ export function parseFrame(line: string): InputFrame {
 		"model", "thinking", "taskId", "caseId", "seed", "submissionContractJson", "submissionContractSha256", "profileSetSha256",
 		"guestRuntime", "profiles", "toolExtensions", "mcpServers", "networkPolicy", "limits", "context7Enabled",
 		...(data.providerRequestBody === undefined ? [] : ["providerRequestBody"]),
+		...(data.providerAuth === undefined ? [] : ["providerAuth"]),
+		...(data.compaction === undefined ? [] : ["compaction"]),
 		...(data.forceFirstToolCall === undefined ? [] : ["forceFirstToolCall"]),
 		...(data.solPi === undefined ? [] : ["solPi"]),
 		...(data.forkSources === undefined ? [] : ["forkSources"]),
@@ -874,8 +915,10 @@ export function parseFrame(line: string): InputFrame {
 	}
 	const thinking = string(data.thinking, "thinking") as ThinkingLevel;
 	const thinkingLevels: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+	const compaction = data.compaction === undefined ? undefined : parseCompactionConfig(data.compaction);
 	if (!thinkingLevels.includes(thinking)) throw new ProtocolError("invalid_frame", `invalid thinking level: ${thinking}`);
-	if (data.wireApi !== "responses") throw new ProtocolError("invalid_frame", "wireApi must be responses");
+	if (data.wireApi !== "responses" && data.wireApi !== "chat_completions") throw new ProtocolError("invalid_frame", "unsupported wireApi");
+	if (data.providerAuth !== undefined && data.providerAuth !== "bearer" && data.providerAuth !== "google_api_key") throw new ProtocolError("invalid_frame", "unsupported providerAuth");
 	if (typeof data.context7Enabled !== "boolean") {
 		throw new ProtocolError("invalid_frame", "context7Enabled must be boolean");
 	}
@@ -934,9 +977,11 @@ export function parseFrame(line: string): InputFrame {
 		type: "initialize",
 		artifactRoot: string(data.artifactRoot, "artifactRoot"),
 		baseUrl: string(data.baseUrl, "baseUrl"),
-		wireApi: "responses",
+		wireApi: data.wireApi,
+		...(data.providerAuth === undefined ? {} : { providerAuth: data.providerAuth }),
 		model: string(data.model, "model"),
 		thinking,
+		...(compaction === undefined ? {} : { compaction }),
 		...(data.providerRequestBody === undefined ? {} : { providerRequestBody: record(data.providerRequestBody, "providerRequestBody") }),
 		...(data.forceFirstToolCall === undefined ? {} : { forceFirstToolCall: data.forceFirstToolCall }),
 		...(solPi === undefined ? {} : { solPi }),

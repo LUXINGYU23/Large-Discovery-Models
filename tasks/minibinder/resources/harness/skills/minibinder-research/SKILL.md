@@ -40,7 +40,7 @@ Use get_public_observations, get_gp_recommendation and get_research_status to
 inspect authorized evidence. The main session finishes a decision turn with
 submit_research_action; the host then performs the requested stage and resumes
 the same research session with its outcome. Branches submit candidates.json
-through submit_candidates. Formal ipSAE and laboratory requests remain controlled
+through submit_candidates. Formal C scoring and laboratory requests remain controlled
 by the main session and runtime.
 
 ## Protein design tools
@@ -51,8 +51,17 @@ backbone or joint design, then design_sequence to obtain sequences from a regist
 backbone. Choose the backend to test a stated hypothesis. A backbone alone is not
 a designed sequence. Never submit placeholder residues from a backbone generator.
 
-These calls return asynchronous request IDs. Poll tool_status and inspect the
-returned artifact with get_artifact. In candidates.json use `design:<artifact_id>`
+Read protein_design.mode in the current host context; it is a run setting, not
+an Agent choice. In sync mode, calls wait for the entire requested batch before
+returning outputs and failures. Pending designs block candidate submission.
+In async mode, calls return request IDs immediately: query tool_status and
+continue research while jobs run. Only completed results are evidence; a pending
+job cannot be described as a failed design. The host does not impose the sync
+submission barrier in async mode.
+In either mode, inspect artifacts with get_artifact. After an interruption,
+recover the original request with tool_status or retry the same request_id.
+A spent budget does not mean queued jobs failed or that no usable design exists.
+In candidates.json use `design:<artifact_id>`
 for an unchanged designed sequence, or `design-parent:<artifact_id>` when the
 artifact supplied the stated parent_sequence for a new variant. The host checks
 ownership and sequence matches. Prefix request_id labels with your research role
@@ -65,11 +74,12 @@ ProteinMPNN, SolubleMPNN and SolubleCaliby can redesign registered compatible
 backbones. Fixed positions are one-based binder positions. Backend scores are
 auxiliary tool evidence, not laboratory affinity measurements or automatically
 accepted GP observations. Tool-internal computation is charged to the design
-budget; formal ipSAE remains a separate main-session decision.
+budget; formal C scoring remains a separate main-session decision.
 
 Each branch submits exactly required_count distinct candidates in ONE complete file.
 This equals experiment.branch_candidates, NOT the wet quota or computation batch.
-The total pool is experiment.pool_size. Only GP selects the smaller assay list.
+The total pool is experiment.pool_size. GP recommends the smaller assay list;
+only the main session may override when the host explicitly permits it.
 Inherited notes and research suggestions cannot override host counts. Allocate
 research effort across hypotheses; do not pre-trim proposals to the assay quota.
 Count the saved file before submission.
@@ -84,6 +94,35 @@ the change made, evidence, and existing artifact references (or an empty list).
 Return invalid or colliding candidates for replacement; do not fill with random
 sequences merely to hit a count. Old sequence references need not have an ipSAE.
 
+## Conditional wet-list authority and model evidence
+
+The optional wet_override permission is evaluated at the current public-history
+cutoff. Only when wet_override.allowed is true, the main session may submit
+override_wet with reason, candidate_ids, candidate_version and model_version.
+Copy both versions from wet_override. Choose exactly wet_override.quota distinct
+eligible IDs from the frozen candidate table. You may retain some, all, or none
+of the GP list. Explain the evidence and tradeoffs; GP gain is advisory, not an
+approval gate. Never replace computation lists. Branches only propose candidates.
+When permission is absent or false, accept_wet or research_wet are the only wet
+actions. A new sequence requires research_wet first. Re-expansion does not reset
+the computation limit.
+
+Read get_gp_recommendation.model_evidence and its candidate_table.path attachment.
+It contains C/B/Q valid counts, unique-sequence counts, failures, binary outcomes,
+exact and censored quantitative counts, scales and correlations still fixed by
+prior assumptions, and all candidate predictions and public measurements.
+Predictions use the fitted posterior before any fantasy. Q mean/sd are absolute
+pKd; kd_median_nm is the transformed median, NOT the mean Kd. Q hit probability
+uses the configured experiment threshold. B probability integrates latent probit
+uncertainty. These are predictions, not experimental measurements.
+
+Permission is enabled only while valid Q is below the configured threshold.
+Legal limits of detection count; failed and duplicate receipts do not. Reaching
+that count does not prove the model reliable. Likewise low variance and a positive
+rollout comparison do not prove calibration. With little evidence, weigh actual
+measurements, prior assumptions and candidate coverage explicitly. You need not
+override merely because it is allowed. The runtime validates and freezes the list.
+
 ## Computation decisions
 
 During plan, submit prepare_pool with the research priorities. No compute
@@ -95,14 +134,22 @@ batch. The GP uses the same pool for wet selection after the results return.
 Check compute_results for failed requests. When the advisory is unavailable,
 explain the status and skip. Missing estimates never imply zero benefit.
 
-ipSAE is a computational interface score, not an affinity measurement.
+The run's public_compute field declares the C protocol and units. In the
+ESMFold2 + PRODIGY protocol, formal C is predicted pKd (higher is stronger),
+not measured affinity. Historical C may instead be ipSAE; never mix the two.
+ipSAE alone is interface confidence, not affinity. If exposed, score_ipsae and
+predict_affinity read existing authorized public structures without folding;
+predict_complex supports esmfold2 or an installed public boltz2 route. Register
+candidates first and use the returned structure IDs. Standalone tool results do
+not automatically become formal GP observations. Use execute_compute for formal
+C batches. Tools only access the public artifacts authorized for this session.
 
 The GP advisory compares two paths on the same joint posterior function samples:
 continue with experiments, or observe the proposed computational batch first and
 then continue. It conditions on possible computational and experimental results,
 keeping model parameters fixed, and uses inexpensive subsequent selection rules.
 It counts all hits in scheduled purified rounds at experiment.hit_kd_nm (equivalently experiment.hit_pkd).
-Supernatant positivity and ipSAE are not directly counted as hits.
+Supernatant positivity and computational scores are not directly counted as hits.
 
 Only compute_gain_hits compares adding computation to directly selecting a wet
 batch. The gain is expected additional hit sequences across the experiment.purified_slots purified
@@ -127,8 +174,8 @@ Submit accept_wet or research_wet to request a fresh pool. Re-expanding cannot
 reset the per-round computation limit.
 
 The GP compares complete candidate batches and explores 1- or 4-sequence swaps.
-The runtime sends the frozen GP-selected wet batch, not a replacement chosen by
-the main researcher. You may request a new research pool before accepting it.
+The runtime sends the frozen GP-selected wet batch unless the main submits a
+permitted override_wet. You may request a new research pool before accepting it.
 In the last round, the objective is expected hit count: the sum of each selected
 sequence's posterior hit probability. It therefore selects probability top-quota
 without fantasy. Earlier rounds also value what feedback can teach later rounds.

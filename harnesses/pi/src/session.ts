@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { turnTimeoutSeconds } from "./turn-timeout.js";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -250,13 +251,15 @@ export class PersistentProfileSession {
 			providers: {
 				[providerId]: {
 					baseUrl: this.proxy.baseUrl(this.profile.profileId),
-					api: "openai-responses",
+					api: this.config.wireApi === "chat_completions" ? "openai-completions" : "openai-responses",
 					apiKey: "sidecar-proxy-token",
 					models: [{
 						id: this.config.model,
 						name: this.config.model,
 						reasoning: true,
-						compat: { supportsStrictMode: true },
+						compat: this.config.wireApi === "chat_completions"
+							? { supportsStrictMode: false, supportsStore: false, supportsDeveloperRole: false, maxTokensField: "max_tokens" }
+							: { supportsStrictMode: true },
 						thinkingLevelMap: {
 							off: "none",
 							minimal: "minimal",
@@ -318,7 +321,7 @@ export class PersistentProfileSession {
 				...(solPi ? [solPi] : []),
 				this.contextPressure.createExtension(() => this.session?.messages ?? []),
 				// Project evidence or cancel threshold compaction before generating a summary.
-				this.history.createExtension("sidecar-proxy-token"),
+				this.history.createExtension("sidecar-proxy-token", this.config.compaction),
 			],
 			noPromptTemplates: true,
 			noThemes: true,
@@ -478,7 +481,8 @@ export class PersistentProfileSession {
 		const session = this.session;
 		const recoverTimedOutTurn = process.env.LDM_PI_RECOVER_TIMEOUT_TURN === input.turnId;
 		const workerPreflightRepaired = process.env.LDM_PI_PRELAUNCH_RECOVERY_TURN === input.turnId;
-		const originalTools = recoverTimedOutTurn ? session.getActiveToolNames() : undefined;
+		const originalTools = recoverTimedOutTurn && turnTimeoutSeconds(this.config.limits.wallTimeSeconds) !== undefined
+			? session.getActiveToolNames() : undefined;
 		try {
 			if (originalTools) session.setActiveToolsByName(originalTools.filter((name) => name !== "bash"));
 			await this.history.begin(turnRoot, session.sessionManager, () => session.compact(),
@@ -623,11 +627,13 @@ export class PersistentProfileSession {
 			}
 		};
 		let timer: NodeJS.Timeout | undefined;
+		const seconds = turnTimeoutSeconds(limits.wallTimeSeconds);
 		const timeout = new Promise<never>((_resolve, reject) => {
+			if (seconds === undefined) return;
 			timer = setTimeout(() => {
 				expired = true;
 				reject(new Error(`session wall-time limit reached: ${limits.wallTimeSeconds}s`));
-			}, limits.wallTimeSeconds * 1000);
+			}, seconds * 1000);
 		});
 		const pending = run();
 		try {
@@ -731,7 +737,11 @@ export class PiSessionPool {
 		apiKey: string,
 		private readonly namedSecrets: Readonly<Record<string, string>> = {},
 	) {
-		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody);
+		const summary = config.compaction;
+		const summaryKey = summary ? namedSecrets.LDM_COMPACTION_API_KEY : undefined;
+		if (summary && !summaryKey) throw new Error("Missing compaction credential in secret channel");
+		this.proxy = new ProviderProxy(config.baseUrl, apiKey, config.campaignId, config.providerRequestBody, config.providerAuth,
+			summary ? { config: summary, apiKey: summaryKey! } : undefined);
 	}
 
 	async initialize(): Promise<void> {
@@ -781,7 +791,9 @@ export class PiSessionPool {
 			baseUrl: this.config.baseUrl,
 			model: this.config.model,
 			wireApi: this.config.wireApi,
+			...(this.config.providerAuth ? { providerAuth: this.config.providerAuth } : {}),
 			thinking: this.config.thinking,
+			...(this.config.compaction ? { compactionProvider: this.config.compaction } : {}),
 			...(this.config.providerRequestBody ? { providerRequestBody: this.config.providerRequestBody } : {}),
 			...(this.config.solPi ? { solPi: this.config.solPi } : {}),
 			...(this.config.forkSources ? { forkSources: this.config.forkSources } : {}),

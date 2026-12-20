@@ -7,6 +7,49 @@ import pytest
 import ldm_tts.harness.container as container
 
 
+def test_timeout_repair_is_explicit_and_scoped(monkeypatch,tmp_path):
+    monkeypatch.delenv('LDM_PI_RECOVER_TIMEOUT_TURN',raising=False)
+    command=container.pi_sidecar_command(tmp_path,'fixture',cache_root=tmp_path/'cache')
+    assert not any('LDM_PI_RECOVER_TIMEOUT_TURN=' in arg for arg in command)
+    monkeypatch.setenv('LDM_PI_RECOVER_TIMEOUT_TURN','decision_epoch_00001')
+    monkeypatch.setenv('PRIVATE_TEST_SECRET','never-forward')
+    command=container.pi_sidecar_command(tmp_path,'fixture',cache_root=tmp_path/'cache')
+    assert 'LDM_PI_RECOVER_TIMEOUT_TURN=decision_epoch_00001' in command
+    assert not any('PRIVATE_TEST_SECRET' in arg or 'never-forward' in arg for arg in command)
+
+
+def test_recovery_image_requires_authorization_and_records_version(monkeypatch, tmp_path):
+    import json
+    monkeypatch.setenv('LDM_PI_RECOVERY_IMAGE', 'harness:repaired')
+    monkeypatch.delenv('LDM_PI_RECOVER_TIMEOUT_TURN', raising=False)
+    with pytest.raises(ValueError, match='explicitly authorized'):
+        container.pi_sidecar_command(tmp_path, 'original', cache_root=tmp_path/'cache')
+    monkeypatch.setenv('LDM_PI_RECOVER_TIMEOUT_TURN', 'turn1')
+    monkeypatch.setenv('LDM_PI_PRIOR_IMPLEMENTATION_SHA256', 'a'*64)
+    command = container.pi_sidecar_command(tmp_path, 'original', cache_root=tmp_path/'cache')
+    assert command[-1] == 'harness:repaired'
+    assert 'LDM_PI_PRIOR_IMPLEMENTATION_SHA256='+'a'*64 in command
+    assert json.loads((tmp_path/'recovery-runtime.json').read_text()) == {
+        'configured_image': 'original', 'recovery_image': 'harness:repaired', 'authorized_turn': 'turn1',
+        'prior_implementation_sha256': 'a'*64}
+
+
+def test_provider_network_is_opt_in_and_keeps_internal_proxy_local(tmp_path):
+    assert container.provider_network_options({}) == {"network": "bridge", "provider_environment": {}}
+    options = container.provider_network_options({"sidecar_network": "host", "provider_proxy_url": "http://127.0.0.1:7897"})
+    command = container.pi_sidecar_command(tmp_path, "fixture", cache_root=tmp_path / "cache", **options)
+    assert command[command.index("--network") + 1] == "host"
+    assert "NODE_USE_ENV_PROXY=1" in command
+    assert "NO_PROXY=127.0.0.1,localhost,::1" in command
+    assert "HTTPS_PROXY=http://127.0.0.1:7897" in command
+
+
+@pytest.mark.parametrize("proxy", ["socks5://localhost:1", "http://user:secret@localhost:1", "http://localhost:1/?key=secret", "http://localhost:1/path"])
+def test_provider_proxy_rejects_credentials_and_non_proxy_urls(proxy):
+    with pytest.raises(ValueError, match="credential-free"):
+        container.provider_network_options({"provider_proxy_url": proxy})
+
+
 def test_local_identity_includes_the_kvm_group(monkeypatch) -> None:
     monkeypatch.setattr(container.os, "getuid", lambda: 1001, raising=False)
     monkeypatch.setattr(container.os, "getgid", lambda: 1002, raising=False)

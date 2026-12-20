@@ -1,0 +1,15 @@
+{
+  "target": "example-construct-v1",
+  "target_sequence": "REPLACE_WITH_THE_CONFIRMED_TARGET_SEQUENCE",
+  "boltz": "/path/to/boltz2/bin/boltz",
+  "boltz_version": "2.2.1",
+  "cache": "/path/to/boltz/cache",
+  "gpu_pool": [0, 1],
+  "seeds": [19, 43, 101],
+  "recycling_steps": 3,
+  "sampling_steps": 200,
+  "timeout_s": 600,
+  "prodigy": "/path/to/prodigy",
+  "prodigy_version": "2.5.1",
+  "temperature_c": 25
+}

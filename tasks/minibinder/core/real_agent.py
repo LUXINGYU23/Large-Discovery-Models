@@ -14,8 +14,9 @@ from ldm_tts.harness import (HarnessClient, HarnessProfile, HarnessSubmissionCon
     HarnessSubmissionValidation, HarnessSubmissionError, HarnessTurn, HarnessLimits,
     HarnessToolExtension, canonical_sha256, file_sha256)
 from ldm_tts.harness.pi import PiHarnessConfig
+from ldm_tts.harness.compaction import load_compaction_profile, pin_provider_configuration
 from ldm_tts.harness.pi_guest import PiGuestRuntime
-from ldm_tts.harness.container import pi_sidecar_command
+from ldm_tts.harness.container import pi_sidecar_command, provider_network_options
 from ldm_tts.harness.research_runtime import ResearchCoordinator, main_research_profile, research_contract
 from ldm_tts.harness.research_strategy import load_research_strategy, DEFAULT_RESEARCH_STRATEGY
 from ldm_tts.harness.validation import field_errors, kind
@@ -23,6 +24,19 @@ from ldm_tts.hub.profiles import credential
 from ldm_tts.hub.client import SessionStopped
 from .compute_search import ComputeSearch
 from .protocol import make_candidate
+from tasks.minibinder.research.benchmark_context import (
+    resolve_benchmark_context, with_benchmark_context, benchmark_instructions,
+)
+from tasks.minibinder.protein_tools import interaction as design_interaction
+
+
+def public_receipt(receipt):
+    """Keep measurements and QC states; host backend provenance is not Agent evidence."""
+    if receipt is None:
+        return None
+    from tasks.minibinder.research.evidence import measurement
+    return {**{k:receipt[k] for k in ('experiment_id','sample_id','assay','outcome') if k in receipt},
+            'measurement':measurement(receipt.get('measurement'))}
 
 
 def validate_shortlist(request, catalog, count, *, previously_assayed=None, max_attempts):
@@ -68,6 +82,15 @@ class CallBudget:
     def __init__(self,path,maximum,seconds,*,rounds=1,per_turn=None,active_only=False):
         self.path,self.maximum,self.seconds=path,maximum,seconds
         self.rounds,self.per_turn=rounds,per_turn
+        overrides = path.with_name('llm-budget-overrides.json')
+        self.turn_overrides = {}
+        if overrides.exists():
+            document = json.loads(overrides.read_text())
+            self.turn_overrides = document.get('per_turn', {})
+            if (not isinstance(self.turn_overrides, dict) or
+                any(not isinstance(k, str) or ':' not in k or type(v) is not int or
+                    v <= 0 or v > maximum for k, v in self.turn_overrides.items())):
+                raise ValueError('invalid per-turn budget override')
         self.active_only=active_only
         self.lock=threading.RLock()
         self.state=json.loads(path.read_text()) if path.exists() else {'started_at':time.time(),'calls':{}}
@@ -81,7 +104,8 @@ class CallBudget:
             if len(self.state['calls'])>=self.maximum or self.expired:
                 return False
             same_turn=sum(k.startswith(f'{request.profile_id}:{request.turn_id}:') for k in self.state['calls'])
-            if self.per_turn is not None and same_turn>=self.per_turn:
+            turn_limit = self.turn_overrides.get(f'{request.profile_id}:{request.turn_id}', self.per_turn)
+            if turn_limit is not None and same_turn>=turn_limit:
                 return False
             suffix=request.turn_id.rsplit('_round_',1)[-1]
             in_round=sum(k.split(':')[1].endswith('_round_'+suffix) for k in self.state['calls'])
@@ -118,9 +142,21 @@ class RealAgentPanel:
     version='1'
 
     def __init__(self,args,tools,directory,selector):
-        from .simulation_bridge import simulation_socket
         self.args,self.tools,self.directory,self.selector=args,tools,directory,selector
+        if getattr(args, 'protein_design_backends', []):
+            design_interaction.pin(args, directory)
         self.profile=json.loads(args.agent_profile.read_text())
+        self.compaction, self.compaction_secrets = load_compaction_profile(self.profile, args.agent_profile)
+        pin_provider_configuration(directory, self.profile, self.compaction)
+        self.benchmark_context = resolve_benchmark_context(self.profile, backend=args.backend)
+        disclosure_path = directory/'benchmark-context.json'
+        disclosure = dict(model=self.profile['model'], context=self.benchmark_context)
+        if disclosure_path.exists():
+            if json.loads(disclosure_path.read_text(encoding='utf-8')) != disclosure:
+                raise ValueError('benchmark context changed on resume; start a new session')
+        elif self.benchmark_context is not None and any(directory.glob('round-*-agent-context.json')):
+            raise ValueError('cannot add benchmark context to an existing session; start a new session')
+        atomic_json_write(disclosure_path, disclosure)
         from tasks.minibinder.bo.settings import hit_objective, DEFAULT_HIT_KD_NM
         self.hit_objective=hit_objective(getattr(args,'bo_hit_kd_nm',DEFAULT_HIT_KD_NM))
         objective_path=directory/'hit-objective.json'
@@ -137,8 +173,9 @@ class RealAgentPanel:
         self.root=directory/'research'
         self.root.mkdir(parents=True,exist_ok=True)
         self.budget=CallBudget(directory/'llm-budget.json',self.profile['max_provider_calls'],self.profile['wall_time_seconds'],
-                              rounds=len(tools.schedule.rounds),per_turn=self.profile.get('max_calls_per_turn'),
-                              active_only=bool(getattr(args, "compute_screen_budget", None)))
+                              rounds=(len(tools.schedule.rounds) if self.profile.get('per_round_model_budget', True) else 1),
+                              per_turn=self.profile.get('max_calls_per_turn'),
+                              active_only=self.profile.get('active_time_budget', True))
         self.history=None
         self.active=[]
         self.lock=threading.RLock()
@@ -146,6 +183,8 @@ class RealAgentPanel:
         self.done=threading.Event()
         self.busy=False
         self.number=0
+        self.checkpoints = None
+        from .simulation_bridge import simulation_socket
         self.stack=ExitStack()
         self.socket=self.stack.enter_context(simulation_socket(self))
         self.thread=threading.Thread(target=self.watch,daemon=True)
@@ -163,12 +202,20 @@ class RealAgentPanel:
     def check(self):
         if (self.directory/'hub-stop.json').exists() or self.done.is_set():
             raise SessionStopped('Hub requested this session to stop')
-        if self.budget.expired:
+        if self.budget.expired or self.protection_expired():
             raise TimeoutError('real Agent runtime budget exhausted')
+
+    def protection_expired(self):
+        path = self.directory/'runtime-protection.json'
+        expired = path.exists() and time.time() >= json.loads(path.read_text())['deadline']
+        if expired:
+            atomic_json_write(self.directory/'llm-budget-exhausted.json', {
+                'reason':'total runtime protection exhausted', 'at':time.time()})
+        return expired
 
     def watch(self):
         while not self.done.wait(2):
-            if (self.directory/'hub-stop.json').exists() or self.budget.expired:
+            if (self.directory/'hub-stop.json').exists() or self.budget.expired or self.protection_expired():
                 with self.clients_lock:
                     clients=list(self.active)
                 for client in clients:
@@ -188,16 +235,19 @@ class RealAgentPanel:
                 from tasks.minibinder.protein_tools.agent import DesignTools
                 from ldm_tts.hub.client import HubClient
                 bridge = DesignTools(HubClient(self.args.hub_url), self.args.campaign_id,
-                                     dict(round=self.number, phase='research'), self.root)
+                                     dict(round=self.number, phase='research'), self.root,
+                                     mode=design_interaction.mode(self.args))
                 result = bridge.dispatch(name, arguments)
                 with (self.directory/'agent-tools.jsonl').open('a',encoding='utf-8') as f:
                     f.write(json.dumps(dict(round=self.number,tool=name,arguments=arguments,result=result))+'\n')
                 return result
-            if self.compute_search or self.optional_public_compute:
+            from tasks.minibinder.compute_protocol import protocol, AFFINITY
+            standalone = protocol(self.args) == AFFINITY
+            if (self.compute_search or self.optional_public_compute) and not standalone:
                 if name not in {'register_candidates', 'simulate_binding', 'simulation_status'}:
-                    raise ValueError('only public ipSAE scoring is available in this benchmark')
-                if self.compute_search and name == 'simulate_binding':
-                    self.compute_search.authorize(self.number, arguments['candidate_ids'], through=self.compute_checkpoint)
+                    raise ValueError('only formal public scoring is enabled in this legacy configuration')
+            if self.compute_search and name == 'simulate_binding':
+                self.compute_search.authorize(self.number, arguments['candidate_ids'], through=self.compute_checkpoint)
             if name=='register_candidates':
                 rows=arguments['candidates']
                 if any(r.get('round')!=self.number for r in rows):
@@ -212,12 +262,12 @@ class RealAgentPanel:
                         raise ValueError('sequence already belongs to an earlier round')
                 if len(self.tools.catalog(self.number))+len(rows)>self.profile.get('max_candidates_per_round',1000):
                     raise ValueError('candidate registration budget exceeded')
-            if name not in {'register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity'}:
+            if name not in {'register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity','score_ipsae'}:
                 raise ValueError('tool not available to research Agent')
             result=self.tools.dispatch(name,arguments)
             # Brief coalescing avoids spending another LLM call just to poll a fast evaluation.
             # Longer computations retain the same asynchronous jobs and status tool.
-            if name in {'simulate_binding','predict_complex','predict_affinity'}:
+            if name in {'simulate_binding','predict_complex','predict_affinity','score_ipsae'}:
                 deadline=time.monotonic()+2
                 while any(r['status']=='pending' for r in result['jobs']) and time.monotonic()<deadline:
                     time.sleep(.1)
@@ -238,12 +288,20 @@ class RealAgentPanel:
                  'Use predict_complex to request a structure and predict_affinity to inspect its predicted affinity. '
                  'Batch all candidates in one registration and one scoring call. Avoid repeated optimization within a turn. ')
         if self.optional_public_compute:
-            tools = ('Calling simulate_binding for public ipSAE is optional. '
+            from tasks.minibinder.compute_protocol import public_description
+            tools = (f'Calling simulate_binding for public {public_description(self.args)} is optional. '
                      'Choose whether, when and for how many candidates to request it. '
                      'You may submit candidates that have no public score. ')
+        from tasks.minibinder.compute_protocol import protocol, AFFINITY
+        if protocol(self.args) == AFFINITY:
+            tools += ('predict_complex returns a public structure; predict_affinity scores an existing public '
+                      'structure with PRODIGY. score_ipsae uses its matching confidence artifacts and returns '
+                      'interface confidence, not affinity or a formal C observation. These standalone scores '
+                      'do not enter GP history automatically; simulate_binding records ESMFold2 + PRODIGY pKd. ')
         if getattr(self.args, 'protein_design_backends', []):
             tools += ('Use list_design_tools to discover enabled generators and sequence designers. '
-                      'design_binder/design_sequence return request IDs; inspect tool_status and get_artifact. '
+                      + design_interaction.instructions(self.args) +
+                      'Inspect every returned design; use get_artifact for full metadata. '
                       'A backbone without a sequence must undergo sequence design before registration. '
                       'Use stable request_id labels prefixed with your role; reuse on transport retries. ')
         instructions=('Design valid 40-100 amino-acid single-chain minibinders. Follow the task context. '
@@ -255,21 +313,27 @@ class RealAgentPanel:
             'Finish by calling submit_designs with candidate_ids. Respect required candidate count and round. '
             'The task instructions are already provided; do not reread them from files. '
             'Preserve distinct hypotheses and use the returned experimental feedback. '+self.profile['task_description'])
+        instructions += benchmark_instructions(getattr(self, 'benchmark_context', None))
         (root/'agent.md').write_text(instructions,encoding='utf-8')
         return tuple(HarnessProfile(i,Path('/artifacts/agent.md'),agents_sha256=file_sha256(root/'agent.md')) for i in ids)
 
     def client(self,root,profiles,contract,sources=None):
+        from tasks.minibinder.session_adapter import fork_sources
+        sources = fork_sources(root, sources)
         p=self.profile
         extension=Path(__file__).parents[1]/'resources/harness/simulation.mjs'
-        tool_names=('register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity')
+        tool_names=('register_candidates','simulate_binding','simulation_status','predict_complex','predict_affinity','score_ipsae')
         budgets={'web_search':0,'web_fetch':0,'read':8,'write':8,'bash':8,
                  'register_candidates':8,'simulate_binding':8,'simulation_status':16,
-                 'predict_complex':8,'predict_affinity':8}
+                 'predict_complex':8,'predict_affinity':8,'score_ipsae':8}
         budgets.update(p.get('tool_budgets',{}))
-        if self.compute_search or self.optional_public_compute:
+        from tasks.minibinder.compute_protocol import protocol, AFFINITY
+        legacy_tools = (self.compute_search or self.optional_public_compute) and protocol(self.args) != AFFINITY
+        if legacy_tools:
             tool_names = tool_names[:3]
             budgets.pop('predict_complex', None)
             budgets.pop('predict_affinity', None)
+            budgets.pop('score_ipsae', None)
         if self.compute_search:
             batches = max(phase['batches'] for phase in self.compute_search.plan)
             budgets.update(register_candidates=batches + 8, simulate_binding=batches + 8,
@@ -281,6 +345,7 @@ class RealAgentPanel:
             design_extension=extension.with_name('protein-design.mjs')
             (design_dir/'protein-design.mjs').write_bytes(design_extension.read_bytes())
             atomic_json_write(design_dir/'schemas.json',schemas())
+            design_interaction.write_extension_config(design_dir, self.args)
             design_extensions=(HarnessToolExtension(Path('/task_design_tools/protein-design.mjs'),
                                                     file_sha256(design_extension),TOOLS),)
             design_mounts=((design_dir,'/task_design_tools',True),(self.socket.parent,'/design_worker',False))
@@ -289,14 +354,18 @@ class RealAgentPanel:
             task_id='minibinder',case_id=self.tools.target,seed=self.args.seed,submission_contract=contract,
             base_url=p['base_url'],model=p['model'],guest_runtime=PiGuestRuntime(**p['guest_runtime']),
             tool_extensions=(HarnessToolExtension(Path('/task_tools/simulation.mjs'),file_sha256(extension),tool_names),)+design_extensions,
-            thinking=p.get('thinking','off'),context7_enabled=False,force_first_tool_call=False,
-            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'],tool_call_budgets=budgets),
-            provider_request_body={'max_output_tokens':p['max_output_tokens']},fork_sources=sources or {})
+            thinking=p.get('thinking','off'),context7_enabled=False,force_first_tool_call=False,compaction=self.compaction,
+            limits=HarnessLimits(wall_time_seconds=p['turn_seconds'],tool_call_budgets=budgets,
+                                 bash_timeout_seconds=p.get('bash_timeout_seconds', 300)),
+            wire_api=p.get('wire_api', 'responses'), provider_auth=p.get('provider_auth', 'bearer'),
+            provider_request_body={('max_tokens' if p.get('wire_api') == 'chat_completions' else 'max_output_tokens'):p['max_output_tokens'], **p.get('provider_request_body', {})},fork_sources=sources or {})
         command=pi_sidecar_command(root,p['sidecar_image'],cache_root=Path(p['cache_root']),
+            **provider_network_options(p),
             mounts=((extension.parent,'/task_tools',True),(self.socket.parent,'/worker',False))+design_mounts,
             environment={'MINIBINDER_SIM_SOCKET':'/worker/simulation.sock',
-                         **({'MINIBINDER_MOCK_SEARCH':'1'} if self.compute_search or self.optional_public_compute else {})})
-        client=HarnessClient(command,api_key=credential(p),config=config,response_timeout_seconds=p['turn_seconds']+60)
+                         **({'MINIBINDER_MOCK_SEARCH':'1'} if legacy_tools else {})})
+        client=HarnessClient(command,api_key=credential(p),config=config,named_secrets=self.compaction_secrets,
+                             response_timeout_seconds=p['turn_seconds']+60)
         with self.clients_lock:
             self.active.append(client)
         return client
@@ -314,6 +383,11 @@ class RealAgentPanel:
     def prepare(self,number):
         if self.tools.frozen(number) is not None:
             return self.tools.frozen(number)
+        if getattr(self, 'checkpoints', None):
+            from tasks.minibinder.session_adapter import capture
+            if number > 1:
+                capture(self.checkpoints, number - 1, 'feedback_ingested', observations=self.history())
+            capture(self.checkpoints, number, 'design_start', observations=self.history())
         self.number,self.busy=number,True
         try:
             submissions = self.directory / f"round-{number}-agent-submissions.json"
@@ -340,7 +414,7 @@ class RealAgentPanel:
         self.check()
         observed = self.round_history(number) if getattr(self, "round_history", None) else self.history()
         history=[{'candidate_id':o.candidate_id,'sequence':o.candidate.payload['sequence'],
-                  'round':o.candidate.payload['round'],'receipt':o.evaluation.metadata.get('receipt')}
+                  'round':o.candidate.payload['round'],'receipt':public_receipt(o.evaluation.metadata.get('receipt'))}
                  for o in observed if o.candidate.payload['round']<number]
         context={'task':self.profile['task_description'],'target':self.tools.target,'round':number,
                  'purified_objective':self.hit_objective,
@@ -364,20 +438,31 @@ class RealAgentPanel:
             context.update(instructions=('Use distinct sequences and prefer sequences not previously sent to this assay. '
                                          'A sequence from another assay may be used. If validation flags duplicates, '
                                          'register replacements and resubmit them. '
-                                         'Public ipSAE is optional, including for submitted candidates. '
+                                         'Formal public computation is optional, including for submitted candidates. '
                                          'You can request it when it would change a decision, or submit without using it.'),
                            previous_compute_candidates=self.tools.training_scores(number - 1))
+        context = with_benchmark_context(context, getattr(self, 'benchmark_context', None))
+        from tasks.minibinder.compute_protocol import protocol, PROTOCOLS, AFFINITY
+        if protocol(self.args) == AFFINITY:
+            context['public_compute'] = dict(PROTOCOLS[AFFINITY],
+                instruction='This run uses ESMFold2 + PRODIGY pKd for formal computation. '
+                            'These units override legacy ipSAE descriptions in inherited task notes. '
+                            'score_ipsae is an independent interface-confidence tool.')
+        if getattr(self.args, 'protein_design_backends', []):
+            context['protein_design'] = design_interaction.contract(self.args)
         # Freeze turn inputs on disk so an interrupted turn has exactly the same input digest.
         context_path=self.directory/f'round-{number}-agent-context.json'
         if context_path.exists():
             context=json.loads(context_path.read_text())
+            if context.get('benchmark_context') != getattr(self, 'benchmark_context', None):
+                raise ValueError('frozen benchmark context changed; start a new session')
         else:
             atomic_json_write(context_path,context)
         quota=self.tools.schedule.rounds[number-1][1]
         pure=self.args.llm_agent=='pure'
         backups = min(8, self.args.compute_screen_budget - quota) if pure and self.tools.allow_backups else 0
         count=quota + backups if pure else max(quota,self.profile['candidates_per_branch'])
-        max_attempts = 16 if self.compute_search else 3
+        max_attempts = 16 if self.compute_search else 4
         contract=HarnessSubmissionContract('minibinder_designs','submit_designs',{
             'type':'object','additionalProperties':False,'required':['candidate_ids'],
             'properties':{'candidate_ids':{'type':'array','minItems':0 if self.compute_search else count,'maxItems':count,
@@ -413,6 +498,18 @@ class RealAgentPanel:
         previously_assayed = (self.previously_assayed(number) if self.allow_assay_repeats else None)
 
         def validate(request):
+            if getattr(self.args, 'protein_design_backends', []):
+                from tasks.minibinder.protein_tools.agent import DesignTools
+                from ldm_tts.hub.client import HubClient
+                pending = DesignTools(HubClient(self.args.hub_url), self.args.campaign_id,
+                    dict(round=number, phase='research'), self.root,
+                    mode=design_interaction.mode(self.args)).pending_requests()
+                if pending:
+                    return HarnessSubmissionValidation('retry', (HarnessSubmissionError(
+                        '/candidate_ids', 'resource_design_pending',
+                        f'Design batches are not complete: {", ".join(pending)}.',
+                        'Use tool_status with these request IDs and wait for completion; '
+                        'review the returned design outputs before submitting.'),))
             if self.compute_search:
                 if not self.compute_search.ready(number):
                     progress = self.compute_search.progress(number)
@@ -428,8 +525,12 @@ class RealAgentPanel:
             if self.compute_search:
                 results = self.search_checkpoints(client, turns[0], context, count, validate)
             else:
-                results=client.run_turn(tuple(turns),submission_validator=validate,provider_authorizer=self.authorize,
-                                        recovery_timeout_seconds=0)
+                from tasks.minibinder.research.harness import run_candidate_turns
+                results = run_candidate_turns(client, tuple(turns), validator=validate,
+                    authorizer=self.authorize, recovery_timeout=0,
+                    repairs=self.profile.get('branch_repairs', 3), artifact_root=root,
+                    journal_name=f'candidate-recovery-round-{number}.json',
+                    bash_timeout_seconds=self.profile.get('bash_timeout_seconds', 300))
         if any(r.submission_status!='accepted' for r in results):
             progress = self.compute_search.progress(number) if self.compute_search else None
             raise ValueError(f'research Agent did not submit valid candidates (compute progress {progress})'
@@ -528,6 +629,12 @@ class RealAgentPanel:
     def propose(self,view):
         number=self.tools.schedule.next_round(view.budget.upper)
         frozen=self.prepare(number)
+        if getattr(self, 'checkpoints', None):
+            from tasks.minibinder.session_adapter import capture
+            if self.tools.state['jobs']:
+                capture(self.checkpoints, number, 'compute_ingested', observations=self.history())
+            capture(self.checkpoints, number, 'wet_frozen', observations=self.history(),
+                    state={'frozen_candidates': frozen['candidates']})
         assay = self.tools.schedule.assay(number)
         if not self.allow_assay_repeats:
             return tuple(make_candidate(row['candidate_id'], row['sequence'], self.tools.target, number, assay=assay)

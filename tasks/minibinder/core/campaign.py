@@ -176,6 +176,15 @@ def run(args, task_spec):
     if fast_policy and args.model_config is None:
         raise ValueError("scheduled acquisition requires --model-config")
     schedule = Schedule.load(args.schedule, args.per_round, wet=args.backend == "wet")
+    from tasks.minibinder.session_adapter import initialize, branch, metadata, inherited_observations, capture
+    checkpoints = initialize(args, 'minibinder_pure') if real_agent else None
+    lineage = branch(args.out_dir)
+    if lineage.get('completed_rounds', 0) >= len(schedule.rounds):
+        atomic_json_write(args.out_dir/'hub-status.json', {
+            'state':'completed', 'updated_at':time.time(), 'reason':'all rounds inherited; no new requests'})
+        return 0
+    if lineage:
+        schedule = Schedule(schedule.rounds, sum(q for _, q in schedule.rounds[:lineage['completed_rounds']]))
     search_plan = getattr(args, "compute_search_plan", None)
     if search_plan:
         from tasks.minibinder.core.compute_search import read_search_plan
@@ -255,6 +264,10 @@ def run(args, task_spec):
         extra['agent_profile_digest']=digest(json.loads(args.agent_profile.read_text()))
         from tasks.minibinder.bo.settings import hit_objective, DEFAULT_HIT_KD_NM
         extra.update(hit_objective(getattr(args,'bo_hit_kd_nm',DEFAULT_HIT_KD_NM)))
+    from tasks.minibinder.compute_protocol import protocol, AFFINITY as COMPUTE_AFFINITY, PROTOCOLS
+    if protocol(args) == COMPUTE_AFFINITY:
+        extra.update(compute_score_protocol=COMPUTE_AFFINITY,
+                     compute_protocol_version=PROTOCOLS[COMPUTE_AFFINITY]['version'], compute_unit='pKd')
     config = CampaignConfig(
         args.campaign_id, budget=schedule.boundaries[-1], concurrency=max(quota for _, quota in schedule.rounds),
         seed=args.seed, extra=extra,
@@ -287,7 +300,17 @@ def run(args, task_spec):
                 raise ValueError("compute search requires explicit synthetic routes or ipSAE with private PRODIGY assays")
             args.require_scored_search = structural
         extra.update(protein_design_backends=getattr(args,'protein_design_backends',[]),
-                     protein_design_budget=getattr(args,'protein_design_budget',0))
+                     protein_design_budget=getattr(args,'protein_design_budget',0),
+                     compute_ceiling=getattr(args,'compute_ceiling',100000), **metadata(directory))
+        from tasks.minibinder.compute_protocol import protocol, AFFINITY as COMPUTE_AFFINITY, check_route, PROTOCOLS
+        if protocol(args) == COMPUTE_AFFINITY:
+            routes = hub_client.request('GET', '/api/v1/routes')['routes']
+            score_routes = [r for r in routes if r['evaluation'] == 'compute.score' and r['target'] == args.target_construct]
+            if len(score_routes) != 1:
+                raise ValueError('ESMFold2 + PRODIGY requires one named compute.score route')
+            check_route(args, score_routes[0])
+            extra.update(compute_score_protocol=COMPUTE_AFFINITY,
+                         compute_protocol_version=PROTOCOLS[COMPUTE_AFFINITY]['version'], compute_unit='pKd')
         hub_client.request("POST", "/api/v1/sessions/register", {"id": args.campaign_id,
             "method": getattr(args, "method", "external"), "run_dir": str(directory), "config": extra,
             "requirements": requirements(args.target_construct, schedule, compute=bool(args.mock_agent or real_agent or screen_budget))})
@@ -324,6 +347,7 @@ def run(args, task_spec):
                     simulation.register([{"candidate_id": c.candidate_id, "sequence": c.payload["sequence"],
                                           "round": c.payload["round"]} for c in panel])
                 agent=RealAgentPanel(args,simulation,directory,selector)
+                agent.checkpoints = checkpoints
                 stack.callback(agent.close)
                 proposer=agent
             elif args.mock_agent:
@@ -387,7 +411,8 @@ def run(args, task_spec):
             options=RuntimeOptions(poll_interval=0.1, long_poll_seconds=0, anti_entropy_interval=3),
         ) as controller, dashboard:
             if agent is not None:
-                agent.history = controller.observations
+                prefix = inherited_observations(directory)
+                agent.history = lambda: prefix + controller.observations()
             if screen_budget is not None:
                 from tasks.minibinder.core.screening import frozen_round_history
 
@@ -398,13 +423,33 @@ def run(args, task_spec):
                     agent.round_history = round_history
             atomic_json_write(directory / "ldm_task_spec.json", task_spec.to_dict())
             deadline = None if args.wait_seconds is None else time.monotonic() + args.wait_seconds
+            protection = directory / 'runtime-protection.json'
+            if real_agent and args.wait_seconds is not None:
+                if not protection.exists():
+                    atomic_json_write(protection, {'deadline':time.time()+args.wait_seconds})
+                deadline = time.monotonic() + max(0, json.loads(protection.read_text())['deadline']-time.time())
             next_heartbeat = 0
             while not controller.finished:
                 if hub_url and (directory / "hub-stop.json").is_file():
                     atomic_json_write(directory / "hub-status.json", {"state": "stopped", "updated_at": time.time()})
                     return 0
-                progressed = controller.step()
+                if deadline is not None and time.monotonic() >= deadline:
+                    atomic_json_write(directory / 'hub-status.json', {
+                        'state':'needs_recovery', 'reason':'total runtime protection exhausted',
+                        'updated_at':time.time()})
+                    return 0
+                try:
+                    progressed = controller.step()
+                except (RuntimeError, TimeoutError) as exc:
+                    if agent is None or not ((directory/'llm-budget-exhausted.json').exists()
+                            or getattr(getattr(agent, 'budget', None), 'expired', False)):
+                        raise
+                    atomic_json_write(directory / 'hub-status.json', {
+                        'state':'needs_recovery', 'reason':str(exc), 'updated_at':time.time()})
+                    return 0
                 view = controller.view()
+                if checkpoints and controller.finished:
+                    capture(checkpoints, len(schedule.rounds), 'feedback_ingested', observations=agent.history())
                 if hub_url and time.monotonic() >= next_heartbeat:
                     atomic_json_write(directory / "hub-status.json", {"state": "running", "updated_at": time.time(),
                         "round": min(len(schedule.rounds), schedule.next_round(view.budget.consumed)),

@@ -1,0 +1,27 @@
+name: minibinder_pure_astra63
+task: minibinder
+algorithm: pure
+description: Pure GPT6.3-Astra max, optional public computation, six experimental batches.
+args:
+  method: pure
+  backend: prodigy
+  llm-agent: pure
+  campaign-id: pure-gpt63-astra-max-weighted-seed42
+  out-dir: runs/pure-gpt63-astra-max-weighted-seed42
+  seed: 42
+  bo-hit-kd-nm: 10
+  schedule: config/minibinder/six_round_schedule.json
+  compute-ceiling: 100000
+  wait-seconds: 86400
+  simulation-wait-seconds: 14400
+  protein-design-budget: 64
+  protein-design-backends:
+    - rfd3
+    - rfdiffusion
+    - pxdesign
+    - boltzgen
+    - genie3
+    - proteina_complexa
+    - proteinmpnn
+    - solublempnn
+    - solublecaliby

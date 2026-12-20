@@ -1,0 +1,26 @@
+{
+  "description": "Vertex Gemini 4 Carbon; Chat Completions with API-key header. Install device-specific guest/image paths before use.",
+  "base_url": "https://aiplatform.googleapis.com/v1/projects/gemini-api-svc-261214/locations/global/endpoints/openapi",
+  "model": "google/gemini-4-carbon",
+  "wire_api": "chat_completions",
+  "provider_auth": "google_api_key",
+  "api_key_file": "/Aidata/shared/ldm/antibody-poc/private/vertex-gemini-api.key",
+  "thinking": "high",
+  "sidecar_image": "ldm-pi-harness:vertex-chat-sig2-20261217",
+  "sidecar_network": "host",
+  "provider_proxy_url": "http://127.0.0.1:7897",
+  "cache_root": "/Aidata/shared/ldm/antibody-poc/cache/gondolin",
+  "guest_runtime": {
+    "image_ref": "REPLACE_WITH_INSTALLED_GUEST_IMAGE",
+    "recipe_sha256": "REPLACE_WITH_INSTALLED_RECIPE_SHA256",
+    "rootfs_size": "2G",
+    "install_policy": "session_overlay"
+  },
+  "target": "il7ra-7opb-public-benchmark-v1",
+  "task_description": "Use the configured task and experiment protocol.",
+  "max_provider_calls": 4000,
+  "max_output_tokens": 16384,
+  "wall_time_seconds": 86400,
+  "turn_seconds": 3600,
+  "bash_timeout_seconds": 300
+}

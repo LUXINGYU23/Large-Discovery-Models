@@ -35,8 +35,11 @@ class ExperimentSettings:
     hit_kd_nm: float = DEFAULT_HIT_KD_NM
     gain_threshold_hits: float = .1
     support_size: int = DEFAULT_SUPPORT_SIZE
+    wet_override_until_q: int = 0
 
     def __post_init__(self):
+        if type(self.wet_override_until_q) is not int or self.wet_override_until_q < 0:
+            raise ValueError('wet override threshold must be a nonnegative integer')
         if any(type(n) is not int or n < 1 for n in
                (self.branch_candidates, self.compute_batch, self.group, self.oracle_count, self.support_size)):
             raise ValueError('experiment counts must be positive integers')
@@ -65,9 +68,15 @@ class ExperimentSettings:
         return self.compute_batch if channel == 0 else self.rounds[number-1][1]
 
     def public(self):
-        return dict(asdict(self), pool_size=self.pool_size, purified_slots=self.purified_slots,
+        fields = asdict(self)
+        if not self.wet_override_until_q:
+            fields.pop('wet_override_until_q')  # Preserve historical contracts when disabled.
+        result = dict(fields, pool_size=self.pool_size, purified_slots=self.purified_slots,
                     hit_pkd=self.hit_pkd, authority='Host counts override quantities in research suggestions. '
                     'Each branch proposes branch_candidates; GP selects the scheduled assay quota.')
+        if self.wet_override_until_q:
+            result['authority'] += ' Main may replace wet lists only when the current wet_override permission allows it.'
+        return result
 
 
 def resolve(args, schedule=None):
@@ -83,4 +92,5 @@ def resolve(args, schedule=None):
     return ExperimentSettings(tuple(schedule.rounds), value('research_candidates_per_branch', DEFAULT_BRANCH_CANDIDATES),
         tuple(ROLES), value('bo_compute_batch_size', DEFAULT_COMPUTE_BATCH), value('bo_wet_group', DEFAULT_GROUP),
         value('batch_oracle_count', DEFAULT_ORACLES), value('bo_hit_kd_nm', DEFAULT_HIT_KD_NM),
-        value('batch_gain_threshold_hits', .1), value('bo_rollout_support_size', DEFAULT_SUPPORT_SIZE))
+        value('batch_gain_threshold_hits', .1), value('bo_rollout_support_size', DEFAULT_SUPPORT_SIZE),
+        value('research_wet_override_until_q', 0))

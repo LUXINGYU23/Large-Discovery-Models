@@ -22,6 +22,7 @@ def validate_round(number):
 @dataclass(frozen=True)
 class Schedule:
     rounds: tuple[tuple[str, int], ...]
+    booked_offset: int = 0
 
     @classmethod
     def load(cls, path, quota, *, wet=False):
@@ -42,7 +43,7 @@ class Schedule:
 
     @cached_property
     def boundaries(self):
-        return tuple(accumulate(quota for _, quota in self.rounds))
+        return tuple(n - self.booked_offset for n in accumulate(quota for _, quota in self.rounds))
 
     def assay(self, number):
         validate_round(number)

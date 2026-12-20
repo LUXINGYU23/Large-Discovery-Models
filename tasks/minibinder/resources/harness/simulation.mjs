@@ -40,12 +40,15 @@ export default function register(pi) {
       "candidate_ids", idList],
     ["predict_affinity", "Estimate affinity on registered structures. This is a computational prediction.",
       "structure_ids", idList],
+    ["score_ipsae", "Score interface confidence on registered public structures with matching PAE; does not predict affinity or record a formal C observation.",
+      "structure_ids", idList],
     ["simulation_status", "Read compute-job status and available auxiliary scores.", "job_ids", idList],
   ];
   for (const [name, description, key, schema] of tools) {
-    if (process.env.MINIBINDER_MOCK_SEARCH === "1" && ["predict_complex", "predict_affinity"].includes(name)) continue;
+    if (process.env.MINIBINDER_MOCK_SEARCH === "1" && ["predict_complex", "predict_affinity", "score_ipsae"].includes(name)) continue;
+    if (process.env.MINIBINDER_STRUCTURE_TOOLS_ONLY === "1" && name === "simulate_binding") continue;
     pi.registerTool({name, label: name, description, parameters: {type: "object", additionalProperties: false,
-      properties: {[key]: schema}, required: [key]}, execute: (_id, args) => invoke(name, args)});
+      properties: {[key]: schema, ...(name === "predict_complex" ? {model: {type: "string", enum: ["esmfold2", "boltz2"], description: "Default esmfold2; boltz2 requires an installed public route."}} : {})}, required: [key]}, execute: (_id, args) => invoke(name, args)});
   }
   if (process.env.MINIBINDER_AGENT_METHOD === "pure") {
     const name = "submit_designs";

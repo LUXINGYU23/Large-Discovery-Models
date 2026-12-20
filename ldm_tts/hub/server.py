@@ -116,6 +116,19 @@ class Handler(_Handler):
                 return sources.link(hub,p[1],body)
         if len(p)==3 and p[0]=='sources' and p[2]=='unlink' and post:
             return sources.unlink(hub,p[1])
+        if p == ["resources"] and get:
+            return hub.resources.snapshot() if hub.resources else {"enabled": False}
+        if len(p) == 3 and p[:2] == ['resources', 'clients']:
+            from . import resource_clients
+            if hub.resources is None:
+                raise ValueError('resource scheduling is not enabled')
+            with hub.admission_lock:
+                if method == 'PUT':
+                    return resource_clients.request(hub.resources, p[2], body)
+                if method == 'DELETE' or (post and body.get('action') == 'release'):
+                    return resource_clients.release(hub.resources, p[2])
+                if get:
+                    return resource_clients.get(hub.resources, p[2])
         if p == ["health"] and get:
             return hub.health()
         if p == ['overview'] and get:
@@ -145,7 +158,7 @@ class Handler(_Handler):
                 return tools.submit(hub, p[1], body)
         if p == ["sessions"] and get:
             from .profiles import list_profiles
-            return {"items": presentation.sessions(hub) if q.get('view')=='summary' else hub.sessions(), "presets": launcher.PRESETS,'profiles':list_profiles(hub)}
+            return {"items": presentation.sessions(hub, include_hidden=q.get('include_hidden')=='1') if q.get('view')=='summary' else hub.sessions(), "presets": launcher.PRESETS,'profiles':list_profiles(hub)}
         if p == ["sessions", "register"] and post:
             config = body.get("config", {})
             if not isinstance(config, dict):
@@ -158,6 +171,16 @@ class Handler(_Handler):
             with hub.admission_lock:
                 return launcher.create(hub, body, self.server.url, self.server.token)
         if p[0] == "sessions" and len(p) >= 2:
+            if p[2:] == ["display"] and method in {"PUT", "POST"}:
+                from .session_display import update
+                return update(hub, p[1], body)
+            if p[2:] == ['checkpoints'] and get:
+                from .session_branch import checkpoints
+                return checkpoints(hub, p[1])
+            if p[2:] == ['fork'] and post:
+                from .session_branch import fork
+                with hub.admission_lock:
+                    return fork(hub, p[1], body)
             if len(p) == 2 and get:
                 return {**hub.session(p[1]), "tool_accounting": tools.session_stats(hub, p[1])}
             if p[2:] == ["stop"] and post:
@@ -198,7 +221,9 @@ class Handler(_Handler):
         if p == ["batches"] and get:
             if q.get('view') == 'summary':
                 return presentation.batches(hub,q)
-            return {"items": [handoff.batch(hub, r["id"]) for r in hub.store.rows("SELECT id FROM hub_batches ORDER BY created_at DESC")]}
+            from .tracking import batch_scope
+            scope, args = batch_scope(hub)
+            return {"items": [handoff.batch(hub, r["id"]) for r in hub.store.rows(f"SELECT b.id FROM hub_batches b WHERE {scope} ORDER BY created_at DESC", args)]}
         if p[0] == "batches" and len(p) >= 2:
             if len(p) == 2 and get:
                 return handoff.batch(hub, p[1])
@@ -213,17 +238,18 @@ class Handler(_Handler):
         if p == ["comparisons"] and get:
             if q.get('view') == 'rounds':
                 return comparison.rounds(hub, json.loads(q.get('sessions', '[]')))
-            return monitor.comparisons(hub, summary=q.get('view')=='summary')
+            return monitor.comparisons(hub, summary=q.get('view')=='summary', include_hidden=q.get('include_hidden')=='1')
         raise Problem(404, "Management operation not found")
 
 
 @contextmanager
 def running(data_dir, *, host="127.0.0.1", port=0, token=None, compute_workers=4, cert=None, key=None,
-            public_origin=None, require_local_auth=False, external_workers=None):
+            public_origin=None, require_local_auth=False, external_workers=None, oracle_workers=1, resource_config=None, tracked_sessions=None):
     public_origin = normalize_origin(public_origin)
     if (host not in {"127.0.0.1", "localhost"} or public_origin) and not token:
         raise ValueError("A credential is required for network or public dashboard access")
-    hub = HubService(data_dir, compute_workers=compute_workers, external_workers=external_workers)
+    hub = HubService(data_dir, compute_workers=compute_workers, external_workers=external_workers,
+                     oracle_workers=oracle_workers, resource_config=resource_config, tracked_sessions=tracked_sessions)
     hub.children = {}
     try:
         server = HubHTTPServer(hub, host, port, token)

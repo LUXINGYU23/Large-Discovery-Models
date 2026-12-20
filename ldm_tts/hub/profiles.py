@@ -18,7 +18,18 @@ def read_profile(directory, name, *, preflight=False):
     for key in ('base_url','model','sidecar_image','task_description','target','cache_root'):
         if not isinstance(data.get(key),str) or not data[key].strip():
             raise ValueError(f'profile requires {key}')
+    if data.get('wire_api', 'responses') not in {'responses', 'chat_completions'}:
+        raise ValueError('unsupported profile wire_api')
+    if data.get('provider_auth', 'bearer') not in {'bearer', 'google_api_key'}:
+        raise ValueError('unsupported profile provider_auth')
+    options = data.get('provider_request_body', {})
+    if not isinstance(options, dict) or set(options) & {'model', 'messages', 'input', 'tools', 'stream', 'instructions'}:
+        raise ValueError('provider_request_body cannot override protocol fields')
     PiGuestRuntime(**data['guest_runtime'])
+    from ldm_tts.harness.compaction import load_compaction_profile
+    load_compaction_profile(data, path, require_secret=preflight)
+    from ldm_tts.harness.container import provider_network_options
+    provider_network_options(data)
     for key,default in [('max_provider_calls',32),('max_output_tokens',4096),('wall_time_seconds',2700),('turn_seconds',600),('candidates_per_branch',2)]:
         data.setdefault(key,default)
         if type(data[key]) is not int or data[key]<1:

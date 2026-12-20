@@ -11,7 +11,7 @@ from ldm_tts.engine.run_store import atomic_json_write
 from tasks.minibinder.bo.modeling.features import SequenceFeatures
 from tasks.minibinder.bo.modeling.representations import SequenceRepresentation, SequenceCovariance
 from tasks.minibinder.bo.modeling.posterior import FrozenPosterior
-from tasks.minibinder.bo.modeling.priors import sequence_prior_means
+from tasks.minibinder.bo.modeling.priors import sequence_prior_means, sequence_prior_metadata
 from tasks.minibinder.bo.modeling.gp import fit, inputs
 from tasks.minibinder.repro.diagnostics.rollout_diagnostic import public_snapshot
 from tasks.minibinder.repro.diagnostics.lightweight_batch_diagnostic import kg_batch, representatives, build_problem, bounded_evaluate
@@ -89,6 +89,7 @@ def run(args):
         initial=dict(path=initial['source'],sha256=initial['sha256']),
         settings=dict(counts=counts,replicates=args.replay_replicates,paths_per_replicate=args.batch_oracle_count,
                       kernel=args.bo_kernel,prior_matrix=args.bo_prior_matrix,binding_probability=args.bo_prior_binding_probability,
+                      prior_pkd=args.bo_prior_pkd,**sequence_prior_metadata(args),
                       seed=args.seed,fit_steps=args.bo_fit_steps,representatives=512,threshold_hits=0,
                       inducing_anchors='12 fixed sequences from initial snapshot'),
         new_evaluation_requests=0,hidden_oracle_read=False,

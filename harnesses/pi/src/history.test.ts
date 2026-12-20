@@ -174,6 +174,47 @@ test("a blocked truncated summary is cleared only after a new compaction commits
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("local capacity failure retries summary and requires a committed compaction", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-history-capacity-"));
+	try {
+		const manager = SessionManager.create(root, join(root, "sessions"));
+		manager.appendMessage({ role: "user", content: "preserved history", timestamp: Date.now() });
+		const history = new HistoryController();
+		await history.begin(root, manager);
+		await history.fail("History compaction failed: Compaction input exceeds configured summary context capacity; history was not truncated");
+		await assert.rejects(history.begin(root, manager, async () => {}), HistoryRecoveryError);
+		await history.begin(root, manager, async () => {
+			manager.appendCompaction("Valid summary", manager.getLeafId()!, 100);
+		});
+		history.assertReady();
+		await history.fail("Summary refused: content_filter");
+		await assert.rejects(history.begin(root, manager, async () => { throw new Error("must not retry"); }), /content_filter/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("transport-failed summary resumes only after a new native summary commits", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-history-transport-"));
+	try {
+		const manager = SessionManager.create(root, join(root, "sessions"));
+		manager.appendMessage({ role: "user", content: "preserved evidence", timestamp: Date.now() });
+		const history = new HistoryController();
+		await history.begin(root, manager);
+		const failure = 'History compaction failed: Summarization failed: OpenAI API error (502): {"type":"ldm_harness_transport_error"}';
+		await history.fail(failure);
+		await assert.rejects(new HistoryController().begin(root, manager, async () => { throw new Error("still offline"); }), /still offline/);
+		assert.equal(JSON.parse(await readFile(join(root, "history-recovery.json"), "utf8")).failure.message, failure);
+		await assert.rejects(new HistoryController().begin(root, manager, async () => {}), HistoryRecoveryError);
+		const resumed = new HistoryController();
+		await resumed.begin(root, manager, async () => {
+			resumed.assertReady();
+			manager.appendCompaction("Preserved evidence summary", manager.getLeafId()!, 100);
+		});
+		resumed.assertReady();
+		await resumed.fail("History compaction failed: content_filter");
+		await assert.rejects(resumed.begin(root, manager, async () => { throw new Error("must not retry"); }), /content_filter/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("a wall-time pause needs explicit recovery and a newly committed summary", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-history-wall-time-"));
 	try {
@@ -192,6 +233,28 @@ test("a wall-time pause needs explicit recovery and a newly committed summary", 
 		await history.begin(root, manager, compact, true);
 		assert.equal(calls, 1);
 		history.assertReady();
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("explicit timeout resume preserves short history and does not forgive unrelated failures", async () => {
+	const root = await mkdtemp(join(tmpdir(), "ldm-history-short-resume-"));
+	try {
+		const manager = SessionManager.create(root, join(root, "sessions"));
+		manager.appendMessage({ role: "user", content: "preserved history", timestamp: Date.now() });
+		const history = new HistoryController();
+		await history.begin(root, manager);
+		await history.continueTurn("stop");
+		await history.fail("Session wall-time limit reached: 3600s; explicit repair is required before resuming this turn.");
+		const before = manager.getLeafId();
+		const short = async () => { throw new Error("Nothing to compact (session too small)"); };
+		await assert.rejects(history.begin(root, manager, short), HistoryRecoveryError);
+		await assert.rejects(history.begin(root, manager, async () => { throw new Error("network failed"); }, true), /network failed/);
+		await history.begin(root, manager, short, true);
+		history.assertReady();
+		assert.equal(manager.getLeafId(), before);
+		assert.equal(JSON.parse(await readFile(join(root, "history-recovery.json"), "utf8")).continuations, 1);
+		await history.fail("History compaction failed: unrelated failure");
+		await assert.rejects(history.begin(root, manager, short, true), HistoryRecoveryError);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 

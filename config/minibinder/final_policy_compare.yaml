@@ -14,6 +14,8 @@ args:
   bo-components: 1
   bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
   bo-prior-binding-probability: 0.1
+  # Preserve the historical diagnostic prior; override both for a new-prior run.
+  bo-prior-pkd: 6
   bo-final-policy: pessimistic_hit
   bo-restarts: 4
   bo-maxiter: 30

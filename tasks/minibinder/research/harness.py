@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+from copy import deepcopy
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -14,8 +15,9 @@ from ldm_tts.harness import (HarnessError, HarnessClient, HarnessProfile, Harnes
     HarnessSubmissionContract, HarnessSubmissionValidation, HarnessSubmissionError,
     HarnessArtifactRule, HarnessToolExtension, canonical_sha256, directory_sha256, file_sha256)
 from ldm_tts.harness.pi import PiHarnessConfig
+from ldm_tts.harness.compaction import load_compaction_profile, pin_provider_configuration
 from ldm_tts.harness.pi_guest import PiGuestRuntime
-from ldm_tts.harness.container import pi_sidecar_command
+from ldm_tts.harness.container import pi_sidecar_command, provider_network_options
 from ldm_tts.harness.research_runtime import (ResearchCoordinator, main_research_profile,
     read_candidate_snapshot)
 from ldm_tts.harness.validation import SubmissionIssues, field_errors, kind, report
@@ -24,8 +26,11 @@ from ldm_tts.hub.profiles import credential
 from tasks.minibinder.core.real_agent import CallBudget
 from .expander import ROLES, inspect_candidates, validate_candidate_payload
 from .review import REVIEW, review_errors
+from .attachments import publish_candidate_table
+from .benchmark_context import resolve_benchmark_context, with_benchmark_context, benchmark_instructions
 from tasks.minibinder.bo.settings import resolve
 from tasks.minibinder.feedback.contracts import AFFINITY, FAST
+from tasks.minibinder.protein_tools import interaction as design_interaction
 
 SKILLS = Path(__file__).resolve().parents[1]/'resources/harness/skills'
 ACTIONS = {
@@ -102,7 +107,11 @@ class MainSessionClient:
             source = self.path.parent/'tree/main/sessions/main_research/turns'/turn.turn_id/'input.json'
             old = json.loads(source.read_text(encoding='utf-8')) if source.exists() else {}
             old_payload, new_payload = json.loads(old.get('message', '{}')), json.loads(turn.message)
-            if 'experiment' in old_payload or {k:v for k,v in new_payload.items() if k != 'experiment'} != old_payload:
+            original_identity = canonical_sha256(dict(message=old.get('message'), history=self.history))
+            equivalent = old_payload == new_payload
+            legacy_contract = ('experiment' not in old_payload and
+                {k:v for k,v in new_payload.items() if k != 'experiment'} == old_payload)
+            if original_identity != saved['input_digest'] or not (equivalent or legacy_contract):
                 raise ValueError('main turn changed on replay')
             turn = replace(turn, message=old['message'])
         turn = replace(turn, **{k:v for k,v in saved.items() if k != 'input_digest'})
@@ -115,28 +124,35 @@ class MainSessionClient:
         return results
 
 
-def allowed_actions(phase, advice=None):
+def allowed_actions(phase, advice=None, wet_override=None):
+    if phase == 'wet_review' and wet_override and wet_override.get('allowed'):
+        return (*ACTIONS[phase], 'override_wet')
     if phase == 'compute_review' and advice is not None and not advice.get('executable'):
         return ('skip_compute',)
     return ACTIONS[phase]
 
 
-def action_contract(phase):
+def action_contract(phase, *, override_enabled=False):
     # The schema is invariant across phases: persistent Harness identities hash
     # the contract. Phase-specific legality is enforced by host validators.
+    extra = ({'candidate_ids': {'type': 'array', 'items': {'type': 'string'}},
+              'candidate_version': {'type': 'string'}, 'model_version': {'type': 'integer'}}
+             if override_enabled else {})
     return HarnessSubmissionContract('research_action', 'submit_research_action', {
         'type': 'object', 'additionalProperties': False, 'required': ['action', 'reason'],
-        'properties': {'action': {'type': 'string', 'enum': sorted({x for values in ACTIONS.values() for x in values}|{'research_brief'})},
+        'properties': {'action': {'type': 'string', 'enum': sorted({x for values in ACTIONS.values() for x in values}|{'research_brief'}|({'override_wet'} if override_enabled else set()))},
                        'reason': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT},
                        'brief': {'type': 'string', 'minLength': 1, 'maxLength': ACTION_TEXT_LIMIT},
-                       'review': REVIEW}},
+                       'review': REVIEW, **extra}},
         max_validation_attempts=3)
 
 
-def validate_action(value, phase, *, remaining=None, batch=None, advice=None, web_enabled=None):
+def validate_action(value, phase, *, remaining=None, batch=None, advice=None, web_enabled=None, wet_override=None):
     fields = {'brief': ('reason', 'brief'), 'target_review': ('reason', 'review')}.get(phase, ('reason',))
-    allowed = ('research_brief',) if phase == 'brief' else allowed_actions(phase, advice)
-    errors = field_errors(value, {'action', *fields})
+    allowed = ('research_brief',) if phase == 'brief' else allowed_actions(phase, advice, wet_override)
+    override = isinstance(value, dict) and value.get('action') == 'override_wet'
+    extras = {'candidate_ids', 'candidate_version', 'model_version'} if override else set()
+    errors = field_errors(value, {'action', *fields, *extras})
     if isinstance(value, dict):
         if 'action' in value and value['action'] not in allowed:
             action = repr(value['action'][:80]) if isinstance(value['action'], str) else kind(value['action'])
@@ -146,6 +162,34 @@ def validate_action(value, phase, *, remaining=None, batch=None, advice=None, we
               and remaining is not None and batch is not None and remaining < batch):
             errors.append(HarnessSubmissionError('/action', 'resource_compute_budget',
                 f'Only {remaining} requests remain, action requires {batch}.', 'Choose skip_compute.'))
+        if override:
+            permission = wet_override or {}
+            for key in ('candidate_version', 'model_version'):
+                if key in value and (type(value[key]) is not type(permission.get(key)) or value[key] != permission.get(key)):
+                    errors.append(HarnessSubmissionError('/'+key, 'stale_model_or_candidates',
+                        f'{key} is {value[key]!r}; expected {permission.get(key)!r}.',
+                        'Read the current wet_override versions and resubmit.'))
+            ids = value.get('candidate_ids')
+            if not isinstance(ids, list):
+                errors.append(HarnessSubmissionError('/candidate_ids', 'array_required',
+                    f'candidate_ids is {kind(ids)}; expected an array.', 'Submit candidate IDs from the frozen evidence table.'))
+            else:
+                quota = permission.get('quota')
+                if len(ids) != quota:
+                    errors.append(HarnessSubmissionError('/candidate_ids', 'wrong_count',
+                        f'Received {len(ids)} IDs; expected exactly {quota}.', 'Use the scheduled wet quota, not the pool size.'))
+                seen_ids, eligible = {}, set(permission.get('eligible_candidate_ids', []))
+                for i, candidate_id in enumerate(ids):
+                    path = f'/candidate_ids/{i}'
+                    if not isinstance(candidate_id, str) or candidate_id not in eligible:
+                        errors.append(HarnessSubmissionError(path, 'ineligible_candidate',
+                            f'Row {i+1}: {candidate_id!r} is not an eligible ID in the frozen pool.',
+                            'Choose an eligible candidate; request research_wet for a new sequence.'))
+                    if isinstance(candidate_id, str):
+                        if candidate_id in seen_ids:
+                            errors.append(HarnessSubmissionError(path, 'duplicate_candidate',
+                                f'Row {i+1}: {candidate_id!r} repeats row {seen_ids[candidate_id]+1}.', 'Submit each candidate once.'))
+                        seen_ids[candidate_id] = i
         for key in fields:
             if key not in value:
                 continue
@@ -204,13 +248,36 @@ def repair_report(root, turn, detail):
     return detail
 
 
+def restore_turn_message(root, turn):
+    """Preserve exact JSON message bytes when a resumed context only reordered keys."""
+    path = Path(root)/'sessions'/turn.profile_id/'turns'/turn.turn_id/'input.json'
+    if not path.exists():
+        return turn
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    current = turn.to_dict()
+    if any(saved.get(k) != v for k, v in current.items() if k not in {'message', 'inputDigest'}):
+        raise ValueError('resumed turn identity changed')
+    try:
+        equivalent = json.loads(saved['message']) == json.loads(turn.message)
+    except (ValueError, TypeError):
+        equivalent = saved['message'] == turn.message
+    if not equivalent:
+        raise ValueError('resumed turn message changed')
+    restored = replace(turn, message=saved['message'])
+    if restored.input_digest != saved['inputDigest']:
+        raise ValueError('saved turn input digest is invalid')
+    return restored
+
+
 def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeout,
                         repairs=DEFAULT_BRANCH_REPAIRS, artifact_root=None, bash_timeout_seconds=DEFAULT_BASH_TIMEOUT_SECONDS,
-                        review_rejection=None):
+                        review_rejection=None, journal_name='candidate-recovery.json'):
     """Durable per-branch repair; successful turns are replayed, never regenerated."""
+    if artifact_root:
+        turns = tuple(restore_turn_message(artifact_root, t) for t in turns)
     originals = {t.profile_id:t for t in turns}
     active, attempts = dict(originals), {t.profile_id:0 for t in turns}
-    journal = Path(artifact_root)/'candidate-recovery.json' if artifact_root else None
+    journal = Path(artifact_root)/journal_name if artifact_root else None
     if journal and journal.exists():
         saved = json.loads(journal.read_text(encoding='utf-8'))
         if saved['originals'] != {k:canonical_sha256(asdict(t)) for k,t in originals.items()}:
@@ -301,7 +368,7 @@ def run_candidate_turns(client, turns, *, validator, authorizer, recovery_timeou
                 status='repair_pending'))
 
 
-def candidate_validator(branch_root, context, count, accepted, artifact_lookup=None):
+def candidate_validator(branch_root, context, count, accepted, artifact_lookup=None, design_readiness=None):
     """Validate in the same critical section as cross-branch admission."""
     lock = threading.RLock()
     receipt_path = branch_root/'validated-candidates.json'
@@ -319,6 +386,13 @@ def candidate_validator(branch_root, context, count, accepted, artifact_lookup=N
 
     def validate(request, *, review=False, allow_partial=False):
         try:
+            pending = design_readiness() if design_readiness else []
+            if pending:
+                return HarnessSubmissionValidation('retry', (HarnessSubmissionError(
+                    '/candidates', 'resource_design_pending',
+                    f'Design batches are not complete: {", ".join(pending)}.',
+                    'Use tool_status with these request IDs and wait for completion. '
+                    'Review returned sequences and artifacts before submitting the candidate pool.'),))
             if review and any(error.code.startswith(('system_', 'permission_', 'resource_'))
                               for error in request.validation_errors):
                 return HarnessSubmissionValidation('retry', request.validation_errors)
@@ -359,10 +433,20 @@ def candidate_validator(branch_root, context, count, accepted, artifact_lookup=N
 class PiResearcher:
     def __init__(self, args):
         self.args = args
+        if getattr(args, 'protein_design_backends', []):
+            design_interaction.pin(args, args.out_dir)
         self.settings = resolve(args)
         self.root = args.out_dir/'research-agent'
         self.root.mkdir(parents=True, exist_ok=True)
         self.profile = json.loads(args.agent_profile.read_text(encoding='utf-8'))
+        self.compaction, self.compaction_secrets = load_compaction_profile(self.profile, args.agent_profile)
+        pin_provider_configuration(self.root, self.profile, self.compaction)
+        self.benchmark_context = resolve_benchmark_context(self.profile, backend=args.backend)
+        disclosure_path = self.root/'benchmark-context.json'
+        disclosure = dict(model=self.profile['model'], context=self.benchmark_context)
+        if disclosure_path.exists() and json.loads(disclosure_path.read_text(encoding='utf-8')) != disclosure:
+            raise ValueError('benchmark context changed on resume; start a new research session')
+        atomic_json_write(disclosure_path, disclosure)
         self.execution = execution_settings(self.profile)
         # Explicit public task description avoids reusing old prompts that exposed
         # evaluator provenance. Credentials/config are never mounted in the guest.
@@ -415,15 +499,26 @@ class PiResearcher:
 
     def context(self, context):
         from .evidence import research_contract
-        return dict(context, experiment=research_contract(self.settings,
-            getattr(self.args, 'bo_acquisition_horizon', 'remaining_rounds')))
+        from tasks.minibinder.compute_protocol import protocol, PROTOCOLS, AFFINITY
+        if protocol(self.args) == AFFINITY:
+            context = dict(context, public_compute=dict(PROTOCOLS[AFFINITY],
+                description='Formal C is ESMFold2 + PRODIGY predicted pKd; independent ipSAE measures interface confidence only.'))
+        if getattr(self.args, 'protein_design_backends', []):
+            context = dict(context, protein_design=design_interaction.contract(self.args))
+        return with_benchmark_context(dict(context, experiment=research_contract(self.settings,
+            getattr(self.args, 'bo_acquisition_horizon', 'remaining_rounds'))),
+            getattr(self, 'benchmark_context', None))
 
     def profiles(self, root, roles):
         root.mkdir(parents=True, exist_ok=True)
         path = root/'AGENTS.md'
         path.write_text('Read /workspace/.ldm-resources/skills/0/minibinder-research/SKILL.md before designing or deciding.\n'
                         'Only use public evidence in the current message. Preserve hypotheses in research.md.\n'
-                        'The host validates candidate files and sends the frozen GP-selected experimental batch.\n', encoding='utf-8')
+                        + ('The host validates candidate files and sends the frozen experimental batch; '
+                           'only main may replace wet lists when wet_override.allowed is true.\n'
+                           if self.settings.wet_override_until_q else
+                           'The host validates candidate files and sends the frozen GP-selected experimental batch.\n')
+                        + benchmark_instructions(getattr(self, 'benchmark_context', None)), encoding='utf-8')
         return tuple(HarnessProfile(role, Path('/artifacts/AGENTS.md'), (Path('/task_skills/minibinder-research'),),
             file_sha256(path), (directory_sha256(self.assets(root)/'skills/minibinder-research'),)) for role in roles)
 
@@ -436,14 +531,36 @@ class PiResearcher:
             'Maintain shared hypotheses from public experimental evidence.\n'
             'Always finish with submit_research_action, not submit_research.\n'
             'In a research brief turn submit action=research_brief with reason and brief.\n'
-            'In target_review include the structured review. In later decisions submit only action and reason.\n'
-            'Plan the pool first. Decide computation only in compute_review, never from a wet comparison.\n'
-            'Do not replace GP experimental lists; request new research if needed.\n', encoding='utf-8')
+            + ('In target_review include the structured review. Follow the submission fields for the chosen action.\n'
+               if self.settings.wet_override_until_q else
+               'In target_review include the structured review. In later decisions submit only action and reason.\n')
+            + 'Plan the pool first. Decide computation only in compute_review, never from a wet comparison.\n'
+            + ('Only when wet_override.allowed is true, you may submit override_wet with candidate_ids, '
+               'candidate_version, model_version and reason. Otherwise accept or request research.\n'
+               if self.settings.wet_override_until_q else
+               'Do not replace GP experimental lists; request new research if needed.\n')
+            + benchmark_instructions(getattr(self, 'benchmark_context', None)), encoding='utf-8')
         return (replace(profiles[0], agents_sha256=file_sha256(instructions)),)
 
     def client(self, root, profiles, contract, sources=None, public_context=None):
+        from tasks.minibinder.session_adapter import fork_sources
+        sources = fork_sources(root, sources)
         p = self.profile
         main = len(profiles) == 1 and profiles[0].profile_id == 'main_research'
+        public_context = with_benchmark_context(deepcopy(public_context or {}),
+                                               getattr(self, 'benchmark_context', None))
+        from tasks.minibinder.compute_protocol import protocol, PROTOCOLS, AFFINITY
+        if protocol(self.args) == AFFINITY:
+            public_context['public_compute'] = dict(PROTOCOLS[AFFINITY],
+                description='Formal C is predicted pKd; score_ipsae is independent interface confidence.')
+        if self.settings.wet_override_until_q:
+            model_evidence = (public_context.get('recommendation') or {}).get('model_evidence', {})
+            table = model_evidence.get('candidate_table')
+            if table:
+                # Normalize old receipt paths in the live tool response without
+                # rewriting frozen decisions or native conversation history.
+                model_evidence['candidate_table'] = publish_candidate_table(
+                    self.args.out_dir, root, [profile.profile_id for profile in profiles], table)
         atomic_json_write(root/'public-context.json', dict(public_context or {}, task=self.task,
                           web_enabled=main and self.web_enabled and (public_context or {}).get('phase') == 'target_review'))
         extension = self.assets(root)/'research.mjs'
@@ -458,12 +575,13 @@ class PiResearcher:
             from ldm_tts.hub.client import HubClient
             design_stack = ExitStack()
             bridge = DesignTools(HubClient(self.args.hub_url), self.args.campaign_id,
-                                 public_context or {}, root)
+                                 public_context or {}, root, mode=design_interaction.mode(self.args))
             socket = design_stack.enter_context(simulation_socket(bridge))
             design_dir = root/'design-extension'; design_dir.mkdir(exist_ok=True)
             design_extension = SKILLS.parent/'protein-design.mjs'
             (design_dir/'protein-design.mjs').write_bytes(design_extension.read_bytes())
             atomic_json_write(design_dir/'schemas.json', schemas())
+            design_interaction.write_extension_config(design_dir, self.args)
             design_extensions = (HarnessToolExtension(Path('/task_design_tools/protein-design.mjs'),
                                   file_sha256(design_extension), TOOLS),)
             design_mounts = ((design_dir, '/task_design_tools', True), (socket.parent, '/design_worker', False))
@@ -477,26 +595,50 @@ class PiResearcher:
                 or any(type(value) is not int or value < 1 for value in overrides.values())):
             raise ValueError('research_tool_budgets accepts positive read/write/bash limits only')
         budgets.update(overrides)
+        from tasks.minibinder.compute_protocol import protocol, AFFINITY
+        structure_env = {}
+        if protocol(self.args) == AFFINITY and getattr(self.args, 'hub_url', None):
+            from contextlib import ExitStack
+            from ldm_tts.hub.client import HubClient, SimulationTools
+            from tasks.minibinder.core.simulation_bridge import simulation_socket
+            from tasks.minibinder.core.schedule import Schedule
+            from .structure_tools import ResearchStructureTools, TOOLS as STRUCTURE_TOOLS
+            if design_stack is None:
+                design_stack = ExitStack()
+            bridge = ResearchStructureTools(SimulationTools(root/'structure-tools.json',
+                client=HubClient(self.args.hub_url), session_id=self.args.campaign_id,
+                target=self.args.target_construct, schedule=Schedule(tuple(self.settings.rounds))),
+                (public_context or {}).get('round'))
+            socket = design_stack.enter_context(simulation_socket(bridge))
+            structure_extension = SKILLS.parent/'simulation.mjs'
+            design_extensions += (HarnessToolExtension(Path('/task_structure_tools/simulation.mjs'),
+                                      file_sha256(structure_extension), STRUCTURE_TOOLS),)
+            design_mounts += ((structure_extension.parent, '/task_structure_tools', True),
+                             (socket.parent, '/structure_worker', False))
+            budgets.update({name:32 for name in STRUCTURE_TOOLS})
+            structure_env = dict(MINIBINDER_STRUCTURE_TOOLS_ONLY='1', MINIBINDER_SIM_SOCKET='/structure_worker/simulation.sock')
         if main and self.web_enabled:
             budgets.update(web_search=4, web_fetch=8)
         config = PiHarnessConfig(artifact_root=Path('/artifacts'), profiles=profiles,
             campaign_id=self.args.campaign_id, task_id='minibinder', case_id='minibinder-research',
             seed=self.args.seed, submission_contract=contract, base_url=p['base_url'], model=p['model'],
             guest_runtime=PiGuestRuntime(**p['guest_runtime']), thinking=p.get('thinking', 'off'),
-            context7_enabled=False, force_first_tool_call=False,
+            context7_enabled=False, force_first_tool_call=False, compaction=self.compaction,
             tool_extensions=(HarnessToolExtension(Path('/task_tools/research.mjs'), file_sha256(extension), tools),) + design_extensions,
             limits=HarnessLimits(wall_time_seconds=p['turn_seconds'], tool_call_budgets=budgets,
                                  bash_timeout_seconds=self.execution['bash_timeout_seconds']),
-            provider_request_body={'max_output_tokens':p['max_output_tokens']}, fork_sources=sources or {})
+            wire_api=p.get('wire_api', 'responses'), provider_auth=p.get('provider_auth', 'bearer'),
+            provider_request_body={('max_tokens' if p.get('wire_api') == 'chat_completions' else 'max_output_tokens'):p['max_output_tokens'], **p.get('provider_request_body', {})}, fork_sources=sources or {})
         # Only the controlled Pi tools can browse, during the main target review.
-        migration_env = {}
+        migration_env = dict(structure_env)
         if p.get('prior_sidecar_implementation_sha256'):
-            migration_env = {'LDM_PI_PRIOR_IMPLEMENTATION_SHA256':p['prior_sidecar_implementation_sha256'],
-                             'LDM_PI_ADD_BASH_TIMEOUT_ON_RESUME':'1'}
+            migration_env.update(LDM_PI_PRIOR_IMPLEMENTATION_SHA256=p['prior_sidecar_implementation_sha256'],
+                                 LDM_PI_ADD_BASH_TIMEOUT_ON_RESUME='1')
         command = pi_sidecar_command(root, p['sidecar_image'], cache_root=Path(p['cache_root']), environment=migration_env,
+                                     **provider_network_options(p),
                                      mounts=((self.assets(root)/'skills', '/task_skills', True),
                                              (extension, '/task_tools/research.mjs', True)) + design_mounts)
-        client = HarnessClient(command, api_key=credential(p), config=config,
+        client = HarnessClient(command, api_key=credential(p), config=config, named_secrets=self.compaction_secrets,
                                response_timeout_seconds=p['turn_seconds']+60)
         if design_stack is not None:
             from tasks.minibinder.protein_tools.agent import AttachedTools
@@ -523,7 +665,7 @@ class PiResearcher:
             root = self.root/'tree/main'
             profiles = self.main_profiles(root)
             phase = context['phase']
-            context['allowed_actions'] = list(allowed_actions(phase, context.get('recommendation')))
+            context['allowed_actions'] = list(allowed_actions(phase, context.get('recommendation'), context.get('wet_override')))
             if phase == 'target_review':
                 # Pi Search can forward the current turn as search context. Keep
                 # sequences, construct details and internal IDs out of that turn.
@@ -541,14 +683,17 @@ class PiResearcher:
                     message['instructions'] = ('Read the research skill and host counts. Plan hypotheses over the pool. '
                         'In compute_review independently decide execute_compute or skip_compute using public evidence, '
                         'posterior predictions, uncertainty and waiting cost. There is no host execution recommendation. '
-                        'Wet lists are GP-selected. Finish with submit_research_action and explain your choice.')
+                        'Inspect wet_override before replacing any wet list. Finish with submit_research_action and explain your choice.')
+            message = with_benchmark_context(message, getattr(self, 'benchmark_context', None))
             turn = HarnessTurn('main_research', f'decision_{context["decision_id"]}', context['epoch'],
                 0, len(context['history']), canonical_sha256(context['history']), json.dumps(message))
             limits = dict(remaining=context.get('remaining_compute_capacity'), batch=self.settings.compute_batch,
-                          advice=context.get('recommendation'), web_enabled=self.web_enabled)
+                          advice=context.get('recommendation'), web_enabled=self.web_enabled,
+                          wet_override=context.get('wet_override'))
             def validate(request):
                 return action_validation(request.submission, phase, **limits)
-            with self.client(root, profiles, action_contract(context['phase']), public_context=context) as client:
+            with self.client(root, profiles, action_contract(context['phase'],
+                    override_enabled=bool(self.settings.wet_override_until_q)), public_context=context) as client:
                 result, = client.run_turn((turn,), submission_validator=validate,
                     provider_authorizer=self.authorize, recovery_timeout_seconds=2*self.profile['turn_seconds'])
             if result.submission_status != 'accepted':
@@ -577,7 +722,8 @@ class PiResearcher:
         profiles = self.profiles(root, ROLES)
         def main_client():
             main_root = root/'main'
-            return self.client(main_root, self.main_profiles(main_root), action_contract('plan'), public_context=context)
+            return self.client(main_root, self.main_profiles(main_root), action_contract('plan',
+                override_enabled=bool(self.settings.wet_override_until_q)), public_context=context)
         coordinator = ResearchCoordinator(root, load_research_strategy(DEFAULT_RESEARCH_STRATEGY),
                                          profiles, main_client, provider_authorizer=self.authorize)
         prepared = coordinator.prepare(context['expansion_index'], context['history'], (),
@@ -592,12 +738,15 @@ class PiResearcher:
         count = self.settings.branch_candidates
         accepted = {}
         artifact_lookup = None
+        design_readiness = None
         if getattr(self.args,'protein_design_backends',[]):
             from tasks.minibinder.protein_tools.agent import DesignTools
             from ldm_tts.hub.client import HubClient
-            bridge = DesignTools(HubClient(self.args.hub_url),self.args.campaign_id,context,branch_root)
+            bridge = DesignTools(HubClient(self.args.hub_url),self.args.campaign_id,context,branch_root,
+                                 mode=design_interaction.mode(self.args))
             artifact_lookup = lambda identity: bridge.dispatch('get_artifact',{'artifact_id':identity})
-        validate = candidate_validator(branch_root, context, count, accepted, artifact_lookup)
+            design_readiness = bridge.pending_requests
+        validate = candidate_validator(branch_root, context, count, accepted, artifact_lookup, design_readiness)
         turns = []
         for role in ROLES:
             source = prepared['sources'][role]
@@ -613,7 +762,7 @@ class PiResearcher:
                     'and all required metadata. Repair missing entries before submitting. '
                     'Use existing artifact references or an empty list. Submit with submit_candidates. '
                     + ('Use enabled protein design tools within the allocated design budget. '
-                     'Do not submit formal ipSAE or laboratory evaluations from a proposal branch.'
+                     'Do not submit formal C or laboratory evaluations from a proposal branch.'
                      if getattr(self.args, 'protein_design_backends', []) else
                      'No evaluation requests are permitted from a proposal branch.')}
             turns.append(HarnessTurn(role, f'{role}_expansion_{context["expansion_index"]}', context['expansion_index'],

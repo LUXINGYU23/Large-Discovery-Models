@@ -106,6 +106,43 @@ def test_requires_explicit_whole_batch_threshold():
                     '--compute-stop-rule','remaining_rounds_batch','--rollout-utility','purified_hit_fraction'])
 
 
+def test_scripted_mock_runner_uses_durable_feedback(tmp_path, monkeypatch):
+    from tasks.minibinder.bo.runtime import runner
+    from tasks.minibinder.simulation.research import DurableMockFeedback
+    args=parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg',
+                    '--compute-stop-rule','remaining_rounds_batch','--rollout-utility','purified_hit_fraction',
+                    '--batch-gain-threshold-hits','.1','--bo-final-policy','hit_probability'])
+    args.out_dir=tmp_path
+    observed=[]
+    def run(args,schedule,initial,oracle,features):
+        assert isinstance(oracle,DurableMockFeedback)
+        oracle.begin_round(1)
+        seq=initial[0].sequence
+        key=oracle.submit(seq,'compute.score')
+        score=oracle.collect(key,seq,'compute.score')
+        assert oracle.submit(seq,'compute.score')==key
+        assert oracle.collect(key,seq,'compute.score')==score
+        observed.append((key,score,len(oracle.jobs)))
+        return dict(rounds=[],compute_attempts=1)
+    monkeypatch.setattr(online,'run',run)
+    assert runner.run_campaign(args)==0
+    assert runner.run_campaign(args)==0
+    assert observed[0]==observed[1] and observed[0][2]==1
+    config_path = tmp_path/'sequence-bo-config.json'
+    recorded = json.loads(config_path.read_text())
+    assert recorded['kernel_specification']['configured_kernel'] == args.bo_kernel
+    # A historical run has no new audit field. Resume may append diagnostics,
+    # but must not rewrite the original configuration or duplicate evaluations.
+    recorded.pop('kernel_specification')
+    config_path.write_text(json.dumps(recorded), encoding='utf-8')
+    original = config_path.read_bytes()
+    assert runner.run_campaign(args) == 0
+    assert config_path.read_bytes() == original
+    assert observed[-1] == observed[0]
+    events = [json.loads(line) for line in (tmp_path/'bo-events.jsonl').read_text().splitlines()]
+    assert [e for e in events if e['event'] == 'kernel_startup'][-1]['original_config_has_specification'] is False
+
+
 def test_timeout_continues_scheduled_assays(tmp_path,monkeypatch):
     args=parse_args(['--method','sequence_bo','--backend','mock','--compute-acquisition','mfkg',
                     '--compute-stop-rule','remaining_rounds_batch','--rollout-utility','purified_hit_fraction',

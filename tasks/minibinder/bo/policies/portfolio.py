@@ -192,10 +192,11 @@ def compare(problem, actions, count, seed, threshold, deadline):
                 **confirmed)
 
 
-def prepare(posterior, rep, history, seen, number, channel, args, seed, support=None):
+def prepare(posterior, rep, history, seen, number, channel, args, seed, support=None, progress=lambda value: None):
     started = time.monotonic()
     settings = resolve(args)
     diagnostics = []
+    progress(dict(stage='candidate_search'))
     if support is None:
         proposals = []
         strata = []
@@ -228,9 +229,13 @@ def prepare(posterior, rep, history, seen, number, channel, args, seed, support=
         # Enough eligibility even if most history has already been measured.
         if sum(s not in seen[channel] for s in support) < settings.quota(number, channel):
             raise ValueError(f'portfolio support has fewer than {settings.quota(number, channel)} eligible candidates')
+    search_s = time.monotonic()-started
+    progress(dict(stage='joint_posterior', search_s=search_s))
     n = len(support)
     mu, cov = light.joint(posterior, rep, support*3, [1]*n+[2]*n+[0]*n)
     factor, jitter = light.factor(cov)
+    posterior_s = time.monotonic()-started-search_s
+    progress(dict(stage='baseline_batches', search_s=search_s, posterior_s=posterior_s))
     lookup = {s: i for i, s in enumerate(support)}
     seen_ids = {c: {lookup[s] for s in seen[c] if s in lookup} for c in (0, 1, 2)}
     problem = dict(mean=mu, covariance=cov, factor=factor, jitter=jitter, size=n,
@@ -241,13 +246,28 @@ def prepare(posterior, rep, history, seen, number, channel, args, seed, support=
         actions[policy], records[policy] = propose(GaussianState(mu, cov), n, channel, policy,
                                                   seen_ids[channel], quota=settings.quota(number, channel), group=settings.group,
                                                   quadrature=args.bo_mf_quadrature, hit_pkd=settings.hit_pkd)
-    return problem, support, actions, records, dict(searches=diagnostics, prepare_s=time.monotonic()-started)
+    return problem, support, actions, records, dict(searches=diagnostics, prepare_s=time.monotonic()-started,
+        search_s=search_s, posterior_s=posterior_s,
+        batch_s=time.monotonic()-started-search_s-posterior_s,
+        encoding=dict(getattr(rep, 'encoding_stats', {})))
 
 
-def decide(posterior, rep, history, seen, number, channel, args, seed, deadline_seconds=60., support=None):
+def decide(posterior, rep, history, seen, number, channel, args, seed, deadline_seconds=60., support=None,
+           publish=lambda value: None, progress=lambda value: None):
     started = time.monotonic()
     settings = resolve(args)
-    problem, support, actions, records, timings = prepare(posterior, rep, history, seen, number, channel, args, seed, support)
+    problem, support, actions, records, timings = prepare(posterior, rep, history, seen, number, channel, args, seed, support, progress)
+    base = next(iter(actions))
+    fallback = dict(version=VERSION, round=number, channel=channel, support=support,
+        selected_policy='no_compute' if channel == 0 else base,
+        selected_indices=None if channel == 0 else actions[base],
+        selected_sequences=[] if channel == 0 else [support[i] for i in actions[base]],
+        accepted=False, mean_gain_hits=None, paired_se_hits=None, time_protection=True,
+        decision='time_protection_not_convergence' if channel == 0 else 'time_protection_legacy_policy',
+        **timings)
+    publish(fallback)
+    progress(dict(stage='rollout', **timings))
+    rollout_start = time.monotonic()
     if number == len(settings.rounds) and channel == 2:
         selected = actions['hit_probability']
         result = dict(version=VERSION, selected_policy='hit_probability', selected_indices=selected,
@@ -262,7 +282,7 @@ def decide(posterior, rep, history, seen, number, channel, args, seed, deadline_
     result.update(round=number, channel=channel, support=support,
                   proposals={k: dict(sequences=[support[i] for i in ids], **records[k]) for k, ids in actions.items()},
                   selected_sequences=[] if result['selected_indices'] is None else [support[i] for i in result['selected_indices']],
-                  elapsed_s=time.monotonic()-started, **timings)
+                  elapsed_s=time.monotonic()-started, rollout_s=time.monotonic()-rollout_start, **timings)
     return result
 
 
@@ -270,7 +290,8 @@ def _child(connection, payload):
     try:
         from threadpoolctl import threadpool_limits
         with threadpool_limits(limits=1):
-            result = decide(*payload)
+            result = decide(*payload, publish=lambda r: connection.send(('baseline', r)),
+                            progress=lambda r: connection.send(('stage', r)))
             rep = payload[1]
             result['features'] = rep.features
             result['families'] = rep.families
@@ -281,8 +302,9 @@ def _child(connection, payload):
         connection.close()
 
 
-def bounded_decide(posterior, rep, history, seen, number, channel, args, seed, deadline_seconds=60.):
+def bounded_decide(posterior, rep, history, seen, number, channel, args, seed, deadline_seconds=None):
     """Hard deadline includes child setup, search, encoding, covariance and rollouts."""
+    deadline_seconds = getattr(args,'bo_decision_timeout',60) if deadline_seconds is None else deadline_seconds
     started = time.monotonic()
     safe = SimpleNamespace(bo_search_lengths=args.bo_search_lengths, bo_mf_quadrature=args.bo_mf_quadrature,
                            bo_acquisition_optimizer='discrete_local', batch_oracle_count=args.batch_oracle_count,
@@ -293,19 +315,31 @@ def bounded_decide(posterior, rep, history, seen, number, channel, args, seed, d
     process.start()
     send.close()
     try:
-        if not receive.poll(max(0., deadline_seconds-(time.monotonic()-started))):
-            raise TimeoutError('portfolio hard timeout; not zero gain')
-        kind, result = receive.recv()
-        if kind != 'ok':
-            if result.startswith('TimeoutError:'):
-                raise TimeoutError(result)
-            raise RuntimeError(result)
-        if time.monotonic()-started > deadline_seconds:
-            raise TimeoutError('portfolio hard timeout; not zero gain')
-        rep.features.update(result.pop('features'))
-        rep.families.update(result.pop('families'))
-        result['total_elapsed_s'] = time.monotonic()-started
-        return result
+        baseline, stage = None, dict(stage='process_setup')
+        while receive.poll(max(0., deadline_seconds-(time.monotonic()-started))):
+            try:
+                kind, result = receive.recv()
+            except EOFError as exc:
+                raise RuntimeError('portfolio child exited without a result') from exc
+            if kind == 'stage':
+                stage = result
+            elif kind == 'baseline':
+                baseline = result
+            elif kind == 'error':
+                if not result.startswith('TimeoutError:'):
+                    raise RuntimeError(result)
+                break
+            elif kind == 'ok':
+                rep.features.update(result.pop('features'))
+                rep.families.update(result.pop('families'))
+                if time.monotonic()-started <= deadline_seconds:
+                    return dict(result, total_elapsed_s=time.monotonic()-started)
+                break
+            if time.monotonic()-started >= deadline_seconds:
+                break
+        if baseline is None:
+            raise TimeoutError('portfolio hard timeout before baseline; stage='+stage['stage']+'; not zero gain')
+        return dict(baseline, timeout_stage=stage, total_elapsed_s=time.monotonic()-started)
     finally:
         receive.close()
         process.join(timeout=.05)

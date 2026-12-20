@@ -7,6 +7,7 @@ import test from "node:test";
 import { ProviderProxy, responseTokens } from "./provider-proxy.js";
 import { Redactor } from "./trace.js";
 import { streamSimple } from "@earendil-works/pi-ai/api/openai-responses";
+import { streamSimple as streamChat } from "@earendil-works/pi-ai/api/openai-completions";
 
 test("provider proxy captures raw stream chunks while redacting credentials", async () => {
 	const secret = "unit-test-provider-secret";
@@ -300,3 +301,65 @@ test("null output limit omits SDK caps for research and native summaries", async
   for (let i=1;i<=2;i++) assert(!("max_output_tokens" in JSON.parse(await readFile(join(root,"provider",`t-provider-${i}.request.bin`),"utf8"))));
  } finally {await proxy.endTurn("research");await proxy.close();await new Promise<void>(resolve => upstream.close(()=>resolve()));}
 });
+
+test("Google Chat auth, options, token accounting and redaction survive recovery", async () => {
+ const secret="vertex-fixture-secret";
+ let authorization: string | undefined; let key: string | string[] | undefined; let payload: any; let url="";
+ const upstream=createServer(async(req,res)=>{
+  authorization=req.headers.authorization;key=req.headers["x-goog-api-key"];url=req.url??"";
+  let body="";for await(const c of req)body+=c;payload=JSON.parse(body);
+  res.writeHead(200,{"content-type":"text/event-stream"});
+  res.end('data: '+JSON.stringify({choices:[],usage:{prompt_tokens:100,completion_tokens:7,completion_tokens_details:{reasoning_tokens:13},prompt_tokens_details:{cached_tokens:40},total_tokens:120}})+'\n\ndata: [DONE]\n\n');
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const addr=upstream.address();assert(addr&&typeof addr!=="string");
+ const root=await mkdtemp(join(tmpdir(),"ldm-vertex-"));
+ const proxy=new ProviderProxy(`http://127.0.0.1:${addr.port}/v1/projects/project/locations/global/endpoints/openapi`,secret,"test",{max_tokens:512,reasoning_effort:"high"},"google_api_key");
+ try{
+  await proxy.start();await proxy.beginTurn("agent","s","t",root,async()=>true);
+  const response=await fetch(proxy.baseUrl("agent")+"/chat/completions",{method:"POST",headers:{authorization:"Bearer placeholder","x-goog-api-key":"untrusted"},body:JSON.stringify({model:"google/gemini-4-neon",messages:[],max_tokens:10})});
+  await response.text();const summary=await proxy.endTurn("agent");
+  assert.equal(response.status,200);assert.equal(authorization,undefined);assert.equal(key,secret);
+  assert.equal(url,"/v1/projects/project/locations/global/endpoints/openapi/chat/completions");
+  assert.equal(payload.max_tokens,512);assert.equal(payload.reasoning_effort,"high");
+  assert.deepEqual(summary.tokens,{input:100,cachedInput:40,output:20,reasoning:13});
+  assert.deepEqual((await proxy.recoveredTurnSummary(root,"t")).tokens,summary.tokens);
+  const index=await readFile(join(root,"provider_index.jsonl"),"utf8");assert(!index.includes(secret));assert(!index.includes("untrusted"));
+ }finally{await proxy.close();await new Promise<void>(resolve=>upstream.close(()=>resolve()));}
+});
+
+test("Chat OpenAI reasoning already included is not counted twice",()=>{
+ assert.deepEqual(responseTokens(JSON.stringify({usage:{prompt_tokens:100,completion_tokens:20,completion_tokens_details:{reasoning_tokens:13},total_tokens:120}})),{input:100,cachedInput:0,output:20,reasoning:13});
+});
+
+
+for (const sdk of ["root", "coding-agent"]) {
+test(`Google Chat ${sdk} SDK preserves opaque tool signatures across serialized history`, async () => {
+ const nestedPath = "../node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js";
+ const chat = sdk === "root" ? streamChat : (await import(nestedPath)).streamSimple;
+ let count=0; let replay:any;
+ const upstream=createServer(async(req,res)=>{
+  let body="";for await(const part of req)body+=part;
+  const payload=JSON.parse(body);count++;
+  res.writeHead(200,{"content-type":"text/event-stream"});
+  const delta=count===1?{role:"assistant",tool_calls:[{index:0,id:"call-1",type:"function",function:{name:"lookup",arguments:'{"id":"x"}'},extra_content:{google:{thought_signature:"opaque-fixture"}}}]}:{role:"assistant",content:"OK"};
+  if(count===2)replay=payload.messages.find((m:any)=>m.role==="assistant");
+  res.end('data: '+JSON.stringify({id:"response-"+count,choices:[{index:0,delta,finish_reason:count===1?"tool_calls":"stop"}]})+'\n\ndata: [DONE]\n\n');
+ });
+ await new Promise<void>(resolve=>upstream.listen(0,"127.0.0.1",resolve));
+ const addr=upstream.address();assert(addr&&typeof addr!=="string");
+ const model:any={id:"google/gemini-fixture",name:"fixture",api:"openai-completions",provider:"ldm-google-fixture",baseUrl:`http://127.0.0.1:${addr.port}`,reasoning:true,input:["text"],contextWindow:4096,maxTokens:128,cost:{input:0,output:0,cacheRead:0,cacheWrite:0},compat:{supportsStrictMode:false,supportsStore:false}};
+ const user:any={role:"user",content:"lookup x",timestamp:0};
+ try{
+  const result=await chat(model,{messages:[user]},{apiKey:"fixture",maxRetries:0}).result();
+  assert.notEqual(result.stopReason,"error",result.errorMessage);
+  const call:any=result.content.find((c:any)=>c.type==="toolCall");
+  assert.equal(call.thoughtSignature,"ldm-google-chat:opaque-fixture");
+  const restored=JSON.parse(JSON.stringify(result));
+  const answer=await chat(model,{messages:[user,restored,{role:"toolResult",toolCallId:"call-1",toolName:"lookup",content:[{type:"text",text:"found"}],isError:false,timestamp:1}]},{apiKey:"fixture",maxRetries:0}).result();
+  assert.notEqual(answer.stopReason,"error",answer.errorMessage);
+  assert.equal(replay.tool_calls[0].extra_content.google.thought_signature,"opaque-fixture");
+ }finally{await new Promise<void>(resolve=>upstream.close(()=>resolve()));}
+});
+
+}

@@ -20,6 +20,7 @@ from tasks.minibinder.bo.policies.rollout import select_batch
 from tasks.minibinder.core.schedule import FAST, AFFINITY
 from tasks.minibinder.bo.modeling.representations import SequenceRepresentation, SequenceCovariance
 from tasks.minibinder.bo.modeling.gp import fit, inputs
+from tasks.minibinder.bo.modeling.kernel_audit import fit_kernel_audit, kernel_usage
 
 VERSION = 'online-c32-purified-hits-v1'
 
@@ -31,14 +32,21 @@ def fit_posterior(sequences, history, rep, args):
     # Deterministic cumulative refit also makes crash recovery reproducible.
     torch.manual_seed(args.seed)
     vectors = torch.stack([rep.hard(s) for s in sequences])
+    full = getattr(args, 'bo_full_observed', False)
+    convergence = (dict(lr=.03, min_steps=200, max_steps=args.bo_fit_steps, check_every=50,
+                        patience=3, rtol=1e-5, timeout_s=getattr(args,'bo_fit_timeout',300)) if full else None)
     gp = fit(history, args.bo_components, args.bo_fit_steps,
              initial_corr=args.bo_prior_correlation,
              base_kernels=[SequenceCovariance(rep, 2**q) for q in range(args.bo_components)],
-             inducing_sites=vectors[torch.linspace(0, len(vectors)-1, min(12, len(vectors))).long()],
+             inducing_sites=None if full else vectors[torch.linspace(0, len(vectors)-1, min(12, len(vectors))).long()],
              input_values=vectors, channel_means=sequence_prior_means(args), target_sd=.2,
-             prior_matrix=args.bo_prior_matrix)
+             prior_matrix=args.bo_prior_matrix, full_observed=full, convergence=convergence)
     with torch.no_grad():
         gp(inputs(vectors[:1], 0, vector=True))
+    getattr(args, 'bo_event_log', lambda *a, **k: None)(
+        'kernel_fit', **fit_kernel_audit(rep, sequences, history, args.bo_components, vectors),
+        fit=gp.fit_record, correlations=gp.correlations(),
+        gates=[k.base.weights() if hasattr(k.base,'weights') else None for k in gp.kernels])
     return FrozenPosterior(gp)
 
 
@@ -161,6 +169,7 @@ def run(args, schedule, initial, oracle, features=None):
         posterior = fit_posterior(state['sequences'], state['history'], rep, args)
         state['model_version'] += 1
         emit('refit', round=number, model_version=state['model_version'],
+             kernel=fit_kernel_audit(rep, state['sequences'], state['history'], args.bo_components),
              training_counts={str(c):sum(r[1] == c for r in state['history']) for c in range(3)},
              correlations=posterior.model.correlations(),
              covariance=posterior.model.covariance_diagnostics(),
@@ -207,10 +216,13 @@ def run(args, schedule, initial, oracle, features=None):
                     if decision['execute'] and (len(set(decision['c32'])) != settings.compute_batch or set(decision['c32']) & seen[0]):
                         raise ValueError('portfolio C32 must be 32 new sequences')
                 except TimeoutError as exc:
-                    support = current.get('support') or light.representatives(
-                        posterior, rep, state['sequences'], [], [], args, seed, size=settings.support_size)
-                    decision = dict(execute=False, decision='time_protection_not_convergence',
-                                    mean_gain_hits=None, threshold_hits=args.batch_gain_threshold_hits, error=str(exc))
+                    # A valid baseline is streamed by the bounded worker. If
+                    # preparation itself failed, pause rather than start another
+                    # unbounded search after the deadline or claim zero gain.
+                    atomic_json_write(artifact, dict(decision='preparation_timeout_pause', error=str(exc),
+                                                      elapsed_s=time.monotonic()-t))
+                    save()
+                    raise
                 atomic_json_write(artifact, decision)
                 # Large posterior-world diagnostics stay in the artifact, not the live status.
                 decision = {k: v for k, v in decision.items() if k not in ('support', 'proposals', 'searches')}
@@ -243,6 +255,7 @@ def run(args, schedule, initial, oracle, features=None):
                                 support_s=support_s, artifact=str(artifact), model_version=state['model_version'])
             current['decisions'].append(decision)
             current['support'] = support
+            decision['kernel_usage'] = kernel_usage(rep, support, args.bo_components)
             emit('batch_compute_decision', **dict(decision, round=number, compute_attempts=state['compute_attempts']))
             print(f"round {number} | C32 gain={decision['mean_gain_hits']} | threshold={args.batch_gain_threshold_hits} | {decision['decision']}", flush=True)
             if decision['execute']:
@@ -258,8 +271,9 @@ def run(args, schedule, initial, oracle, features=None):
                     chosen = wet_record['selected_sequences']
                     current['support'] = wet_record['support']
                 except TimeoutError as exc:
-                    chosen = choose_wet(posterior, rep, support, seen, number, args, quota)
-                    wet_record = dict(decision='time_protection_legacy_policy', selected_sequences=chosen, error=str(exc))
+                    atomic_json_write(artifact, dict(decision='preparation_timeout_pause', error=str(exc)))
+                    save()
+                    raise
                 atomic_json_write(artifact, wet_record)
                 current['wet_selection'] = {k: v for k, v in wet_record.items() if k not in ('support', 'proposals', 'searches')}
                 current['wet_selection']['artifact'] = str(artifact)
@@ -274,6 +288,7 @@ def run(args, schedule, initial, oracle, features=None):
             current['final_fantasy'] = None if args.bo_final_policy == 'hit_probability' else args.bo_final_policy
             save()
             emit('wet_submitted', round=number, assay=assay, count=len(chosen),
+                 kernel=kernel_usage(rep, chosen, args.bo_components),
                  compute_attempts=state['compute_attempts'], final_policy=current['final_policy'])
         if current['phase'] == 'wet_wait':
             def ingest_wet(sequence, measurement, request_id):

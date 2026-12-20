@@ -50,15 +50,19 @@ def recommendation(record, *, compute, settings, horizon='remaining_rounds'):
         # No acquisition gains, sampling errors, comparisons or thresholds in
         # the Agent context. A valid fallback list remains executable.
         status = record.get('unavailable_reason') or ('time_protection' if record.get('time_protection') else 'available')
-        return dict(kind='compute_advice' if compute else 'wet_recommendation',
+        output = dict(kind='compute_advice' if compute else 'wet_recommendation',
                     acquisition_horizon=horizon, status=status,
                     selected_sequences=record.get('selected_sequences', []),
                     selected_policy=record.get('selected_policy'),
                     prediction_summary=record.get('prediction_summary', []),
                     hit_kd_nm=settings.hit_kd_nm,
                     executable=bool(record.get('selected_sequences')) and not record.get('unavailable_reason'),
-                    decision_authority='agent' if compute else 'gp',
+                    decision_authority='agent' if compute else
+                        'gp_with_conditional_agent_override' if settings.wet_override_until_q else 'gp',
                     time_protection=bool(record.get('time_protection')))
+        if 'model_evidence' in record:
+            output['model_evidence'] = record['model_evidence']
+        return output
     fields = ('selected_sequences', 'selected_policy', 'confirmed', 'decision',
               'paired_se_hits', 'interval95_hits', 'time_protection', 'screen_paths')
     output = {k: record[k] for k in fields if k in record}
@@ -78,4 +82,6 @@ def recommendation(record, *, compute, settings, horizon='remaining_rounds'):
         output.update(kind='wet_recommendation', comparison='challenger_vs_baseline' if
                       status != 'no_comparison' else None, challenger_gain_hits=gain,
                       selected_gain_hits=record.get('selected_gain_hits'))
+    if 'model_evidence' in record:
+        output['model_evidence'] = record['model_evidence']
     return output

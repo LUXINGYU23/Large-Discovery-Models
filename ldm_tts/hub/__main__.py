@@ -8,6 +8,7 @@ import threading
 
 from .client import HubClient
 from .settings import access_token
+from .resource_config import default_config
 
 
 def main(argv=None):
@@ -24,11 +25,24 @@ def main(argv=None):
                        help="browser origin when it differs from the device address")
     serve.add_argument("--require-local-auth", action="store_true",
                        help="also authenticate loopback requests (use behind a loopback reverse proxy)")
-    serve.add_argument("--compute-workers", type=int, default=4)
+    serve.add_argument("--track-session", action="append", default=None, metavar="ID",
+                       help="Monitor only these session IDs; repeat for multiple sessions. Omitted: all sessions.")
+    serve.add_argument("--resource-config", type=Path, help="Optional resource overrides; default discovers available devices automatically")
+    serve.add_argument("--compute-workers", type=int, default=None,
+                       help="Optional total compute cap; default uses resource admission")
+    serve.add_argument("--oracle-workers", type=int, default=1, help="Concurrent private scoring processes")
     serve.add_argument("--tls-cert")
     serve.add_argument("--tls-key")
     serve.add_argument("--config", type=Path, help="versioned routing and evaluation configuration")
     sessions = sub.add_parser("sessions").add_subparsers(dest="action", required=True)
+    node = sub.add_parser('session', help='Checkpoint and fork an installed session').add_subparsers(dest='action', required=True)
+    for action in ('checkpoints', 'fork'):
+        command = node.add_parser(action)
+        command.add_argument('--session', required=True)
+        if action == 'fork':
+            command.add_argument('--checkpoint', required=True)
+            command.add_argument('--new-session', required=True)
+            command.add_argument('--assay-backend', choices=('wet', 'prodigy', 'mock'), default='wet')
     sources = sub.add_parser('sources',help='Link compatible historical Hub databases read-only').add_subparsers(dest='action',required=True)
     sources.add_parser('list')
     for name in ('show','unlink'):
@@ -39,6 +53,11 @@ def main(argv=None):
     link.add_argument('--session',action='append',default=[],help='repeat to select sessions; omitted means all')
     link.add_argument('--state',choices=('completed','stopped','failed'),help='explicit historical state when source lacks terminal evidence')
     sessions.add_parser("list")
+    display = sessions.add_parser("display", help="Set a Hub alias or hide from default monitoring")
+    display.add_argument("id")
+    display.add_argument("--alias")
+    display.add_argument("--note")
+    display.add_argument("--hidden", action=argparse.BooleanOptionalAction, default=None)
     for name in ("show", "stop", 'resume'):
         sessions.add_parser(name).add_argument("id")
     register = sessions.add_parser("register")
@@ -111,7 +130,8 @@ def main(argv=None):
         signal.signal(signal.SIGTERM, lambda *_: stopped.set())
         with running(args.data_dir, host=args.host, port=args.port, token=token, public_origin=args.public_origin,
                      compute_workers=args.compute_workers, cert=args.tls_cert, key=args.tls_key,
-                     require_local_auth=args.require_local_auth) as (hub, server):
+                     require_local_auth=args.require_local_auth, oracle_workers=args.oracle_workers, resource_config=args.resource_config or default_config(),
+                     tracked_sessions=args.track_session) as (hub, server):
             if args.config:
                 hub.apply_routes(json.loads(args.config.read_text(encoding="utf-8")))
             print(json.dumps({"url": server.url, "public_origin": server.public_origin,
@@ -133,8 +153,17 @@ def main(argv=None):
             result=client.request('POST',f'/api/v1/sources/{args.id}/unlink',{})
         else:
             result=client.request('GET',f'/api/v1/sources/{args.id}')
+    elif c == 'session':
+        if a == 'checkpoints':
+            result = client.request('GET', f'/api/v1/sessions/{args.session}/checkpoints')
+        else:
+            result = client.request('POST', f'/api/v1/sessions/{args.session}/fork',
+                dict(checkpoint=args.checkpoint, new_session=args.new_session, assay_backend=args.assay_backend))
     elif c == "sessions":
-        if a == "list":
+        if a == "display":
+            result = client.request("PUT", f"/api/v1/sessions/{args.id}/display",
+                {k:getattr(args,k) for k in ("alias", "note", "hidden") if getattr(args,k) is not None})
+        elif a == "list":
             result = client.request("GET", "/api/v1/sessions")
         elif a == "show":
             result = client.request("GET", f"/api/v1/sessions/{args.id}")

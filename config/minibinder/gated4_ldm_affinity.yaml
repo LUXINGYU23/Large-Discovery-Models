@@ -1,0 +1,57 @@
+name: minibinder_four_component_ldm
+task: minibinder
+algorithm: sequence_bo
+description: Persistent research coordinator, four proposal branches and discrete
+  batch rollout search.
+args:
+  compute-score-protocol: esmfold2_prodigy
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: ldm-deepseek-gated4-affinity075-seed42
+  out-dir: runs/gated4-ldm
+  seed: 42
+  bo-candidate-source: research
+  bo-batch-optimizer: local_search
+  bo-compute-controller: agent
+  research-driver: pi
+  research-candidates-per-branch: 128
+  research-max-turns: 4096
+  bo-compute-batch-size: 32
+  encoder-device: hub
+  bo-kernel: gated_kmer_splitssk_hamming_protbert
+  bo-components: 1
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds_batch
+  rollout-utility: purified_hit_fraction
+  batch-oracle-count: 100
+  batch-gain-threshold-hits: 0.1
+  bo-final-policy: hit_probability
+  bo-hit-kd-nm: 10
+  bo-wet-group: 4
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-ceiling: 100000
+  schedule: config/minibinder/six_round_schedule.json
+  bo-full-observed: true
+  bo-fit-steps: 2000
+  bo-fit-timeout: 300
+  bo-decision-timeout: 300
+  bo-acquisition-optimizer: discrete_local
+  bo-prior-compute-mean: 5.5
+  bo-prior-pkd: 5.5
+  bo-prior-binding-probability: 0.05
+  research-wet-override-until-q: 0
+  wait-seconds: 86400
+  simulation-wait-seconds: 14400
+  protein-design-backends:
+  - rfd3
+  - rfdiffusion
+  - pxdesign
+  - boltzgen
+  - genie3
+  - proteina_complexa
+  - proteinmpnn
+  - solublempnn
+  - solublecaliby
+  protein-design-budget: 64
+  protein-design-mode: sync

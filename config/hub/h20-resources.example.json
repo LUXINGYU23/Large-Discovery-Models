@@ -1,0 +1,44 @@
+{
+  "version": "hub-resources-v1",
+  "telemetry_interval_seconds": 2,
+  "telemetry_stale_seconds": 10,
+  "aging_seconds": 300,
+  "max_bypasses": 3,
+  "external_wait_alert_seconds": 900,
+  "gpu_margin_mib": 2048,
+  "cpu_threads": 32,
+  "host_margin_mib": 32768,
+  "resource_retry_limit": 1,
+  "resource_retry_backoff_seconds": 30,
+  "pools": {
+    "design": {
+      "gpu_indices": [4, 2, 3],
+      "max_workers_per_gpu": 1,
+      "exclusive": true,
+      "minimum_free_fraction": 0.9,
+      "measurement_status": "requires_length_stratified_probe"
+    },
+    "fold": {
+      "gpu_indices": [6],
+      "max_workers_per_gpu": 6,
+      "resident": true,
+      "memory_mib_per_worker": 14336,
+      "observed_pool_peak_mib": 63105,
+      "measurement_status": "six_workers_measured_reservation_conservative"
+    },
+    "boltz": {
+      "gpu_indices": [7],
+      "max_workers_per_gpu": 8,
+      "exclusive": false,
+      "memory_mib_per_worker": 8192,
+      "host_memory_mib_per_worker": 16384,
+      "gpu_margin_mib": 8192,
+      "gpu_margin_fraction": 0.1,
+      "observed_peak_mib": 4022,
+      "measurement_status": "probe_ceiling_not_production_selection"
+    },
+    "cpu": {"gpu_indices": [], "max_workers": 16}
+  },
+  "excluded_gpu_indices": [0, 1, 5],
+  "notes": "Boltz ceiling is 8; production must use the smallest safe measured concurrency reaching 90% of peak throughput. GPU5 remains assigned to GP/ProtBERT. No scientific protocol or historical receipt changes."
+}

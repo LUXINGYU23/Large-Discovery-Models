@@ -5,6 +5,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 
 from experiment_service.file_lock import lock_file, unlock_file
 from experiment_service.service import canonical
@@ -85,7 +86,11 @@ class ResidentFoldPool:
 
 
 class LocalCompute:
-    def __init__(self, directory, *, shared_artifacts=None):
+    def __init__(self, directory, *, shared_artifacts=None, max_workers=1):
+        if type(max_workers) is not int or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+        self.max_workers = max_workers
+        self._dispatch_lock = threading.RLock()
         self.directory = directory.resolve()
         self.artifacts = self.directory / "artifacts"
         self.shared_artifacts = shared_artifacts
@@ -93,6 +98,10 @@ class LocalCompute:
         self.fold_pool = None
 
     def poll(self, hub, job, spec, route):
+        with self._dispatch_lock:
+            return self._poll(hub, job, spec, route)
+
+    def _poll(self, hub, job, spec, route):
         if self.shared_artifacts is not None:
             self.directory.mkdir(parents=True, mode=0o700, exist_ok=True)
         directory = self.directory / "jobs" / job.removeprefix("sha256:")
@@ -105,6 +114,8 @@ class LocalCompute:
                 atomic_json_write(terminal, {"failure": "execution_error",
                                              "message": f"Compute worker exited with status {code}; see worker.log"})
         if terminal.is_file():
+            if getattr(hub, "resources", None) is not None:
+                hub.resources.release(job)
             payload = json.loads(terminal.read_text(encoding="utf-8"))
             with hub.store.tx() as db:
                 db.execute(
@@ -114,9 +125,12 @@ class LocalCompute:
                 )
             return payload
         if job not in self.processes:
-            resident_route = self.fold_pool is not None and route["provider"] in {"local.ipsae", "mock.prodigy"}
+            resident_route = self.fold_pool is not None and (
+                route['provider'] == 'mock.prodigy' or
+                route['provider'] in {'local.ipsae', 'local.esmfold2_prodigy', 'local.structure'}
+                and route['evaluation'] in {'compute.structure', 'compute.score'})
             if self.shared_artifacts is not None and not resident_route:
-                if any(child.poll() is None for child in self.processes.values()):
+                if sum(child.poll() is None for child in self.processes.values()) >= self.max_workers:
                     return None
             with (directory / "worker.lock").open("a+b") as lock:
                 try:
@@ -130,6 +144,9 @@ class LocalCompute:
                 if self.shared_artifacts is not None:
                     payload.update(artifacts=str(self.shared_artifacts), private_artifacts=str(self.artifacts))
                 atomic_json_write(request, payload)
+            assignment = hub.resources.assignment(job, directory) if getattr(hub, "resources", None) else {}
+            if assignment is None:
+                return None
             if resident_route:
                 self.fold_pool.poll(job, directory)
                 return None
@@ -137,6 +154,8 @@ class LocalCompute:
                 self.processes[job] = subprocess.Popen(
                     [sys.executable, "-m", "tasks.minibinder.structure_provider", str(directory)],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
-                    env={**os.environ, "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "2"},
+                    env={**os.environ, **({"LDM_ASSIGNED_GPU": str(assignment["gpu_index"])} if assignment.get("gpu_index") is not None else {}), "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "2"},
                 )
+            if getattr(hub, "resources", None):
+                hub.resources.started(job, self.processes[job].pid)
         return None

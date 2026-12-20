@@ -18,6 +18,8 @@ args:
   replay-compute-counts: [0, 32, 64, 96, 128, 160, 192, 224, 256]
   bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
   bo-prior-binding-probability: 0.1
+  # Preserve the historical diagnostic prior; override both for a new-prior run.
+  bo-prior-pkd: 6
   bo-kernel: kmer_tk
   bo-components: 1
   bo-final-policy: pessimistic_hit

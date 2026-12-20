@@ -1,0 +1,46 @@
+name: minibinder_four_component_bo
+task: minibinder
+algorithm: sequence_bo
+mode: simulated_assays
+description: CBQ whole-batch rollout policy search with independent confirmation.
+args:
+  method: sequence_bo
+  backend: prodigy
+  campaign-id: bo-gated4-affinity075-seed42
+  out-dir: runs/gated4-bo
+  seed: 42
+  encoder-device: hub
+  bo-kernel: gated_kmer_splitssk_hamming_protbert
+  bo-components: 1
+  bo-search: sequence
+  bo-acquisition-optimizer: discrete_local
+  bo-compute-list-policy: rollout_portfolio
+  bo-wet-policy: rollout_portfolio
+  bo-wet-group: 4
+  compute-policy: adaptive
+  compute-acquisition: mfkg
+  compute-stop-rule: remaining_rounds_batch
+  rollout-utility: purified_hit_fraction
+  batch-oracle-count: 100
+  batch-gain-threshold-hits: 0.1
+  bo-final-policy: hit_probability
+  bo-hit-kd-nm: 10
+  bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
+  compute-cost: 1
+  quantitative-cost: 4000
+  compute-ceiling: 100000
+  bo-compute-workers: 6
+  bo-refit-every: 32
+  schedule: config/minibinder/six_round_schedule.json
+  compute-score-protocol: esmfold2_prodigy
+  bo-full-observed: true
+  bo-fit-steps: 2000
+  bo-fit-timeout: 300
+  bo-decision-timeout: 300
+  bo-prior-compute-mean: 5.5
+  bo-prior-pkd: 5.5
+  bo-prior-binding-probability: 0.05
+  research-wet-override-until-q: 0
+  wait-seconds: 86400
+  simulation-wait-seconds: 14400
+  protein-design-mode: sync

@@ -24,7 +24,7 @@ args:
   batch-gain-threshold-hits: 0.1
   bo-final-policy: hit_probability
   bo-hit-kd-nm: 10
-  bo-prior-binding-probability: 0.1
+  # B/Q prior defaults come from the unified runner; --set can override either.
   bo-prior-matrix: config/minibinder/prior_cq025_cb015_bq070.json
   compute-cost: 1
   quantitative-cost: 4000

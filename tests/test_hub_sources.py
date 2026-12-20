@@ -38,6 +38,9 @@ def test_cli_federation_readonly_restart_and_missing_source(tmp_path,capsys):
         sessions=c.request('GET','/api/v1/sessions?view=summary')['items']
         linked=next(s for s in sessions if s['id']=='history::s1')
         assert linked['state']=='completed' and not linked['stale'] and linked['consumed'] is None
+        c.request('PUT','/api/v1/sessions/history%3A%3As1/display',{'alias':'Historical control'})
+        assert hub.session('history::s1')['display_name']=='Historical control'
+        assert next(s for s in hub.sessions() if s['id']=='history::s1')['alias']=='Historical control'
         monitor.collect(hub)
         records=c.request('GET','/api/v1/requests')['items']
         assert len(records)==2 and all(r['read_only'] for r in records)

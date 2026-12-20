@@ -49,7 +49,9 @@ def test_public_evidence_never_exposes_evaluator():
                             compute=True, settings=ExperimentSettings())
     assert 'oracle' not in json.dumps(advice) and advice['compute_gain_hits'] == -.2
     text = Path('tasks/minibinder/resources/harness/skills/minibinder-research/SKILL.md').read_text(encoding='utf-8')
-    assert not any(word in text.lower() for word in ('prodigy','mock','simulated assay','模拟'))
+    # PRODIGY now names a public prediction tool, not the wet-assay source.
+    assert 'ESMFold2 + PRODIGY' in text
+    assert not any(word in text.lower() for word in ('hidden prodigy','mock','simulated assay','模拟'))
 
 
 def test_candidate_fields_and_cross_branch_collisions():
@@ -278,9 +280,27 @@ def test_timeout_publishes_unconfirmed_baseline_not_zero_gain():
 
 
 @pytest.mark.parametrize('web_enabled', [True, False])
-def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypatch,web_enabled):
+@pytest.mark.parametrize('benchmark_enabled', [True, False])
+@pytest.mark.parametrize('affinity_compute', [False, True])
+@pytest.mark.parametrize('design_mode', [None, 'sync', 'async'])
+def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypatch,web_enabled,benchmark_enabled,affinity_compute,design_mode):
     from tasks.minibinder.research import harness as h
     args=options(tmp_path)
+    if affinity_compute or design_mode:
+        import sys
+        from contextlib import contextmanager
+        args.hub_url='http://unused.invalid'
+        @contextmanager
+        def socket(bridge):
+            yield tmp_path/'socket'/'simulation.sock'
+        monkeypatch.setitem(sys.modules, 'tasks.minibinder.core.simulation_bridge', SimpleNamespace(simulation_socket=socket))
+    if affinity_compute:
+        args.compute_score_protocol='esmfold2_prodigy'
+        args.bo_prior_compute_mean=5.5
+    if design_mode:
+        args.protein_design_mode=design_mode
+        args.protein_design_backends=['rfd3']
+        args.protein_design_budget=64
     args.agent_profile=tmp_path/'provider.json'
     if web_enabled:
         monkeypatch.setenv('DEEPSEEK_API_KEY','fixture-web-secret')
@@ -293,6 +313,10 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
         sidecar_image='test-sidecar',cache_root=str(tmp_path/'cache'),
         guest_runtime=dict(image_ref='ldm/minibinder:0123456789ab',recipe_sha256='1'*64,
                            rootfs_size='4G',install_policy='session_overlay'))),encoding='utf-8')
+    if benchmark_enabled:
+        profile = json.loads(args.agent_profile.read_text())
+        profile['research_benchmark_context'] = {'models': ['test']}
+        args.agent_profile.write_text(json.dumps(profile), encoding='utf-8')
     captured={}
     monkeypatch.setattr(h,'credential',lambda _: 'test-credential')
     def command(root,image,**kw):
@@ -321,8 +345,14 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     assert public['web_enabled'] is web_enabled
     assert public['task']['accession'] == 'not provided'
     assert public['task']['target_sequence'] == 'private-input'
+    if design_mode:
+        assert public['protein_design']['mode'] == design_mode
+        assert json.loads((root/'design-extension/interface.json').read_text())['mode']==design_mode
+        assert json.loads((tmp_path/'protein-design-interface.json').read_text())['mode']==design_mode
     assert 'private-' not in captured['turns'][0].message
     assert 'fixture-web-secret' not in json.dumps(public)
+    assert ('benchmark_context' in public) == benchmark_enabled
+    assert ('benchmark_context' in json.loads(captured['turns'][0].message)) == benchmark_enabled
     budgets = captured['config'].limits.tool_call_budgets
     assert bool(budgets['web_search']) == bool(budgets['web_fetch']) == web_enabled
     value=researcher.decide(dict(decision_id='epoch_00001',epoch=2,round=1,phase='plan',history=[]))
@@ -340,7 +370,13 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     assert names=={'get_public_observations','get_gp_recommendation','get_research_status'}
     assert all('oracle' not in str(source) and source != tmp_path for source,_,_ in captured['mounts'])
     assert 'mock' not in captured['turns'][0].message.lower()
-    assert 'prodigy' not in captured['turns'][0].message.lower()
+    if not affinity_compute:
+        assert 'prodigy' not in captured['turns'][0].message.lower()
+    else:
+        assert public['public_compute']['unit']=='pKd'
+        exposed={name for extension in config.tool_extensions for name in extension.tool_names}
+        assert {'predict_complex','predict_affinity','score_ipsae'} <= exposed
+        assert 'simulate_binding' not in exposed
     first=config.profiles
     assert researcher.main_profiles(researcher.root/'tree/main')==first
     assert len({h.action_contract(phase).sha256 for phase in h.ACTIONS})==1
@@ -350,6 +386,20 @@ def test_pi_profiles_tools_and_action_contract_are_public_only(tmp_path,monkeypa
     assert not json.loads((branch_root/'public-context.json').read_text())['web_enabled']
     assert captured['config'].limits.tool_call_budgets['web_search'] == 0
     assert captured['config'].limits.tool_call_budgets['web_fetch'] == 0
+    branch_public = json.loads((branch_root/'public-context.json').read_text())
+    if design_mode:
+        assert json.loads((branch_root/'design-extension/interface.json').read_text())['mode']==design_mode
+        assert researcher.context({'history': []})['protein_design']['mode']==design_mode
+    if benchmark_enabled:
+        assert branch_public['benchmark_context'] == public['benchmark_context']
+        assert 'simulated oracle' in (branch_root/'AGENTS.md').read_text()
+        assert 'simulated oracle' in instructions
+        assert researcher.context({'history': []})['benchmark_context'] == public['benchmark_context']
+        assert json.loads((researcher.root/'benchmark-context.json').read_text())['context'] == public['benchmark_context']
+        profile['research_benchmark_context']['models'] = []
+        args.agent_profile.write_text(json.dumps(profile))
+        with pytest.raises(ValueError, match='changed on resume'):
+            h.PiResearcher(args)
 
 
 def test_main_brief_uses_stable_action_contract(tmp_path):

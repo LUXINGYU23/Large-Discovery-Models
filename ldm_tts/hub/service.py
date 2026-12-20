@@ -107,6 +107,8 @@ class RoutedExecutor:
                 db.execute("UPDATE hub_jobs SET result=?,failure=?,executions=executions+1 WHERE id=? AND result IS NULL AND failure IS NULL",
                            (canonical(result) if result is not None else None, "execution_error" if failure else None, job["id"]))
             job = hub.store.row("SELECT * FROM hub_jobs WHERE id=?", (job["id"],))
+        if hub.resources is not None and (job["result"] or job["failure"]):
+            hub.resources.release(job["id"])
         if job["failure"]:
             return AttemptStatus.failed(job["failure"], "evaluation failed; see the worker log")
         output = json.loads(job["result"])
@@ -130,14 +132,16 @@ class RoutedExecutor:
 
 
 class HubService(ExperimentService):
-    def __init__(self, data_dir, *, compute_workers=4, external_workers=None):
+    def __init__(self, data_dir, *, compute_workers=4, external_workers=None, oracle_workers=1, resource_config=None, tracked_sessions=None):
         from .registry import installed_tasks
+        from .tracking import normalize
+        self.tracked_sessions = normalize(tracked_sessions)
         self.tasks = installed_tasks()
         self.adapter = hub_adapter = self.tasks["minibinder"].adapter
         self.data_dir = Path(data_dir).resolve()
         self.local_compute = LocalCompute(self.data_dir / "compute")
         self.local_oracle = LocalCompute(self.data_dir / "oracle-private",
-                                         shared_artifacts=self.local_compute.artifacts)
+                                         shared_artifacts=self.local_compute.artifacts, max_workers=oracle_workers)
         self.admission_lock = threading.RLock()
         self.canceled = set()
         executors = [RoutedExecutor(self, hub_adapter.COMPUTE, "compute"),
@@ -153,6 +157,8 @@ class HubService(ExperimentService):
             self.apply_routes(preset())
         from . import tools
         tools.recover(self)
+        from .resource_dispatch import ResourceDispatch
+        self.resources = ResourceDispatch(self, resource_config) if resource_config else None
 
     def audit(self, event, body, db=None):
         if db is None:
@@ -201,15 +207,25 @@ class HubService(ExperimentService):
                 protocol = (config["fingerprint"], config["rosetta_seed"])
                 if oracle_protocols.setdefault(row["target"], protocol) != protocol:
                     raise ValueError("simulated assays for a target must share the Rosetta scoring protocol")
+            if row["provider"] in {self.adapter.BOLTZ_PRODIGY, self.adapter.BOLTZ_WEIGHTED}:
+                protocol = (row["provider"], row["config"]["fingerprint"])
+                if oracle_protocols.setdefault(row["target"], protocol) != protocol:
+                    raise ValueError("simulated assays must share the Boltz ensemble protocol")
             key = (row["evaluation"], row["target"])
             if key in seen:
                 raise ValueError("ambiguous duplicate route")
             seen.add(key)
             normalized.append(row)
+        # Single-pose hidden PRODIGY shares the public pose and would expose the answer.
+        # Boltz ensemble oracles use a separate private artifact namespace; authorized
+        # public structures may be scored without giving access to those private poses.
         hidden_targets = {row["target"] for row in normalized if row["provider"] == self.adapter.HIDDEN_PRODIGY}
         if hidden_targets and any(row["evaluation"] == self.adapter.AFFINITY and row["provider"] != "unconfigured"
                                   and (row["target"] == "*" or row["target"] in hidden_targets) for row in normalized):
             raise ValueError("a hidden PRODIGY target cannot expose a public affinity tool route")
+        if hidden_targets and any(row['provider'] == 'local.esmfold2_prodigy'
+                                  and row['target'] in hidden_targets for row in normalized):
+            raise ValueError('ESMFold2 + PRODIGY cannot be the public score for the same single-pose hidden oracle')
         return {"routes": normalized, "mock_enabled": enabled}
 
     def apply_routes(self, config):
@@ -221,8 +237,14 @@ class HubService(ExperimentService):
             self.audit("routes", {"version": version}, db)
         return self.routes()
 
-    def resolve_route(self, kind, spec):
-        routes = self.routes()
+    def resolve_route(self, kind, spec, version=None):
+        if version is None:
+            routes = self.routes()
+        else:
+            saved = self.store.row('SELECT * FROM hub_routes WHERE version=?',(version,))
+            if saved is None:
+                raise Problem(422,'Session routing snapshot does not exist')
+            routes = {**json.loads(saved['config']), 'version':saved['version']}
         evaluation = self.adapter.evaluation(kind, spec)
         candidates = [r for r in routes["routes"] if r["evaluation"] == evaluation and
                       r["target"] in {"*", spec["target_construct_id"]}]
@@ -247,7 +269,13 @@ class HubService(ExperimentService):
         config = body.get("config", {})
         if not isinstance(method, str) or not isinstance(config, dict):
             raise ValueError("invalid session metadata")
+        if 'routing_version' in config and (type(config['routing_version']) is not int or not self.store.row(
+                'SELECT version FROM hub_routes WHERE version=?',(config['routing_version'],))):
+            raise ValueError('routing_version must identify an installed route snapshot')
         compute_budget = config.get("compute_screen_budget")
+        ceiling = config.get('compute_ceiling')
+        if ceiling is not None and (type(ceiling) is not int or ceiling < 0):
+            raise ValueError('compute_ceiling must be a nonnegative integer')
         if compute_budget is not None and (type(compute_budget) is not int or compute_budget < 1):
             raise ValueError("compute_screen_budget must be a positive integer")
         search_plan = config.get("compute_search_plan")
@@ -271,6 +299,13 @@ class HubService(ExperimentService):
                 if any(key in config and previous.get(key) != config[key]
                        for key in ("compute_screen_budget", "compute_search_plan")):
                     raise Problem(409, "Compute screening budget is already frozen")
+                if 'compute_ceiling' in previous and ceiling is not None and previous['compute_ceiling'] != ceiling:
+                    raise Problem(409, 'Compute ceiling is already frozen')
+                if 'routing_version' in config and previous.get('routing_version') != config['routing_version']:
+                    raise Problem(409, 'Session routing snapshot is already frozen')
+                if 'compute_ceiling' not in previous and ceiling is not None:
+                    db.execute('UPDATE hub_sessions SET config=? WHERE id=?',
+                               (canonical({**previous, 'compute_ceiling':ceiling}), sid))
             db.execute("INSERT OR IGNORE INTO hub_sessions(id,method,run_dir,config,created_at) VALUES(?,?,?,?,?)",
                        (sid, method, str(directory), canonical(config), time.time()))
         return self.session(sid)
@@ -309,21 +344,25 @@ class HubService(ExperimentService):
                 "ready": all(r["available"] for r in rows if r["required"])}
 
     def session(self, sid):
+        from .session_display import decorate
         if '::' in sid:
             from .sources import sessions
-            for row in sessions(self):
+            for row in sessions(self, tracked_only=False):
                 if row['id'] == sid:
-                    return row
+                    return decorate(self, row)
             raise Problem(404, 'Linked session not found')
         row = self.store.row("SELECT * FROM hub_sessions WHERE id=?", (sid,))
         if row is None:
             raise Problem(404, "Session not found")
-        return {**row, "config": json.loads(row["config"]), "summary": json.loads(row["summary"])}
+        return decorate(self, {**row, "config": json.loads(row["config"]), "summary": json.loads(row["summary"])})
 
     def sessions(self, *, local_only=False):
         from .sources import sessions
-        local = [self.session(r["id"]) for r in self.store.rows("SELECT id FROM hub_sessions ORDER BY created_at")]
-        return local if local_only else local + sessions(self)
+        from .tracking import where
+        scope, args = where(self, "id")
+        local = [self.session(r["id"]) for r in self.store.rows(f"SELECT id FROM hub_sessions WHERE {scope} ORDER BY created_at", args)]
+        from .session_display import decorate
+        return local if local_only else local + [decorate(self, row) for row in sessions(self)]
 
     def binding(self, eid):
         row = self.store.row("SELECT * FROM hub_bindings WHERE experiment_id=?", (eid,))
@@ -359,17 +398,50 @@ class HubService(ExperimentService):
             if old and old["body_digest"] != identity:
                 raise Problem(409, "Request conflicts with durable routing reservation")
             if old is None:
-                route = frozen_route if frozen_route is not None else self.resolve_route(kind, spec)
+                from .session_branch import assay_route
+                route = (assay_route(session, self.adapter.evaluation(kind, spec), spec['target_construct_id'])
+                         or (self.resolve_route(kind,spec,session['config']['routing_version'])
+                             if 'routing_version' in session['config'] else frozen_route or self.resolve_route(kind, spec)))
+                if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == 'compute.score':
+                    ceiling = session['config'].get('compute_ceiling')
+                    if ceiling is not None:
+                        count = self.store.row('SELECT COUNT(*) AS n FROM hub_bindings WHERE session_id=? AND '
+                            "json_extract(route, '$.evaluation')='compute.score'", (sid,))['n']
+                        if count >= ceiling:
+                            raise Problem(409, 'Session computation protection ceiling reached')
                 if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.SCORE:
                     self.check_screen_budget(session, spec)
+                    # Once a session has a C protocol, do not silently mix new units or routes.
+                    previous = self.store.row("SELECT route FROM hub_bindings WHERE session_id=? AND "
+                        "json_extract(route,'$.evaluation')='compute.score' LIMIT 1", (sid,))
+                    if previous:
+                        previous = json.loads(previous['route'])
+                        keys = ('provider', 'provider_version', 'config', 'result_unit', 'target')
+                        pinned = (session['config'].get('compute_score_protocol') or
+                                  'local.esmfold2_prodigy' in (previous['provider'], route['provider']))
+                        if pinned and any(previous.get(k) != route.get(k) for k in keys):
+                            raise Problem(409, 'C scoring protocol changed; create a new session')
+                    expected = session['config'].get('compute_score_protocol')
+                    if route['provider'] == 'local.esmfold2_prodigy' and expected != 'esmfold2_prodigy':
+                        raise Problem(422, 'New C route requires session compute_score_protocol=esmfold2_prodigy')
+                    if expected:
+                        from tasks.minibinder.compute_protocol import check_route
+                        from types import SimpleNamespace
+                        try:
+                            check_route(SimpleNamespace(compute_score_protocol=expected), route)
+                        except ValueError as exc:
+                            raise Problem(422, str(exc)) from exc
                 if spec.get('evaluation') in getattr(self.adapter, 'DESIGN_EVALUATIONS', ()):
                     from tasks.minibinder.protein_tools.hub import admit
                     admit(self, session, spec)
-                if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) == self.adapter.AFFINITY:
+                if kind == self.adapter.COMPUTE and self.adapter.evaluation(kind, spec) in {self.adapter.AFFINITY, getattr(self.adapter, 'IPSAE', None)}:
                     structure = self.structure_owner(sid, spec["structure_id"])
                     if (any(spec[k] != structure[k] for k in ("sequence", "target_construct_id"))
                             or structure["is_mock"] != route["is_mock"]):
                         raise Problem(422, "Structure does not match the candidate, target and route source")
+                    if structure.get('structure_artifact'):
+                        route['structure_artifact'] = structure['structure_artifact']
+                        route['structure_executions'] = structure.get('physical_executions', [])
                 route["design_sources"] = self.design_sources(sid, spec["sequence"]) if kind != self.adapter.COMPUTE else []
                 with self.store.tx() as db:
                     db.execute("INSERT INTO hub_bindings(experiment_id,session_id,body_digest,route) VALUES(?,?,?,?)",
@@ -406,27 +478,35 @@ class HubService(ExperimentService):
 
     def structure_owner(self, sid, structure_id):
         row = self.store.row(
-            "SELECT e.spec,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) "
+            "SELECT e.spec,e.result,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) "
             "WHERE b.session_id=? AND e.state='SUCCEEDED' AND json_extract(e.result,'$.structure_id')=? "
-            "AND coalesce(json_extract(e.spec,'$.evaluation'),'compute.score') IN ('compute.structure','compute.score') "
+            "AND coalesce(json_extract(e.spec,'$.evaluation'),'compute.score') IN ('compute.structure','compute.structure.boltz2','compute.score') "
             "ORDER BY e.seq LIMIT 1", (sid, structure_id),
         )
         if row is None:
             raise Problem(422, "Structure ID is not available to this session")
-        return {**json.loads(row["spec"]), "is_mock": json.loads(row["route"])["is_mock"]}
+        result = json.loads(row['result'])
+        return {**json.loads(row["spec"]), "is_mock": json.loads(row["route"])["is_mock"],
+                **{k: result[k] for k in ('structure_artifact',) if k in result},
+                'physical_executions': [e for e in result.get('physical_executions', [])
+                                        if e.get('stage') not in {'prodigy', 'ipsae'}]}
 
     def design_sources(self, sid, sequence):
         sources = {}
         for row in self.store.rows("SELECT e.spec,b.route FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE b.session_id=? AND e.kind=? AND e.state='SUCCEEDED'",
                                    (sid, self.adapter.COMPUTE)):
-            if json.loads(row["spec"])["sequence"] == sequence:
+            # Generative design jobs share the compute kind but have no input
+            # sequence. Only sequence-bearing observations can match here.
+            if json.loads(row["spec"]).get("sequence") == sequence:
                 route = json.loads(row["route"])
                 source = {k: route.get(k) for k in ("provider", "provider_version", "config", "is_mock", "destination", "result_unit")}
                 sources[digest(source)] = source
         return list(sources.values())
 
     def requests(self, *, session_id=None):
-        rows = self.store.rows("SELECT e.experiment_id,b.session_id FROM experiments e JOIN hub_bindings b USING(experiment_id) ORDER BY e.seq")
+        from .tracking import where
+        scope, args = where(self, "b.session_id")
+        rows = self.store.rows(f"SELECT e.experiment_id,b.session_id FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE {scope} ORDER BY e.seq", args)
         items = []
         for row in rows:
             if session_id is not None and row["session_id"] != session_id:
@@ -451,6 +531,10 @@ class HubService(ExperimentService):
         return todos(self)
 
     def _next_queued(self, pool):
+        if self.resources is not None:
+            with self.admission_lock:
+                rows = self.store.rows("SELECT e.*,b.route AS frozen_route,b.session_id FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE e.state='QUEUED' ORDER BY e.seq")
+                return self.resources.choose(rows)
         if pool != "compute":
             return super()._next_queued(pool)
         # Manual computation is an external wait, not occupied compute capacity.
@@ -463,5 +547,6 @@ class HubService(ExperimentService):
         return None
 
     def health(self):
-        return {"name": "LDM Hub", "mock_enabled": self.mock_enabled(), "sessions": len(self.sessions()),
+        return {"name": "LDM Hub", "tracking": {"mode": "all" if self.tracked_sessions is None else "selected",
+                "session_ids": self.tracked_sessions}, "mock_enabled": self.mock_enabled(), "sessions": len(self.sessions()),
                 "compute_workers": self.pools["compute"], "external_capacity": self.pools["external"]}

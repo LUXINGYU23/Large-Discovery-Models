@@ -1,0 +1,12 @@
+{
+  "base_url": "https://summary-provider.example/v1",
+  "model": "your-summary-model",
+  "wire_api": "responses",
+  "provider_auth": "bearer",
+  "api_key_env": "SUMMARY_API_KEY",
+  "thinking": "high",
+  "context_window": 262144,
+  "max_output_tokens": 16384,
+  "timeout_seconds": 300,
+  "provider_request_body": {}
+}

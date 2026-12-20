@@ -111,7 +111,9 @@ def evaluate(base, spec, route):
                    'MKL_NUM_THREADS': str(p['cpu_threads']), 'OPENBLAS_NUM_THREADS': str(p['cpu_threads']),
                    'WANDB_MODE': 'disabled'}
             root = str(Path(__file__).resolve().parents[3])
-            env['PYTHONPATH'] = os.pathsep.join([root, env.get('PYTHONPATH', '')])
+            # Backend interpreters may use a different Python ABI than Hub/BO.
+            # Their own environment owns torch and native extensions.
+            env['PYTHONPATH'] = root
             with (attempt/'model.log').open('wb') as log:
                 child = subprocess.Popen([p['python'], '-m', 'tasks.minibinder.protein_tools.worker', str(attempt/'input.json')],
                     stdout=log, stderr=log, env=env, start_new_session=True)

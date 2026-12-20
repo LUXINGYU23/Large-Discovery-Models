@@ -8,6 +8,12 @@ from tasks.minibinder.bo.modeling.encoders import encoder
 from tasks.minibinder.bo.modeling.gp import DTYPE
 ALPHABET = "".join(sorted(AMINO_ACIDS))
 class SequenceRepresentation:
+    def __new__(cls, name, features=None, model_cache=None, encoder_device="cpu"):
+        from .dynamic_gated import NAME, DynamicRepresentation
+        if name == NAME:
+            return DynamicRepresentation(name, features, model_cache, encoder_device)
+        return super().__new__(cls)
+
     def __init__(self, name, features=None, model_cache=None, encoder_device="cpu"):
         self.name = name
         self.features = dict(features or {})
@@ -92,6 +98,12 @@ class SequenceRepresentation:
 
 
 class SequenceCovariance(gpytorch.kernels.Kernel):
+    def __new__(cls, representation, power=1):
+        from .dynamic_gated import NAME
+        if representation.name == NAME:
+            return representation.kernel(power)
+        return super().__new__(cls)
+
     def __init__(self, representation, power=1):
         self.has_lengthscale = representation.name == "kmer_tk"
         super().__init__()

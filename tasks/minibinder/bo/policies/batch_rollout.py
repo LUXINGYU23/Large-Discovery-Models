@@ -8,6 +8,7 @@ from tasks.minibinder.bo.modeling.conditioning import GaussianState
 from tasks.minibinder.bo.policies.rollout import trajectory
 from tasks.minibinder.bo.modeling.representations import ALPHABET
 from tasks.minibinder.bo.search.sequences import search
+from tasks.minibinder.bo.search.domain import random_sequences
 from tasks.minibinder.bo.policies.multi_fidelity import MultiFidelityValue
 from tasks.minibinder.bo.modeling.gp import inputs
 from tasks.minibinder.bo.settings import resolve, ExperimentSettings
@@ -68,7 +69,7 @@ def representatives(posterior,rep,history,batch,proposals,args,seed,size=1024):
     rng=np.random.default_rng(seed)
     pool=list(dict.fromkeys(proposals+history+batch))
     while len(pool)<size*2:
-        pool.append(''.join(rng.choice(list(ALPHABET),args.bo_search_lengths[len(pool)%len(args.bo_search_lengths)])))
+        pool.extend(random_sequences(rng, 1))
     pool=list(dict.fromkeys(pool))
     muvals=[];ucbvals=[];hitvals=[]
     with torch.no_grad():

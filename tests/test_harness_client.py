@@ -51,6 +51,14 @@ def test_pi_search_secret_is_separate_from_initialization(tmp_path, monkeypatch)
         campaign_id="campaign", task_id="fixture", case_id="case", seed=0,
         submission_contract=_candidate_contract(), guest_runtime=TEST_GUEST_RUNTIME,
     )
+    vertex = replace(config, wire_api="chat_completions", provider_auth="google_api_key")
+    assert vertex.initialize_payload()["wireApi"] == "chat_completions"
+    assert vertex.initialize_payload()["providerAuth"] == "google_api_key"
+    assert "providerAuth" not in config.initialize_payload()
+    with pytest.raises(ValueError, match="wire_api"):
+        replace(config, wire_api="invalid")
+    with pytest.raises(ValueError, match="provider_auth"):
+        replace(config, provider_auth="invalid")
     assert config.bootstrap_secrets() == {"DEEPSEEK_API_KEY": "fixture-deepseek-secret"}
     assert "fixture-deepseek-secret" not in json.dumps(config.initialize_payload())
     monkeypatch.delenv("DEEPSEEK_API_KEY")

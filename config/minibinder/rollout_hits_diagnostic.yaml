@@ -18,6 +18,7 @@ args:
   bo-components: 1
   bo-fit-steps: 80
   bo-prior-correlation: 0.1
+  # Historical reproduction: override both prior parameters for new-prior runs.
   bo-prior-pkd: 6
   bo-prior-binding-probability: 0.1
   compute-cost: 1

@@ -63,7 +63,7 @@ def test_search_can_leave_initial_sequences():
             return X[..., 0, 0]
 
     ranking, diagnostics = search(Value(), representation, SEQUENCES[:1], seed=42,
-                                  restarts=2, maxiter=2, blocked=SEQUENCES, lengths=(40,))
+                                  restarts=2, maxiter=2, blocked=SEQUENCES)
     assert ranking and ranking[0][0] not in SEQUENCES
     assert all(40 <= len(s) <= 100 for s, _ in ranking)
     assert all("hard_value" in d for d in diagnostics)

@@ -9,6 +9,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from ldm_tts.harness.pi_guest import PiGuestRuntime, load_pi_guest_runtime
+from ldm_tts.harness.compaction import CompactionConfig
 from ldm_tts.harness.protocol import (
     HarnessMcpServer, HarnessMcpValue, HarnessNetworkPolicy,
     HarnessPoolConfig, HarnessToolExtension, canonical_sha256,
@@ -50,16 +51,23 @@ class PiHarnessConfig(HarnessPoolConfig):
     tool_extensions: tuple[HarnessToolExtension, ...] = ()
     mcp_servers: tuple[HarnessMcpServer, ...] = ()
     thinking: str = "off"
+    wire_api: str = "responses"
+    provider_auth: str = "bearer"
     network_policy: HarnessNetworkPolicy = field(default_factory=HarnessNetworkPolicy)
     context7_enabled: bool = True
     provider_request_body: dict[str, Any] = field(default_factory=dict)
     force_first_tool_call: bool = True
     sol_pi: dict[str, Any] | None = None
     fork_sources: dict[str, PiForkSource] = field(default_factory=dict)
+    compaction: CompactionConfig | None = None
 
     def __post_init__(self) -> None:
         if not self.base_url.strip() or not self.model.strip():
             raise ValueError("harness base_url and model are required")
+        if self.wire_api not in {"responses", "chat_completions"}:
+            raise ValueError("unsupported harness wire_api")
+        if self.provider_auth not in {"bearer", "google_api_key"}:
+            raise ValueError("unsupported harness provider_auth")
         super().__post_init__()
         if self.fork_sources:
             if self.sol_pi is not None:
@@ -123,9 +131,11 @@ class PiHarnessConfig(HarnessPoolConfig):
         return {
             **super().initialize_payload(),
             "baseUrl": self.base_url,
-            "wireApi": "responses",
+            "wireApi": self.wire_api,
+            **({"providerAuth": self.provider_auth} if self.provider_auth != "bearer" else {}),
             "model": self.model,
             "thinking": self.thinking,
+            **({"compaction": self.compaction.to_dict()} if self.compaction is not None else {}),
             "guestRuntime": self.guest_runtime.to_dict(),
             "toolExtensions": [extension.to_dict() for extension in self.tool_extensions],
             "mcpServers": [server.to_dict() for server in self.mcp_servers],

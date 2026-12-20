@@ -18,10 +18,13 @@ export default function register(pi) {
   const tools = [
     ['get_public_observations', 'Read returned computational and laboratory measurements.', c => c.history ?? []],
     ['get_gp_recommendation', 'Read the current comparison. Only compute_advice evaluates an extra computation.',
-      c => c.recommendation ?? {status: 'not_yet_available', phase: c.phase}],
+      c => c.recommendation ? {...c.recommendation, ...(c.wet_override ? {wet_override: c.wet_override} : {})}
+        : {status: 'not_yet_available', phase: c.phase}],
     ['get_research_status', 'Read the current experimental round, decision phase and available computation capacity.',
       c => ({round: c.round, assay: c.assay, phase: c.phase, task: c.task, target_review: c.target_review,
         web_enabled: c.web_enabled, allowed_actions: c.allowed_actions, compute_results: c.compute_results,
+        wet_override: c.wet_override,
+        ...(c.benchmark_context ? {benchmark_context: c.benchmark_context} : {}),
         remaining_compute_capacity: c.remaining_compute_capacity, experiment: c.experiment, required_count: c.required_count})],
   ];
   for (const [name, description, select] of tools) {

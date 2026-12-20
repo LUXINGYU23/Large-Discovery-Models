@@ -1,0 +1,10 @@
+{
+  "target": "example-construct-v1",
+  "target_sequence": "ACDEFGHIKLMNPQRSTVWY",
+  "boltz": "/path/to/boltz",
+  "cache": "/path/to/boltz-model-cache",
+  "model_version": "boltz2-pinned-installed-version",
+  "gpu_pool": [0],
+  "seed": 43,
+  "timeout_s": 1800
+}

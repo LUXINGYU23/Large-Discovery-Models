@@ -1,4 +1,5 @@
 """Read-only federation of compatible Hub databases. Never starts an executor."""
+from .tracking import includes, restrict
 import json
 import re
 import sqlite3
@@ -147,9 +148,12 @@ def qualify(source, value):
     return source['id']+'::'+value
 
 
-def sessions(hub):
+def sessions(hub, *, tracked_only=True):
     items=[]
     for source in records(hub):
+        tracked = getattr(hub, "tracked_sessions", None)
+        if tracked_only and tracked is not None and not any(s.startswith(source["id"]+"::") for s in tracked):
+            continue
         error=None
         try:
             with reader(hub,source) as r:
@@ -157,6 +161,8 @@ def sessions(hub):
         except Problem as exc:
             rows=source['snapshot'];error=str(exc)
         for row in rows:
+            if tracked_only and not includes(hub, qualify(source, row["id"])):
+                continue
             summary=dict(row['summary'])
             heart=dict(summary.get('hub-status.json',{}))
             if source['state']:
@@ -180,11 +186,16 @@ def sessions(hub):
 def requests(hub, session_id=None):
     items=[]
     for source in records(hub):
+        tracked = getattr(hub, "tracked_sessions", None)
+        if tracked is not None and not any(s.startswith(source["id"]+"::") for s in tracked):
+            continue
         if session_id is not None and not session_id.startswith(source['id']+'::'):
             continue
         with reader(hub,source) as r:
             ids=[s['id'] for s in selected(r,source)]
             for sid in ids:
+                if not includes(hub, qualify(source,sid)):
+                    continue
                 if session_id is not None and qualify(source,sid)!=session_id:
                     continue
                 for row in r.rows('SELECT e.experiment_id FROM experiments e JOIN hub_bindings b USING(experiment_id) WHERE b.session_id=? ORDER BY e.seq',(sid,)):
@@ -214,8 +225,12 @@ def summary_requests(hub,q):
     all_rows=[]
     local_q={k:v for k,v in q.items() if k not in {'limit','cursor'}}
     where,args=filters(local_q)
+    where,args=restrict(hub,where,args)
     all_rows.extend(hub.store.rows(BASE+f'SELECT {COLUMNS} FROM listing WHERE {where}',args))
     for source in records(hub):
+        tracked = getattr(hub, "tracked_sessions", None)
+        if tracked is not None and not any(s.startswith(source["id"]+"::") for s in tracked):
+            continue
         sid=q.get('session_id')
         if sid and not sid.startswith(source['id']+'::'):
             continue
@@ -223,6 +238,7 @@ def summary_requests(hub,q):
             sq=dict(local_q)
             if sid:sq['session_id']=sid.split('::',1)[1]
             where,args=filters(sq)
+            where,args=restrict(hub,where,args,prefix=source["id"]+"::")
             allowed=[s['id'] for s in selected(r,source)]
             for row in r.rows(BASE+f'SELECT {COLUMNS} FROM listing WHERE {where}',args):
                 if row['session_id'] in allowed:

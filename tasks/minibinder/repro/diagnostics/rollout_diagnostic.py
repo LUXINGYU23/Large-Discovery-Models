@@ -54,7 +54,8 @@ def prepare(data, args):
              prior_matrix=args.bo_prior_matrix)
     posterior = Information(gp,'local',args.seed,vector_inputs=True)
     rng = np.random.default_rng(args.seed)
-    randoms = [''.join(rng.choice(list(ALPHABET),length)) for length in args.bo_search_lengths for _ in range(2)]
+    from tasks.minibinder.bo.search.domain import random_sequences
+    randoms = random_sequences(rng,8)
     optimizers = []
     for final in (True,False):
         ranking,_ = search(WetAcquisition(posterior,2,final=final),rep,sequences+randoms,

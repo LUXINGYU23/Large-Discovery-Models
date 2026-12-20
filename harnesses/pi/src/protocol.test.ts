@@ -75,6 +75,12 @@ test("parseFrame accepts the explicit responses configuration", () => {
 		limits: { wallTimeSeconds: 60, toolCallBudgets: { web_search: 4 } },
 		context7Enabled: true,
 	};
+	const vertex = parseFrame(JSON.stringify({ ...input, wireApi: "chat_completions", providerAuth: "google_api_key" }));
+	if (vertex.type !== "initialize") assert.fail("expected initialize");
+	assert.equal(vertex.wireApi, "chat_completions");
+	assert.equal(vertex.providerAuth, "google_api_key");
+	assert.throws(() => parseFrame(JSON.stringify({ ...input, providerAuth: "unknown" })), /providerAuth/);
+	assert.throws(() => parseFrame(JSON.stringify({ ...input, wireApi: "unknown" })), /wireApi/);
 	const frame = parseFrame(JSON.stringify(input));
 	assert.equal(frame.type, "initialize");
 	if (frame.type === "initialize") {

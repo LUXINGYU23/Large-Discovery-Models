@@ -110,7 +110,8 @@ def legacy_run(args):
         wet_group=args.bo_wet_group,lengths=args.bo_search_lengths,quadrature=args.bo_mf_quadrature,
         samples=args.bo_mf_samples,quantile=args.bo_pessimistic_quantile,hit_kd_nm=args.bo_hit_kd_nm)
     rng=np.random.default_rng(args.seed)
-    initial=[''.join(rng.choice(list(ALPHABET),length)) for length in args.bo_search_lengths for _ in range(16)]
+    from tasks.minibinder.bo.search.domain import random_sequences
+    initial=random_sequences(rng,64)
     rep=SequenceRepresentation(args.bo_kernel,{},args.model_cache,args.encoder_device)
     prior=fit_model(initial,[],rep,args)
     if path.exists():

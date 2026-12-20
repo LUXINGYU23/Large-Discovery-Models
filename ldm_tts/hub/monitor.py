@@ -10,10 +10,16 @@ from experiment_service.service import canonical
 
 def collect(hub):
     for session in hub.sessions(local_only=True):
-        # Durable terminal evidence survives removal of run directories/processes.
-        if session['summary'].get('hub-status.json',{}).get('state') in {'completed','stopped','failed'}:
-            continue
+        # Keep terminal evidence unless a resumed runner has published newer state.
         root = Path(session["run_dir"])
+        previous = session['summary'].get('hub-status.json', {})
+        if previous.get('state') in {'completed', 'stopped', 'failed'}:
+            try:
+                fresh = json.loads((root/'hub-status.json').read_text(encoding='utf-8'))
+                if fresh.get('updated_at', 0) <= previous.get('updated_at', 0):
+                    continue
+            except (OSError, ValueError):
+                continue
         summary = {"collected_at": time.time(), "available": root.is_dir()}
         for name in ("hub-status.json", "summary.json", "status.json", "budget.json"):
             path = root/name
@@ -77,10 +83,10 @@ def artifacts(hub, sid, *, path=None, offset=0, limit=200):
     return {"path": path, "offset": offset, "next_offset": offset+len(lines), "text": "".join(lines)}
 
 
-def comparisons(hub, *, summary=False):
+def comparisons(hub, *, summary=False, include_hidden=False):
     from tasks.minibinder.feedback.contracts import MOLAR
     groups = {}
-    excluded = {s['id'] for s in hub.sessions() if s['config'].get('exclude_comparison')} if hasattr(hub,'sessions') else set()
+    excluded = {s['id'] for s in hub.sessions() if s['config'].get('exclude_comparison') or (s.get('hidden') and not include_hidden)} if hasattr(hub,'sessions') else set()
     for row in hub.requests():
         if row['session_id'] in excluded:
             continue

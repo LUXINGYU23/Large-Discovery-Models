@@ -1,6 +1,7 @@
 """Bounded dashboard projections. Full experiment resources are never list payloads."""
 import json
 import secrets
+from .tracking import restrict, batch_scope
 
 from experiment_service.service import Problem, canonical, digest
 
@@ -68,6 +69,7 @@ def requests(hub, q):
     if sources.records(hub):
         return sources.summary_requests(hub,q)
     where, args = filters(q)
+    where, args = restrict(hub, where, args)
     limit = min(100, max(1, int(q.get('limit', 50))))
     cursor = max(0, int(q.get('cursor') or 0))
     with hub.store.lock:
@@ -77,17 +79,20 @@ def requests(hub, q):
     return {'items': rows[:limit], 'total': total, 'next_cursor': str(rows[limit-1]['seq']) if more else None}
 
 
-def sessions(hub):
+def sessions(hub, *, include_hidden=False):
     items = []
     for row in hub.sessions():
+        if row.get('hidden') and not include_hidden:
+            continue
         summary, config = row['summary'], row['config']
         heart = summary.get('hub-status.json', {})
-        items.append({'id': row['id'], 'method': row['method'], 'managed': bool(config.get('managed')),
+        items.append({**{k:row.get(k) for k in ('alias','display_name','display_note','hidden')}, 'id': row['id'], 'method': row['method'], 'managed': bool(config.get('managed')),
                       'state': heart.get('state', config.get('launch_state', 'registered')),
                       'round': heart.get('round'), 'pending': heart.get('pending'),
                       'budget': heart.get('budget'), 'stale': summary.get('stale', True),
                       'read_only':row.get('read_only',False),'source_id':row.get('source_id'),
-                      'source_error':summary.get('source_error'),
+                        'source_error':summary.get('source_error'), 'lineage': config.get('lineage'),
+                        'assay_backend':config.get('assay_backend'),
                       'consumed': len(summary['ingested_ids']) if 'ingested_ids' in summary else None})
     return items
 
@@ -95,13 +100,14 @@ def sessions(hub):
 def batches(hub, q=None):
     q = q or {}
     limit, cursor = min(100, max(1, int(q.get('limit', 50)))), max(0, int(q.get('cursor') or 0))
-    where = 'WHERE b.sent_at IS NULL' if q.get('pending') else ''
+    scope, args = batch_scope(hub)
+    where = 'WHERE '+scope+(' AND b.sent_at IS NULL' if q.get('pending') else '')
     rows = hub.store.rows(f'''SELECT b.id,b.created_at,b.sent_at,
       json_extract(b.manifest,'$.destination') AS destination,
       count(s.id) AS sample_count,count(s.receipt) AS received,sum(s.is_mock) AS mock_returns
       FROM hub_batches b LEFT JOIN hub_samples s ON s.batch_id=b.id {where}
-      GROUP BY b.id ORDER BY b.created_at DESC,b.id LIMIT ? OFFSET ?''', (limit+1,cursor))
-    total = hub.store.row('SELECT count(*) AS n FROM hub_batches b '+where)['n']
+      GROUP BY b.id ORDER BY b.created_at DESC,b.id LIMIT ? OFFSET ?''', (*args,limit+1,cursor))
+    total = hub.store.row('SELECT count(*) AS n FROM hub_batches b '+where,args)['n']
     return {'items': rows[:limit], 'total': total, 'next_cursor': str(cursor+limit) if len(rows)>limit else None}
 
 
@@ -113,6 +119,7 @@ def todos(hub, q=None):
     if q.get('search'):
         where += " AND instr(lower(session_id||' '||evaluation||' '||target||' '||destination),lower(?))>0"
         args.append(q['search'])
+    where, args = restrict(hub, where, args)
     grouped = f'SELECT {GROUP_COLUMNS},count(*) AS count FROM listing WHERE {where} GROUP BY {GROUP_COLUMNS}'
     with hub.store.lock:
         total = hub.store.row(BASE+f'SELECT count(*) AS n,coalesce(sum(count),0) AS requests FROM ({grouped})',args)
@@ -126,11 +133,14 @@ def todos(hub, q=None):
 
 
 def overview(hub):
-    counts = hub.store.rows(BASE+'SELECT state,count(*) AS n FROM listing GROUP BY state')
-    return {'sessions': sessions(hub), 'states': {r['state']:r['n'] for r in counts},
-            'batches':hub.store.row('SELECT count(*) AS n FROM hub_batches')['n'],
-            'pending_send':hub.store.row('SELECT count(*) AS n FROM hub_batches WHERE sent_at IS NULL')['n'],
-            'pending_selection':hub.store.row(BASE+"SELECT count(*) AS n FROM listing WHERE waiting_for='administrator_selection'")['n']}
+    scope, args = restrict(hub, '1', ())
+    counts = hub.store.rows(BASE+f'SELECT state,count(*) AS n FROM listing WHERE {scope} GROUP BY state', args)
+    bs, ba = batch_scope(hub)
+    return {'sessions': sessions(hub), 'tracking': hub.health()['tracking'], 'states': {r['state']:r['n'] for r in counts},
+            'batches':hub.store.row(f'SELECT count(*) AS n FROM hub_batches b WHERE {bs}',ba)['n'],
+            'pending_send':hub.store.row(f'SELECT count(*) AS n FROM hub_batches b WHERE {bs} AND sent_at IS NULL',ba)['n'],
+            'pending_selection':hub.store.row(BASE+f"SELECT count(*) AS n FROM listing WHERE {scope} AND waiting_for='administrator_selection'",args)['n']}
+
 
 
 def handoff(hub, body, *, commit=False):

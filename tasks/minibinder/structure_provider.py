@@ -21,9 +21,12 @@ from ldm_tts.engine.run_store import atomic_json_write
 from tasks.minibinder.core.structure_scoring import predict_affinity, score_prediction_run
 from tasks.minibinder.feedback.contracts import canonical_sequence
 
-UNITS = {"compute.score": "ipSAE", "compute.structure": "structure", "compute.affinity_prediction": "M"}
+UNITS = {"compute.score": "ipSAE", "compute.structure": "structure", "compute.affinity_prediction": "M",
+         "compute.ipsae": "ipSAE"}
 PROVIDERS = {"local.structure": set(UNITS), "local.ipsae": {"compute.score"},
-             "local.prodigy": {"compute.affinity_prediction"}}
+             "local.prodigy": {"compute.affinity_prediction"}, "local.ipsae_tool": {"compute.ipsae"},
+             'local.boltz_structure': {'compute.structure.boltz2'},
+             "local.esmfold2_prodigy": {"compute.score"}}
 
 
 def hash_file(path):
@@ -48,9 +51,11 @@ def load_profile(path, target):
     seq = config["target_sequence"]
     if not isinstance(seq, str) or not seq or any(x not in "ACDEFGHIKLMNPQRSTVWY" for x in seq):
         raise ValueError("target construct must be a canonical protein sequence")
-    if not isinstance(config["model_version"], str) or not config["model_version"]:
+    if "model_version" in config and (not isinstance(config["model_version"], str) or not config["model_version"]):
         raise ValueError("model_version is required")
     for key in ("gpu", "seed", "loops", "steps", "pae_cutoff", "distance_cutoff", "fold_timeout_s"):
+        if key == 'gpu' and key not in config:
+            continue  # CPU-only scoring profiles need no predictor or GPU settings.
         if type(config[key]) is not int or config[key] < int(key not in {"gpu", "seed"}):
             raise ValueError(f"invalid {key}")
     if "gpu_pool" in config:
@@ -68,16 +73,21 @@ def load_profile(path, target):
             raise ValueError(f"{key} must identify an installed path")
         config[key] = str(value)
     assets = {key: Path(config[key]) for key in ("ipsae_script", "prodigy", "target_msa") if key in config}
-    assets.update({name: Path(config["model_dir"]) / name for name in
-                   ("model.safetensors.index.json", "ccd.pkl", "config.json")})
+    if 'model_dir' in config:
+        assets.update({name: Path(config["model_dir"]) / name for name in
+                       ("model.safetensors.index.json", "ccd.pkl", "config.json")})
     if bool(config.get("prodigy")) != bool(config.get("prodigy_version")):
         raise ValueError("PRODIGY executable and version must be configured together")
     return config, {key: hash_file(path) for key, path in assets.items()}
 
 
 def validate_route(row):
+    if row['provider'] == 'local.boltz_structure':
+        from .public_boltz import validate_route as validate_boltz
+        return validate_boltz(row)
+    unit = 'pKd' if row['provider'] == 'local.esmfold2_prodigy' else UNITS.get(row['evaluation'])
     if (row["evaluation"] not in PROVIDERS[row["provider"]] or row["target"] == "*" or row["delivery"] != "automatic" or
-            row["feedback_source"] != "external" or row["result_unit"] != UNITS[row["evaluation"]]):
+            row["feedback_source"] != "external" or row["result_unit"] != unit):
         raise ValueError("local structure providers require a compatible evaluation, named target and result unit")
     cfg = row["config"]
     if not isinstance(cfg, dict) or "profile" not in cfg or cfg.keys() - {"profile", "fingerprint"}:
@@ -86,9 +96,14 @@ def validate_route(row):
     if not path.is_absolute():
         raise ValueError("profile path must be absolute")
     profile, assets = load_profile(path, row["target"])
-    if row["evaluation"] == "compute.score" and not profile.get("ipsae_script"):
+    composite = row['provider'] == 'local.esmfold2_prodigy'
+    if row['evaluation'] in {'compute.score', 'compute.structure'}:
+        missing = {'python', 'model_dir', 'model_version', 'gpu'} - profile.keys()
+        if missing:
+            raise ValueError('structure prediction profile is missing: ' + ', '.join(sorted(missing)))
+    if (row["evaluation"] == "compute.ipsae" or row['evaluation'] == 'compute.score' and not composite) and not profile.get("ipsae_script"):
         raise ValueError("the score route requires ipSAE")
-    if row["evaluation"] == "compute.affinity_prediction" and not profile.get("prodigy"):
+    if (row["evaluation"] == "compute.affinity_prediction" or composite) and not profile.get("prodigy"):
         raise ValueError("the affinity route requires PRODIGY")
     row["config"] = {"profile": str(path), "fingerprint": digest([profile, assets])}
 
@@ -107,6 +122,11 @@ def stage_lock(path):
 
 @contextmanager
 def prediction_device(base, devices):
+    # Installed Hub worker environment, never an Agent-supplied parameter.
+    assigned = os.environ.get("LDM_ASSIGNED_GPU")
+    if assigned is not None:
+        yield int(assigned)
+        return
     while True:
         for device in devices:
             with (base / f"gpu-{device}.lock").open("a+b") as handle:
@@ -222,13 +242,35 @@ def load_fold(base, spec, p, assets, structure_id=None, *, cached_only=False, re
 
 
 def evaluate(base, spec, route, *, resident=None):
+    if route['provider'] == 'local.boltz_structure':
+        from .public_boltz import evaluate as predict_boltz
+        return predict_boltz(base, spec, route)
     p, assets = frozen_profile(spec, route)
     operation = route["evaluation"]
-    structure_id, prediction, execution, reused = load_fold(base, spec, p, assets, spec.get("structure_id"), resident=resident)
+    from .structure_artifacts import esm_descriptor, resolve_file, chains, score_registered
+    if operation in {'compute.affinity_prediction', 'compute.ipsae'}:
+        structure_id = spec['structure_id']
+        descriptor = route.get('structure_artifact')
+        if descriptor is None:
+            # Legacy registered ESMFold2 IDs remain readable, but never trigger folding.
+            _, prediction, execution, _ = load_fold(base, spec, p, assets, structure_id, cached_only=True)
+            descriptor = esm_descriptor(base, prediction, p)
+            executions = [execution]
+        else:
+            executions = route.get('structure_executions', [])
+        structure_path = resolve_file(base, descriptor, 'structure')
+        chains(descriptor)
+        reused = True
+    else:
+        structure_id, prediction, execution, reused = load_fold(base, spec, p, assets, resident=resident)
+        descriptor = esm_descriptor(base, prediction, p)
+        structure_path = prediction / 'model.cif'
+        executions = [execution]
     result = {"status": "completed", "structure_id": structure_id,
-              "artifact_ref": str((prediction / "model.cif").relative_to(base)),
-              "physical_executions": [execution], "reused_stages": ["esmfold2"] if reused else []}
-    if operation == "compute.score":
+              "artifact_ref": str(structure_path.relative_to(base)), 'structure_artifact': descriptor,
+              "physical_executions": list(executions), "reused_stages": [descriptor['model']] if reused else []}
+    composite = route['provider'] == 'local.esmfold2_prodigy'
+    if operation == "compute.score" and not composite:
         score_id = score_identity(structure_id, p, assets)
         scored, reused = stage(base, score_id, "ipsae", lambda attempt: run_score(attempt, prediction, p))
         scores = scored["value"]["scores"]
@@ -237,11 +279,36 @@ def evaluate(base, spec, route, *, resident=None):
         result["physical_executions"].append(scored["execution"])
         if reused:
             result["reused_stages"].append("ipsae")
-    elif operation == "compute.affinity_prediction":
+    elif operation == 'compute.ipsae':
+        score_id = digest([descriptor, assets['ipsae_script'], p['pae_cutoff'], p['distance_cutoff']])[7:]
+        if descriptor.get('confidence_format') == 'esmfold2_native' and chains(descriptor) == ['A', 'B']:
+            score_id = score_identity(structure_id, p, assets)
+        scored, reused = stage(base, score_id, 'ipsae', lambda attempt: score_registered(attempt, base, descriptor, p))
+        result.update(interface_scores=scored['value']['scores'], unit='ipSAE',
+                      report_ref=str(Path(scored['value']['report']).relative_to(base)))
+        result['physical_executions'].append(scored['execution'])
+        if reused:
+            result['reused_stages'].append('ipsae')
+    elif operation == "compute.affinity_prediction" or composite:
         affinity_id = digest([structure_id, assets["prodigy"], p["prodigy_version"], p["temperature_c"]])[7:]
-        affinity, reused = stage(base, affinity_id, "prodigy", lambda attempt: run_affinity(attempt, prediction, p))
+        if chains(descriptor) != ['A', 'B']:
+            affinity_id = digest([affinity_id, chains(descriptor)])[7:]
+        def affinity_job(attempt):
+            target, binder = chains(descriptor)
+            report = predict_affinity(structure_path, Namespace(prodigy=Path(p['prodigy']),
+                prodigy_version=p['prodigy_version'], temperature_c=p['temperature_c'],
+                binder_chain=binder, target_chain=target), attempt)
+            atomic_json_write(attempt / 'affinity.json', report)
+            return {'prediction': report, 'report': str(attempt / 'affinity.json')}
+        affinity, reused = stage(base, affinity_id, "prodigy", affinity_job)
         result.update(affinity_prediction=affinity["value"]["prediction"],
                       report_ref=str(Path(affinity["value"]["report"]).relative_to(base)))
+        from .compute_protocol import pkd, PROTOCOLS, AFFINITY
+        value = pkd(result['affinity_prediction']['kd_molar'])
+        result['unit'] = 'M'
+        if composite:
+            result.update(compute_score=value, unit='pKd', direction='maximize',
+                          score_protocol=PROTOCOLS[AFFINITY]['version'])
         result["physical_executions"].append(affinity["execution"])
         if reused:
             result["reused_stages"].append("prodigy")
@@ -258,8 +325,8 @@ def execute_job(directory, *, resident=None):
             request = json.loads((directory / "request.json").read_text(encoding="utf-8"))
             start = time.monotonic()
             if "private_artifacts" in request:
-                from tasks.minibinder import prodigy_oracle, rosetta_oracle
-                providers = {prodigy_oracle.PROVIDER: prodigy_oracle, rosetta_oracle.PROVIDER: rosetta_oracle}
+                from tasks.minibinder import boltz_prodigy_oracle, boltz_weighted_oracle, prodigy_oracle, rosetta_oracle
+                providers = {p.PROVIDER: p for p in (prodigy_oracle, rosetta_oracle, boltz_prodigy_oracle, boltz_weighted_oracle)}
                 provider = providers[request["route"]["provider"]]
                 kwargs = {"resident": resident} if provider is prodigy_oracle and resident else {}
                 evaluate_receipt = provider.evaluate_receipt
@@ -278,6 +345,9 @@ def execute_job(directory, *, resident=None):
             if isinstance(exc, subprocess.CalledProcessError) and exc.stderr:
                 print(exc.stderr, file=sys.stderr)
             message = "Local evaluation failed; see the worker log"
+            if (isinstance(exc, ValueError) and isinstance(request, dict)
+                    and request.get('route', {}).get('provider') in PROVIDERS):
+                message = str(exc)
             if (isinstance(request, dict) and isinstance(request.get('route'), dict)
                     and request['route'].get('provider') == 'local.protein_design'):
                 from tasks.minibinder.protein_tools.provider import DesignExecutionError

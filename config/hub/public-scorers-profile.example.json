@@ -1,0 +1,10 @@
+{
+  "target": "example-construct-v1",
+  "target_sequence": "ACDEFGHIKLMNPQRSTVWY",
+  "ipsae_script": "/path/to/ipsae.py",
+  "pae_cutoff": 10,
+  "distance_cutoff": 15,
+  "prodigy": "/path/to/prodigy",
+  "prodigy_version": "2.5.1",
+  "temperature_c": 25.0
+}

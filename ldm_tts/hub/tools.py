@@ -18,7 +18,8 @@ def _children(hub, task, session, declaration, arguments):
         if not ID_PATTERN.fullmatch(eid):
             raise ValueError("generated evaluation ID is too long")
         stored = hub.store.row("SELECT route FROM hub_bindings WHERE experiment_id=?", (eid,))
-        route = json.loads(stored["route"]) if stored else hub.resolve_route(body["kind"], body["spec"])
+        route = json.loads(stored["route"]) if stored else hub.resolve_route(
+            body["kind"], body["spec"], session['config'].get('routing_version'))
         if required_mock is not None and required_mock != route["is_mock"]:
             raise Problem(422, "Structure source does not match the session route")
         yield eid, body, route
@@ -102,7 +103,8 @@ def detail(hub, request_id):
                 job["status"] = result.get("status", "completed")
                 job.update({key: result[key] for key in ("compute_score", "structure_id", "affinity_prediction",
                             "artifact_ref", "report_ref", "interface_scores", "physical_executions",
-                            "reused_stages", "execution_id", "artifact_id", "design", "elapsed_s") if key in result})
+                            "reused_stages", "execution_id", "artifact_id", "design", "elapsed_s",
+                            'unit', 'direction', 'score_protocol', 'structure_artifact') if key in result})
             elif row["state"] in {"FAILED", "CANCELED"}:
                 job.update(status="failed", error=row.get("failure") or row["state"])
         jobs.append(job)
@@ -135,12 +137,14 @@ WITH counts AS (
 def listing(hub, query):
     values = {k: query[k] for k in ("session_id", "tool", "status", "source") if query.get(k)}
     where = " AND ".join(f"{key}=?" for key in values) or "1"
+    from .tracking import restrict
+    where, args = restrict(hub, where, tuple(values.values()))
     limit = min(100, max(1, int(query.get("limit", 50))))
     cursor = max(0, int(query.get("cursor") or 0))
     with hub.store.lock:
-        count = hub.store.row(SUMMARY + f"SELECT COUNT(*) AS n FROM summary WHERE {where}", tuple(values.values()))["n"]
+        count = hub.store.row(SUMMARY + f"SELECT COUNT(*) AS n FROM summary WHERE {where}", args)["n"]
         rows = hub.store.rows(SUMMARY + f"SELECT * FROM summary WHERE {where} AND seq>? ORDER BY seq LIMIT ?",
-                              (*values.values(), cursor, limit + 1))
+                              (*args, cursor, limit + 1))
     for row in rows:
         end = row.pop("finished_at")
         row["elapsed_s"] = max(0, (end if row["status"] in {"failed", "completed", "partial"} and end

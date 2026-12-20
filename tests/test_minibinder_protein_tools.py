@@ -13,6 +13,76 @@ from tasks.minibinder.protein_tools.contracts import arguments, evaluations, val
 from tasks.minibinder.protein_tools.agent import DesignTools
 
 
+def test_agent_design_extension_waits_for_complete_batch():
+    import subprocess
+    subprocess.run(['node', 'tests/minibinder_design_sync.mjs'], check=True)
+
+
+def test_pending_design_refresh_and_submission_guard(tmp_path):
+    from types import SimpleNamespace
+    from tasks.minibinder.research.harness import candidate_validator
+    class Client:
+        done = False
+        def request(self, method, path):
+            assert method == 'GET' and path.endswith('/design-existing')
+            return dict(id='design-existing', session_id='session', tool='design_binder',
+                        jobs=[dict(status='completed' if self.done else 'pending')])
+    client = Client()
+    bridge = DesignTools(client, 'session', {}, tmp_path, mode='sync')
+    bridge.remember('request:design-existing',dict(id='design-existing',session_id='session',
+        tool='design_binder',jobs=[dict(status='pending')]))
+    assert bridge.pending_requests() == ['design-existing']
+    validate = candidate_validator(tmp_path,dict(excluded=[],channel=1,history=[]),1,{},
+                                   design_readiness=bridge.pending_requests)
+    # Even partial-admission retries cannot bypass incomplete design batches.
+    for review in (False, True):
+        result=validate(SimpleNamespace(),review=review,allow_partial=True)
+        assert result.decision == 'retry'
+        assert result.errors[0].code == 'resource_design_pending'
+        assert 'design-existing' in result.errors[0].message
+    client.done = True
+    assert bridge.pending_requests() == []
+    assert json.loads(bridge.visible_path.read_text())['request:design-existing']['jobs'][0]['status']=='completed'
+
+
+def test_async_keeps_nonblocking_submission_behavior(tmp_path):
+    class Client:
+        def request(self, *args):
+            raise AssertionError('async submission must not wait or query Hub')
+    bridge = DesignTools(Client(), 'session', {}, tmp_path, mode='async')
+    bridge.remember('request:design-existing',dict(id='design-existing',session_id='session',
+        tool='design_binder',jobs=[dict(status='pending')]))
+    assert bridge.pending_requests() == []
+
+
+def test_design_mode_configuration_freezing_and_templates(tmp_path):
+    from types import SimpleNamespace
+    import yaml
+    from tasks.minibinder.ldm_task.procedure import parse_args
+    from tasks.minibinder.protein_tools import interaction
+    assert parse_args([]).protein_design_mode == 'async'
+    for name in ('sync', 'async'):
+        args = parse_args(['--protein-design-mode', name])
+        assert interaction.mode(args) == name
+        root = tmp_path/name
+        saved = interaction.pin(args,root)
+        assert interaction.pin(args,root) == saved
+        interaction.write_extension_config(root,args)
+        assert json.loads((root/'interface.json').read_text()) == saved
+        with pytest.raises(ValueError,match='changed on resume'):
+            interaction.pin(SimpleNamespace(protein_design_mode='async' if name=='sync' else 'sync'),root)
+    legacy=tmp_path/'legacy';legacy.mkdir();(legacy/'llm-budget.json').write_text('{}')
+    with pytest.raises(ValueError,match='legacy session'):
+        interaction.pin(SimpleNamespace(protein_design_mode='sync'),legacy)
+    assert interaction.pin(SimpleNamespace(protein_design_mode='async'),legacy)['mode']=='async'
+    with pytest.raises(SystemExit):
+        parse_args(['--protein-design-mode','invalid'])
+    for template in ('gated4_ldm_affinity.yaml','gated4_bo_affinity.yaml','pure_deepseek_affinity.yaml'):
+        assert yaml.safe_load((Path('config/minibinder')/template).read_text())['args']['protein-design-mode']=='sync'
+    from tasks.minibinder.session_adapter import STATE_FILES
+    assert interaction.RECORD in STATE_FILES
+
+
 def test_generation_contract_has_no_fake_sequence():
     session = {'id':'s', 'config':{'target':'IL7RA'}}
     request = dict(backend='rfd3', count=3, seed=42, length=60, round=1)
@@ -94,7 +164,7 @@ def test_hub_design_artifacts_budget_and_restart(tmp_path, monkeypatch):
         return {'result':value}
     monkeypatch.setattr('ldm_tts.hub.local_compute.LocalCompute.poll', fake_poll)
     root=tmp_path/'run'; root.mkdir()
-    with running(tmp_path/'hub') as (_, server):
+    with running(tmp_path/'hub') as (service, server):
         c=HubClient(server.url,'')
         c.request('POST','/api/v1/routes/apply',{'routes':[dict(evaluation=operation('rfd3'),target='IL7RA',
             provider='local.protein_design',config={'profile':str(profile)})]})
@@ -102,7 +172,7 @@ def test_hub_design_artifacts_budget_and_restart(tmp_path, monkeypatch):
             run_dir = root/sid; run_dir.mkdir()
             c.request('POST','/api/v1/sessions/register',dict(id=sid,run_dir=str(run_dir),
                 config=dict(target='IL7RA',protein_design_budget=1,protein_design_backends=['rfd3'])))
-        bridge=DesignTools(c,'test',dict(round=1,phase='expand_wet'),'branch')
+        bridge=DesignTools(c,'test',dict(round=1,phase='expand_wet'),tmp_path/'branch')
         payload=dict(request_id='first',backend='rfd3',count=2,seed=42,length=60,round=1)
         result=bridge.dispatch('design_binder',payload)
         for _ in range(100):
@@ -117,13 +187,32 @@ def test_hub_design_artifacts_budget_and_restart(tmp_path, monkeypatch):
         assert capacity['used']==1 and capacity['remaining']==0
         assert bridge.dispatch('get_artifact',{'artifact_id':'a'*64})['length']==60
         with pytest.raises(ValueError,match='not available'):
-            DesignTools(c,'other',{},'x').dispatch('get_artifact',{'artifact_id':'a'*64})
+            DesignTools(c,'other',{},tmp_path/'other-branch').dispatch('get_artifact',{'artifact_id':'a'*64})
         denied=bridge.dispatch('design_binder',dict(payload,request_id='second',seed=43))
         assert denied['jobs'][0]['status']=='failed'
         assert 'budget' in denied['jobs'][0]['error']
         with pytest.raises(ValueError,match='409'):
             bridge.dispatch('design_binder',dict(payload,length=80))
         assert not any(x.get('compute_score') for x in result['jobs'])
+        # A completed backbone-generation job has no input sequence. It must
+        # not break subsequent scoring or wet submission in the same session.
+        from ldm_tts.hub.service import preset
+        from ldm_tts.hub.demo import wait_for
+        c.request('POST', '/api/v1/routes/apply', {**preset('mock'), 'mock_enabled': True})
+        seq = 'ACDEFGHIKLMNPQRSTVWY' * 3
+        spec = dict(candidate_id='designed', sequence=seq, round=1, target_construct_id='IL7RA')
+        c.request('PUT', '/v1/experiments/score', dict(campaign_id='test.compute',
+            kind='minibinder.compute', kind_version='1', spec=spec))
+        wait_for(c, lambda: c.request('GET', '/v1/experiments/score')['state']=='SUCCEEDED', timeout=10)
+        sources = service.design_sources('test', seq)
+        assert len(sources) == 1 and sources[0]['provider'] == 'mock.compute'
+        assert service.design_sources('test', 'V' + seq[1:]) == []
+        body = dict(campaign_id='test', kind='minibinder.assay', kind_version='1',
+                    spec=dict(spec, assay='supernatant_binding'))
+        c.request('PUT', '/v1/experiments/wet', body)
+        wait_for(c, lambda: c.request('GET', '/v1/experiments/wet')['state']=='SUCCEEDED', timeout=10)
+        assert service.binding('wet')['route']['design_sources'] == sources
+        assert c.request('PUT', '/v1/experiments/wet', body)['state'] == 'SUCCEEDED'
         rid=result['id']
     with running(tmp_path/'hub') as (_,server):
         c=HubClient(server.url,'')

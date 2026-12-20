@@ -12,7 +12,7 @@ to run the batch. Only your execute_compute authorizes evaluation. Each round
 allows at most one batch; its size is experiment.compute_batch. An unavailable
 batch cannot execute. A valid time-protection fallback batch can execute at your
 discretion. The GP updates after returned computation before choosing wet samples.
-ipSAE is an auxiliary computational interface score, not measured affinity.
+Read public_compute for C units: ESMFold2 + PRODIGY predicts pKd; legacy ipSAE describes interface confidence. Neither is a measured affinity. Independent structure scoring does not write formal C observations.
 
 ## GP selection
 
@@ -30,6 +30,7 @@ state, never experimental evidence. GP comparisons and prediction uncertainty
 do not include model misspecification or missing candidate designs.
 
 In wet_review, accept_wet sends the frozen GP list, while research_wet requests
-a new candidate pool. Do not replace the list yourself. A new pool cannot reset
+a new candidate pool. Only explicit wet_override permission allows the main to
+replace the list using the conditional-authority protocol. A new pool cannot reset
 the per-round computation limit. Inspect compute_results and public history;
 failed or unavailable measurements are not negative observations.

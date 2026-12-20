@@ -17,6 +17,7 @@ from tasks.minibinder.bo.search.acquisition import WetAcquisition
 from tasks.minibinder.bo.search.sequences import search
 from tasks.minibinder.bo.policies.multi_fidelity import MultiFidelityValue
 from tasks.minibinder.bo.modeling.gp import inputs
+from tasks.minibinder.bo.modeling.priors import sequence_prior_metadata
 
 VERSION = 'batch32-discrete-finite-rollout-v2'
 
@@ -64,11 +65,13 @@ def run(args):
     started=time.time();out=args.out_dir;out.mkdir(parents=True,exist_ok=True)
     if (out/'batch-diagnostic.json').exists():raise ValueError('use a new directory; never mix implementations')
     rng=np.random.default_rng(args.seed)
-    sequences=[''.join(rng.choice(list(ALPHABET),length)) for length in args.bo_search_lengths for _ in range(16)]
+    from tasks.minibinder.bo.search.domain import random_sequences
+    sequences=random_sequences(rng,64)
     initial=sequences.copy();history=[];rep=SequenceRepresentation(args.bo_kernel,{},args.model_cache,args.encoder_device)
     prior=fit_model(initial,[],rep,args);oracle=OuterOracle(prior,rep,args.seed+90000000)
     data=dict(version=VERSION,started_at=started,settings=dict(seed=args.seed,oracles=100,threshold_hits=args.batch_gain_threshold_hits,
               prior_matrix=args.bo_prior_matrix,binding_probability=args.bo_prior_binding_probability,kernel=args.bo_kernel,
+              prior_pkd=args.bo_prior_pkd,**sequence_prior_metadata(args),
               optimizer=args.bo_acquisition_optimizer,fit_steps=args.bo_fit_steps,
               repeat_compute=getattr(args,'batch_compute_until_stop',False)),rounds=[],sensitivity=[],compute_decisions=[],
               new_evaluation_requests=0,hidden_prodigy_read=False,initial_observations=0)

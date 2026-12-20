@@ -8,35 +8,57 @@ import torch
 
 from tasks.minibinder.core.schedule import Schedule, AFFINITY
 from tasks.minibinder.bo.modeling.priors import sequence_prior_metadata
+from tasks.minibinder.bo.settings import resolve
+from tasks.minibinder.bo.search.domain import metadata as search_domain_metadata
 from tasks.minibinder.simulation.world import MockOracle, random_families
 
 
 
 
 def run_campaign(args):
+    from tasks.minibinder.bo.modeling.encoder_resources import configure
+    configure(args)
     from tasks.minibinder.bo.registry import validate_online
     validate_online(args)
+    if args.bo_candidate_source == 'research' and not args.dry_run:
+        from tasks.minibinder.session_adapter import initialize
+        initialize(args, 'minibinder_research')
     schedule = Schedule.load(args.schedule, args.per_round)
+    contract = resolve(args, schedule)
     synthetic = args.backend == "mock"
     settings = {"kernel": args.bo_kernel, "model": "ICM" if args.bo_components == 1 else "LMC",
                 "components": args.bo_components, "compute_policy": args.compute_policy,
                 "compute_acquisition": args.compute_acquisition, "fixed_per_round": args.fixed_per_round,
                 "ceiling": args.compute_ceiling, "threshold": args.information_threshold,
                 "backend": args.backend, "proxy_source": "synthetic" if synthetic else "Hub ipSAE",
-                "assay_source": "synthetic" if synthetic else "Hub hidden PRODIGY, simulated assay",
+                "assay_source": "synthetic" if synthetic else (
+                    "CRO manual feedback" if args.backend == 'wet' else "Hub hidden PRODIGY, simulated assay"),
                 "target": args.target_construct, "seed": args.seed, "schedule": schedule.to_json(),
                 "campaign": args.campaign_id, "search": args.bo_search,
                 "search_restarts": args.bo_restarts, "search_iterations": args.bo_maxiter,
-                "search_lengths": args.bo_search_lengths, "fit_steps": args.bo_fit_steps,
+                "sequence_search_domain": search_domain_metadata(), "fit_steps": args.bo_fit_steps,
                 "compute_workers": args.bo_compute_workers, "wet_group": args.bo_wet_group,
                 "compute_cost": args.compute_cost, "entropy_samples": args.bo_entropy_samples}
     settings.update(protein_design_backends=getattr(args, 'protein_design_backends', []),
+                    encoder_device=args.encoder_device,
+                    decision_runtime_version='hub-encoder-streamed-baseline-v1',
                     protein_design_budget=getattr(args, 'protein_design_budget', 0),
                     prior_pkd=args.bo_prior_pkd, prior_correlation=args.bo_prior_correlation,
                     **sequence_prior_metadata(args),
                     prior_matrix=args.bo_prior_matrix, mf_uncertain_policy=args.mf_uncertain_policy,
                     covariance_version="separated-schur-v2", decision_version="paired-refinement-fallback-v2",
                     compute_cost_unit="normalized cost per public calculation")
+    if getattr(args,'bo_full_observed',False):
+        settings.update(variational_positions='all_observed_sequence_channel_pairs',
+                        fit_optimizer='Adam', fit_learning_rate=.03, fit_min_steps=200,fit_max_steps=args.bo_fit_steps,
+                        fit_timeout_s=args.bo_fit_timeout,fit_convergence_rtol=1e-5,
+                        fit_check_every=50,fit_patience=3,compute_noise_sd=.2,quantitative_noise_sd=.2,
+                        representation_version='dynamic-gated-four-v1',research_wet_override_until_q=0)
+    from tasks.minibinder.compute_protocol import protocol, AFFINITY as COMPUTE_AFFINITY, PROTOCOLS
+    if protocol(args) == COMPUTE_AFFINITY:
+        settings.update(compute_score_protocol=COMPUTE_AFFINITY, compute_unit='pKd',
+                        compute_protocol_version=PROTOCOLS[COMPUTE_AFFINITY]['version'],
+                        proxy_source='Hub ESMFold2 + PRODIGY pKd')
     if args.bo_candidate_source != 'scripted' or args.bo_batch_optimizer != 'portfolio':
         settings.update(candidate_source=args.bo_candidate_source, batch_optimizer=args.bo_batch_optimizer,
                         compute_controller=args.bo_compute_controller)
@@ -68,13 +90,11 @@ def run_campaign(args):
                         decision_version='paired-policy-cost-v1', decision_policy='midpoint',
                         future_compute_in_rollout=0, refit_within_rollout=False)
     if args.compute_stop_rule == 'remaining_rounds_batch':
-        from tasks.minibinder.bo.settings import resolve
-        contract = resolve(args, schedule)
         settings.update(threshold=args.batch_gain_threshold_hits,
                         threshold_kind='additional_purified_hits_per_compute_batch',
                         decision_version='online-c32-purified-hits-v1',
                         oracle_paths=args.batch_oracle_count, support_size=contract.pool_size if args.bo_candidate_source == 'research' else contract.support_size,
-                        estimator_timeout_s=60, batch_size=contract.compute_batch,
+                        estimator_timeout_s=getattr(args,'bo_decision_timeout',60), batch_size=contract.compute_batch,
                         acquisition_optimizer=args.bo_acquisition_optimizer,
                         refit_every=contract.compute_batch, refit_initialization='deterministic cumulative cold refit')
         if args.bo_compute_list_policy == 'rollout_portfolio' or args.bo_wet_policy == 'rollout_portfolio':
@@ -88,6 +108,8 @@ def run_campaign(args):
                         compute_threshold_role='advisory' if args.bo_compute_controller == 'agent' else 'gate',
                         screening_paths=16, independent_confirmation_paths=args.batch_oracle_count,
                         actual_evaluator_source=settings['assay_source'])
+        if contract.wet_override_until_q:
+            settings['research_wet_override_until_q'] = contract.wet_override_until_q
     if getattr(args, 'bo_acquisition_horizon', 'remaining_rounds') == 'one_step':
         settings.update(acquisition_horizon='one_step', decision_version='one-step-quantitative-recommendation-hits-v1',
                         compute_threshold_role='none', threshold=None, threshold_kind='none',
@@ -104,7 +126,7 @@ def run_campaign(args):
     if synthetic:
         rows = random_families(args.seed, 64, rounds=len(schedule.rounds))
         oracle = MockOracle(args.seed, args.mock_scenario)
-        if args.bo_candidate_source == 'research':
+        if args.bo_candidate_source == 'research' or args.compute_stop_rule == 'remaining_rounds_batch':
             from tasks.minibinder.simulation.research import DurableMockFeedback
             oracle = DurableMockFeedback(oracle, args.out_dir)
         from tasks.minibinder.bo.modeling.features import SequenceFeatures
@@ -117,15 +139,27 @@ def run_campaign(args):
                         aligned_sequences=sum(bool(f.alignment) for f in features.values()),
                         structure_protocol=oracle.routes["compute.score"]["config"]["fingerprint"])
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    from tasks.minibinder.bo.modeling.kernel_audit import kernel_spec
+    settings['kernel_specification'] = kernel_spec(
+        args.bo_kernel, features, args.bo_components, getattr(args, 'features', None))
     from tasks.minibinder.bo.runtime.events import EventLog
     args.bo_event_log = EventLog(args.out_dir / "bo-events.jsonl")
     config_path = args.out_dir / 'sequence-bo-config.json'
     if config_path.exists():
+        saved_settings = json.loads(config_path.read_text(encoding='utf-8'))
+        compared_settings = dict(settings)
+        if 'kernel_specification' not in saved_settings:
+            # Legacy runs keep their original immutable config. Record this
+            # retrospective startup description separately, without claiming
+            # that it was recorded at the historical launch.
+            compared_settings.pop('kernel_specification')
         if (args.compute_stop_rule not in ('remaining_rounds_batch', 'agent')
-                or json.loads(config_path.read_text(encoding='utf-8')) != settings):
+                or saved_settings != compared_settings):
             raise ValueError('existing run configuration differs; use a new session directory')
     else:
         atomic_json_write(config_path, settings)
+    args.bo_event_log('kernel_startup', specification=settings['kernel_specification'],
+                      original_config_has_specification='kernel_specification' in json.loads(config_path.read_text(encoding='utf-8')))
     torch.set_num_threads(1)
     if not synthetic:
         oracle.register(settings, schedule)

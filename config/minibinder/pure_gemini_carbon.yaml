@@ -1,0 +1,27 @@
+name: minibinder_pure_gemini_carbon
+task: minibinder
+algorithm: pure
+description: Pure Gemini 4 Carbon high; optional computation and six experimental batches.
+args:
+  method: pure
+  backend: prodigy
+  llm-agent: pure
+  campaign-id: pure-gemini4-carbon-high-weighted-seed42
+  out-dir: runs/pure-gemini4-carbon-high-weighted-seed42
+  seed: 42
+  bo-hit-kd-nm: 10
+  schedule: config/minibinder/six_round_schedule.json
+  compute-ceiling: 100000
+  wait-seconds: 86400
+  simulation-wait-seconds: 14400
+  protein-design-budget: 64
+  protein-design-backends:
+    - rfd3
+    - rfdiffusion
+    - pxdesign
+    - boltzgen
+    - genie3
+    - proteina_complexa
+    - proteinmpnn
+    - solublempnn
+    - solublecaliby

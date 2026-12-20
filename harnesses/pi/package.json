@@ -7,7 +7,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node patch-google-chat.mjs && tsc -p tsconfig.json",
     "build:task-guest": "npm run build && node dist/build-task-guest.js",
     "smoke:task-guest": "npm run build && node dist/smoke-task-guest.js",
     "smoke:capabilities": "npm run build && node dist/capability-smoke.js",

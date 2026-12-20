@@ -70,3 +70,11 @@ TTS/
 # Local exports, scratch validation and tunnel runtime state.
 /output/
 /tmp/
+
+# Machine-local deployment configuration (commit sanitized *.example.json instead).
+/config/local/
+/config/hub/*.local.json
+/config/hub/*.production.json
+
+# Legacy test spill; DesignTools tests now write their state under pytest tmp_path.
+/branch/design-visible.json

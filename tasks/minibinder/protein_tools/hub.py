@@ -13,7 +13,10 @@ def artifact(hub, sid, identity):
         "WHERE b.session_id=? AND e.state='SUCCEEDED' AND json_extract(e.result,'$.artifact_id')=? LIMIT 1",
         (sid, identity))
     if row is None:
-        raise Problem(422, 'Design artifact is not available to this session')
+        lineage = hub.session(sid)['config'].get('lineage', {})
+        if identity not in lineage.get('inherited_design_artifacts', []):
+            raise Problem(422, 'Design artifact is not available to this session')
+        return artifact(hub, lineage['parent_session'], identity)
     result = json.loads(row['result'])
     return {'artifact_id': identity, **result['design']}
 

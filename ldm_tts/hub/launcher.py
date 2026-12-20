@@ -159,7 +159,7 @@ def spawn_real(hub,sid,root,config,token):
 def resume(hub,sid,token):
     session=hub.session(sid)
     config=session['config']
-    if not config.get('managed') or config.get('preset') not in {'llm-ldm','llm-pure'}:
+    if not config.get('managed') or config.get('preset') not in {'llm-ldm','llm-pure','session-fork'}:
         raise ValueError('resume is available for Hub-managed real Agent sessions')
     child=hub.children.get(sid)
     if child and child.poll() is None:

@@ -2,6 +2,23 @@ import { appendFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { compact, type ExtensionFactory, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { atomicJson } from "./trace.js";
+import type { CompactionConfig } from "./protocol.js";
+import type { Api, Model } from "@earendil-works/pi-ai";
+
+/** Build the summary SDK model independently: protocol is a capability, not a model-name rule. */
+export function compactionModel(main: Model<Api>, config: CompactionConfig | undefined): Model<Api> {
+	if (!config) return { ...main, baseUrl: `${main.baseUrl}/compaction` };
+	return { id: config.model, name: config.model, provider: "ldm-compaction",
+		api: config.wireApi === "chat_completions" ? "openai-completions" : "openai-responses",
+		baseUrl: `${main.baseUrl}/compaction`, reasoning: true, input: ["text"],
+		contextWindow: config.contextWindow, maxTokens: config.maxOutputTokens,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		thinkingLevelMap: { off: "none", minimal: "minimal", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+		compat: config.wireApi === "chat_completions"
+			? { supportsStrictMode: false, supportsStore: false, supportsDeveloperRole: false, maxTokensField: "max_tokens" }
+			: { supportsStrictMode: true },
+	};
+}
 
 // Leave room for a full research response plus newly returned tool data.
 export const HISTORY_POLICY = {
@@ -16,6 +33,10 @@ export const HISTORY_POLICY = {
 export class HistoryRecoveryError extends Error {}
 
 const TRUNCATED_SUMMARY = /generation hit the token cap and the summary is incomplete/i;
+const LOCAL_SUMMARY_CAPACITY = /Compaction input exceeds configured summary context capacity; history was not truncated/;
+// A transport outage leaves intact history. Retry native compaction on resume;
+// the durable failure marker still requires a newly committed summary to clear.
+const TRANSIENT_SUMMARY_TRANSPORT = /^History compaction failed:.*ldm_harness_transport_error/;
 const WALL_TIME_LIMIT = /^Session wall-time limit reached: \d+s;/;
 const CONCISE_SUMMARY = "Write a concise summary of at most 2,000 words. Preserve decisions, relevant evidence, constraints, and unfinished work.";
 
@@ -51,9 +72,24 @@ export class HistoryController {
 			this.state = { continuations: this.state.continuations };
 			await this.save();
 		} else if (repair && failure && failure.compactionId === this.compactionId()
-			&& (TRUNCATED_SUMMARY.test(failure.message)
+			&& (TRUNCATED_SUMMARY.test(failure.message) || LOCAL_SUMMARY_CAPACITY.test(failure.message)
+				|| TRANSIENT_SUMMARY_TRANSPORT.test(failure.message)
 				|| (recoverTimedOutTurn && WALL_TIME_LIMIT.test(failure.message)))) {
-			await this.repairHistory(repair);
+			const leafBefore = manager.getLeafId();
+			try {
+				await this.repairHistory(repair);
+			} catch (error) {
+				// A wall-time pause does not imply corrupt or oversized history. Native Pi
+				// may decline compaction of a short, intact session; explicit resumption
+				// then keeps the original tree and the charged continuation count.
+				if (!(recoverTimedOutTurn && WALL_TIME_LIMIT.test(failure.message)
+					&& error instanceof Error && error.message === "Nothing to compact (session too small)"
+					&& manager.getLeafId() === leafBefore)) throw error;
+				await this.record({ type: "history_repaired", reason: "explicit_timeout_resume_intact_history",
+					previousFailure: failure.message, leafId: leafBefore, compactionId: this.compactionId() });
+				this.state = { continuations: this.state.continuations };
+				await this.save();
+			}
 		}
 		// A new native compaction is the durable proof that the history was repaired.
 		if (this.state.failure && this.state.failure.compactionId !== this.compactionId()) {
@@ -123,22 +159,25 @@ export class HistoryController {
 		return !!entry && new Date(entry.timestamp).getTime() >= timestamp;
 	}
 
-	createExtension(proxyApiKey: string): ExtensionFactory {
+	createExtension(proxyApiKey: string, config?: CompactionConfig): ExtensionFactory {
 		return (pi) => {
 			pi.on("session_before_compact", async (event, ctx) => {
 				if (this.state.failure) return { cancel: true };
 				const started = Date.now();
 				await this.record({ type: "compaction_started", reason: event.reason,
 					tokensBefore: event.preparation.tokensBefore,
-					thinking: this.repairing ? "low" : HISTORY_POLICY.summaryThinking });
+					thinking: config?.thinking ?? (this.repairing ? "low" : HISTORY_POLICY.summaryThinking),
+					model: config?.model ?? ctx.model?.id, purpose: "compaction" });
 				try {
 					if (!ctx.model) throw new Error("Compaction requires a model");
-					const model = { ...ctx.model, baseUrl: `${ctx.model.baseUrl}/compaction` };
+					const model = compactionModel(ctx.model, config);
+					const signal = AbortSignal.any([event.signal, AbortSignal.timeout(
+						config ? config.timeoutSeconds * 1000 : HISTORY_POLICY.summaryTimeoutMs)]);
 					const summarize = (thinking: "high" | "low", instructions?: string) => compact({ ...event.preparation,
-						settings: { ...event.preparation.settings, reserveTokens: HISTORY_POLICY.summaryReserveTokens },
+						settings: { ...event.preparation.settings, reserveTokens: config
+							? 2 * config.maxOutputTokens : HISTORY_POLICY.summaryReserveTokens },
 					}, model, proxyApiKey, undefined, instructions,
-					AbortSignal.any([event.signal, AbortSignal.timeout(HISTORY_POLICY.summaryTimeoutMs)]),
-						thinking, undefined, undefined, HISTORY_POLICY.summaryRetry, {
+						signal, config?.thinking ?? thinking, undefined, undefined, HISTORY_POLICY.summaryRetry, {
 							onRetryScheduled: (attempt, maxAttempts, delayMs, errorMessage) =>
 								this.record({ type: "compaction_retry", attempt, maxAttempts, delayMs, errorMessage }),
 						});
@@ -155,6 +194,8 @@ export class HistoryController {
 							result = await summarize("low", conciseInstructions);
 						}
 					}
+					signal.throwIfAborted();
+					if (!result.summary.trim()) throw new Error("Compaction returned an empty summary");
 					await this.record({ type: "compaction_generated", reason: event.reason,
 						durationMs: Date.now() - started, tokensBefore: result.tokensBefore,
 						summaryChars: result.summary.length, usage: result.usage });

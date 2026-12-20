@@ -21,19 +21,38 @@ class StructureFeedback:
         self.client = client or HubClient(args.hub_url, reconnect_seconds=10)
         self.routes = {}
         config = self.client.request("GET", "/api/v1/routes")
+        from tasks.minibinder.session_adapter import metadata
+        from ldm_tts.hub.session_branch import assay_route
+        self.session_metadata = metadata(args.out_dir)
         for evaluation in ("compute.score", *dict.fromkeys(a for a, _ in schedule.rounds)):
+            manual = assay_route({'config': self.session_metadata}, evaluation, args.target_construct)
+            if manual:
+                self.routes[evaluation] = manual
+                continue
             matches = [r for r in config["routes"] if r["target"] == args.target_construct
                        and r["evaluation"] == evaluation]
-            providers = {"local.ipsae", "local.structure"} if evaluation == "compute.score" else {"mock.prodigy"}
+            providers = {"local.ipsae", "local.structure", 'local.esmfold2_prodigy'} if evaluation == "compute.score" else {
+                "mock.prodigy", "mock.boltz_prodigy_worst", "mock.boltz_prodigy_weighted"}
             if len(matches) != 1 or matches[0]["provider"] not in providers:
                 raise ValueError(f"expected an installed {evaluation} structure route for {args.target_construct}")
             route = matches[0]
+            if evaluation == 'compute.score':
+                from tasks.minibinder.compute_protocol import check_route
+                check_route(args, route)
             if evaluation != "compute.score" and route["config"].get("seed") != args.seed:
                 raise ValueError("PRODIGY assay route seed differs from the experiment seed")
             self.routes[evaluation] = route
-        fingerprints = {r["config"].get("fingerprint") for r in self.routes.values()}
-        if not config.get("mock_enabled") or len(fingerprints) != 1 or None in fingerprints:
-            raise ValueError("expected enabled simulated assay routes sharing the public structure protocol")
+        # Public computation and private Boltz ensembles have independent protocols.
+        # B and Q must nevertheless share one private scoring protocol.
+        fingerprints = {self.routes['compute.score']['config'].get('fingerprint')}
+        assays = [r for name, r in self.routes.items() if name != 'compute.score' and r['delivery'] != 'manual']
+        protocols = {(r['provider'], r['config'].get('fingerprint')) for r in assays}
+        if (None in fingerprints or len(protocols) > 1
+                or any(fp is None for _, fp in protocols)
+                or assays and not config.get('mock_enabled')):
+            raise ValueError('expected enabled assays sharing one private scoring protocol')
+        if any(r['provider'] == 'mock.prodigy' and r['config']['fingerprint'] not in fingerprints for r in assays):
+            raise ValueError('single-structure PRODIGY must share the public structure protocol')
         self.rows = []
         self.structure_ids = {}
         ids, seen = set(), set()
@@ -50,7 +69,7 @@ class StructureFeedback:
                 if (original["state"] != "SUCCEEDED" or spec["sequence"] != seq
                     or spec["candidate_id"] != cid or spec["target_construct_id"] != args.target_construct
                     or provenance["evaluation"] not in {"compute.score", "compute.structure"}
-                    or provenance["provider"] not in {"local.ipsae", "local.structure"}
+                    or provenance["provider"] not in {"local.ipsae", "local.structure", 'local.esmfold2_prodigy'}
                     or provenance["config"].get("fingerprint") not in fingerprints or not structure
                         or structure != item["structure_id"]):
                     raise ValueError(f"registered complex does not match the panel for {cid}")
@@ -81,7 +100,8 @@ class StructureFeedback:
         self.client.request("POST", "/api/v1/sessions/register", {
             "id": self.args.campaign_id, "method": "sequence_bo", "run_dir": str(self.args.out_dir.resolve()),
             "config": {**settings, 'protein_design_budget': getattr(self.args, 'protein_design_budget', 0),
-                       'protein_design_backends': getattr(self.args, 'protein_design_backends', [])},
+                       'protein_design_backends': getattr(self.args, 'protein_design_backends', []),
+                       **self.session_metadata},
             "requirements": requirements(self.args.target_construct, schedule, compute=True)})
 
     def _row(self, sequence):
@@ -136,6 +156,9 @@ class StructureFeedback:
                      finished_at=record.get("finished_at"), sequence=sequence,
                      execution_elapsed_s=result.get("elapsed_s"),
                      compute_score=result.get("compute_score") if compute else None)
+        if compute:
+            entry.update(unit=result.get('unit', route.get('result_unit')),
+                         score_protocol=result.get('score_protocol'), compute_protocol=route)
         with self.receipt_lock:
             self.receipts = [r for r in self.receipts if r['id'] != eid] + [entry]
             atomic_json_write(self.args.out_dir / "hub-readouts.json", self.receipts)
@@ -148,7 +171,13 @@ class StructureFeedback:
             structure = result.get("structure_id")
             if (not structure or sequence in self.structure_ids and structure != self.structure_ids[sequence]
                     or score is None or not math.isfinite(score)):
-                raise ValueError(f"invalid ipSAE result for {eid}")
+                raise ValueError(f"invalid public compute result for {eid}")
+            if route['provider'] == 'local.esmfold2_prodigy':
+                from tasks.minibinder.compute_protocol import pkd, PROTOCOLS, AFFINITY
+                if (result.get('unit') != 'pKd' or result.get('direction') != 'maximize'
+                        or result.get('score_protocol') != PROTOCOLS[AFFINITY]['version']
+                        or not math.isclose(score, pkd(result.get('affinity_prediction', {}).get('kd_molar')), abs_tol=1e-10)):
+                    raise ValueError(f'invalid ESMFold2 + PRODIGY pKd result for {eid}')
             self.structure_ids[sequence] = structure
             return score
         return receipt["measurement"] if receipt.get("outcome") == "valid" else None

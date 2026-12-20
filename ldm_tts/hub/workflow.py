@@ -58,6 +58,8 @@ def todos(hub):
             "evaluation": w["evaluation"], "target": spec["target_construct_id"], "conditions": spec.get("conditions"),
             "destination": w["destination"], "items": []})
         group["items"].append(row)
-    batches = [batch(hub, r["id"]) for r in hub.store.rows("SELECT id FROM hub_batches WHERE sent_at IS NULL ORDER BY created_at")]
+    from .tracking import batch_scope
+    scope, args = batch_scope(hub)
+    batches = [batch(hub, r["id"]) for r in hub.store.rows(f"SELECT b.id FROM hub_batches b WHERE {scope} AND sent_at IS NULL ORDER BY created_at", args)]
     return {"groups": list(groups.values()), "pending_send": batches,
             "request_count": sum(len(g["items"]) for g in groups.values()), "pending_send_count": len(batches)}

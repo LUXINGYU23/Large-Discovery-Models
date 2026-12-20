@@ -55,6 +55,7 @@ class SimulationTools:
         self.allow_backups = allow_backups
         self.state = json.loads(self.path.read_text()) if self.path.exists() else {"candidates": {}, "jobs": {}, "snapshots": {}}
         self.state.setdefault("tool_jobs", {})
+        self.state.setdefault('public_job_results', {})
 
     def __enter__(self):
         return self
@@ -104,6 +105,11 @@ class SimulationTools:
             raise SessionStopped("Hub requested this session to stop")
         jobs = []
         for eid in job_ids:
+            if eid in self.state.get('inherited_jobs', {}):
+                if eid not in self.state['public_job_results']:
+                    raise ValueError('inherited request has no checkpointed result')
+                jobs.append(self.state['public_job_results'][eid])
+                continue
             if eid not in self.state["jobs"] and eid not in self.state["tool_jobs"]:
                 raise ValueError("unknown job in this session")
             resource = self.client.request("GET", f"/v1/experiments/{eid}")
@@ -117,12 +123,16 @@ class SimulationTools:
             if state == "SUCCEEDED":
                 public.update({k: result[k] for k in ("compute_score", "provenance", "execution_id", "structure_id",
                                "artifact_ref", "report_ref", "affinity_prediction", "interface_scores",
-                               "physical_executions", "reused_stages") if k in result})
+                               "physical_executions", "reused_stages", 'unit', 'direction', 'score_protocol',
+                               'structure_artifact') if k in result})
                 if public["status"] == "unavailable":
                     public["error"] = result.get("reason") or "compute score unavailable"
             elif state in {"FAILED", "CANCELED"}:
                 public["error"] = resource.get("failure") or state
             jobs.append(public)
+            if public['status'] != 'pending':
+                self.state['public_job_results'][eid] = public
+        self.save()
         return {"jobs": jobs}
 
     def frozen(self, number):
@@ -195,13 +205,15 @@ class SimulationTools:
     def dispatch(self, name, arguments):
         if name == "register_candidates":
             return self.register(arguments["candidates"])
-        if name in {"simulate_binding", "predict_complex", "predict_affinity"}:
+        if name in {"simulate_binding", "predict_complex", "predict_affinity", 'score_ipsae'}:
             from uuid import uuid4
 
-            if name == "predict_affinity":
+            if name in {"predict_affinity", 'score_ipsae'}:
                 payload = {"structure_ids": arguments["structure_ids"]}
             else:
                 payload = {"candidates": [self.state["candidates"][cid] for cid in arguments["candidate_ids"]]}
+                if name == 'predict_complex' and 'model' in arguments:
+                    payload['model'] = arguments['model']
             result = self.client.request("PUT", "/api/v1/tool-requests/tool-" + uuid4().hex,
                                          {"session_id": self.session_id, "tool": name, "arguments": payload})
             known = self.state["jobs" if name == "simulate_binding" else "tool_jobs"]

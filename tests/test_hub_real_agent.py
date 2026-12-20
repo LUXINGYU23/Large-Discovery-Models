@@ -61,6 +61,30 @@ def test_screened_agent_wall_time_excludes_waiting(tmp_path, monkeypatch):
     assert restarted.expired
 
 
+def test_explicit_turn_override_preserves_history_and_other_limits(tmp_path):
+    path = tmp_path / 'llm-budget.json'
+    def req(turn, n):
+        return SimpleNamespace(profile_id='researcher', turn_id=turn,
+                               provider_request_id=str(n), request_digest='a')
+    budget = CallBudget(path, 5, 60, per_turn=1)
+    assert budget.authorize(req('r1', 1))
+    assert not budget.authorize(req('r1', 2))
+    path.with_name('llm-budget-overrides.json').write_text(json.dumps(
+        {'per_turn': {'researcher:r1': 4}, 'reason': 'authorized submission recovery'}))
+    resumed = CallBudget(path, 5, 60, per_turn=1)
+    assert resumed.authorize(req('r1', 1))
+    assert len(resumed.state['calls']) == 1
+    assert resumed.authorize(req('r1', 2))
+    assert resumed.authorize(req('r2', 1))
+    assert not resumed.authorize(req('r2', 2))
+    assert resumed.authorize(req('r1', 3))
+    assert resumed.authorize(req('r1', 4))
+    assert not resumed.authorize(req('r3', 1))
+    path.with_name('llm-budget-overrides.json').write_text('{"per_turn":{"researcher:r1":6}}')
+    with pytest.raises(ValueError, match='budget override'):
+        CallBudget(path, 5, 60, per_turn=1)
+
+
 def test_profile_rejects_inline_secrets_and_path_escape(tmp_path):
     with pytest.raises(ValueError,match='installed'):
         read_profile(tmp_path,'../escape')

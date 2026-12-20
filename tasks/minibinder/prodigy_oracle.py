@@ -125,7 +125,8 @@ def quantitative(kd_molar, noise):
     return {"kd": {"value": value, "unit": "M", "relation": relation}}
 
 
-def evaluate_receipt(shared, private, spec, route, *, resident=None):
+def evaluate_receipt(shared, private, spec, route, *, resident=None, reference_scorer=None,
+                     detection_model=None):
     from tasks.minibinder.hub_adapter import draw
 
     cfg = route["config"]
@@ -134,16 +135,18 @@ def evaluate_receipt(shared, private, spec, route, *, resident=None):
         return {"outcome": "expression_failed", "reason": "simulated expression failure"}
     if draw(spec, cfg, "prodigy-qc").random() < cfg["qc_fail_rate"]:
         return {"outcome": "qc_failed", "reason": "simulated assay QC failure"}
-    affinity_id, scored_kd = score_reference(shared, private, spec, route, resident=resident)
+    scorer = reference_scorer or score_reference
+    affinity_id, scored_kd = scorer(shared, private, spec, route, resident=resident)
     if spec["assay"] == AFFINITY:
         noise = draw(spec, cfg, "prodigy-quantitative").gauss(0, PKD_NOISE)
         return {"outcome": "valid", "measurement": quantitative(scored_kd, noise)}
-    params = detection_parameters(cfg)
+    parameter_fn, probability_fn = detection_model or (detection_parameters, detection_probability)
+    params = parameter_fn(cfg)
     key = params if "detection_rule" in params else [params["tau"], params["s"]]
     probability_id = digest([affinity_id, key] if isinstance(key, dict) else [affinity_id, *key])[7:]
     probability, _ = stage(private, probability_id, "detection", lambda _: {
         "affinity_execution_id": f"prodigy:{affinity_id}",
-        **detection_probability(scored_kd, cfg),
+        **probability_fn(scored_kd, cfg),
     })
     value = draw(spec, cfg, "prodigy-supernatant").random() < probability["value"]["probability"]
     return {"outcome": "valid", "measurement": {"binding_detected": value}}

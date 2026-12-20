@@ -11,18 +11,22 @@ from experiment_service.service import digest
 from tasks.minibinder.core.protocol import KIND, validate_spec
 from tasks.minibinder.feedback.contracts import ASSAYS, FAST, canonical_sequence, validate_receipt
 from tasks.minibinder.prodigy_oracle import PROVIDER as HIDDEN_PRODIGY
+from tasks.minibinder.boltz_prodigy_oracle import PROVIDER as BOLTZ_PRODIGY
+from tasks.minibinder.boltz_weighted_oracle import PROVIDER as BOLTZ_WEIGHTED
 from tasks.minibinder.rosetta_oracle import PROVIDER as ROSETTA
 from tasks.minibinder.structure_provider import PROVIDERS as STRUCTURE_PROVIDERS
 from tasks.minibinder.protein_tools.catalog import EVALUATIONS as DESIGN_EVALUATIONS, PROVIDER as DESIGN_PROVIDER
 
 COMPUTE = "minibinder.compute"
 STRUCTURE = "compute.structure"
+BOLTZ_STRUCTURE = 'compute.structure.boltz2'
 AFFINITY = "compute.affinity_prediction"
+IPSAE = 'compute.ipsae'
 SCORE = "compute.score"
-COMPUTE_TYPES = {SCORE, STRUCTURE, AFFINITY, *DESIGN_EVALUATIONS}
+COMPUTE_TYPES = {SCORE, STRUCTURE, BOLTZ_STRUCTURE, AFFINITY, IPSAE, *DESIGN_EVALUATIONS}
 PROVIDERS = {"mock.compute", "mock.structure", "mock.affinity", "mock.lab",
-             *STRUCTURE_PROVIDERS, DESIGN_PROVIDER, ROSETTA, HIDDEN_PRODIGY, "manual.cro", "manual.external", "unconfigured"}
-PRIVATE_ORACLE_PROVIDERS = {ROSETTA, HIDDEN_PRODIGY}
+             'mock.ipsae', *STRUCTURE_PROVIDERS, DESIGN_PROVIDER, ROSETTA, HIDDEN_PRODIGY, BOLTZ_PRODIGY, BOLTZ_WEIGHTED, "manual.cro", "manual.external", "unconfigured"}
+PRIVATE_ORACLE_PROVIDERS = {ROSETTA, HIDDEN_PRODIGY, BOLTZ_PRODIGY, BOLTZ_WEIGHTED}
 
 
 def requirements(target, schedule, *, compute=False):
@@ -43,8 +47,12 @@ def registration():
          "output": {"compute_score": "finite number or unavailable", "direction": "maximize", "unit": "provider-defined"}},
         {"evaluation": STRUCTURE, "kind": COMPUTE, "input": inputs,
          "output": {"structure_id": "artifact identity", "artifact_ref": "result reference"}},
+        {'evaluation': BOLTZ_STRUCTURE, 'kind': COMPUTE, 'input': inputs,
+         'output': {'structure_id': 'public Boltz pose identity', 'structure_artifact': 'matching structure and confidence files'}},
         {"evaluation": AFFINITY, "kind": COMPUTE, "input": {**inputs, "structure_id": "artifact identity"},
          "output": {"affinity_prediction": "predicted KD (M), delta G and temperature"}},
+        {'evaluation': IPSAE, 'kind': COMPUTE, 'input': {**inputs, 'structure_id': 'artifact identity'},
+         'output': {'interface_scores': 'ipSAE confidence metrics; not a C training observation'}},
         {"evaluation": ASSAYS[0], "kind": KIND, "input": inputs,
          "output": {"binding_detected": "boolean", "direction": "maximize", "failure": "typed assay outcome"}},
         {"evaluation": ASSAYS[1], "kind": KIND, "input": inputs,
@@ -55,6 +63,7 @@ def registration():
     ), tools=(
         {"name": "predict_complex", "evaluation": STRUCTURE, "input": "candidates"},
         {"name": "predict_affinity", "evaluation": AFFINITY, "input": "structure_ids"},
+        {'name': 'score_ipsae', 'evaluation': IPSAE, 'input': 'structure_ids'},
         {"name": "simulate_binding", "evaluation": SCORE, "input": "candidates"},
     ) + declarations())
 
@@ -70,7 +79,8 @@ def tool_evaluations(session, declaration, arguments, structure_lookup):
         yield from evaluations(session, declaration['name'], arguments)
         return
     key = declaration["input"]
-    if not isinstance(arguments, dict) or set(arguments) != {key}:
+    extra = {'model'} if declaration['name'] == 'predict_complex' else set()
+    if not isinstance(arguments, dict) or key not in arguments or set(arguments) - {key} - extra:
         raise ValueError(f"tool requires {key}")
     items = arguments[key]
     if not isinstance(items, list) or not 1 <= len(items) <= 1000:
@@ -81,6 +91,11 @@ def tool_evaluations(session, declaration, arguments, structure_lookup):
         raise ValueError("session must declare a target construct")
     campaign = session["id"] + ".compute"
     operation = declaration["evaluation"]
+    if declaration['name'] == 'predict_complex':
+        model = arguments.get('model', 'esmfold2')
+        if model not in {'esmfold2', 'boltz2'}:
+            raise ValueError('/model: expected esmfold2 or boltz2')
+        operation = BOLTZ_STRUCTURE if model == 'boltz2' else STRUCTURE
     used = set()
     for item in items:
         required_mock = None
@@ -130,11 +145,11 @@ def validate(kind, spec):
         structure = base.pop("structure_id", None)
         if operation not in COMPUTE_TYPES:
             raise ValueError("unknown compute evaluation")
-        if operation == AFFINITY:
+        if operation in {AFFINITY, IPSAE}:
             if not isinstance(structure, str) or len(structure) != 64 or any(c not in "0123456789abcdef" for c in structure):
-                raise ValueError("affinity requests require a registered structure ID")
+                raise ValueError("standalone scoring requests require a registered structure ID")
         elif "structure_id" in spec:
-            raise ValueError("only affinity requests use a structure ID")
+            raise ValueError("only standalone scoring requests use a structure ID")
         base["assay"] = ASSAYS[0]
     elif kind != KIND:
         raise ValueError("unsupported task kind")
@@ -170,10 +185,18 @@ def validate_route(row):
         from tasks.minibinder.prodigy_oracle import validate_route as validate_prodigy_route
         validate_prodigy_route(row)
         return
-    tool_provider = {"mock.structure": STRUCTURE, "mock.affinity": AFFINITY}
+    if provider == BOLTZ_WEIGHTED:
+        from tasks.minibinder.boltz_weighted_oracle import validate_route as validate_weighted
+        validate_weighted(row)
+        return
+    if provider == BOLTZ_PRODIGY:
+        from tasks.minibinder.boltz_prodigy_oracle import validate_route as validate_boltz_route
+        validate_boltz_route(row)
+        return
+    tool_provider = {"mock.structure": STRUCTURE, "mock.affinity": AFFINITY, 'mock.ipsae': IPSAE}
     if provider in tool_provider and row["evaluation"] != tool_provider[provider]:
         raise ValueError("mock provider is incompatible with the computation")
-    if row["evaluation"] in {STRUCTURE, AFFINITY} and provider not in {*tool_provider, "unconfigured"}:
+    if row["evaluation"] in {STRUCTURE, BOLTZ_STRUCTURE, AFFINITY, IPSAE} and provider not in {*tool_provider, "unconfigured"}:
         raise ValueError("use an installed structure or affinity provider")
     if provider == "mock.compute" and row["evaluation"] != "compute.score":
         raise ValueError("compute provider requires compute.score")
@@ -250,6 +273,10 @@ def mock_result(spec, route):
         return {"status": "completed", "structure_id": spec["structure_id"], "affinity_prediction": {
             "method": "mock", "kd_molar": 1e-8, "delta_g_kcal_mol": -10.9, "temperature_c": 25.0,
         }}
+    if route['provider'] == 'mock.ipsae':
+        score = draw(spec, cfg, 'ipsae-tool').random()
+        return dict(status='completed', structure_id=spec['structure_id'], unit='ipSAE',
+                    interface_scores={k: {'ipSAE': score} for k in ('max', 'binder_to_target', 'target_to_binder')})
     if route["provider"] == "mock.compute":
         value = oracle.compute(spec["sequence"])
         if draw(spec, cfg, "missing").random() < cfg.get("missing_rate", 0):

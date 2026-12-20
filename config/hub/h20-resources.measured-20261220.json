@@ -1,0 +1,59 @@
+{
+  "version": "hub-resources-v1",
+  "telemetry_interval_seconds": 2,
+  "telemetry_stale_seconds": 10,
+  "aging_seconds": 300,
+  "max_bypasses": 3,
+  "external_wait_alert_seconds": 900,
+  "gpu_margin_mib": 2048,
+  "cpu_threads": 32,
+  "host_margin_mib": 32768,
+  "resource_retry_limit": 1,
+  "resource_retry_backoff_seconds": 30,
+  "pools": {
+    "design": {
+      "gpu_indices": [
+        4,
+        2,
+        3
+      ],
+      "max_workers_per_gpu": 1,
+      "exclusive": true,
+      "minimum_free_fraction": 0.9,
+      "measurement_status": "requires_length_stratified_probe"
+    },
+    "fold": {
+      "gpu_indices": [
+        6
+      ],
+      "max_workers_per_gpu": 6,
+      "resident": true,
+      "memory_mib_per_worker": 14336,
+      "observed_pool_peak_mib": 63105,
+      "measurement_status": "six_workers_measured_reservation_conservative"
+    },
+    "boltz": {
+      "gpu_indices": [
+        7
+      ],
+      "max_workers_per_gpu": 8,
+      "exclusive": false,
+      "memory_mib_per_worker": 8192,
+      "host_memory_mib_per_worker": 7605,
+      "gpu_margin_mib": 8192,
+      "gpu_margin_fraction": 0.1,
+      "observed_peak_mib": 4148,
+      "measurement_status": "measured_cold_three_conformer_1_2_4_6_8_20261220"
+    },
+    "cpu": {
+      "gpu_indices": [],
+      "max_workers": 16
+    }
+  },
+  "excluded_gpu_indices": [
+    0,
+    1,
+    5
+  ],
+  "notes": "GPU7 concurrency selected from isolated cold-cache measurements; unchanged experiment protocols."
+}

@@ -6,6 +6,8 @@ import math
 import time
 
 import torch
+import numpy as np
+from tasks.minibinder.bo.search.domain import random_sequences
 
 from ldm_tts.engine.run_store import atomic_json_write
 from tasks.minibinder.bo.modeling.observations import assay_history_row
@@ -90,7 +92,9 @@ def _run(args, schedule, initial, oracle, features, dispatch):
                  channel_means=sequence_prior_means(args), development_gp=previous if mf else None,
                  target_sd=.2 if mf else .25, prior_matrix=getattr(args, "bo_prior_matrix", None))
         model_version += 1
+        from tasks.minibinder.bo.modeling.kernel_audit import fit_kernel_audit
         emit("refit", round=number, model_version=model_version, elapsed_s=time.monotonic()-started,
+             kernel=fit_kernel_audit(representation, sequences, history, args.bo_components, vectors),
              training_counts={str(c):sum(r[1]==c for r in history) for c in range(3)},
              correlations=gp.correlations(), covariance=gp.covariance_diagnostics(),
              compute_attempts=len(attempted_sequences))
@@ -111,9 +115,7 @@ def _run(args, schedule, initial, oracle, features, dispatch):
             started = time.monotonic()
             posterior = information("local", pending)
             seed = args.seed*10000 + steps + refinement*100003
-            rng = torch.Generator().manual_seed(seed)
-            extra = ["".join(ALPHABET[i] for i in torch.randint(20,(length,),generator=rng))
-                     for length in args.bo_search_lengths for _ in range(2+refinement)]
+            extra = random_sequences(np.random.default_rng(seed), 8+4*refinement)
             restarts = args.bo_restarts*(refinement+1)
             promising, _ = search(WetAcquisition(posterior,TARGET,final=True), representation,
                 [*sequences, *extra], seed=seed, restarts=restarts, maxiter=args.bo_maxiter,

@@ -1,0 +1,19 @@
+{
+  "description": "Merge config_patch into both hidden Boltz B/Q route configs; revalidate routes. This is not a complete Hub routes file.",
+  "config_patch": {
+    "no_contact_delta_g_kcal_mol": 0.0
+  },
+  "historical_reference": {
+    "version": "no-contact-zero-energy-v1",
+    "cutoff_utc": "2026-12-19T18:29:27Z",
+    "temperature_c": 25,
+    "physical_protocol_fingerprint": "sha256:5f8ca34473964b47d56b756580c06d41bb22e29fa81b1d43474730525d31cc0b",
+    "unique_sequences": 1547,
+    "unique_successful_conformers": 4587,
+    "historical_max_kd_molar": 0.0004,
+    "historical_max_delta_g_kcal_mol": -4.6,
+    "penalty_kd_molar": 1.0,
+    "penalty_pkd": 0.0,
+    "rule": "User-selected zero-energy penalty. Historical scores only verify that zero is worse than the observed maximum; they do not determine or update the penalty."
+  }
+}

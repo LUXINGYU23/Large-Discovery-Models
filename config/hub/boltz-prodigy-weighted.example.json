@@ -1,0 +1,37 @@
+{
+  "mock_enabled": true,
+  "routes": [
+    {
+      "target": "example-construct-v1",
+      "evaluation": "supernatant_binding",
+      "provider": "mock.boltz_prodigy_weighted",
+      "result_unit": "boolean",
+      "config": {
+        "profile": "/path/to/boltz-oracle-profile.json",
+        "seed": 42,
+        "detection_rule": "inverse_kd",
+        "binding_certain_nm": 10,
+        "affinity_weights_worst_to_best": [
+          0.6,
+          0.3,
+          0.1
+        ]
+      }
+    },
+    {
+      "target": "example-construct-v1",
+      "evaluation": "purified_affinity",
+      "provider": "mock.boltz_prodigy_weighted",
+      "result_unit": "M",
+      "config": {
+        "profile": "/path/to/boltz-oracle-profile.json",
+        "seed": 42,
+        "affinity_weights_worst_to_best": [
+          0.6,
+          0.3,
+          0.1
+        ]
+      }
+    }
+  ]
+}

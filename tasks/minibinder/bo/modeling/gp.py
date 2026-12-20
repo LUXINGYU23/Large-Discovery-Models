@@ -1,6 +1,7 @@
 """Learned variational ICM/LMC with Gaussian, Bernoulli and censored readouts."""
 
 import math
+import time
 
 import gpytorch
 import torch
@@ -21,7 +22,8 @@ def inputs(x, channel, *, vector=False):
 
 class NumericGP(gpytorch.models.ApproximateGP):
     def __init__(self, components=1, initial_corr=0.1, *, base_kernels=None, inducing_sites=None, channel_means=None,
-                 num_channels=3, active_channels=None, prior_matrix=None, development_gp=None):
+                 num_channels=3, active_channels=None, prior_matrix=None, development_gp=None,
+                 observed_positions=None, variational_mean_init_std=0):
         if components < 1 or num_channels < 1:
             raise ValueError("invalid component/channel count")
         if base_kernels is not None and len(base_kernels) != components:
@@ -30,8 +32,18 @@ class NumericGP(gpytorch.models.ApproximateGP):
         active_channels = list(range(num_channels)) if active_channels is None else sorted(set(active_channels))
         # An unused placeholder satisfies VariationalStrategy's shape contract in
         # the no-data case. __call__ returns the exact prior in that case.
-        inducing = torch.cat([inputs(grid, channel, vector=grid.ndim == 2) for channel in (active_channels or [0])])
-        distribution = CholeskyVariationalDistribution(len(inducing), mean_init_std=0)
+        if observed_positions is not None:
+            if inducing_sites is not None:
+                raise ValueError("observed_positions and inducing_sites are mutually exclusive")
+            inducing = torch.as_tensor(observed_positions, dtype=DTYPE)
+            if (inducing.ndim != 2 or inducing.shape[1] < 2 or not len(inducing)
+                    or not inducing.isfinite().all()
+                    or any(int(c) != c or int(c) not in active_channels for c in inducing[:, -1].tolist())):
+                raise ValueError("observed positions require valid active-channel tags")
+            inducing = torch.unique(inducing, dim=0)
+        else:
+            inducing = torch.cat([inputs(grid, channel, vector=grid.ndim == 2) for channel in (active_channels or [0])])
+        distribution = CholeskyVariationalDistribution(len(inducing), mean_init_std=variational_mean_init_std)
         super().__init__(VariationalStrategy(self, inducing, distribution, learn_inducing_locations=False, jitter_val=1e-6))
         self.active_channels = active_channels
         self.num_channels = num_channels
@@ -143,7 +155,8 @@ class Readouts(gpytorch.likelihoods.Likelihood):
 
 
 def fit(rows, components, steps, initial_corr=0.1, development_gp=None, *, base_kernels=None, inducing_sites=None,
-        input_values=None, channel_means=None, target_sd=.25, prior_matrix=None, channel_kinds=None):
+        input_values=None, channel_means=None, target_sd=.25, prior_matrix=None, channel_kinds=None, loss_trace=None,
+        full_observed=False, convergence=None):
     kinds = channel_kinds or ("gaussian", "binary", "quantitative")
     if any(k not in {"gaussian", "binary", "quantitative"} for k in kinds):
         raise ValueError("unsupported observation likelihood")
@@ -156,10 +169,18 @@ def fit(rows, components, steps, initial_corr=0.1, development_gp=None, *, base_
         if not math.isfinite(value) and not (kind == "quantitative" and math.isnan(value)
                 and low < high and (math.isfinite(low) or math.isfinite(high))):
             raise ValueError("invalid or failed observation cannot train GP")
+    positions = None
+    if full_observed and rows:
+        data = torch.tensor(rows, dtype=DTYPE)
+        positions = (inputs(input_values[data[:,0].long()],data[:,1],vector=True)
+                     if input_values is not None else data[:,:2])
     gp = NumericGP(components, initial_corr, base_kernels=base_kernels, inducing_sites=inducing_sites,
                    channel_means=channel_means, num_channels=len(kinds), active_channels=[int(r[1]) for r in rows],
-                   prior_matrix=prior_matrix, development_gp=development_gp)
+                   prior_matrix=prior_matrix, development_gp=development_gp, observed_positions=positions)
     gp.target_sd = float(target_sd)
+    started = time.monotonic()
+    gp.fit_record = dict(status='prior', steps=0, observed_positions=0, full_observed=full_observed,
+                         compute_sd=.2, target_sd=float(target_sd))
     if rows:
         data = torch.tensor(rows, dtype=DTYPE)
         x, observations = data[:, :2], data[:, 1:]
@@ -167,14 +188,43 @@ def fit(rows, components, steps, initial_corr=0.1, development_gp=None, *, base_
             x = inputs(input_values[data[:, 0].long()], data[:, 1], vector=True)
         likelihood = Readouts(target_sd=target_sd, channel_kinds=kinds)
         objective = gpytorch.mlls.VariationalELBO(likelihood, gp, num_data=len(rows))
-        opt = torch.optim.Adam(gp.parameters(), lr=0.035)
-        for _ in range(steps):
+        cfg = convergence or {}
+        opt = torch.optim.Adam(gp.parameters(), lr=cfg.get('lr', .035))
+        best, best_state, previous, stable = math.inf, None, math.inf, 0
+        status = 'max_steps'
+        for iteration in range(cfg.get('max_steps', steps)):
             opt.zero_grad()
             loss = -objective(gp(x), observations)
             if not loss.isfinite():
                 raise ArithmeticError("non-finite mixed-output ELBO")
+            if loss_trace is not None:
+                loss_trace.append(float(loss.detach()))
+            current = float(loss.detach())
+            if current < best:
+                best = current
+                if convergence:
+                    best_state = {k:v.detach().clone() for k,v in gp.state_dict().items()}
             loss.backward()
+            if any(p.grad is not None and not p.grad.isfinite().all() for p in gp.parameters()):
+                raise ArithmeticError('non-finite mixed-output gradient')
             opt.step()
+            if convergence and (iteration+1)%cfg.get('check_every',50)==0:
+                improvement = (previous-best)/max(1.,abs(previous)) if math.isfinite(previous) else math.inf
+                stable = stable+1 if improvement < cfg.get('rtol',1e-5) else 0
+                previous = best
+                if iteration+1 >= cfg.get('min_steps',200) and stable >= cfg.get('patience',3):
+                    status = 'converged'
+                    break
+            if convergence and time.monotonic()-started >= cfg.get('timeout_s',300):
+                status = 'timeout'
+                break
+        if best_state is not None:
+            gp.load_state_dict(best_state)
+        if any(not p.isfinite().all() for p in gp.parameters()):
+            raise ArithmeticError('non-finite fitted parameters')
+        gp.fit_record.update(status=status,steps=iteration+1,best_negative_elbo=best,
+                             observed_positions=len(gp.variational_strategy.inducing_points))
+    gp.fit_record['elapsed_s'] = time.monotonic()-started
     gp.eval()
     gp.requires_grad_(False)
     return gp

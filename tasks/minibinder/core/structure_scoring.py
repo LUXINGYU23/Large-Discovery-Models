@@ -55,6 +55,10 @@ def read_pair_scores(table, binder, target):
 
 
 
+class NoInterfaceContactsError(ValueError):
+    """A valid PRODIGY invocation explicitly reported an empty interface."""
+
+
 def predict_affinity(structure, args, work):
     """Run the protein–protein PRODIGY baseline on the scored chain pair."""
     completed = subprocess.run(
@@ -62,6 +66,17 @@ def predict_affinity(structure, args, work):
          args.binder_chain, args.target_chain, "--temperature", str(args.temperature_c)],
         cwd=work, capture_output=True, text=True, check=True, timeout=300,
     )
+    # PRODIGY can return exit code zero after rejecting the selected interface.
+    # Keep the original evidence; only this specific result is eligible for an
+    # explicitly configured oracle penalty, never generic parser/process errors.
+    Path(work, "prodigy.stdout.txt").write_text(completed.stdout, encoding="utf-8")
+    Path(work, "prodigy.stderr.txt").write_text(completed.stderr, encoding="utf-8")
+    errors = re.findall(r"^\s*Error processing model:\s*(.*?)\s*$",
+                        completed.stdout + "\n" + completed.stderr, re.MULTILINE)
+    if (errors == ["No contacts found for selection"]
+            and "Predicted binding affinity" not in completed.stdout
+            and "Predicted dissociation constant" not in completed.stdout):
+        raise NoInterfaceContactsError("PRODIGY: No contacts found for selection")
     metrics = {}
     for label, field in (
         ("Predicted binding affinity", "delta_g_kcal_mol"),

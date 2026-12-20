@@ -1,0 +1,27 @@
+name: minibinder_pure_deepseek_tools
+task: minibinder
+algorithm: pure
+description: Pure DeepSeek, optional public computation, six experimental batches.
+args:
+  method: pure
+  backend: prodigy
+  llm-agent: pure
+  campaign-id: pure-deepseek-tools-seed42
+  out-dir: runs/pure-deepseek-tools-seed42
+  seed: 42
+  bo-hit-kd-nm: 10
+  schedule: config/minibinder/six_round_schedule.json
+  compute-ceiling: 100000
+  wait-seconds: 86400
+  simulation-wait-seconds: 14400
+  protein-design-budget: 64
+  protein-design-backends:
+    - rfd3
+    - rfdiffusion
+    - pxdesign
+    - boltzgen
+    - genie3
+    - proteina_complexa
+    - proteinmpnn
+    - solublempnn
+    - solublecaliby
