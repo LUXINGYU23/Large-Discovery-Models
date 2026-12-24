@@ -22,7 +22,7 @@ from typing import Any
 from ldm_tts.harness.protocol import HarnessToolError, HarnessToolRequest
 
 from ldm_rl.sandbox.base import SandboxError, SandboxProvider, SandboxSpec
-from ldm_rl.sandbox.layout import TaskLayout
+from ldm_rl.sandbox.layout import SANDBOX_MISMATCH_EXIT, TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 
 logger = logging.getLogger(__name__)
@@ -133,6 +133,12 @@ class RemoteToolHost:
             session = self._sessions.get(profile_id)
         _req(session is not None, "EIO", op, path, f"sandbox not opened for profile {profile_id}")
         return session
+    def _invalidate_hijacked(self, profile_id: str, session: _ProfileSandbox, op: str, path: str, detail: str) -> None:
+        logger.error("sandbox identity mismatch on %s for profile %s (%s %s): %s", session.sandbox_id, profile_id, op, path, detail)
+        with self._lock:
+            if (cur := self._sessions.get(profile_id)) is not None and cur.sandbox_id == session.sandbox_id:
+                self._sessions.pop(profile_id, None)
+        raise HarnessToolError("EIO", op, path, detail or f"sandbox identity mismatch for {session.sandbox_id}")
     def _has_prior_turn_record(self, profile_id: str, turn_id: str | None) -> bool:
         if not turn_id or not ((tr := self.artifact_root / "sessions" / profile_id / "turns" / turn_id) / "input.json").exists():
             return False
@@ -239,25 +245,29 @@ class RemoteToolHost:
         _req(timeout > 0, "EINVAL", "exec", cwd, "timeoutSec must be positive")
         session = self._require_session(request.profile_id, "exec", cwd)
         meta["sandbox_id"], meta["bytes_in"] = session.sandbox_id, len(command.encode("utf-8"))
-        cmd = TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=args.get("env") or self.guest_env)
+        cmd = TaskLayout.guard_command(session.sandbox_id, TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=args.get("env") or self.guest_env))
         try:
             res = self._provider_for(session.sandbox_id).exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "exec", cwd, str(exc)) from exc
+        if not res.timed_out and res.exit_code == SANDBOX_MISMATCH_EXIT:
+            self._invalidate_hijacked(request.profile_id, session, "exec", cwd, res.stderr.decode(errors="replace").strip())
         out = res.stdout + res.stderr
         if truncated := len(out) > self.max_rpc_bytes:
             out = out[-self.max_rpc_bytes:]
         meta["exit_code"], meta["bytes_out"] = res.exit_code, len(out)
         return {"exitCode": res.exit_code, "timedOut": res.timed_out, "outputBase64": base64.b64encode(out).decode("ascii"), "truncatedHead": truncated}
-    def _run_agent_python(self, session: _ProfileSandbox, argv: list[str], *, op: str, path: str,
+    def _run_agent_python(self, profile_id: str, session: _ProfileSandbox, argv: list[str], *, op: str, path: str,
                           cancel: threading.Event | None = None, stdin_stage_path: str | None = None) -> dict[str, Any]:
-        cmd = TaskLayout.agent_command(session.layout, shlex.join(["python3", "-c", _FS_SCRIPT, *argv]), cwd="/workspace", env=None)
+        cmd = TaskLayout.guard_command(session.sandbox_id, TaskLayout.agent_command(session.layout, shlex.join(["python3", "-c", _FS_SCRIPT, *argv]), cwd="/workspace", env=None))
         if stdin_stage_path is not None:
             cmd = f"( {cmd} ) < {(q := shlex.quote(stdin_stage_path))}; rc=$?; rm -f {q}; exit $rc"
         try:
             res = self._provider_for(session.sandbox_id).exec(session.sandbox_id, cmd, timeout_sec=60, cancel=cancel)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", op, path, str(exc)) from exc
+        if not res.timed_out and res.exit_code == SANDBOX_MISMATCH_EXIT:
+            self._invalidate_hijacked(profile_id, session, op, path, res.stderr.decode(errors="replace").strip())
         _req(not res.timed_out and res.exit_code == 0, "EIO", op, path, res.stderr.decode(errors="replace").strip() or f"{op} failed (exit={res.exit_code})")
         try:
             payload = json.loads(res.stdout.decode("utf-8"))
@@ -270,7 +280,7 @@ class RemoteToolHost:
         path = _nonempty_str(request.args.get("path"), syscall, "path")
         session = self._require_session(request.profile_id, syscall, path)
         meta["sandbox_id"] = session.sandbox_id
-        payload = self._run_agent_python(session, [op, path, *extra], op=request.op, path=path, cancel=request.cancelled)
+        payload = self._run_agent_python(request.profile_id, session, [op, path, *extra], op=request.op, path=path, cancel=request.cancelled)
         if op == "read":
             meta["bytes_out"] = len(base64.b64decode(payload["dataBase64"]))
             return {"dataBase64": payload["dataBase64"]}
@@ -291,11 +301,18 @@ class RemoteToolHost:
                 self._provider_for(session.sandbox_id).write(session.sandbox_id, stage_path, p)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "write", path, str(exc)) from exc
-        self._run_agent_python(session, ["write", path], op="write_file", path=path, cancel=request.cancelled, stdin_stage_path=stage_path)
+        self._run_agent_python(request.profile_id, session, ["write", path], op="write_file", path=path, cancel=request.cancelled, stdin_stage_path=stage_path)
         return {}
     def _op_sync(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         session = self._require_session(request.profile_id, "sync", "/workspace")
         meta["sandbox_id"], host_ws = session.sandbox_id, session.host_workspace
+        try:
+            chk = self._provider_for(session.sandbox_id).exec(session.sandbox_id, TaskLayout.guard_command(session.sandbox_id, "true"), timeout_sec=30, cancel=request.cancelled)
+        except (SandboxError, OSError) as exc:
+            raise HarnessToolError("EIO", "sync", "/workspace", str(exc)) from exc
+        if not chk.timed_out and chk.exit_code == SANDBOX_MISMATCH_EXIT:
+            self._invalidate_hijacked(request.profile_id, session, "sync", "/workspace", chk.stderr.decode(errors="replace").strip())
+        _req(not chk.timed_out and chk.exit_code == 0, "EIO", "sync", "/workspace", chk.stderr.decode(errors="replace").strip() or f"sync identity check failed (exit={chk.exit_code})")
         rels = ["/".join(p.parts[2:]) for gp in (*self.mounts, *session.read_only) for p in (PurePosixPath(gp),) if p.is_absolute() and len(p.parts) >= 3 and p.parts[1] == "workspace"]
         excludes = list(dict.fromkeys(["./inputs", "./.ldm-resources", *(f"./{r}" for r in rels), *platform_exclude_dirs(session.working_dir)]))
         host_ws.parent.mkdir(parents=True, exist_ok=True)

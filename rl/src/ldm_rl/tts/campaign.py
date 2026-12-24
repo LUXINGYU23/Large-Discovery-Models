@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -58,6 +59,15 @@ class _Evaluator:
         if self.storage.exists(key):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(self.storage.read_bytes(key))
+    def _put_receipt_with_retry(self, key: str, data: bytes) -> None:
+        for attempt in range(3):
+            try:
+                self.storage.write_bytes(key, data)
+                return
+            except Exception:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5 * (attempt + 1))
     def _append_receipt(self, path: Path, row: dict) -> None:
         line = json.dumps(row, ensure_ascii=False) + "\n"
         with self._lock:
@@ -67,7 +77,31 @@ class _Evaluator:
                 out.flush()
                 os.fsync(out.fileno())
             if (key := self._receipt_key(path)) is not None:
-                self.storage.write_bytes(key, path.read_bytes())
+                self._put_receipt_with_retry(key, path.read_bytes())
+    def _compact_receipts(self, path: Path, kept_keys: set[str]) -> None:
+        with self._lock:
+            if not path.is_file():
+                return
+            latest: dict[str, dict] = {}
+            for r in read_jsonl(path):
+                cid = r.get("candidate_id")
+                if not cid or (kept_keys and cid not in kept_keys):
+                    continue
+                if r.get("status") in ("unknown", "infra_error"):
+                    continue
+                latest[cid] = r
+            if not latest:
+                return
+            ordered = [latest[cid] for cid in latest]
+            payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ordered).encode("utf-8")
+            tmp = path.with_suffix(".jsonl.tmp")
+            with tmp.open("wb") as out:
+                out.write(payload)
+                out.flush()
+                os.fsync(out.fileno())
+            os.replace(tmp, path)
+            if (key := self._receipt_key(path)) is not None:
+                self._put_receipt_with_retry(key, payload)
     def _evaluate_one(self, candidate, round_index: int) -> EvaluationResult:
         path = self.run_dir / "receipts" / f"r{round_index + 1}.jsonl"
         with self._lock:
@@ -120,9 +154,14 @@ class _Evaluator:
                                 metrics=public["metrics"], metadata={"public_receipt": public})
     def _evaluate_batch(self, candidates):
         items = list(candidates)
+        if not items:
+            return []
+        r_idx = self._round_index()
         if len(items) <= 1 or self.max_workers <= 1:
-            return [self._evaluate_one(c, self._round_index()) for c in items] if items else []
-        r_idx, results, paused, fatal = self._round_index(), [None] * len(items), None, None
+            results = [self._evaluate_one(c, r_idx) for c in items]
+            self._compact_receipts(self.run_dir / "receipts" / f"r{r_idx + 1}.jsonl", {c.canonical_key for c in items})
+            return results
+        results, paused, fatal = [None] * len(items), None, None
         with ThreadPoolExecutor(max_workers=min(self.max_workers, len(items))) as pool:
             for i, cand, fut in [(i, c, pool.submit(self._evaluate_one, c, r_idx)) for i, c in enumerate(items)]:
                 try:
@@ -140,6 +179,7 @@ class _Evaluator:
             raise fatal
         if paused is not None:
             raise paused
+        self._compact_receipts(self.run_dir / "receipts" / f"r{r_idx + 1}.jsonl", {c.canonical_key for c in items})
         return results
 
 _BatchEvaluator = _Evaluator

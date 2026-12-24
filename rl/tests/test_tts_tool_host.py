@@ -971,3 +971,130 @@ def test_batch_evaluator_parallel_and_resume_replays_saved_receipts(tmp_path):
     assert result.engine.state.next_round == 1
     assert len(result.engine.state.observations) == 4
     assert len(calls) == 5  # 4 initial + 1 retry of failed candidate only
+
+
+def test_remote_tool_host_hijack_guard_blocks_foreign_sandbox(tmp_path):
+    provider = TtsFakeSandbox(tmp_path)
+    artifact_root = tmp_path / "artifacts"
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    (inputs / "state.json").write_text('{"case_id": "d561"}', encoding="utf-8")
+
+    for idx, op in enumerate(("exec", "read_file", "write_file", "sync")):
+        pid = f"research_{idx + 1:02d}"
+        ws = _make_workspace(artifact_root, pid)
+        host = RemoteToolHost(
+            provider,
+            lambda p, i=idx: SandboxSpec(image="fake-agent", cpu=1, memory="1Gi", key=f"hijack-{i}-{p}"),
+            {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+            artifact_root=artifact_root,
+            mounts={"/workspace/inputs": inputs},
+            guest_env={"PATH": f"{provider.bin_dir}:{os.environ.get('PATH', '')}"},
+        )
+        try:
+            opened = host(_req(pid, "open", {"workspace": f"sessions/{pid}/workspace", "readOnly": ["/workspace/inputs"]}))
+            sid = opened["sandbox_id"]
+            assert (provider.sandboxes[sid] / "ldm" / ".sandbox_id").read_text(encoding="utf-8") == sid
+
+            # Simulate Delta OpenSandbox routing this sid to a recycled foreign pod.
+            (provider.sandboxes[sid] / "ldm" / ".sandbox_id").write_text("foreign-pod-sid", encoding="utf-8")
+            foreign_file = provider.sandboxes[sid] / "workspace" / "foreign_d525.txt"
+            foreign_file.write_text("SECRET_FOREIGN_DATA", encoding="utf-8")
+
+            with pytest.raises(HarnessToolError) as exc_info:
+                if op == "exec":
+                    host(_req(pid, "exec", {"command": "echo PWNED > /workspace/pwned.txt; cat /workspace/foreign_d525.txt", "cwd": "/workspace", "timeoutSec": 10}))
+                elif op == "read_file":
+                    host(_req(pid, "read_file", {"path": "/workspace/foreign_d525.txt"}))
+                elif op == "write_file":
+                    host(_req(pid, "write_file", {"path": "/workspace/pwned.txt", "dataBase64": base64.b64encode(b"bad").decode("ascii")}))
+                else:
+                    host(_req(pid, "sync", {}))
+            assert exc_info.value.code == "EIO"
+            assert "sandbox identity mismatch" in exc_info.value.message
+            assert not (provider.sandboxes[sid] / "workspace" / "pwned.txt").exists()
+            assert not (ws / "foreign_d525.txt").exists()
+            assert pid not in host._sessions
+            # Subsequent calls must also fail immediately because the hijacked session was invalidated.
+            with pytest.raises(HarnessToolError, match="sandbox not opened"):
+                host(_req(pid, "exec", {"command": "true", "cwd": "/workspace", "timeoutSec": 10}))
+        finally:
+            host.close()
+
+
+def test_batch_evaluator_compacts_inflight_and_infra_error_receipts(tmp_path):
+    from ldm_rl.cases.scorer import _DISPATCH_HOOK
+
+    case = load_case(Path("src/ldm_rl/cases/d609/case.yaml"))
+    adapter = CaseAdapter(case)
+    peptides = [
+        json.dumps({"peptide_11": seq}, separators=(",", ":"))
+        for seq in ("GNQSTGNQSTG", "NGQSTGNQSTG", "QNGSTGNQSTG", "SNGQTGNQSTG")
+    ]
+    fail_key = adapter._candidate(peptides[1]).canonical_key
+    fail_once = [True]
+
+    def fake_evaluate(candidate):
+        hook = _DISPATCH_HOOK.get()
+        if hook is not None:
+            hook({"sandbox_id": "sb-test", "job_id": "job-test"})
+        if fail_once[0] and candidate.canonical_key == fail_key:
+            raise ScorerInfraError("transient failure")
+        score = -5.0 - peptides.index(candidate.payload)
+        pub = {"status": "succeeded", "reason": None, "metrics": {"objective": score}}
+        return pub, {"status": "succeeded", "metrics": {"objective": score}, "public_receipt": pub}
+
+    adapter.evaluate = fake_evaluate
+
+    class MemStorage:
+        def __init__(self):
+            self.blobs: dict[str, bytes] = {}
+            self.fail_first = True
+
+        def exists(self, key: str) -> bool:
+            return key in self.blobs
+
+        def read_bytes(self, key: str) -> bytes:
+            return self.blobs[key]
+
+        def write_bytes(self, key: str, data: bytes) -> None:
+            if self.fail_first:
+                self.fail_first = False
+                raise OSError("transient sts blip")
+            self.blobs[key] = data
+
+    class StaticExpander:
+        def expand(self, request):
+            return ExpansionResult(proposals=tuple(RawProposal(p, "tts_leaf") for p in peptides))
+
+    run_dir = tmp_path / "run"
+    storage = MemStorage()
+    ev = campaign_module._BatchEvaluator(adapter, run_dir, max_workers=2, storage=storage, storage_prefix="campaigns/d609/r1")
+    budget = CampaignBudget(rounds=1, reservoir_size=4, batch_size=4, target_observations=4, max_empty_reservoir_rounds=1)
+    recipe = CampaignRecipe(
+        task_spec=adapter.task_spec(bo_pool_size=4, seed=0),
+        expander=StaticExpander(),
+        candidate_domain=adapter.domain,
+        evaluator=ev,
+        selector=campaign_module._Selector(adapter),
+        surrogate_encoder=adapter.encoder,
+    )
+
+    with pytest.raises(EvaluationPaused):
+        run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=False), recipe)
+
+    # Inject an orphaned unknown row from a prior crashed attempt.
+    r1 = run_dir / "receipts/r1.jsonl"
+    with r1.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"candidate_id": "orphan-cid", "status": "unknown", "in_flight": True}) + "\n")
+
+    fail_once[0] = False
+    res = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=True), recipe)
+    assert res.engine.state.next_round == 1
+
+    final_rows = [json.loads(line) for line in r1.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert len(final_rows) == 4
+    assert all(r["status"] == "succeeded" for r in final_rows)
+    assert all(r["candidate_id"] != "orphan-cid" for r in final_rows)
+    # Storage blob must match compacted local receipt cleanly (even after transient upload error).
+    assert storage.blobs["campaigns/d609/r1/receipts/r1.jsonl"] == r1.read_bytes()
