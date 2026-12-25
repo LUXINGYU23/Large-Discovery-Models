@@ -119,6 +119,10 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 if math.isfinite(val):
                     public_metrics[key] = val
     public = {"status": receipt["status"], "reason": reason, "metrics": public_metrics}
+    if receipt.get("status") == "invalid":
+        fb = (receipt.get("details") or {}).get("feedback")
+        if isinstance(fb, str) and fb.strip():
+            public["feedback"] = fb.strip()[:240]
     if reason is not None and reason not in case.public["failure_reasons"]:
         raise ValueError(f"failure reason {reason!r} is not configured")
     return public, receipt

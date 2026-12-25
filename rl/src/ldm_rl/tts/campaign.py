@@ -123,6 +123,10 @@ class _Evaluator:
                 st, err, keys = saved.get("status", "failed"), saved.get("error"), set(self.adapter.case.public["metric_keys"])
                 reason = None if st == "succeeded" else "invalid_candidate" if st == "invalid" else "timeout" if isinstance(err, str) and err.startswith("TimeoutError:") else "scorer_failed"
                 public = {"status": st, "reason": reason, "metrics": {k: v for k, v in (saved.get("metrics") or {}).items() if k in keys}}
+                if st == "invalid":
+                    fb = (saved.get("details") or {}).get("feedback")
+                    if isinstance(fb, str) and fb.strip():
+                        public["feedback"] = fb.strip()[:240]
         else:
             dispatched = [False]
             def _on_dispatch(info: dict) -> None:

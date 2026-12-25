@@ -8,6 +8,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,60 @@ from pathlib import Path
 
 MANIFEST = Path(__file__).with_name("scorer_manifest.json")
 TASK_ROOT = Path("/opt/db_tasks")
+
+_FORBIDDEN_FEEDBACK_RE = re.compile(
+    r"(?:baseline|incumbent|oracle|reference_score|benchmark\.json|"
+    r"/opt/db_tasks|/opt/bench|/dev/shm|access_key|secret|token|"
+    r"password|api_key|ldm_rl|\breward\b)",
+    re.IGNORECASE,
+)
+_ABS_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*")
+_FEEDBACK_KEYS = (
+    "error",
+    "reason",
+    "message",
+    "violations",
+    "violation",
+    "failure_reason",
+    "constraint_violations",
+)
+
+
+def _sanitize_text(text):
+    if not isinstance(text, str):
+        return ""
+    cleaned = " ".join(text.split()).strip()
+    if not cleaned:
+        return ""
+    if _FORBIDDEN_FEEDBACK_RE.search(cleaned):
+        return ""
+    cleaned = _ABS_PATH_RE.sub("<path>", cleaned)
+    if len(cleaned) > 240:
+        cleaned = cleaned[:237] + "..."
+    return cleaned
+
+
+def _sanitize_feedback(raw_value):
+    if raw_value is None:
+        return ""
+    if isinstance(raw_value, str):
+        return _sanitize_text(raw_value)
+    if isinstance(raw_value, (list, tuple)):
+        parts = []
+        for item in raw_value:
+            piece = _sanitize_feedback(item)
+            if piece and piece not in parts:
+                parts.append(piece)
+            if len(parts) >= 3:
+                break
+        return _sanitize_text("; ".join(parts))
+    if isinstance(raw_value, dict):
+        for key in _FEEDBACK_KEYS:
+            if key in raw_value and raw_value[key]:
+                piece = _sanitize_feedback(raw_value[key])
+                if piece:
+                    return piece
+    return ""
 
 
 def _pairs(pairs):
@@ -32,18 +87,21 @@ def _constant(_value):
     raise ValueError("non-finite JSON number")
 
 
-def _report(status, objective=None):
+def _report(status, objective=None, feedback=None):
     metrics = {"objective": objective} if status == "succeeded" else {}
-    return {"status": status, "metrics": metrics, "details": {}}
+    details = {"feedback": feedback} if (status == "invalid" and feedback) else {}
+    return {"status": status, "metrics": metrics, "details": details}
 
 
 def score_one(config, candidate_path, bench):
-    """Return a sanitized receipt; never propagate upstream feedback or diagnostics."""
+    """Return a sanitized receipt; only emit strictly scrubbed invalid-candidate feedback."""
     try:
         raw = candidate_path.read_text(encoding="utf-8")
         candidate = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_constant)
-    except (OSError, UnicodeError, ValueError, RecursionError):
+    except OSError:
         return _report("invalid")
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        return _report("invalid", feedback=_sanitize_feedback("Invalid candidate JSON: {}".format(exc)))
     adapter = config["adapter"]
     sys.path.insert(0, str(bench))
     try:
@@ -102,8 +160,8 @@ def score_one(config, candidate_path, bench):
                 result = evaluate.evaluate(seq, spec)
             else:
                 return _report("failed")
-    except (ValueError, TypeError, KeyError, OverflowError, RecursionError):
-        return _report("invalid")
+    except (ValueError, TypeError, KeyError, OverflowError, RecursionError) as exc:
+        return _report("invalid", feedback=_sanitize_feedback(str(exc)))
     except Exception:
         return _report("failed")
     finally:
@@ -112,7 +170,7 @@ def score_one(config, candidate_path, bench):
         return _report("failed")
     valid_key = config.get("valid_key")
     if valid_key and not result.get(valid_key):
-        return _report("invalid")
+        return _report("invalid", feedback=_sanitize_feedback(result))
     value = result.get(config["objective_key"])
     if isinstance(value, bool) or not isinstance(value, (float, int)):
         return _report("failed")

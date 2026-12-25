@@ -459,3 +459,50 @@ def test_s1_pinned_common_sources_work_with_legacy_manifest(monkeypatch, tmp_pat
     context3.mkdir()
     with pytest.raises(RuntimeError, match="checksum mismatch"):
         build.stage_scorer(context3, cache, {}, "s1")
+
+
+def test_invalid_feedback_sanitized_and_scrubbed(monkeypatch, tmp_path):
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text('{"sequence": "AAAA"}')
+    config = {"adapter": "score_grade_dict", "valid_key": "feasible", "objective_key": "objective"}
+
+    # Safe diagnostic feedback (e.g. D305 MFE mismatch) is preserved; reward is ignored.
+    d305_row = {
+        "feasible": False,
+        "objective": None,
+        "reward": 0.0,
+        "error": "MFE secondary structure mismatch (18/400 positions differ)",
+    }
+    monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=lambda v: d305_row))
+    assert grade.score_one(config, candidate, tmp_path) == {
+        "status": "invalid",
+        "metrics": {},
+        "details": {"feedback": "MFE secondary structure mismatch (18/400 positions differ)"},
+    }
+
+    # Sensitive/oracle/path strings are strictly dropped.
+    for leaky in (
+        "below baseline 0.198",
+        "worse than incumbent 0.056",
+        "failed loading /opt/db_tasks/D305/bench/benchmark.json",
+        "reward=-1.0 invalid",
+        "bad api_key token",
+    ):
+        leaky_row = {"feasible": False, "error": leaky}
+        monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=lambda v: leaky_row))
+        assert grade.score_one(config, candidate, tmp_path) == {
+            "status": "invalid",
+            "metrics": {},
+            "details": {},
+        }
+
+    # Internal crashes still emit failed with zero diagnostics.
+    def boom(_v):
+        raise RuntimeError("secret internal traceback")
+
+    monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=boom))
+    assert grade.score_one(config, candidate, tmp_path) == {
+        "status": "failed",
+        "metrics": {},
+        "details": {},
+    }

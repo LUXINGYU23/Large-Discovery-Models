@@ -261,12 +261,18 @@ class SandboxScorerRunner:
                             self.provider.write(sid, remote_path, local_path)
                         elif local_path.is_dir() and any(local_path.iterdir()):
                             put_tree(self.provider, sid, local_path, remote_path)
+                    grade_override = Path(__file__).resolve().parents[3] / "docker" / "db36" / "ldm_grade.py"
+                    has_grade_override = "/opt/bench/ldm_grade.py" in command and grade_override.is_file()
+                    if has_grade_override:
+                        self.provider.write(sid, "/ldm/ldm_grade.py", grade_override)
                 except OSError as exc:
                     raise SandboxTransferError(str(exc)) from exc
                 assignments = " ".join(shlex.quote(f"{key}={value}") for key, value in env.items())
                 base_cmd = " ".join(part for part in ("env", assignments, shlex.join(command)) if part)
                 if resources is not None:
                     prep: list[str] = []
+                    if has_grade_override:
+                        prep.append("if [ -f /opt/bench/scorer_manifest.json ] && [ -f /ldm/ldm_grade.py ]; then cp /ldm/ldm_grade.py /opt/bench/ldm_grade.py && chmod 0755 /opt/bench/ldm_grade.py; fi")
                     ro_parents = list(dict.fromkeys(
                         parent
                         for lp, remote, ro in mounts

@@ -28,6 +28,7 @@ class TeacherTreeExpander:
         case, keys, sign = self.adapter.case, self.adapter.case.public["metric_keys"], (-1 if self.adapter.case.direction == "minimize" else 1)
         return [{"candidate_id": o.canonical_key, "round": o.round_idx, "status": o.evaluation.status,
                  "reason": o.evaluation.metadata.get("public_receipt", {}).get("reason"),
+                 **({"feedback": fb} if (fb := o.evaluation.metadata.get("public_receipt", {}).get("feedback")) else {}),
                  "metrics": (m := {k: v for k, v in o.metrics.items() if k in keys}),
                  "utility": sign * m[case.metric] if o.evaluation.succeeded else None, "candidate": o.candidate.payload} for o in observations]
     def _snapshot(self, t, history):

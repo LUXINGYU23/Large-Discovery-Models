@@ -38,6 +38,7 @@ logger = logging.getLogger(__name__)
 
 WorkerKey = tuple[str, int, str, int, int | None, str | None]
 _DAEMON_SCRIPT_PATH = Path(scorer_daemon.__file__).resolve()
+_DB36_GRADE_SCRIPT_PATH = Path(__file__).resolve().parents[3] / "docker" / "db36" / "ldm_grade.py"
 
 
 class _PreSendError(OSError):
@@ -563,6 +564,13 @@ class WarmScorerPool:
         try:
             secret = secrets.token_hex(32)
             provider.write(sid, "/ldm/scorer_daemon.py", _DAEMON_SCRIPT_PATH)
+            sync_grade = ""
+            if _DB36_GRADE_SCRIPT_PATH.is_file():
+                provider.write(sid, "/ldm/ldm_grade.py", _DB36_GRADE_SCRIPT_PATH)
+                sync_grade = (
+                    "if [ -f /opt/bench/scorer_manifest.json ] && [ -f /ldm/ldm_grade.py ]; then "
+                    "cp /ldm/ldm_grade.py /opt/bench/ldm_grade.py && chmod 0755 /opt/bench/ldm_grade.py; fi && "
+                )
             with tempfile.TemporaryDirectory() as tmpdir:
                 secret_file = Path(tmpdir) / "daemon.secret"
                 fd = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -573,6 +581,7 @@ class WarmScorerPool:
                 provider.write(sid, "/ldm/daemon.secret", secret_file)
 
             launch_cmd = (
+                f"{sync_grade}"
                 'if [ "$(id -u)" = 0 ]; then chown 0:0 /ldm/daemon.secret; fi && '
                 "chmod 0600 /ldm/daemon.secret && chmod 0755 /ldm/scorer_daemon.py && "
                 "PY=$(command -v python3 || command -v /opt/mm/bin/python3 || echo python3) && "

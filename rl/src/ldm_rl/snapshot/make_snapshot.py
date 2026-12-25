@@ -36,6 +36,7 @@ def make_snapshot(case_adapter, observations, round, rounds_total, out_dir, *, p
     public_history = [
         {**{k: item[k] for k in ("candidate_id", "round", "status", "candidate")},
          "reason": item.get("reason") if item.get("reason") in case.public["failure_reasons"] else None,
+         **({"feedback": item["feedback"]} if isinstance(item.get("feedback"), str) and item["feedback"] else {}),
          "metrics": (m := {k: v for k, v in item.get("metrics", {}).items() if k in case.public["metric_keys"]}),
          **({"utility": sign * float(m[case.metric])} if item["status"] == "succeeded" else {})}
         for item in history

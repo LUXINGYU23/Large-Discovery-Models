@@ -16,11 +16,14 @@ def _observations(checkpoint, case):
     sign, rows = -1 if case.direction == "minimize" else 1, []
     for item in checkpoint["state"]["observations"]:
         cand, ev = item["candidate"], item["evaluation"]
-        status, reason = ev["status"], ev.get("metadata", {}).get("public_receipt", {}).get("reason")
+        status, pub = ev["status"], ev.get("metadata", {}).get("public_receipt", {})
+        reason = pub.get("reason")
         if reason not in case.public["failure_reasons"]:
             reason = {"invalid": "invalid_candidate", "timed_out": "timeout", "failed": "scorer_failed"}.get(status)
         metrics = {k: v for k, v in ev["metrics"].items() if k in case.public["metric_keys"]}
-        rows.append({"candidate_id": cand["canonical_key"], "round": item["round_idx"], "status": status, "reason": reason, "metrics": metrics,
+        rows.append({"candidate_id": cand["canonical_key"], "round": item["round_idx"], "status": status, "reason": reason,
+                     **({"feedback": pub["feedback"]} if isinstance(pub.get("feedback"), str) and pub["feedback"] else {}),
+                     "metrics": metrics,
                      "utility": sign * float(metrics[case.metric]) if status == "succeeded" else None, "candidate": cand["payload"]})
     return rows
 
