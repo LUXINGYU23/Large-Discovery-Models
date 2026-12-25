@@ -19,12 +19,53 @@ globalThis.fetch = async (input, init) => {
   return origFetch(input, init);
 };
 
+function coalesceOpenAIResponsesSSE(buf) {
+  const text = buf.toString("utf8");
+  const blocks = text.split(/\r?\n\r?\n/);
+  const out = [];
+  let pending = null;
+  const flush = () => {
+    if (!pending) return;
+    out.push(`${pending.header}\ndata: ${JSON.stringify({ ...pending.obj, delta: pending.deltas.join("") })}`);
+    pending = null;
+  };
+  for (const b of blocks) {
+    if (!b.trim()) continue;
+    const lines = b.split(/\r?\n/);
+    const evLine = lines.find((l) => l.startsWith("event:"));
+    const dataLine = lines.find((l) => l.startsWith("data:"));
+    if (evLine && dataLine && evLine.endsWith(".delta")) {
+      try {
+        const obj = JSON.parse(dataLine.slice(5).trim());
+        if (typeof obj.delta === "string") {
+          const key = `${evLine}|${obj.item_id ?? ""}|${obj.output_index ?? ""}|${obj.content_index ?? ""}|${obj.summary_index ?? ""}`;
+          if (pending && pending.key === key) {
+            pending.deltas.push(obj.delta);
+            continue;
+          }
+          flush();
+          pending = { key, header: evLine, obj, deltas: [obj.delta] };
+          continue;
+        }
+      } catch {}
+    }
+    flush();
+    out.push(b);
+  }
+  flush();
+  return Buffer.from(out.join("\n\n") + "\n\n", "utf8");
+}
+
 async function replay(item) {
   const key = String(++seq);
   try {
     let body = await readFile(item.response_path);
     if (body[0] === 0x1f && body[1] === 0x8b) body = gunzipSync(body);
-    responses.set(key, { status: item.status, contentType: item.content_type || "text/event-stream", body });
+    const contentType = item.content_type || "text/event-stream";
+    if (item.api === "openai-responses" && contentType.includes("event-stream") && body.length > 65536) {
+      body = coalesceOpenAIResponsesSSE(body);
+    }
+    responses.set(key, { status: item.status, contentType, body });
     const model = {
       id: item.model, name: item.model, api: item.api, provider: "replay",
       baseUrl: `http://replay.local/${key}`,
