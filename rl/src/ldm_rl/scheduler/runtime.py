@@ -36,7 +36,10 @@ def _build_pools(deploy: dict):
             default_prefetch=standby_cfg["default_prefetch"],
             max_total_standby=standby_cfg["max_total_standby"],
         )
-    return warm_pool, standby_pool
+    from ldm_rl.cases.resident_scorer import build_resident_scorer_pool
+
+    resident_scorer_pool = build_resident_scorer_pool(deploy)
+    return warm_pool, standby_pool, resident_scorer_pool
 
 
 def open_deployment(path):
@@ -49,7 +52,7 @@ def open_deployment(path):
     index, queue = ((idx := SqliteIndex(url)), SqliteQueue(idx)) if url.startswith("sqlite:///") else ((idx := PostgresIndex(url, db.get("password_file"))), PostgresQueue(idx))
     gw_url = resolve_gateway_url(deploy, wait_sec=float((gw_cfg := deploy.get("gateway", {})).get("url_wait_sec", 0.0)))
     append_no_proxy([urlsplit(u).hostname for u in (gw_url, gw_cfg.get("local_url")) if u])
-    warm_pool, standby_pool = _build_pools(deploy)
+    warm_pool, standby_pool, resident_scorer_pool = _build_pools(deploy)
     return RunContext(
         root,
         open_storage(deploy["storage"], root),
@@ -59,6 +62,7 @@ def open_deployment(path):
         deploy,
         warm_scorer_pool=warm_pool,
         standby_pool=standby_pool,
+        resident_scorer_pool=resident_scorer_pool,
     ), queue
 def scheduler(ctx, queue):
     def status():

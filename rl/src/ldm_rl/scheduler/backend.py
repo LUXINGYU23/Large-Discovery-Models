@@ -32,6 +32,7 @@ RunContext = make_dataclass(
         ("execution", Execution, field(default_factory=Execution)),
         ("warm_scorer_pool", Any, None),
         ("standby_pool", Any, None),
+        ("resident_scorer_pool", Any, None),
     ],
     namespace={"__module__": __name__},
 )
@@ -163,6 +164,7 @@ class LocalDockerBackend:
                             ep_prefix = key.rsplit("/record.json", 1)[0]
                             _pull_if_missing(ctx.storage, ep_prefix, ctx.data_root / ep_prefix, "record.json")
             warm_pool = getattr(ctx, "warm_scorer_pool", None)
+            resident_pool = getattr(ctx, "resident_scorer_pool", None)
             req_parallel = max(1, int(p.get("scorer_parallel", 1)))
             deploy_slots = ((ctx.deploy or {}).get("scheduler") or {}).get("slots") or {}
             caps = [req_parallel]
@@ -172,12 +174,13 @@ class LocalDockerBackend:
                 caps.append(max(1, int(warm_pool.max_total_sandboxes)))
             scorer_parallel = min(caps)
             args = SimpleNamespace(**{**p, "scorer_parallel": scorer_parallel}, data_root=ctx.data_root, run_id=task.run_id, ctx=ctx)
-            scorer = (
-                build_scorer_runner(ctx.execution, ctx.deploy, warm_pool=warm_pool)
-                if warm_pool is not None
-                else build_scorer_runner(ctx.execution, ctx.deploy)
-            )
-            if warm_pool is None and hasattr(scorer, "_slot_semaphore") and scorer._slot_semaphore is None:
+            scorer_kwargs = {}
+            if warm_pool is not None:
+                scorer_kwargs["warm_pool"] = warm_pool
+            if resident_pool is not None:
+                scorer_kwargs["resident_pool"] = resident_pool
+            scorer = build_scorer_runner(ctx.execution, ctx.deploy, **scorer_kwargs)
+            if getattr(scorer, "name", None) != "warm_http" and hasattr(scorer, "_slot_semaphore") and scorer._slot_semaphore is None:
                 scorer._slot_semaphore = self._scorer_sem
             adapter = CaseAdapter(case, scorer=scorer)
             try:

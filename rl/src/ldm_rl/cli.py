@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import subprocess
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -90,12 +91,14 @@ def _close_adapter(case, ctx):
     while isinstance(b, CompositeBackend):
         b = b.by_kind.get("close")
     warm_pool = getattr(ctx, "warm_scorer_pool", None)
+    resident_pool = getattr(ctx, "resident_scorer_pool", None)
     execution = getattr(b, "execution", Execution())
-    scorer = (
-        build_scorer_runner(execution, ctx.deploy, warm_pool=warm_pool)
-        if warm_pool is not None
-        else build_scorer_runner(execution, ctx.deploy)
-    )
+    scorer_kwargs = {}
+    if warm_pool is not None:
+        scorer_kwargs["warm_pool"] = warm_pool
+    if resident_pool is not None:
+        scorer_kwargs["resident_pool"] = resident_pool
+    scorer = build_scorer_runner(execution, ctx.deploy, **scorer_kwargs)
     return CaseAdapter(case, scorer=scorer)
 def _resolve_case_arg(path: Path) -> Path:
     try:
@@ -134,15 +137,35 @@ def _collect_student_snapshots(args, cases, initial_results):
                     ordered.append(snap)
         all_snaps[case.case_id] = ordered
     return all_snaps
+def _load_cases_file(manifest_path: Path) -> list[Path]:
+    entries: list[Path] = []
+    for raw_line in manifest_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        cand = Path(line)
+        if not cand.is_absolute():
+            rel_to_manifest = manifest_path.parent / cand
+            if rel_to_manifest.exists():
+                cand = rel_to_manifest
+        entries.append(cand)
+    return entries
+
+
 def pipeline(args):
     from ldm_rl.scheduler.paths import canonical_case_path, plan_path
     from ldm_rl.scheduler.planning import snapshot_round
     start, end = _STAGES.index(args.from_stage), _STAGES.index(args.through_stage)
     if start > end:
         raise ValueError("--from-stage must not follow --through-stage")
+    raw_cases = list(getattr(args, "cases", None) or ())
+    for cf in getattr(args, "cases_file", None) or ():
+        raw_cases.extend(_load_cases_file(cf))
+    if not raw_cases:
+        raise ValueError("pipeline requires at least one case via --cases or --cases-file")
     enabled, ns = (lambda s: start <= _STAGES.index(s) <= end), (lambda **kw: SimpleNamespace(**{**vars(args), **kw}))
     args.data_root, os.environ["CUDA_VISIBLE_DEVICES"] = args.ctx.data_root, args.gpus
-    cases = [(p, load_case(p, m=args.m)) for raw in args.cases for p in (_resolve_case_arg(raw),)]
+    cases = [(p, load_case(p, m=args.m)) for raw in raw_cases for p in (_resolve_case_arg(raw),)]
     if args.sampling == "tts" and enabled("campaign"):
         [_plan_campaign(args, path, case) for path, case in cases]
         _run_queue(args.ctx, args.queue, args.run_id, close_groups=False)
@@ -381,7 +404,7 @@ def _build_parser():
     sub = (parser := argparse.ArgumentParser(description=__doc__)).add_subparsers(dest="command", required=True)
     add = lambda p, *specs: (p.add_argument("--deploy", type=Path, required=True), [p.add_argument(f, **kw) for f, kw in specs])
     common = (("--group-id", dict(default="g0")), ("--seed", dict(type=int, default=0)), ("--n-mc", dict(type=int, default=2048)), ("--scorer-parallel", dict(type=int, default=4)))
-    add(sub.add_parser("pipeline"), *common, ("--cases", dict(type=Path, nargs="+", required=True)), ("--sampling", dict(choices=("tts", "sequential"), required=True)), ("--teacher", dict(required=True)), ("--student", dict(required=True)), ("--student-rounds", dict(type=int, default=1)), ("--reward", dict(choices=_REWARDS, required=True)), ("--gpus", dict(default="")), ("--from-stage", dict(choices=_STAGES, default="campaign")), ("--through-stage", dict(choices=_STAGES, default="train")), ("--train-cmd", {}), ("--run-id", dict(default="pipeline")), ("--m", dict(type=int, default=2)), ("--profile", dict(type=Path, default=PROFILE_DIR)), ("--failure-reward", dict(type=float, default=0.0)), ("--capture-store-path", {}))
+    add(sub.add_parser("pipeline"), *common, ("--cases", dict(type=Path, nargs="*", default=[])), ("--cases-file", dict(type=Path, action="append", default=[])), ("--sampling", dict(choices=("tts", "sequential"), required=True)), ("--teacher", dict(required=True)), ("--student", dict(required=True)), ("--student-rounds", dict(type=int, default=1)), ("--reward", dict(choices=_REWARDS, required=True)), ("--gpus", dict(default="")), ("--from-stage", dict(choices=_STAGES, default="campaign")), ("--through-stage", dict(choices=_STAGES, default="train")), ("--train-cmd", {}), ("--run-id", dict(default="pipeline")), ("--m", dict(type=int, default=2)), ("--profile", dict(type=Path, default=PROFILE_DIR)), ("--failure-reward", dict(type=float, default=0.0)), ("--capture-store-path", {}))
     add(sub.add_parser("campaign"), ("--case", dict(type=Path, required=True)), ("--teacher", dict(required=True)), ("--run-id", dict(required=True)), ("--seed", dict(type=int, default=0)))
     [add(sub.add_parser(n), ("--run-dir", dict(type=Path, required=True)), ("--output", dict(type=Path, required=True))) for n in ("export-tree", "export-snapshots")]
     add(sub.add_parser("rebuild-calls"), ("episodes_root", dict(type=Path)))
@@ -443,12 +466,17 @@ def main(argv=None):
             rc = int((args.command == "close" and res["status"] != "complete") or (args.command == "reward" and any(r["status"] == "pending" for r in res)))
         return print(json.dumps(res, ensure_ascii=False, default=str)) or rc
     finally:
-        for pool_attr in ("warm_scorer_pool", "standby_pool"):
+        cleanup_err = None
+        for pool_attr in ("warm_scorer_pool", "standby_pool", "resident_scorer_pool"):
             pool = getattr(args.ctx, pool_attr, None)
             if pool is not None and callable(getattr(pool, "close", None)):
                 try:
                     pool.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"warning: failed to close {pool_attr}: {exc}", file=sys.stderr)
+                    if pool_attr == "resident_scorer_pool" and cleanup_err is None:
+                        cleanup_err = exc
+        if cleanup_err is not None and sys.exc_info()[1] is None:
+            raise cleanup_err
 if __name__ == "__main__":
     raise SystemExit(main())

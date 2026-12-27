@@ -24,6 +24,7 @@ text is left intact. Choose an absolute data root accessible to the host.
 | `scheduler.throttle_ratio` | Queue-time fraction at which a timed-out episode is classified as throttled. |
 | `tts.sidecar_image` | Sidecar image tag. |
 | `tts.guest_dir`, `guest_cache`, `guest_task_id`, `guest_label` | Guest build and task settings; `guest_label` is a label recorded in `run.json`. |
+| `scorers.resident` | Optional list of persistent JSONL Docker scorer pools routed by verifier image. |
 | `verify.real_providers` | Provider/model references selected for real-provider verification. Missing key files use replay. |
 
 The example is a single-host local/SQLite configuration. To use PostgreSQL, change
@@ -53,3 +54,16 @@ Set `gateway.listen` to an address reachable from containers (for example
 Optional sandbox providers, profiles, layouts, image mappings, and execution
 settings are described in [sandbox.md](sandbox.md). Existing deployment files
 need no sandbox keys.
+
+`scorers.resident` configures one or more persistent JSONL Docker scorer pools
+that keep heavy verifier processes (for example, GPU structure predictors with
+large read-only model/asset mounts) alive across jobs. Each enabled entry
+specifies `image`, `entrypoint`, optional `gpus` (one worker container pinned per
+GPU ID) or `workers` (default `1` for CPU-only pools), optional read-only
+`mounts` (`{source, target}`), optional `expected_image_id` and
+`expected_model_revision` pins, and container resource limits (`cpus`,
+`memory_gb`, `pids_limit`, `tmpfs_size`, `init_timeout_sec`). When enabled,
+`build_scorer_runner` wraps the configured fallback runner in
+`RoutingScorerRunner` so matching verifier images dispatch to the resident pool
+while all other images continue using the fallback runner. Pools are lazily
+initialized on first use and closed in `cli.py` `finally`.

@@ -253,11 +253,13 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
     if token is not None:
         token.add_hook(lambda: _close_route(force=True))
     warm_pool = getattr(ctx, "warm_scorer_pool", None)
-    scorer = (
-        build_scorer_runner(execution, ctx.deploy, warm_pool=warm_pool)
-        if warm_pool is not None
-        else build_scorer_runner(execution, ctx.deploy)
-    )
+    resident_pool = getattr(ctx, "resident_scorer_pool", None)
+    scorer_kwargs = {}
+    if warm_pool is not None:
+        scorer_kwargs["warm_pool"] = warm_pool
+    if resident_pool is not None:
+        scorer_kwargs["resident_pool"] = resident_pool
+    scorer = build_scorer_runner(execution, ctx.deploy, **scorer_kwargs)
     adapter, meta_path = CaseAdapter(case, scorer=scorer), run_dir / "run.json"
     if resume:
         metadata = {k: v for k, v in read_json(meta_path).items() if k not in ("stop_reason", "stop_round")}

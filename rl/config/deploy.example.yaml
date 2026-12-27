@@ -66,3 +66,21 @@ verify:
 #     life_margin_min: 5
 #     default_prefetch: 0
 #   ledger: "{data_root}/sandbox/ledger.jsonl"
+#
+# Optional persistent JSONL Docker scorer pools (see rl/docs/config/deploy.md):
+# scorers:
+#   resident:
+#     - name: gpu-verifier
+#       enabled: true
+#       image: my-verifier:v1
+#       entrypoint: ["python3", "/opt/bench/grade.py", "--worker-jsonl"]
+#       gpus: ["0", "1"]
+#       mounts:
+#         - {source: /path/to/models, target: /models}
+#         - {source: /path/to/assets, target: /assets}
+#       expected_image_id: "sha256:<image-id>"
+#       cpus: 8
+#       memory_gb: 48
+#       pids_limit: 512
+#       tmpfs_size: 4g
+#       init_timeout_sec: 420

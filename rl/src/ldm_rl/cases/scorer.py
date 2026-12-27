@@ -91,9 +91,41 @@ class ScorerRunner(Protocol):
     def descriptor(self, image: str) -> dict[str, str]: ...
 
 
+_GPU_DEVICE_LIST_RE = re.compile(r"^\d+(?:,\d+)*$")
+
+
+def format_docker_gpu_arg(gpu: Any) -> str | None:
+    """Format an optional GPU resource setting into a Docker ``--gpus`` argument."""
+    if gpu is None or gpu is False:
+        return None
+    if gpu is True:
+        return "all"
+    if isinstance(gpu, int):
+        if gpu < 0:
+            raise ValueError(f"invalid gpu specification: {gpu!r}")
+        if gpu == 0:
+            return None
+        return f"device={gpu}"
+    if isinstance(gpu, str):
+        val = gpu.strip()
+        if not val or val.lower() in ("none", "false"):
+            return None
+        if val.lower() == "all":
+            return "all"
+        if val.startswith("device="):
+            if not val[len("device="):].strip():
+                raise ValueError(f"invalid gpu specification: {gpu!r}")
+            return val
+        if _GPU_DEVICE_LIST_RE.fullmatch(val):
+            return f"device={val}"
+        return val
+    raise ValueError(f"unsupported gpu specification: {gpu!r}")
+
+
 class LocalDockerScorer:
     name = "local_docker"
     supports_resources = True
+    needs_world_accessible_mounts = True
 
     def __init__(self, *, slot_semaphore: threading.Semaphore | None = None) -> None:
         self._slot_semaphore = slot_semaphore
@@ -127,6 +159,7 @@ class LocalDockerScorer:
             tmpfs_mb = int(resources.get("tmpfs_mb", 2048))
             shm_mb = int(resources.get("shm_mb", 0))
             tmpfs_exec = bool(resources.get("tmpfs_exec", False))
+        gpu_arg = format_docker_gpu_arg(resources.get("gpu")) if resources is not None else None
         tmpfs_spec = f"/tmp:rw,exec,size={tmpfs_mb}m,mode=1777" if tmpfs_exec else f"/tmp:rw,size={tmpfs_mb}m,mode=1777"
         args = [
             "docker", "run", "--rm", "--pull=never", "--name", name,
@@ -139,6 +172,8 @@ class LocalDockerScorer:
         ]
         if shm_mb > 0:
             args.append(f"--shm-size={shm_mb}m")
+        if gpu_arg is not None:
+            args.extend(["--gpus", gpu_arg])
         for key, value in env.items():
             args.extend(["--env", f"{key}={value}"])
         for source, target, readonly in mounts:
@@ -359,11 +394,12 @@ def build_scorer_runner(
     deploy: dict,
     *,
     warm_pool: Any = None,
+    resident_pool: Any = None,
     slot_semaphore: threading.Semaphore | None = None,
 ) -> ScorerRunner:
     if execution is None or execution.scorer == "local_docker":
-        return LocalDockerScorer(slot_semaphore=slot_semaphore)
-    if execution.scorer == "sandbox":
+        runner: ScorerRunner = LocalDockerScorer(slot_semaphore=slot_semaphore)
+    elif execution.scorer == "sandbox":
         profile_name = load_sandbox_config(deploy).get("scorer_profile") or execution.profile
         if not profile_name:
             raise ValueError("sandbox scorer profile is required")
@@ -374,12 +410,19 @@ def build_scorer_runner(
             from ldm_rl.cases.warm_scorer import WarmScorerPool, WarmServiceScorerRunner
 
             pool = warm_pool if warm_pool is not None else WarmScorerPool(deploy)
-            return WarmServiceScorerRunner(pool, profile, provider_name, deploy)
-        return SandboxScorerRunner(
-            build_provider(provider_name, deploy),
-            profile,
-            provider_name,
-            deploy,
-            slot_semaphore=slot_semaphore,
-        )
-    raise ValueError(f"unknown scorer runner: {execution.scorer}")
+            runner = WarmServiceScorerRunner(pool, profile, provider_name, deploy)
+        else:
+            runner = SandboxScorerRunner(
+                build_provider(provider_name, deploy),
+                profile,
+                provider_name,
+                deploy,
+                slot_semaphore=slot_semaphore,
+            )
+    else:
+        raise ValueError(f"unknown scorer runner: {execution.scorer}")
+    if resident_pool is not None:
+        from ldm_rl.cases.resident_scorer import RoutingScorerRunner
+
+        return RoutingScorerRunner(runner, resident_pool)
+    return runner
