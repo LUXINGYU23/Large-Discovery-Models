@@ -1,0 +1,1679 @@
+"""Generic Harbor suite importer materializing LDM-RL discovery_bench cases."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import fcntl
+import json
+import math
+import os
+import re
+import shutil
+import threading
+import uuid
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from ldm_rl.cases.config import CaseConfig
+
+_UNSET = object()
+_SAFE_TASK_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_MANIFEST_FILENAMES = (
+    "all_cases.txt",
+    "train_cases.txt",
+    "eval_cases.txt",
+    "family_a_cases.txt",
+    "family_m_cases.txt",
+    "family_v_cases.txt",
+    "manifest.json",
+)
+_RESERVED_TASK_IDS = frozenset(name.lower() for name in _MANIFEST_FILENAMES)
+_OUT_DIR_LOCKS_GUARD = threading.Lock()
+_OUT_DIR_LOCKS: dict[Path, threading.Lock] = {}
+
+FORBIDDEN_PUBLIC_NAMES = frozenset({
+    ".verifier_token",
+    "task_spec.json",
+    "baseline.json",
+    "smoke_valid.json",
+    "ldm_grade.py",
+    "grade_struct.py",
+    "grade_dock.py",
+    "harbor_test.sh",
+    "assets.json",
+    "target.a3m",
+    "antigen_def.txt",
+    "verification_report.json",
+    "report.json",
+    "reward.json",
+    "reward.txt",
+})
+
+VALID_SCIENTIFIC_STATUSES = frozenset({
+    "engineering",
+    "calibration_pending",
+    "reviewed",
+    "quarantined",
+})
+
+_DEFAULT_FAMILY_SUBDIRS = ("absolut", "minibinder", "vhh", "A", "M", "V")
+_FAMILY_NAME_MAP = {
+    "absolut": "A",
+    "minibinder": "M",
+    "vhh": "V",
+    "dock": "S",
+    "a": "A",
+    "m": "M",
+    "v": "V",
+    "s": "S",
+}
+_DEFAULT_ALLOWED_FAMILIES = frozenset({"A", "M", "V"})
+
+_DEFAULT_FAILURE_REASONS_A = ("invalid_candidate", "scorer_failed", "timeout")
+_DEFAULT_FAILURE_REASONS_STRUCT = ("invalid_candidate", "invalid_vhh", "scorer_failed", "timeout")
+
+_NEUTRAL_METADATA_KEYS = (
+    "target_group_id",
+    "split",
+    "task_digest",
+    "candidate_format",
+    "verifier_entrypoint",
+    "asset_relpath",
+    "model_revision",
+    "failure_reasons",
+    "scientific_status",
+    "homology_cluster_id",
+    "public_policy_version",
+    "verifier_image_id",
+    "antigen_def_sha256",
+)
+
+_FORWARDED_CONSTRAINT_KEYS = (
+    "max_cysteine",
+    "max_aromatic",
+    "max_hydrophobic_run",
+    "net_charge_range",
+    "forbid_regex",
+    "hydrophobic_residues",
+    "aromatic_residues",
+)
+
+
+def _validate_task_id(raw_id: Any, *, label: str = "task_id") -> str:
+    if not isinstance(raw_id, str) or not raw_id:
+        raise ValueError(f"invalid {label}: {raw_id!r}")
+    if raw_id != raw_id.strip():
+        raise ValueError(f"{label} must not contain leading or trailing whitespace: {raw_id!r}")
+    if "\x00" in raw_id or "/" in raw_id or "\\" in raw_id or raw_id in (".", ".."):
+        raise ValueError(f"{label} must be a single path component: {raw_id!r}")
+    if Path(raw_id).name != raw_id:
+        raise ValueError(f"{label} must be a single path component: {raw_id!r}")
+    if _SAFE_TASK_ID_RE.fullmatch(raw_id) is None:
+        raise ValueError(
+            f"{label} must start with an ASCII alphanumeric character and contain only "
+            f"[A-Za-z0-9._-]: {raw_id!r}"
+        )
+    if raw_id.lower() in _RESERVED_TASK_IDS:
+        raise ValueError(f"{label} collides with reserved manifest filename: {raw_id!r}")
+    return raw_id
+
+
+@contextlib.contextmanager
+def _lock_out_dir(out_root: Path):
+    """Serialize validation and publication into ``out_root`` across threads and processes."""
+    if out_root.is_symlink():
+        raise ValueError(f"symlink forbidden for output directory: {out_root}")
+    out_root.mkdir(parents=True, exist_ok=True)
+    resolved = out_root.resolve()
+    with _OUT_DIR_LOCKS_GUARD:
+        tlock = _OUT_DIR_LOCKS.setdefault(resolved, threading.Lock())
+    with tlock:
+        lock_path = resolved / ".import.lock"
+        if lock_path.is_symlink():
+            raise ValueError(f"symlink forbidden for import lock file: {lock_path}")
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(lock_path, flags, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+
+
+def _assert_replaceable_case_dir(case_dir: Path, resolved_task_id: str) -> None:
+    """Refuse to replace non-managed directories or directories holding extra user files."""
+    if not case_dir.exists():
+        return
+    if case_dir.is_symlink() or not case_dir.is_dir():
+        raise ValueError(f"refusing to overwrite non-directory or symlink destination: {case_dir}")
+    entries = {p.name for p in case_dir.iterdir()}
+    unexpected = sorted(entries - {"case.yaml", "public", "verifier"})
+    if unexpected:
+        raise ValueError(
+            f"refusing to overwrite destination {case_dir} containing unrecognized entries: {unexpected}"
+        )
+    cy = case_dir / "case.yaml"
+    if not cy.is_file() or cy.is_symlink():
+        raise ValueError(f"refusing to overwrite non-managed directory without case.yaml: {case_dir}")
+    try:
+        doc = yaml.safe_load(cy.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"refusing to overwrite directory with unreadable case.yaml: {case_dir}") from exc
+    meta = doc.get("metadata") if isinstance(doc, dict) else None
+    if (
+        not isinstance(doc, dict)
+        or doc.get("backend") != "discovery_bench"
+        or doc.get("case_id") != resolved_task_id.lower()
+        or not isinstance(meta, dict)
+        or meta.get("task_id") != resolved_task_id
+    ):
+        raise ValueError(
+            f"refusing to overwrite non-managed directory {case_dir} "
+            f"(expected discovery_bench case_id={resolved_task_id.lower()!r}, metadata.task_id={resolved_task_id!r})"
+        )
+    ver_dir = case_dir / "verifier"
+    if ver_dir.exists():
+        if ver_dir.is_symlink() or not ver_dir.is_dir():
+            raise ValueError(f"symlink or non-directory forbidden in destination verifier dir: {ver_dir}")
+        ver_entries = {p.name for p in ver_dir.iterdir()}
+        extra_ver = sorted(ver_entries - {"task_spec.json"})
+        if extra_ver:
+            raise ValueError(
+                f"refusing to overwrite destination {ver_dir} containing unrecognized entries: {extra_ver}"
+            )
+        ver_spec = ver_dir / "task_spec.json"
+        if not ver_spec.exists() or ver_spec.is_symlink() or not ver_spec.is_file():
+            raise ValueError(f"refusing to overwrite destination with missing or non-file verifier spec: {ver_spec}")
+    pub_dir = case_dir / "public"
+    if pub_dir.exists():
+        if pub_dir.is_symlink() or not pub_dir.is_dir():
+            raise ValueError(f"refusing to overwrite non-directory destination public entry: {pub_dir}")
+        _assert_no_symlink_tree(pub_dir, label="destination public directory")
+        pub_doc = doc.get("public")
+        declared_files = pub_doc.get("files") if isinstance(pub_doc, dict) else None
+        if not isinstance(declared_files, list) or not all(isinstance(f, str) for f in declared_files):
+            raise ValueError(
+                f"refusing to overwrite destination {case_dir} with invalid public.files metadata"
+            )
+        normalized_declared: list[str] = []
+        for raw_f in declared_files:
+            fp = Path(raw_f)
+            if not raw_f or fp.is_absolute() or ".." in fp.parts:
+                raise ValueError(
+                    f"refusing to overwrite destination {case_dir} with unsafe public.files entry: {raw_f!r}"
+                )
+            normalized_declared.append(fp.as_posix())
+        expected_files = {"task.md"} | set(normalized_declared)
+        expected_dirs: set[str] = set()
+        for rel_str in expected_files:
+            parent = Path(rel_str).parent
+            while parent != parent.parent and str(parent) not in ("", "."):
+                expected_dirs.add(parent.as_posix())
+                parent = parent.parent
+        for item in pub_dir.rglob("*"):
+            rel_posix = item.relative_to(pub_dir).as_posix()
+            if item.is_dir():
+                if rel_posix not in expected_dirs:
+                    raise ValueError(
+                        f"refusing to overwrite destination {pub_dir} containing unrecognized directory: {rel_posix!r}"
+                    )
+            elif rel_posix not in expected_files:
+                raise ValueError(
+                    f"refusing to overwrite destination {pub_dir} containing unrecognized file: {rel_posix!r}"
+                )
+
+
+def _assert_no_symlink_chain(path: Path, root: Path, *, label: str) -> Path:
+    """Verify no component below ``root`` leading to ``path`` is a symlink and check containment."""
+    try:
+        rel = path.relative_to(root)
+    except ValueError as exc:
+        raise ValueError(f"{label} escapes root {root}: {path}") from exc
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f"symlink forbidden for {label}: {cur}")
+    root_resolved = root.resolve()
+    path_resolved = path.resolve()
+    if not path_resolved.is_relative_to(root_resolved):
+        raise ValueError(f"{label} escapes root {root_resolved}: {path_resolved}")
+    return path_resolved
+
+
+def _resolve_contained_relpath(root: Path, raw_rel: Any, *, label: str) -> Path:
+    """Resolve a relative POSIX path strictly within ``root`` with zero symlinks."""
+    if not isinstance(raw_rel, str) or not raw_rel.strip():
+        raise ValueError(f"invalid {label}: {raw_rel!r}")
+    text = raw_rel.strip()
+    if "\x00" in text or "\\" in text or text.startswith("/"):
+        raise ValueError(f"{label} must be a safe relative path: {raw_rel!r}")
+    rel = Path(text)
+    if rel.is_absolute() or ".." in rel.parts or not rel.parts or rel.parts == (".",):
+        raise ValueError(f"{label} must be a safe relative path: {raw_rel!r}")
+    root_resolved = root.expanduser().resolve()
+    return _assert_no_symlink_chain(root_resolved / rel, root_resolved, label=label)
+
+
+def _assert_no_symlink_tree(root: Path, *, label: str) -> None:
+    if root.is_symlink():
+        raise ValueError(f"symlink forbidden for {label}: {root}")
+    for item in root.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(f"symlink forbidden for {label}: {item}")
+
+
+def _validate_declared_task_id(task_spec: dict[str, Any], tid: str) -> None:
+    declared_id = task_spec.get("task_id")
+    if not isinstance(declared_id, str) or not declared_id:
+        raise ValueError(f"missing or invalid task_spec.task_id for task directory {tid!r}")
+    if declared_id != tid:
+        raise ValueError(f"task_spec.task_id {declared_id!r} does not match task directory {tid!r}")
+
+
+def _load_json(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"expected JSON object in {path}")
+    return data
+
+
+def _load_catalog(suite_dir: Path) -> dict[str, dict[str, Any]]:
+    catalog_path = suite_dir / "catalog.jsonl"
+    _assert_no_symlink_chain(catalog_path, suite_dir, label="Harbor catalog.jsonl")
+    if not catalog_path.is_file():
+        return {}
+    rows: dict[str, dict[str, Any]] = {}
+    for line in catalog_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if isinstance(row, dict) and row.get("task_id") is not None:
+            tid = _validate_task_id(row["task_id"], label="catalog task_id")
+            if tid in rows:
+                raise ValueError(f"duplicate task_id {tid!r} in {catalog_path}")
+            rows[tid] = row
+    return rows
+
+
+def _load_manifest(suite_dir: Path) -> dict[str, Any]:
+    manifest_path = suite_dir / "MANIFEST.json"
+    _assert_no_symlink_chain(manifest_path, suite_dir, label="Harbor MANIFEST.json")
+    if not manifest_path.is_file():
+        return {}
+    try:
+        return _load_json(manifest_path)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"invalid MANIFEST.json in {suite_dir}: {exc}") from exc
+
+
+def _first_non_null(*values: Any) -> Any:
+    for value in values:
+        if value is not None:
+            return value
+    return None
+
+
+def _first_non_empty(*values: Any) -> Any:
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return value
+    return None
+
+
+def _normalize_optional_int(value: Any, *, field: str) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"invalid boolean value for {field}: {value!r}")
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"invalid integer value for {field}: {value!r}") from exc
+    if isinstance(value, float) and float(parsed) != value:
+        raise ValueError(f"non-integer float for {field}: {value!r}")
+    return parsed
+
+
+def _normalize_scientific_status(raw: Any, *, task_id: str, source: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"invalid scientific_status {raw!r} for task {task_id!r} in {source}")
+    norm = raw.strip().lower()
+    if norm not in VALID_SCIENTIFIC_STATUSES:
+        raise ValueError(
+            f"unknown scientific_status {raw!r} for task {task_id!r} in {source} "
+            f"(expected one of {sorted(VALID_SCIENTIFIC_STATUSES)})"
+        )
+    return norm
+
+
+def _resolve_consistent_field(
+    *,
+    task_id: str,
+    field_name: str,
+    values: list[tuple[str, Any]],
+    lower: bool = True,
+    reject_empty: bool = False,
+) -> str | None:
+    resolved: dict[str, tuple[str, list[str]]] = {}
+    empty_sources: list[str] = []
+    for source, raw in values:
+        if raw is None:
+            continue
+        text = str(raw).strip()
+        if not text:
+            empty_sources.append(source)
+            continue
+        key = text.lower()
+        val = key if lower else text
+        if key not in resolved:
+            resolved[key] = (val, [source])
+        else:
+            resolved[key][1].append(source)
+    if reject_empty and empty_sources and resolved:
+        raise ValueError(
+            f"inconsistent {field_name} for task {task_id!r}: empty value in {'/'.join(empty_sources)}"
+        )
+    if len(resolved) > 1:
+        detail = ", ".join(f"{val!r} ({'/'.join(srcs)})" for val, srcs in sorted(resolved.values()))
+        raise ValueError(f"inconsistent {field_name} for task {task_id!r}: {detail}")
+    if not resolved:
+        return None
+    return next(iter(resolved.values()))[0]
+
+
+def _resolve_esmfold_mount(models_root: Path) -> Path:
+    resolved = models_root.expanduser().resolve()
+    if (resolved / "esmfold2").is_dir():
+        return (resolved / "esmfold2").resolve()
+    if resolved.name == "esmfold2":
+        return resolved
+    return (resolved / "esmfold2").resolve()
+
+
+def _dedupe_str_list(items: list[str] | tuple[str, ...]) -> list[str]:
+    out: list[str] = []
+    for item in items:
+        s = str(item)
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _detect_public_policy_version(
+    manifest: dict[str, Any],
+    catalog_row: dict[str, Any],
+    task_spec: dict[str, Any],
+    public_spec: dict[str, Any],
+) -> int | None:
+    raw = _first_non_null(
+        manifest.get("public_policy_version"),
+        catalog_row.get("public_policy_version"),
+        task_spec.get("public_policy_version"),
+        public_spec.get("public_policy_version"),
+    )
+    return _normalize_optional_int(raw, field="public_policy_version")
+
+
+def _parse_reward_contract(scoring_profile: dict[str, Any]) -> tuple[int, float]:
+    raw_ver = scoring_profile.get("reward_contract_version")
+    ver = 1 if raw_ver is None else _normalize_optional_int(raw_ver, field="reward_contract_version")
+    if ver not in (1, 2):
+        raise ValueError(f"unsupported reward_contract_version: {raw_ver!r} (expected 1 or 2)")
+    if ver == 2:
+        raw_inv = scoring_profile.get("invalid_reward", -0.25)
+        if isinstance(raw_inv, bool) or not isinstance(raw_inv, (int, float)) or not math.isfinite(float(raw_inv)):
+            raise ValueError(f"invalid v2 invalid_reward: {raw_inv!r}")
+        return 2, float(raw_inv)
+    return 1, 0.0
+
+
+def _copy_public_payload(
+    payload_dir: Path,
+    public_dir: Path,
+    *,
+    task_dir: Path,
+    policy_version: int | None = None,
+    declared_public_files: Any = _UNSET,
+) -> list[str]:
+    _assert_no_symlink_chain(payload_dir, task_dir, label="Harbor public payload directory")
+    if not payload_dir.is_dir():
+        raise FileNotFoundError(f"missing Harbor payload directory: {payload_dir}")
+    forbid_tools_md = policy_version is not None and policy_version >= 5
+    copied: list[str] = []
+
+    if declared_public_files is not _UNSET:
+        if not isinstance(declared_public_files, list) or not all(
+            isinstance(x, str) and x.strip() for x in declared_public_files
+        ):
+            raise ValueError(f"invalid public_spec.public_files: {declared_public_files!r}")
+        for raw_rel in _dedupe_str_list(declared_public_files):
+            src = _resolve_contained_relpath(payload_dir, raw_rel, label="declared public file")
+            rel = src.relative_to(payload_dir.resolve())
+            if any(part in FORBIDDEN_PUBLIC_NAMES for part in rel.parts):
+                raise ValueError(f"forbidden private file in declared public_files: {raw_rel!r}")
+            if forbid_tools_md and rel.name == "TOOLS.md":
+                raise ValueError(
+                    f"TOOLS.md is forbidden under public_policy_version={policy_version}: {raw_rel!r}"
+                )
+            if not src.is_file():
+                raise FileNotFoundError(f"declared public file missing from payload: {src}")
+            dst = public_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dst)
+            copied.append(rel.as_posix())
+        return sorted(copied)
+
+    for src in sorted(payload_dir.rglob("*")):
+        _assert_no_symlink_chain(src, payload_dir, label="Harbor public payload")
+        if src.is_dir():
+            continue
+        rel = src.relative_to(payload_dir)
+        if any(part in FORBIDDEN_PUBLIC_NAMES for part in rel.parts):
+            raise ValueError(f"forbidden private file in Harbor public payload: {src}")
+        if forbid_tools_md and src.name == "TOOLS.md":
+            raise ValueError(
+                f"TOOLS.md is forbidden under public_policy_version={policy_version}: {src}"
+            )
+        dst = public_dir / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        copied.append(rel.as_posix())
+    return sorted(copied)
+
+
+def _default_timeout_sec(
+    oracle_engine: str,
+    task_spec: dict[str, Any],
+    public_spec: dict[str, Any],
+) -> int:
+    if oracle_engine != "struct":
+        return 240
+    construct = task_spec.get("construct") or public_spec.get("construct") or {}
+    copies = int(construct.get("copies") or 1) if isinstance(construct, dict) else 1
+    is_multimer = copies > 1 or bool(task_spec.get("is_multimer"))
+    return 300 if is_multimer else 180
+
+
+def _load_existing_out_splits(
+    out_root: Path,
+    *,
+    exclude_task_ids: set[str],
+) -> dict[str, tuple[str, str]]:
+    """Read target_group_id -> split from existing imported cases under out_root."""
+    seen: dict[str, tuple[str, str]] = {}
+    if not out_root.is_dir():
+        return seen
+    exclude_exact = set(exclude_task_ids)
+    for child in sorted(out_root.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
+            continue
+        if child.name in exclude_exact:
+            continue
+        yaml_path = child / "case.yaml"
+        if yaml_path.is_symlink() or not yaml_path.is_file():
+            continue
+        try:
+            doc = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        if not isinstance(doc, dict):
+            continue
+        meta = doc.get("metadata")
+        if not isinstance(meta, dict):
+            continue
+        tid = str(meta.get("task_id") or yaml_path.parent.name)
+        group_id = meta.get("target_group_id")
+        split = meta.get("split")
+        if group_id is None or split is None:
+            continue
+        group_norm = str(group_id).strip().lower()
+        split_norm = str(split).strip().lower()
+        if not group_norm or split_norm not in ("train", "eval"):
+            continue
+        prev = seen.get(group_norm)
+        if prev is not None and prev[0] != split_norm:
+            raise ValueError(
+                f"existing cross-family train/eval split leakage for target_group_id={group_id!r}: "
+                f"{prev[1]} has split={prev[0]!r} while {tid} has split={split_norm!r}"
+            )
+        seen.setdefault(group_norm, (split_norm, tid))
+    return seen
+
+
+def _validate_entries_split_consistency(
+    entries: list[tuple[Path, str, dict[str, Any]]],
+    *,
+    out_dir: str | Path | None = None,
+) -> None:
+    """Enforce RFC §2.1: a target_group_id must never appear in both train and eval splits."""
+    out_root = Path(out_dir).expanduser().resolve() if out_dir is not None else None
+    exclude_ids = {tid for _, tid, _ in entries}
+    seen_splits: dict[str, tuple[str, str]] = (
+        _load_existing_out_splits(out_root, exclude_task_ids=exclude_ids)
+        if out_root is not None
+        else {}
+    )
+    for suite_root, raw_tid, cat_row in entries:
+        tid = _validate_task_id(raw_tid)
+        task_dir = suite_root / "tasks" / tid
+        _assert_no_symlink_chain(task_dir, suite_root, label="Harbor task directory")
+        task_spec_path = task_dir / "tests" / "verifier_env" / "task_spec.json"
+        _assert_no_symlink_chain(task_spec_path, suite_root, label="Harbor task_spec.json")
+        if not task_spec_path.is_file():
+            raise FileNotFoundError(f"missing Harbor task_spec.json: {task_spec_path}")
+        task_spec = _load_json(task_spec_path)
+        _validate_declared_task_id(task_spec, tid)
+        pub_path = task_dir / "environment" / "payload" / "public_spec.json"
+        _assert_no_symlink_chain(pub_path, suite_root, label="Harbor public_spec.json")
+        public_spec = _load_json(pub_path) if pub_path.is_file() else {}
+
+        group_id = _resolve_consistent_field(
+            task_id=tid,
+            field_name="target_group_id",
+            values=[
+                ("task_spec.json", task_spec.get("target_group_id")),
+                ("catalog.jsonl", cat_row.get("target_group_id")),
+                ("public_spec.json", public_spec.get("target_group_id")),
+            ],
+            lower=True,
+            reject_empty=True,
+        )
+        split_norm = _resolve_consistent_field(
+            task_id=tid,
+            field_name="split",
+            values=[
+                ("task_spec.json", task_spec.get("split")),
+                ("catalog.jsonl", cat_row.get("split")),
+                ("public_spec.json", public_spec.get("split")),
+            ],
+            lower=True,
+        )
+        if group_id is None or split_norm is None:
+            continue
+        if split_norm not in ("train", "eval"):
+            raise ValueError(f"invalid split {split_norm!r} for task {tid!r}")
+        prev = seen_splits.get(group_id)
+        if prev is not None and prev[0] != split_norm:
+            raise ValueError(
+                f"cross-family train/eval split leakage for target_group_id={group_id!r}: "
+                f"{prev[1]} has split={prev[0]!r} while {tid} has split={split_norm!r}"
+            )
+        seen_splits.setdefault(group_id, (split_norm, tid))
+
+
+def _validate_suite_split_consistency(
+    suite_root: Path,
+    selected: list[str],
+    catalog: dict[str, dict[str, Any]],
+    *,
+    out_dir: str | Path | None = None,
+) -> None:
+    entries = [(suite_root, tid, catalog.get(tid) or {}) for tid in selected]
+    _validate_entries_split_consistency(entries, out_dir=out_dir)
+
+
+def _extract_task_governance(
+    *,
+    task_id: str,
+    task_spec: dict[str, Any],
+    public_spec: dict[str, Any],
+    catalog_row: dict[str, Any],
+) -> tuple[str | None, str | None, bool]:
+    """Return ``(split_norm, scientific_status_norm, production_eligible)`` with fail-closed checks."""
+    split_norm = _resolve_consistent_field(
+        task_id=task_id,
+        field_name="split",
+        values=[
+            ("task_spec.json", task_spec.get("split")),
+            ("catalog.jsonl", catalog_row.get("split")),
+            ("public_spec.json", public_spec.get("split")),
+        ],
+        lower=True,
+    )
+    if split_norm is not None and split_norm not in ("train", "eval"):
+        raise ValueError(f"invalid split {split_norm!r} for task {task_id!r}")
+
+    sci_values: list[tuple[str, Any]] = []
+    for source, doc in (
+        ("task_spec.json", task_spec),
+        ("catalog.jsonl", catalog_row),
+        ("public_spec.json", public_spec),
+    ):
+        if "scientific_status" in doc and doc["scientific_status"] is not None:
+            sci_values.append(
+                (source, _normalize_scientific_status(doc["scientific_status"], task_id=task_id, source=source))
+            )
+    scientific_status = _resolve_consistent_field(
+        task_id=task_id,
+        field_name="scientific_status",
+        values=sci_values,
+        lower=True,
+    )
+
+    prod_sources: dict[bool, list[str]] = {}
+    for source, doc in (
+        ("task_spec.json", task_spec),
+        ("catalog.jsonl", catalog_row),
+        ("public_spec.json", public_spec),
+    ):
+        raw_prod = doc.get("production_eligible")
+        if raw_prod is None:
+            continue
+        if not isinstance(raw_prod, bool):
+            raise ValueError(
+                f"invalid production_eligible {raw_prod!r} for task {task_id!r} in {source}"
+            )
+        prod_sources.setdefault(raw_prod, []).append(source)
+    if len(prod_sources) > 1:
+        detail = ", ".join(f"{val!r} ({'/'.join(srcs)})" for val, srcs in sorted(prod_sources.items()))
+        raise ValueError(f"inconsistent production_eligible for task {task_id!r}: {detail}")
+    production_eligible = next(iter(prod_sources)) if prod_sources else True
+    return split_norm, scientific_status, production_eligible
+
+
+def _discover_suite_roots(
+    suite_root: Path,
+    *,
+    families: list[str] | tuple[str, ...] | None = None,
+) -> list[Path]:
+    """Return single-family suite root or discovered multi-family suite subdirectories."""
+    top_tasks = suite_root / "tasks"
+    if top_tasks.is_symlink():
+        raise ValueError(f"symlink forbidden for Harbor tasks directory: {top_tasks}")
+    if top_tasks.is_dir():
+        return [suite_root]
+
+    allowed_codes: set[str]
+    if families is not None:
+        allowed_codes = set()
+        for f in families:
+            code = _FAMILY_NAME_MAP.get(str(f).strip().lower())
+            if code is None:
+                raise ValueError(f"unknown family filter: {f!r}")
+            allowed_codes.add(code)
+    else:
+        allowed_codes = set(_DEFAULT_ALLOWED_FAMILIES)
+
+    discovered: list[Path] = []
+    seen: set[Path] = set()
+    candidate_names = list(_DEFAULT_FAMILY_SUBDIRS)
+    if families is not None:
+        for child in sorted(suite_root.iterdir()):
+            if child.is_dir() and child.name not in candidate_names:
+                candidate_names.append(child.name)
+
+    for name in candidate_names:
+        sub = suite_root / name
+        if sub.is_symlink():
+            raise ValueError(f"symlink forbidden for Harbor family subdirectory: {sub}")
+        if not sub.is_dir():
+            continue
+        tasks_sub = sub / "tasks"
+        if tasks_sub.is_symlink():
+            raise ValueError(f"symlink forbidden for Harbor tasks directory: {tasks_sub}")
+        if not tasks_sub.is_dir():
+            continue
+        code = _FAMILY_NAME_MAP.get(name.lower())
+        if code is None or code not in allowed_codes:
+            continue
+        resolved = _assert_no_symlink_chain(sub, suite_root, label="Harbor family subdirectory")
+        if resolved not in seen:
+            seen.add(resolved)
+            discovered.append(sub)
+
+    if not discovered:
+        raise FileNotFoundError(
+            f"missing Harbor tasks directory under {suite_root} "
+            "(expected tasks/ or family subdirectories such as absolut/, minibinder/, vhh/)"
+        )
+    return discovered
+
+
+def _check_case_id_collision(out_root: Path, resolved_task_id: str) -> None:
+    if not out_root.is_dir():
+        return
+    norm = resolved_task_id.lower()
+    for child in sorted(out_root.iterdir()):
+        if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
+            continue
+        if child.name == resolved_task_id:
+            continue
+        if child.name.lower() == norm:
+            raise ValueError(
+                f"normalized case_id collision {norm!r} between {child.name!r} and {resolved_task_id!r}"
+            )
+        cy = child / "case.yaml"
+        if cy.is_file() and not cy.is_symlink():
+            try:
+                doc = yaml.safe_load(cy.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                continue
+            if isinstance(doc, dict) and str(doc.get("case_id") or "").lower() == norm:
+                raise ValueError(
+                    f"normalized case_id collision {norm!r} between {child.name!r} and {resolved_task_id!r}"
+                )
+
+
+def _commit_staged_cases(
+    staged_cases: list[tuple[Path, Path]],
+    staged_manifests: list[tuple[Path, Path]] = (),
+) -> None:
+    case_backups: list[tuple[Path, Path]] = []
+    case_installed: list[Path] = []
+    manifest_backups: list[tuple[Path, Path]] = []
+    manifest_installed: list[Path] = []
+    remaining_case_stages = [s for s, _ in staged_cases]
+    remaining_manifest_stages = [s for s, _ in staged_manifests]
+    try:
+        for stage_dir, case_dir in staged_cases:
+            if case_dir.exists():
+                backup_dir = case_dir.parent / f".{case_dir.name}.bak-{uuid.uuid4().hex[:8]}"
+                case_dir.rename(backup_dir)
+                case_backups.append((case_dir, backup_dir))
+            stage_dir.rename(case_dir)
+            case_installed.append(case_dir)
+            remaining_case_stages.remove(stage_dir)
+        for stage_file, target_file in staged_manifests:
+            if target_file.is_symlink():
+                raise ValueError(f"symlink forbidden for manifest output: {target_file}")
+            if target_file.exists() and not target_file.is_file():
+                raise ValueError(f"non-file destination forbidden for manifest output: {target_file}")
+            if target_file.exists():
+                backup_file = target_file.parent / f".{target_file.name}.bak-{uuid.uuid4().hex[:8]}"
+                target_file.rename(backup_file)
+                manifest_backups.append((target_file, backup_file))
+            stage_file.rename(target_file)
+            manifest_installed.append(target_file)
+            remaining_manifest_stages.remove(stage_file)
+    except BaseException:
+        for target_file in reversed(manifest_installed):
+            with contextlib.suppress(OSError):
+                target_file.unlink()
+        for target_file, backup_file in reversed(manifest_backups):
+            with contextlib.suppress(OSError):
+                if backup_file.exists() and not target_file.exists():
+                    backup_file.rename(target_file)
+        for case_dir in reversed(case_installed):
+            shutil.rmtree(case_dir, ignore_errors=True)
+        for case_dir, backup_dir in reversed(case_backups):
+            with contextlib.suppress(OSError):
+                if backup_dir.exists() and not case_dir.exists():
+                    backup_dir.rename(case_dir)
+        for stage_file in remaining_manifest_stages:
+            with contextlib.suppress(OSError):
+                stage_file.unlink()
+        for stage_dir in remaining_case_stages:
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    for _, backup_file in manifest_backups:
+        with contextlib.suppress(OSError):
+            backup_file.unlink()
+    for _, backup_dir in case_backups:
+        shutil.rmtree(backup_dir, ignore_errors=True)
+
+
+def _prepare_and_stage_task(
+    suite_dir: str | Path,
+    task_id: str,
+    out_dir: str | Path,
+    *,
+    assets_root: str | Path,
+    models_root: str | Path | None = None,
+    gpu: int | str | None = None,
+    rounds: int = 10,
+    leaves: int = 4,
+    submit_max: int = 32,
+    pool_size: int = 128,
+    selector_k: int = 32,
+    selector_beta: float = 2.0,
+    selector_seed: int = 0,
+    agent_image: str | None = None,
+    catalog_row: dict[str, Any] | None = None,
+    manifest: dict[str, Any] | None = None,
+    include_non_production: bool = False,
+    skip_split_check: bool = False,
+    skip_collision_check: bool = False,
+) -> tuple[Path, Path]:
+    """Validate everything, stage into a sibling directory, and return ``(stage_dir, case_dir)``."""
+    safe_task_id = _validate_task_id(task_id)
+    suite_root = Path(suite_dir).expanduser().resolve()
+    task_dir = suite_root / "tasks" / safe_task_id
+    _assert_no_symlink_chain(task_dir, suite_root, label="Harbor task directory")
+    instruction_src = task_dir / "instruction.md"
+    payload_dir = task_dir / "environment" / "payload"
+    task_spec_src = task_dir / "tests" / "verifier_env" / "task_spec.json"
+
+    _assert_no_symlink_chain(instruction_src, suite_root, label="Harbor instruction.md")
+    _assert_no_symlink_chain(task_spec_src, suite_root, label="Harbor task_spec.json")
+    _assert_no_symlink_chain(payload_dir, suite_root, label="Harbor payload directory")
+    if not instruction_src.is_file():
+        raise FileNotFoundError(f"missing Harbor instruction.md: {instruction_src}")
+    if not task_spec_src.is_file():
+        raise FileNotFoundError(f"missing Harbor task_spec.json: {task_spec_src}")
+
+    task_spec = _load_json(task_spec_src)
+    _validate_declared_task_id(task_spec, safe_task_id)
+    public_spec_path = payload_dir / "public_spec.json"
+    _assert_no_symlink_chain(public_spec_path, suite_root, label="Harbor public_spec.json")
+    public_spec = _load_json(public_spec_path) if public_spec_path.is_file() else {}
+    if catalog_row is None:
+        catalog_row = _load_catalog(suite_root).get(safe_task_id) or {}
+    if manifest is None:
+        manifest = _load_manifest(suite_root)
+
+    resolved_task_id = safe_task_id
+    if not skip_split_check:
+        _validate_suite_split_consistency(
+            suite_root,
+            [safe_task_id],
+            {safe_task_id: catalog_row},
+            out_dir=out_dir,
+        )
+
+    split_norm, scientific_status, production_eligible = _extract_task_governance(
+        task_id=resolved_task_id,
+        task_spec=task_spec,
+        public_spec=public_spec,
+        catalog_row=catalog_row,
+    )
+    if not production_eligible and not include_non_production:
+        raise ValueError(
+            f"task {resolved_task_id!r} has production_eligible=False; "
+            "pass include_non_production=True to import"
+        )
+
+    policy_version = _detect_public_policy_version(manifest, catalog_row, task_spec, public_spec)
+
+    task_family = str(
+        _first_non_empty(
+            task_spec.get("task_family"),
+            public_spec.get("task_family"),
+            catalog_row.get("task_family"),
+            resolved_task_id[:1],
+        )
+    ).upper()
+    oracle_engine = str(
+        _first_non_null(
+            task_spec.get("oracle_engine"),
+            public_spec.get("oracle_engine"),
+            catalog_row.get("oracle_engine"),
+            "struct" if task_family in ("M", "V") else "absolut",
+        )
+    ).lower()
+
+    scoring_profile = task_spec.get("scoring_profile") or {}
+    if not isinstance(scoring_profile, dict):
+        raise ValueError(f"invalid scoring_profile for task {resolved_task_id!r}")
+    reward_contract_version, invalid_reward = _parse_reward_contract(scoring_profile)
+
+    metric = str(_first_non_null(scoring_profile.get("metric"), public_spec.get("objective"), "objective"))
+    default_direction = (
+        "maximize"
+        if reward_contract_version == 2 or oracle_engine != "absolut"
+        else "minimize"
+    )
+    direction = str(
+        _first_non_null(
+            scoring_profile.get("direction"),
+            public_spec.get("direction"),
+            default_direction,
+        )
+    )
+    if direction not in ("minimize", "maximize"):
+        raise ValueError(f"invalid objective direction {direction!r} for task {resolved_task_id!r}")
+    if reward_contract_version == 2 and direction != "maximize":
+        raise ValueError(
+            f"reward_contract_version=2 requires direction='maximize', got {direction!r} for {resolved_task_id!r}"
+        )
+
+    candidate_format = str(
+        _first_non_null(
+            task_spec.get("candidate_format"),
+            public_spec.get("candidate_format"),
+            "json",
+        )
+    )
+    candidate_key = str(
+        _first_non_null(
+            task_spec.get("candidate_key"),
+            public_spec.get("candidate_key"),
+            "cdrh3" if task_family == "A" else "sequence",
+        )
+    )
+    max_bytes = int(_first_non_null(task_spec.get("max_bytes"), public_spec.get("max_bytes"), 16384))
+    constraints = dict(task_spec.get("constraints") or public_spec.get("constraints") or {})
+
+    raw_failure_reasons = _first_non_null(
+        scoring_profile.get("failure_reasons"),
+        task_spec.get("failure_reasons"),
+        public_spec.get("failure_reasons"),
+    )
+    if isinstance(raw_failure_reasons, list) and raw_failure_reasons:
+        failure_reasons = _dedupe_str_list(raw_failure_reasons)
+    elif oracle_engine == "struct" or task_family == "V" or task_spec.get("vhh_check"):
+        failure_reasons = list(_DEFAULT_FAILURE_REASONS_STRUCT)
+    else:
+        failure_reasons = list(_DEFAULT_FAILURE_REASONS_A)
+    for required_reason in ("invalid_candidate", "scorer_failed", "timeout"):
+        if required_reason not in failure_reasons:
+            failure_reasons.append(required_reason)
+
+    raw_public_fields = scoring_profile.get("public_fields")
+    metric_keys = _dedupe_str_list(raw_public_fields) if isinstance(raw_public_fields, list) else [metric]
+    if metric not in metric_keys:
+        metric_keys.insert(0, metric)
+
+    raw_entrypoint = task_spec.get("verifier_entrypoint")
+    if isinstance(raw_entrypoint, list) and raw_entrypoint and all(isinstance(x, str) for x in raw_entrypoint):
+        verifier_entrypoint = list(raw_entrypoint)
+    elif oracle_engine == "struct":
+        verifier_entrypoint = ["python3", "/opt/bench/grade_struct.py"]
+    else:
+        verifier_entrypoint = ["python3", "/opt/bench/ldm_grade.py"]
+
+    asset_relpath = task_spec.get("asset_relpath")
+    if not asset_relpath:
+        if oracle_engine == "struct" and task_spec.get("target_id"):
+            asset_relpath = f"struct/{task_spec['target_id']}"
+        elif task_spec.get("antigen_id"):
+            asset_relpath = f"absolut/{task_spec['antigen_id']}"
+        else:
+            raise ValueError(f"cannot determine asset_relpath for task {resolved_task_id!r}")
+    asset_relpath = str(asset_relpath)
+
+    out_root = Path(out_dir).expanduser().resolve()
+    case_dir = out_root / resolved_task_id
+    _assert_no_symlink_chain(case_dir, out_root, label="destination case directory")
+    if not skip_collision_check:
+        _check_case_id_collision(out_root, resolved_task_id)
+    dest_public_dir = case_dir / "public"
+    dest_verifier_dir = case_dir / "verifier"
+    if dest_public_dir.is_symlink():
+        raise ValueError(f"symlink forbidden in destination public directory: {dest_public_dir}")
+    if dest_verifier_dir.is_symlink():
+        raise ValueError(f"symlink forbidden in destination verifier directory: {dest_verifier_dir}")
+    if (case_dir / "case.yaml").is_symlink():
+        raise ValueError(f"symlink forbidden in destination case.yaml: {case_dir / 'case.yaml'}")
+    if (dest_verifier_dir / "task_spec.json").is_symlink():
+        raise ValueError(f"symlink forbidden in destination task_spec.json: {dest_verifier_dir / 'task_spec.json'}")
+    if dest_public_dir.exists():
+        _assert_no_symlink_tree(dest_public_dir, label="destination public directory")
+    _assert_replaceable_case_dir(case_dir, resolved_task_id)
+
+    declared_public_files = public_spec["public_files"] if "public_files" in public_spec else _UNSET
+    # Pre-validate declared_public_files and payload symlinks before creating staging dirs.
+    if declared_public_files is not _UNSET:
+        if not isinstance(declared_public_files, list) or not all(
+            isinstance(x, str) and x.strip() for x in declared_public_files
+        ):
+            raise ValueError(f"invalid public_spec.public_files: {declared_public_files!r}")
+
+    assets_root_path = Path(assets_root).expanduser().resolve()
+    resolved_asset_path = _resolve_contained_relpath(
+        assets_root_path,
+        asset_relpath,
+        label=f"asset_relpath for task {resolved_task_id!r}",
+    )
+    final_task_spec_path = dest_verifier_dir / "task_spec.json"
+    static_ro_mounts: list[dict[str, str]] = [
+        {"source": str(resolved_asset_path), "target": "/assets/current"},
+        {"source": str(final_task_spec_path.resolve()), "target": "/verifier/task_spec.json"},
+    ]
+    if oracle_engine == "struct" and models_root is not None:
+        static_ro_mounts.append({
+            "source": str(_resolve_esmfold_mount(Path(models_root))),
+            "target": "/models/esmfold2",
+        })
+
+    raw_timeout = task_spec.get("timeout_sec")
+    timeout_sec = (
+        int(math.ceil(float(raw_timeout)))
+        if raw_timeout is not None
+        else _default_timeout_sec(oracle_engine, task_spec, public_spec)
+    )
+    scorer_cfg: dict[str, Any] = {
+        "argv": [
+            *verifier_entrypoint,
+            "--task-spec",
+            "/verifier/task_spec.json",
+            "--asset-dir",
+            "/assets/current",
+            "--candidate",
+            "{candidate}",
+            "--report",
+            "{report}",
+        ],
+        "static_ro_mounts": static_ro_mounts,
+        "infra_exit_codes": [2],
+        "timeout_sec": timeout_sec,
+        "threads": int(task_spec.get("cpus") or (8 if oracle_engine == "struct" else 2)),
+        "memory_gb": int(task_spec.get("memory_gb") or (48 if oracle_engine == "struct" else 8)),
+        "pids_limit": int(task_spec.get("pids_limit") or (512 if oracle_engine == "struct" else 128)),
+    }
+    if oracle_engine == "struct":
+        scorer_cfg["tmpfs_mb"] = 4096
+        scorer_cfg["tmpfs_exec"] = True
+
+    raw_gpus = task_spec.get("gpus")
+    task_gpus = int(raw_gpus) if raw_gpus is not None else (1 if oracle_engine == "struct" else 0)
+    if task_gpus > 0 and gpu is not None and gpu is not False and gpu != 0:
+        scorer_cfg["gpu"] = gpu
+
+    is_variable_length = (
+        oracle_engine == "struct"
+        or task_family in ("M", "V")
+        or ("min_length" in constraints and "max_length" in constraints and "length" not in constraints)
+    )
+    if is_variable_length:
+        min_length = int(constraints.get("min_length", 100 if task_family == "V" else 40))
+        max_length = int(constraints.get("max_length", 150 if task_family == "V" else 100))
+        enc_params: dict[str, Any] = {
+            "mode": "variable_length",
+            "seq_key": candidate_key,
+            "min_length": min_length,
+            "max_length": max_length,
+        }
+        for ckey in _FORWARDED_CONSTRAINT_KEYS:
+            if ckey in constraints and constraints[ckey] is not None:
+                enc_params[ckey] = constraints[ckey]
+        bo_cfg: dict[str, Any] = {
+            "encoder": {
+                "name": "ProteinSequenceEncoder",
+                "version": f"bio-harbor-{task_family.lower()}-varlen-v1",
+                "params": enc_params,
+            },
+            "gp": {
+                "kernel": "matern52",
+                "feature_scale_floor": 0.2,
+                "min_fit": 2,
+            },
+            "selector": {
+                "name": "ucb_kb",
+                "beta": float(selector_beta),
+                "pool_size": int(pool_size),
+                "k": int(selector_k),
+                "seed": int(selector_seed),
+            },
+        }
+    else:
+        fixed_length = int(constraints.get("length", 11))
+        enc_params: dict[str, Any] = {
+            "mode": "fixed",
+            "seq_key": candidate_key,
+            "length": fixed_length,
+        }
+        for ckey in _FORWARDED_CONSTRAINT_KEYS:
+            if ckey in constraints and constraints[ckey] is not None:
+                enc_params[ckey] = constraints[ckey]
+        bo_cfg = {
+            "encoder": {
+                "name": "ProteinSequenceEncoder",
+                "version": f"bio-harbor-{task_family.lower()}-{candidate_key}-{fixed_length}-v1",
+                "params": enc_params,
+            },
+            "gp": {
+                "kernel": "additive_cat_matern52",
+                "feature_scale_floor": 0.2,
+                "min_fit": 2,
+            },
+            "selector": {
+                "name": "ucb_kb",
+                "beta": float(selector_beta),
+                "pool_size": int(pool_size),
+                "k": int(selector_k),
+                "seed": int(selector_seed),
+            },
+        }
+
+    target_group_id = _resolve_consistent_field(
+        task_id=resolved_task_id,
+        field_name="target_group_id",
+        values=[
+            ("task_spec.json", task_spec.get("target_group_id")),
+            ("catalog.jsonl", catalog_row.get("target_group_id")),
+            ("public_spec.json", public_spec.get("target_group_id")),
+        ],
+        lower=False,
+        reject_empty=True,
+    )
+    metadata: dict[str, Any] = {
+        "task_id": resolved_task_id,
+        "task_family": task_family,
+        "oracle_engine": oracle_engine,
+        "candidate_format": candidate_format,
+        "verifier_entrypoint": verifier_entrypoint,
+        "asset_relpath": asset_relpath,
+        "failure_reasons": list(failure_reasons),
+        "reward_contract_version": reward_contract_version,
+    }
+    if target_group_id is not None:
+        metadata["target_group_id"] = target_group_id
+    if task_family == "V" or task_spec.get("vhh_check"):
+        metadata["scaffold"] = "vhh"
+    if reward_contract_version == 2:
+        metadata["invalid_reward"] = invalid_reward
+    if split_norm is not None:
+        metadata["split"] = split_norm
+    if scientific_status is not None:
+        metadata["scientific_status"] = scientific_status
+    if policy_version is not None:
+        metadata["public_policy_version"] = policy_version
+    if not production_eligible:
+        metadata["production_eligible"] = False
+    for key in _NEUTRAL_METADATA_KEYS:
+        if key in metadata:
+            continue
+        val = _first_non_empty(task_spec.get(key), catalog_row.get(key), public_spec.get(key))
+        if val is not None:
+            metadata[key] = val
+    for extra_key in ("asset_id", "target_id", "antigen_id", "verification_level"):
+        val = _first_non_empty(task_spec.get(extra_key), catalog_row.get(extra_key), public_spec.get(extra_key))
+        if val is not None:
+            metadata[extra_key] = val
+
+    verifier_image = str(
+        _first_non_empty(
+            task_spec.get("verifier_image"),
+            catalog_row.get("verifier_image"),
+            "bio-verifier-struct:v1" if oracle_engine == "struct" else "bio-verifier-absolut:v1",
+        )
+    ).strip()
+    resolved_agent_image = (
+        str(agent_image).strip()
+        if agent_image is not None and str(agent_image).strip()
+        else str(
+            _first_non_empty(
+                task_spec.get("agent_image"),
+                catalog_row.get("agent_image"),
+                "bio-agent:v1",
+            )
+        ).strip()
+    )
+    if not verifier_image or not resolved_agent_image:
+        raise ValueError(f"agent and verifier images must be non-empty for task {resolved_task_id!r}")
+    if resolved_agent_image == verifier_image:
+        raise ValueError(
+            f"agent image must be distinct from verifier image for task {resolved_task_id!r}: "
+            f"{resolved_agent_image!r}"
+        )
+
+    out_root.mkdir(parents=True, exist_ok=True)
+    stage_dir = out_root / f".{resolved_task_id}.stage-{uuid.uuid4().hex[:8]}"
+    stage_public_dir = stage_dir / "public"
+    stage_verifier_dir = stage_dir / "verifier"
+    try:
+        stage_public_dir.mkdir(parents=True, exist_ok=False)
+        stage_verifier_dir.mkdir(parents=True, exist_ok=False)
+        shutil.copyfile(instruction_src, stage_public_dir / "task.md")
+        public_files = _copy_public_payload(
+            payload_dir,
+            stage_public_dir,
+            task_dir=task_dir,
+            policy_version=policy_version,
+            declared_public_files=declared_public_files,
+        )
+        stage_task_spec_path = stage_verifier_dir / "task_spec.json"
+        shutil.copyfile(task_spec_src, stage_task_spec_path)
+        try:
+            stage_task_spec_path.chmod(0o644)
+        except OSError:
+            pass
+        for d in (stage_dir, stage_public_dir, stage_verifier_dir):
+            try:
+                d.chmod(0o755)
+            except OSError:
+                pass
+        for pub_item in stage_public_dir.rglob("*"):
+            try:
+                pub_item.chmod(0o755 if pub_item.is_dir() else 0o644)
+            except OSError:
+                pass
+
+        case_doc: dict[str, Any] = {
+            "case_id": resolved_task_id.lower(),
+            "version": str(_first_non_null(task_spec.get("template_version"), "1")),
+            "backend": "discovery_bench",
+            "metric": metric,
+            "direction": direction,
+            "candidate": {
+                "format": candidate_format,
+                "suffixes": [".json"],
+                "max_bytes": max_bytes,
+                "submit_max": int(submit_max),
+            },
+            "images": {
+                "scorer": verifier_image,
+                "agent": resolved_agent_image,
+            },
+            "scorer": scorer_cfg,
+            "bo": bo_cfg,
+            "reward": {"utility": "improvement_over_incumbent"},
+            "public": {
+                "instruction": "public/task.md",
+                "files": public_files,
+                "metric_keys": metric_keys,
+                "failure_reasons": failure_reasons,
+            },
+            "campaign": {
+                "rounds": int(rounds),
+                "leaves": int(leaves),
+            },
+            "metadata": metadata,
+        }
+
+        case_yaml_path = stage_dir / "case.yaml"
+        case_yaml_path.write_text(
+            yaml.safe_dump(case_doc, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+        )
+        try:
+            case_yaml_path.chmod(0o644)
+        except OSError:
+            pass
+        # Validate the staged case YAML against CaseConfig invariants before replacing any live case.
+        CaseConfig.load(stage_dir, m=1)
+    except Exception:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        raise
+    return stage_dir, case_dir
+
+
+def import_bio_harbor_task(
+    suite_dir: str | Path,
+    task_id: str,
+    out_dir: str | Path,
+    *,
+    assets_root: str | Path,
+    models_root: str | Path | None = None,
+    gpu: int | str | None = None,
+    rounds: int = 10,
+    leaves: int = 4,
+    submit_max: int = 32,
+    pool_size: int = 128,
+    selector_k: int = 32,
+    selector_beta: float = 2.0,
+    selector_seed: int = 0,
+    agent_image: str | None = None,
+    catalog_row: dict[str, Any] | None = None,
+    manifest: dict[str, Any] | None = None,
+    include_non_production: bool = False,
+    skip_split_check: bool = False,
+) -> Path:
+    """Import one Bio-Harbor task atomically into an LDM-RL ``discovery_bench`` case directory."""
+    out_root = Path(out_dir).expanduser().resolve()
+    with _lock_out_dir(out_root):
+        stage_dir, case_dir = _prepare_and_stage_task(
+            suite_dir,
+            task_id,
+            out_root,
+            assets_root=assets_root,
+            models_root=models_root,
+            gpu=gpu,
+            rounds=rounds,
+            leaves=leaves,
+            submit_max=submit_max,
+            pool_size=pool_size,
+            selector_k=selector_k,
+            selector_beta=selector_beta,
+            selector_seed=selector_seed,
+            agent_image=agent_image,
+            catalog_row=catalog_row,
+            manifest=manifest,
+            include_non_production=include_non_production,
+            skip_split_check=skip_split_check,
+        )
+        staged_manifests: list[tuple[Path, Path]] = []
+        try:
+            if _has_existing_manifests(out_root):
+                staged_manifests = _stage_suite_manifests(out_root, [(stage_dir, case_dir)])
+        except Exception:
+            for stage_file, _ in staged_manifests:
+                with contextlib.suppress(OSError):
+                    stage_file.unlink()
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            raise
+        _commit_staged_cases([(stage_dir, case_dir)], staged_manifests)
+    return case_dir
+
+
+def _has_existing_manifests(out_root: Path) -> bool:
+    if not out_root.is_dir():
+        return False
+    return any((out_root / fname).exists() or (out_root / fname).is_symlink() for fname in _MANIFEST_FILENAMES)
+
+
+def _stage_suite_manifests(
+    out_root: Path,
+    staged_cases: list[tuple[Path, Path]],
+) -> list[tuple[Path, Path]]:
+    all_lines: list[str] = []
+    train_lines: list[str] = []
+    eval_lines: list[str] = []
+    by_family: dict[str, list[str]] = {"a": [], "m": [], "v": []}
+    staged_by_name = {case_dir.name: (stage_dir, case_dir) for stage_dir, case_dir in staged_cases}
+    view: dict[str, tuple[Path, Path]] = {}
+    if out_root.is_dir():
+        for child in sorted(out_root.iterdir()):
+            if child.is_symlink() or not child.is_dir() or child.name.startswith(".") or child.name in staged_by_name:
+                continue
+            cy = child / "case.yaml"
+            if cy.is_symlink():
+                raise ValueError(f"symlink forbidden for existing case.yaml: {cy}")
+            if cy.is_file():
+                view[child.name] = (child, child)
+    view.update(staged_by_name)
+    for name in sorted(view):
+        read_dir, final_dir = view[name]
+        read_yaml = read_dir / "case.yaml"
+        final_yaml = (final_dir / "case.yaml").resolve()
+        doc = yaml.safe_load(read_yaml.read_text(encoding="utf-8")) or {}
+        meta = doc.get("metadata") if isinstance(doc, dict) else {}
+        if not isinstance(meta, dict):
+            meta = {}
+        line = str(final_yaml)
+        all_lines.append(line)
+        split_val = str(meta.get("split") or "").strip().lower()
+        if split_val == "train":
+            train_lines.append(line)
+        elif split_val == "eval":
+            eval_lines.append(line)
+        fam_val = str(meta.get("task_family") or name[:1]).strip().lower()
+        if fam_val in by_family:
+            by_family[fam_val].append(line)
+
+    if out_root.is_symlink():
+        raise ValueError(f"symlink forbidden for manifest directory: {out_root}")
+    out_root.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "total": len(all_lines),
+        "splits": {"train": len(train_lines), "eval": len(eval_lines)},
+        "families": {k.upper(): len(v) for k, v in by_family.items()},
+        "manifests": {
+            "all": str((out_root / "all_cases.txt").resolve()),
+            "train": str((out_root / "train_cases.txt").resolve()),
+            "eval": str((out_root / "eval_cases.txt").resolve()),
+            "family_a": str((out_root / "family_a_cases.txt").resolve()),
+            "family_m": str((out_root / "family_m_cases.txt").resolve()),
+            "family_v": str((out_root / "family_v_cases.txt").resolve()),
+        },
+    }
+    outputs = [
+        ("all_cases.txt", "\n".join(all_lines) + ("\n" if all_lines else "")),
+        ("train_cases.txt", "\n".join(train_lines) + ("\n" if train_lines else "")),
+        ("eval_cases.txt", "\n".join(eval_lines) + ("\n" if eval_lines else "")),
+        ("family_a_cases.txt", "\n".join(by_family["a"]) + ("\n" if by_family["a"] else "")),
+        ("family_m_cases.txt", "\n".join(by_family["m"]) + ("\n" if by_family["m"] else "")),
+        ("family_v_cases.txt", "\n".join(by_family["v"]) + ("\n" if by_family["v"] else "")),
+        ("manifest.json", json.dumps(manifest, indent=2, sort_keys=True) + "\n"),
+    ]
+    for fname, _ in outputs:
+        target = out_root / fname
+        if target.is_symlink():
+            raise ValueError(f"symlink forbidden for manifest output: {target}")
+        if target.exists() and not target.is_file():
+            raise ValueError(f"non-file destination forbidden for manifest output: {target}")
+
+    staged_files: list[tuple[Path, Path]] = []
+    tag = uuid.uuid4().hex[:8]
+    try:
+        for fname, content in outputs:
+            target = out_root / fname
+            stage_file = out_root / f".{fname}.stage-{tag}"
+            stage_file.write_text(content, encoding="utf-8")
+            try:
+                stage_file.chmod(0o644)
+            except OSError:
+                pass
+            staged_files.append((stage_file, target))
+    except Exception:
+        for stage_file, _ in staged_files:
+            with contextlib.suppress(OSError):
+                stage_file.unlink()
+        raise
+    return staged_files
+
+
+def import_bio_harbor_suite(
+    suite_dir: str | Path,
+    out_dir: str | Path,
+    *,
+    assets_root: str | Path,
+    models_root: str | Path | None = None,
+    gpu: int | str | None = None,
+    task_ids: list[str] | None = None,
+    split: str | None = None,
+    families: list[str] | tuple[str, ...] | None = None,
+    include_quarantined: bool = False,
+    include_calibration_pending: bool = False,
+    include_non_production: bool = False,
+    write_manifests: bool = False,
+    **kwargs: Any,
+) -> list[Path]:
+    """Import a single- or multi-family Bio-Harbor suite into LDM-RL cases."""
+    suite_root = Path(suite_dir).expanduser().resolve()
+    split_filter: str | None = None
+    if split is not None and str(split).strip().lower() not in ("", "all"):
+        split_filter = str(split).strip().lower()
+        if split_filter not in ("train", "eval"):
+            raise ValueError(f"invalid split filter {split!r} (expected train, eval, or all)")
+
+    allowed_families: set[str] | None = None
+    if families is not None:
+        allowed_families = set()
+        for f in families:
+            code = _FAMILY_NAME_MAP.get(str(f).strip().lower())
+            if code is None:
+                raise ValueError(f"unknown family filter: {f!r}")
+            allowed_families.add(code)
+    sub_roots = _discover_suite_roots(suite_root, families=families)
+    requested_ids = {_validate_task_id(t) for t in task_ids} if task_ids is not None else None
+    discovered_entries: list[tuple[Path, str, dict[str, Any], dict[str, Any]]] = []
+    seen_task_ids: set[str] = set()
+
+    for sub_root in sub_roots:
+        catalog = _load_catalog(sub_root)
+        manifest = _load_manifest(sub_root)
+        if catalog:
+            candidates = sorted(catalog.keys())
+        else:
+            tasks_root = sub_root / "tasks"
+            _assert_no_symlink_chain(tasks_root, sub_root, label="Harbor tasks directory")
+            candidates = []
+            for entry in sorted(tasks_root.iterdir()):
+                if entry.is_symlink():
+                    raise ValueError(f"symlink forbidden for Harbor task directory: {entry}")
+                if entry.is_dir() and not entry.name.startswith("."):
+                    candidates.append(_validate_task_id(entry.name))
+        for tid in candidates:
+            if tid in seen_task_ids:
+                raise ValueError(f"duplicate task_id {tid!r} across suite roots under {suite_root}")
+            seen_task_ids.add(tid)
+            discovered_entries.append((sub_root, tid, catalog.get(tid) or {}, manifest))
+
+    if requested_ids is not None:
+        missing = sorted(requested_ids - seen_task_ids)
+        if missing:
+            raise FileNotFoundError(f"requested task_id(s) not found in {suite_root}: {missing}")
+
+    # First validate intra-suite split consistency across ALL discovered tasks (even when task_ids is set).
+    _validate_entries_split_consistency(
+        [(sr, tid, crow) for sr, tid, crow, _ in discovered_entries],
+        out_dir=None,
+    )
+
+    seen_case_ids: dict[str, str] = {}
+    for _, tid, _, _ in discovered_entries:
+        norm = tid.lower()
+        prev_tid = seen_case_ids.get(norm)
+        if prev_tid is not None and prev_tid != tid:
+            raise ValueError(f"normalized case_id collision {norm!r} between {prev_tid!r} and {tid!r}")
+        seen_case_ids[norm] = tid
+
+    all_entries = (
+        [entry for entry in discovered_entries if entry[1] in requested_ids]
+        if requested_ids is not None
+        else discovered_entries
+    )
+
+    # Apply governance/split filtering uniformly (even when explicit task_ids are passed).
+    selected_entries: list[tuple[Path, str, dict[str, Any], dict[str, Any]]] = []
+    for sr, tid, crow, manifest in all_entries:
+        task_dir = sr / "tasks" / tid
+        _assert_no_symlink_chain(task_dir, sr, label="Harbor task directory")
+        task_spec_path = task_dir / "tests" / "verifier_env" / "task_spec.json"
+        _assert_no_symlink_chain(task_spec_path, sr, label="Harbor task_spec.json")
+        if not task_spec_path.is_file():
+            raise FileNotFoundError(f"missing Harbor task_spec.json: {task_spec_path}")
+        task_spec = _load_json(task_spec_path)
+        _validate_declared_task_id(task_spec, tid)
+        pub_path = task_dir / "environment" / "payload" / "public_spec.json"
+        _assert_no_symlink_chain(pub_path, sr, label="Harbor public_spec.json")
+        public_spec = _load_json(pub_path) if pub_path.is_file() else {}
+        t_split, sci_status, prod_ok = _extract_task_governance(
+            task_id=tid,
+            task_spec=task_spec,
+            public_spec=public_spec,
+            catalog_row=crow,
+        )
+        if split_filter is not None and t_split != split_filter:
+            continue
+        if allowed_families is not None:
+            t_family = str(
+                _first_non_empty(
+                    task_spec.get("task_family"),
+                    public_spec.get("task_family"),
+                    crow.get("task_family"),
+                    tid[:1],
+                )
+            ).strip().upper()
+            if t_family not in allowed_families:
+                continue
+        if not prod_ok and not include_non_production:
+            continue
+        if sci_status == "quarantined" and not include_quarantined:
+            continue
+        if sci_status == "calibration_pending" and not include_calibration_pending:
+            continue
+        selected_entries.append((sr, tid, crow, manifest))
+
+    out_root = Path(out_dir).expanduser().resolve()
+    with _lock_out_dir(out_root):
+        # Validate incremental cross-batch leakage against existing out_dir using ONLY entries
+        # that will actually be written/overwritten, so filtered-out old tasks cannot hide a leak.
+        _validate_entries_split_consistency(
+            [(sr, tid, crow) for sr, tid, crow, _ in selected_entries],
+            out_dir=out_root,
+        )
+
+        for _, tid, _, _ in selected_entries:
+            _check_case_id_collision(out_root, tid)
+
+        staged: list[tuple[Path, Path]] = []
+        staged_manifests: list[tuple[Path, Path]] = []
+        try:
+            for sr, tid, crow, manifest in selected_entries:
+                staged.append(
+                    _prepare_and_stage_task(
+                        sr,
+                        tid,
+                        out_root,
+                        assets_root=assets_root,
+                        models_root=models_root,
+                        gpu=gpu,
+                        catalog_row=crow,
+                        manifest=manifest,
+                        include_non_production=include_non_production,
+                        skip_split_check=True,
+                        skip_collision_check=True,
+                        **kwargs,
+                    )
+                )
+            if write_manifests or _has_existing_manifests(out_root):
+                staged_manifests = _stage_suite_manifests(out_root, staged)
+        except Exception:
+            for stage_file, _ in staged_manifests:
+                with contextlib.suppress(OSError):
+                    stage_file.unlink()
+            for stage_dir, _ in staged:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+            raise
+
+        _commit_staged_cases(staged, staged_manifests)
+    return [case_dir for _, case_dir in staged]
+
+
+def _parse_gpu_cli(value: str | None) -> int | str | None:
+    if value is None:
+        return None
+    if value.strip() == "0" and value == "0":
+        # Treat CLI --gpu 0 as device 0 string (pass --gpu none/off to disable GPU).
+        return "0"
+    if value.strip().lower() in ("none", "off", "false"):
+        return 0
+    return value
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, required=True, help="Bio-Harbor single- or multi-family suite directory")
+    parser.add_argument("--out", type=Path, required=True, help="Output directory for materialized LDM-RL cases")
+    parser.add_argument("--assets-root", type=Path, required=True, help="Host root containing absolut/ and/or struct/ assets")
+    parser.add_argument("--models-root", type=Path, default=None, help="Host root containing esmfold2/ snapshot (for M/V)")
+    parser.add_argument("--task-id", action="append", default=None, help="Specific task ID(s) to import")
+    parser.add_argument("--split", choices=("train", "eval", "all"), default="all", help="Optional split filter")
+    parser.add_argument("--family", action="append", dest="families", default=None, help="Optional family filter (A, M, V, or dir name)")
+    parser.add_argument("--include-quarantined", action="store_true", help="Include diagnostic quarantined tasks")
+    parser.add_argument("--include-calibration-pending", action="store_true", help="Include calibration_pending tasks")
+    parser.add_argument("--include-non-production", action="store_true", help="Include tasks with production_eligible=false")
+    parser.add_argument("--agent-image", default=None, help="Override agent Docker image in generated case.yaml")
+    parser.add_argument("--rounds", type=int, default=10, help="Campaign rounds written into case.yaml")
+    parser.add_argument("--leaves", type=int, default=4, help="Campaign leaves written into case.yaml")
+    parser.add_argument("--submit-max", type=int, default=32, help="Max candidates submitted per episode")
+    parser.add_argument("--pool-size", type=int, default=128, help="Selector pool size written into case.yaml")
+    parser.add_argument("--selector-k", type=int, default=32, help="Selector batch size k written into case.yaml")
+    parser.add_argument("--write-manifests", action="store_true", help="Write manifest.json and *_cases.txt files in --out")
+    parser.add_argument("--gpu", default=None, help="GPU specification for GPU tasks (e.g. '4', 'device=4', 'all', 'none')")
+    args = parser.parse_args(argv)
+
+    gpu_val = _parse_gpu_cli(args.gpu)
+    common_kwargs: dict[str, Any] = {
+        "assets_root": args.assets_root,
+        "models_root": args.models_root,
+        "gpu": gpu_val,
+        "rounds": args.rounds,
+        "leaves": args.leaves,
+        "submit_max": args.submit_max,
+        "pool_size": args.pool_size,
+        "selector_k": args.selector_k,
+        "agent_image": args.agent_image,
+        "include_non_production": args.include_non_production,
+    }
+    case_dirs = import_bio_harbor_suite(
+        args.suite,
+        args.out,
+        task_ids=args.task_id,
+        split=None if args.split == "all" else args.split,
+        families=args.families,
+        include_quarantined=args.include_quarantined,
+        include_calibration_pending=args.include_calibration_pending,
+        write_manifests=args.write_manifests,
+        **common_kwargs,
+    )
+    print(json.dumps({"imported": [str(p) for p in case_dirs]}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

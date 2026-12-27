@@ -1,0 +1,59 @@
+# Example deploy config for rolling out Bio-Harbor tasks with ldm-rl.
+# Copy outside the repository and replace all placeholders before running.
+# See rl/docs/runbook/bio-harbor.md for full local and hybrid cloud setups.
+
+data_root: /path/to/ldm-rl/runs/bio_rollout
+providers: /path/to/providers.yaml
+storage: {backend: local}
+database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
+gateway:
+  # Bind to the Docker bridge IP (avoid 0.0.0.0 without network isolation).
+  listen: "<DOCKER_BRIDGE_IP>:8900"
+  url: "http://<DOCKER_BRIDGE_IP>:8900"
+  local_url: "http://<DOCKER_BRIDGE_IP>:8900"
+  access_token_file: /path/to/gw-token
+  state_dir: "{data_root}/gateway"
+scheduler:
+  slots: {episode: 4, campaign: 1, scorer: 2}
+  backend:
+    type: sandbox
+    execution:
+      episode: sandbox
+      scorer: local_docker
+    profile: bio-docker
+    slots: {episode: 4, campaign: 1, scorer: 2}
+  duty_cycle: 1.0
+  lease_sec: 300
+  heartbeat_sec: 30
+  retry_backoff_sec: 30
+  throttle_ratio: 0.2
+sandbox:
+  default_profile: bio-docker
+  providers:
+    docker: {type: docker}
+  profiles:
+    bio-docker: {provider: docker, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+  images:
+    docker:
+      bio-agent:v1: ldmrl-bio-agent:v1
+  layout: {user: ldmagent, readonly: permissions, egress: open, hide_platform_dirs: false}
+  runtime: {pi: {mode: image}}
+  scorer_pool: {mode: ephemeral}
+  standby_pool: {enabled: false}
+scorers:
+  resident:
+    - name: bio-struct
+      enabled: true
+      image: bio-verifier-struct:v1
+      entrypoint: ["python3", "/opt/bench/grade_struct.py", "--worker-jsonl"]
+      # Pin idle GPU IDs (one persistent worker container per GPU).
+      gpus: ["0", "1"]
+      expected_image_id: "sha256:<replace-with-verifier-image-id>"
+      mounts:
+        - {source: /path/to/shared/models/esmfold2, target: /models/esmfold2}
+        - {source: /path/to/shared/bio-assets/struct, target: /assets/struct}
+      cpus: 8
+      memory_gb: 48
+      pids_limit: 512
+      tmpfs_size: 4g
+      init_timeout_sec: 420
