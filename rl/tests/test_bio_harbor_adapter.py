@@ -1,0 +1,1577 @@
+"""Tests for Bio-Harbor suite importer, governance checks, GPU passthrough, and db_evaluate."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import ldm_rl.cases.scorer as scorer_module
+from ldm_rl.cases.adapter import CaseAdapter
+from ldm_rl.cases.bio_harbor import (
+    import_bio_harbor_suite,
+    import_bio_harbor_task,
+)
+from ldm_rl.cases.bio_harbor.importer import main as importer_main
+from ldm_rl.cases.config import CaseConfig, resolve_case_config_path
+from ldm_rl.cases.db import db_evaluate
+from ldm_rl.cases.resident_scorer import ResidentScorerPool, RoutingScorerRunner
+from ldm_rl.cases.scorer import LocalDockerScorer, ScorerInfraError
+
+_UNSET = object()
+
+
+def _write_harbor_task(
+    suite_dir: Path,
+    *,
+    task_id: str,
+    family: str,
+    include_neutral_meta: bool = True,
+    target_group_id: str | None = None,
+    split: str | None = None,
+    timeout_sec: Any = _UNSET,
+    copies: int = 1,
+    model_revision: str = "rev-esmfold2-abc123",
+    target_id: str | None = None,
+) -> dict:
+    task_dir = suite_dir / "tasks" / task_id
+    payload_dir = task_dir / "environment" / "payload"
+    ver_dir = task_dir / "tests" / "verifier_env"
+    payload_dir.mkdir(parents=True, exist_ok=True)
+    ver_dir.mkdir(parents=True, exist_ok=True)
+
+    is_struct = family in ("M", "V")
+    oracle_engine = "struct" if is_struct else "absolut"
+    direction = "maximize" if is_struct else "minimize"
+    cand_key = "sequence" if is_struct else "cdrh3"
+    constraints = (
+        {"min_length": 100, "max_length": 150}
+        if family == "V"
+        else {"min_length": 40, "max_length": 100}
+        if family == "M"
+        else {"length": 11, "max_cysteine": 1}
+    )
+    failure_reasons = (
+        ["invalid_candidate", "invalid_vhh", "scorer_failed", "timeout"]
+        if is_struct
+        else ["invalid_candidate", "scorer_failed", "timeout"]
+    )
+    resolved_target_id = target_id or ("pdcd1_ecd" if family == "V" else "egfr_ecd")
+    resolved_group = target_group_id or (
+        "pdcd1" if family == "V" else "egfr" if family == "M" else "lysozyme"
+    )
+    resolved_split = split or ("eval" if family == "V" else "train")
+
+    (task_dir / "instruction.md").write_text(f"# Task {task_id}\nDesign a {family} candidate.\n", encoding="utf-8")
+    (payload_dir / "TOOLS.md").write_text("# Tools\n", encoding="utf-8")
+    (payload_dir / "check_submission.py").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+    if is_struct:
+        (payload_dir / "target.fasta").write_text(">target\nACDEFGHIKLMNPQRSTVWY\n", encoding="utf-8")
+    else:
+        (payload_dir / "antigen.pdb").write_text("HEADER TEST\nEND\n", encoding="utf-8")
+
+    public_spec = {
+        "task_id": task_id,
+        "task_family": family,
+        "oracle_engine": oracle_engine,
+        "candidate_key": cand_key,
+        "max_bytes": 16384,
+        "constraints": constraints,
+        "objective": "objective",
+        "direction": direction,
+    }
+    task_spec: dict = {
+        "schema_version": 1,
+        "task_id": task_id,
+        "task_family": family,
+        "oracle_engine": oracle_engine,
+        "template_version": "1",
+        "verifier_image": "bio-verifier-struct:v1" if is_struct else "bio-verifier-absolut:v1",
+        "agent_image": "bio-agent:v1",
+        "candidate_key": cand_key,
+        "max_bytes": 16384,
+        "constraints": constraints,
+        "cpus": 4 if is_struct else 2,
+        "memory_gb": 48 if is_struct else 8,
+        "pids_limit": 512 if is_struct else 128,
+        "scoring_profile": {
+            "id": "score-struct-ipsae-v1" if is_struct else "score-absolut-energy-v1",
+            "version": "1",
+            "metric": "objective",
+            "direction": direction,
+            "public_fields": ["objective"],
+        },
+    }
+    if timeout_sec is _UNSET:
+        task_spec["timeout_sec"] = 300 if is_struct else 240
+    elif timeout_sec is not None:
+        task_spec["timeout_sec"] = timeout_sec
+
+    if is_struct:
+        task_spec["target_id"] = resolved_target_id
+        task_spec["gpus"] = 1
+        task_spec["vhh_check"] = family == "V"
+        task_spec["construct"] = {"uniprot": "P00533", "span": "1-100", "sequence": "A" * 100, "copies": copies}
+        public_spec["construct"] = dict(task_spec["construct"])
+    else:
+        task_spec["antigen_id"] = "1NSN_C"
+
+    catalog_row: dict = {
+        "task_id": task_id,
+        "task_family": family,
+        "oracle_engine": oracle_engine,
+        "verifier_image": task_spec["verifier_image"],
+        "agent_image": task_spec["agent_image"],
+        "verification_level": "engineering_verified",
+    }
+
+    if include_neutral_meta:
+        public_spec["candidate_format"] = "json"
+        public_spec["failure_reasons"] = failure_reasons
+        task_spec["target_group_id"] = resolved_group
+        task_spec["split"] = resolved_split
+        task_spec["candidate_format"] = "json"
+        task_spec["verifier_entrypoint"] = (
+            ["python3", "/opt/bench/grade_struct.py"]
+            if is_struct
+            else ["python3", "/opt/bench/ldm_grade.py"]
+        )
+        task_spec["asset_relpath"] = f"struct/{resolved_target_id}" if is_struct else "absolut/1NSN_C"
+        task_spec["scoring_profile"]["failure_reasons"] = failure_reasons
+        if is_struct:
+            task_spec["model_revision"] = model_revision
+        catalog_row["target_group_id"] = task_spec["target_group_id"]
+        catalog_row["split"] = task_spec["split"]
+        catalog_row["task_digest"] = "a" * 64
+
+    (payload_dir / "public_spec.json").write_text(json.dumps(public_spec, indent=2), encoding="utf-8")
+    (ver_dir / "task_spec.json").write_text(json.dumps(task_spec, indent=2), encoding="utf-8")
+    return catalog_row
+
+
+def test_import_bio_harbor_suite_all_families_and_no_double_inversion(tmp_path):
+    suite_dir = tmp_path / "suite"
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1NSN_C").mkdir(parents=True)
+    (assets_root / "struct" / "egfr_ecd").mkdir(parents=True)
+    (assets_root / "struct" / "pdcd1_ecd").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    rows = [
+        _write_harbor_task(
+            suite_dir, task_id="A0001", family="A", include_neutral_meta=True,
+            target_group_id="lysozyme", split="train",
+        ),
+        _write_harbor_task(
+            suite_dir, task_id="M0001", family="M", include_neutral_meta=True,
+            target_group_id="egfr", split="train",
+        ),
+        _write_harbor_task(
+            suite_dir, task_id="V0001", family="V", include_neutral_meta=True,
+            target_group_id="pdcd1", split="eval",
+        ),
+    ]
+    (suite_dir / "catalog.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+
+    out_dir = tmp_path / "ldm_cases"
+    imported = import_bio_harbor_suite(
+        suite_dir,
+        out_dir,
+        assets_root=assets_root,
+        models_root=models_root,
+        gpu="4",
+    )
+    assert [p.name for p in imported] == ["A0001", "M0001", "V0001"]
+
+    # Family A: minimize, fixed-length ProteinSequenceEncoder, CPU-only (no gpu), static RO mounts.
+    case_a = CaseConfig.load(out_dir / "A0001")
+    assert case_a.backend == "discovery_bench"
+    assert case_a.metric == "objective"
+    assert case_a.direction == "minimize"
+    assert case_a.scorer["infra_exit_codes"] == [2]
+    assert "gpu" not in case_a.scorer
+    assert case_a.scorer["argv"][:2] == ["python3", "/opt/bench/ldm_grade.py"]
+    assert case_a.bo["encoder"]["name"] == "ProteinSequenceEncoder"
+    assert case_a.bo["encoder"]["params"]["mode"] == "fixed"
+    assert case_a.bo["encoder"]["params"]["length"] == 11
+    assert case_a.bo["gp"]["kernel"] == "additive_cat_matern52"
+    assert case_a.metadata["target_group_id"] == "lysozyme"
+    assert case_a.metadata["split"] == "train"
+    assert case_a.metadata["task_digest"] == "a" * 64
+    assert case_a.metadata["candidate_format"] == "json"
+    assert case_a.metadata["asset_relpath"] == "absolut/1NSN_C"
+    assert (case_a.root / "public" / "task.md").is_file()
+    assert (case_a.root / "verifier" / "task_spec.json").is_file()
+    assert not (case_a.root / "public" / "task_spec.json").exists()
+
+    # Family M & V: maximize, variable-length ProteinSequenceEncoder, GPU mount + models mount.
+    case_m = CaseConfig.load(out_dir / "M0001")
+    assert case_m.direction == "maximize"
+    assert case_m.scorer["gpu"] == "4"
+    assert case_m.scorer["argv"][:2] == ["python3", "/opt/bench/grade_struct.py"]
+    assert case_m.bo["encoder"]["params"] == {
+        "mode": "variable_length",
+        "seq_key": "sequence",
+        "min_length": 40,
+        "max_length": 100,
+    }
+    assert case_m.bo["gp"]["kernel"] == "matern52"
+    assert case_m.metadata["model_revision"] == "rev-esmfold2-abc123"
+    assert any(m["target"] == "/models/esmfold2" for m in case_m.scorer["static_ro_mounts"])
+
+    case_v = CaseConfig.load(out_dir / "V0001")
+    assert case_v.direction == "maximize"
+    assert "invalid_vhh" in case_v.public["failure_reasons"]
+    assert case_v.metadata["target_group_id"] == "pdcd1"
+    assert case_v.metadata["split"] == "eval"
+    assert case_v.bo["encoder"]["params"]["min_length"] == 100
+    assert case_v.bo["encoder"]["params"]["max_length"] == 150
+
+    # Verify r0_snapshot layout reconciliation and zero leakage of private task_spec.json.
+    snap_dir = tmp_path / "snap_m"
+    adapter_m = CaseAdapter(case_m)
+    adapter_m.r0_snapshot(snap_dir)
+    assert "Design a M candidate." in (snap_dir / "visible" / "task.md").read_text(encoding="utf-8")
+    assert (snap_dir / "visible" / "public" / "target.fasta").is_file()
+    assert not (snap_dir / "visible" / "public" / "task_spec.json").exists()
+
+    # Verify no double-inversion: CaseAdapter GP fits raw objective with declared direction.
+    adapter_a = CaseAdapter(case_a)
+    obs_a = [
+        {"status": "succeeded", "candidate": {"cdrh3": "A" * 11}, "metrics": {"objective": -95.0}},
+        {"status": "succeeded", "candidate": {"cdrh3": "D" * 11}, "metrics": {"objective": -10.0}},
+    ]
+    adapter_a.fit_gp(obs_a)
+    utilities_a = {o.candidate_id: o.scalar_score for o in adapter_a.selector.history}
+    assert sorted(utilities_a.values()) == [10.0, 95.0]
+
+    obs_m = [
+        {"status": "succeeded", "candidate": {"sequence": "A" * 50}, "metrics": {"objective": 0.82}},
+        {"status": "succeeded", "candidate": {"sequence": "D" * 50}, "metrics": {"objective": 0.15}},
+    ]
+    adapter_m.fit_gp(obs_m)
+    utilities_m = {o.candidate_id: o.scalar_score for o in adapter_m.selector.history}
+    assert sorted(utilities_m.values()) == [0.15, 0.82]
+
+
+def test_import_bio_harbor_suite_rejects_cross_family_split_leakage(tmp_path):
+    suite_dir = tmp_path / "leaking_suite"
+    assets_root = tmp_path / "assets"
+    (assets_root / "struct" / "egfr_ecd").mkdir(parents=True)
+    rows = [
+        _write_harbor_task(
+            suite_dir, task_id="M0001", family="M", include_neutral_meta=True,
+            target_group_id="egfr", split="train", target_id="egfr_ecd",
+        ),
+        _write_harbor_task(
+            suite_dir, task_id="V0001", family="V", include_neutral_meta=True,
+            target_group_id="egfr", split="eval", target_id="egfr_ecd",
+        ),
+    ]
+    (suite_dir / "catalog.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8"
+    )
+    out_dir = tmp_path / "should_not_exist"
+    with pytest.raises(ValueError, match="split leakage.*egfr"):
+        import_bio_harbor_suite(suite_dir, out_dir, assets_root=assets_root)
+    assert not out_dir.exists()
+
+
+def test_import_bio_harbor_incremental_split_leakage_rejected_and_omitted_gpu(tmp_path):
+    suite_m = tmp_path / "suite_m"
+    suite_v = tmp_path / "suite_v"
+    assets_root = tmp_path / "assets"
+    (assets_root / "struct" / "egfr_ecd").mkdir(parents=True)
+
+    _write_harbor_task(
+        suite_m, task_id="M0001", family="M", include_neutral_meta=True,
+        target_group_id="egfr", split="train", target_id="egfr_ecd",
+    )
+    _write_harbor_task(
+        suite_v, task_id="V0001", family="V", include_neutral_meta=True,
+        target_group_id="egfr", split="eval", target_id="egfr_ecd",
+    )
+
+    out_dir = tmp_path / "shared_cases"
+    # First batch: M0001 (egfr, train), omitting gpu arg -> scorer.gpu must remain unset (no fake "0").
+    m_dir = import_bio_harbor_task(suite_m, "M0001", out_dir, assets_root=assets_root)
+    case_m = CaseConfig.load(m_dir)
+    assert "gpu" not in case_m.scorer
+
+    # Re-importing the same task_id M0001 (updating it) succeeds cleanly.
+    import_bio_harbor_task(suite_m, "M0001", out_dir, assets_root=assets_root)
+
+    # Second batch into the same out_dir: V0001 (egfr, eval) must fail via both task and suite APIs.
+    with pytest.raises(ValueError, match="split leakage.*egfr"):
+        import_bio_harbor_task(suite_v, "V0001", out_dir, assets_root=assets_root)
+    assert not (out_dir / "V0001").exists()
+
+    with pytest.raises(ValueError, match="split leakage.*egfr"):
+        import_bio_harbor_suite(suite_v, out_dir, assets_root=assets_root)
+    assert not (out_dir / "V0001").exists()
+
+
+def test_importer_struct_timeout_fallbacks_monomer_vs_multimer(tmp_path):
+    suite_dir = tmp_path / "timeout_suite"
+    assets_root = tmp_path / "assets"
+    (assets_root / "struct" / "egfr_ecd").mkdir(parents=True)
+    (assets_root / "struct" / "tnf_trimer").mkdir(parents=True)
+
+    _write_harbor_task(
+        suite_dir, task_id="M0010", family="M", timeout_sec=None, copies=1, target_id="egfr_ecd"
+    )
+    _write_harbor_task(
+        suite_dir, task_id="M0011", family="M", timeout_sec=None, copies=3, target_id="tnf_trimer"
+    )
+
+    out_dir = tmp_path / "cases_timeout"
+    monomer = CaseConfig.load(import_bio_harbor_task(suite_dir, "M0010", out_dir, assets_root=assets_root))
+    multimer = CaseConfig.load(import_bio_harbor_task(suite_dir, "M0011", out_dir, assets_root=assets_root))
+    assert monomer.scorer["timeout_sec"] == 180
+    assert multimer.scorer["timeout_sec"] == 300
+
+
+def test_importer_fallbacks_without_optional_metadata_and_cli(tmp_path):
+    suite_dir = tmp_path / "legacy_suite"
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "1NSN_C").mkdir(parents=True)
+    _write_harbor_task(suite_dir, task_id="A0002", family="A", include_neutral_meta=False)
+
+    out_dir = tmp_path / "cases_single"
+    case_dir = import_bio_harbor_task(suite_dir, "A0002", out_dir, assets_root=assets_root)
+    case = CaseConfig.load(case_dir)
+    assert case.case_id == "a0002"
+    assert case.scorer["argv"][:2] == ["python3", "/opt/bench/ldm_grade.py"]
+    assert case.metadata["asset_relpath"] == "absolut/1NSN_C"
+    assert "target_group_id" not in case.metadata
+
+    cli_out = tmp_path / "cases_cli"
+    rc = importer_main([
+        "--suite", str(suite_dir),
+        "--out", str(cli_out),
+        "--assets-root", str(assets_root),
+        "--task-id", "A0002",
+    ])
+    assert rc == 0
+    assert (cli_out / "A0002" / "case.yaml").is_file()
+
+
+@pytest.mark.parametrize(
+    ("gpu_val", "expected_flag"),
+    [
+        ("device=4", "device=4"),
+        ("4", "device=4"),
+        ("0", "device=0"),
+        (4, "device=4"),
+        ("all", "all"),
+        (0, None),
+        (None, None),
+    ],
+)
+def test_local_docker_scorer_gpu_passthrough(monkeypatch, tmp_path, gpu_val, expected_flag):
+    captured = []
+
+    class _Proc:
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(args, **kwargs):
+        captured.append(args)
+        return _Proc()
+
+    monkeypatch.setattr(scorer_module.subprocess, "Popen", fake_popen)
+    runner = LocalDockerScorer()
+    resources = {"threads": 2, "memory_gb": 8}
+    if gpu_val is not None:
+        resources["gpu"] = gpu_val
+
+    rc = runner.run(
+        "bio-verifier-struct:v1",
+        [(tmp_path, "/output", False)],
+        ["python3", "/opt/bench/grade_struct.py"],
+        30,
+        {},
+        resources=resources,
+    )
+    assert rc == 0
+    argv = captured[-1]
+    if expected_flag is None:
+        assert "--gpus" not in argv
+    else:
+        idx = argv.index("--gpus")
+        assert argv[idx + 1] == expected_flag
+
+
+def test_db_evaluate_static_ro_mounts_gpu_and_scoped_infra_error(tmp_path):
+    suite_dir = tmp_path / "suite"
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "struct" / "pdcd1_ecd").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+    _write_harbor_task(suite_dir, task_id="V0002", family="V", include_neutral_meta=True)
+
+    case_dir = import_bio_harbor_task(
+        suite_dir, "V0002", tmp_path / "cases", assets_root=assets_root, models_root=models_root, gpu="3"
+    )
+    case = CaseConfig.load(case_dir)
+    extra_mount = tmp_path / "extra_ro"
+    extra_mount.mkdir()
+    case.scorer["static_ro_mounts"].append([str(extra_mount), "/extra"])
+
+    seen = {}
+
+    class InspectScorer:
+        supports_resources = True
+
+        def __init__(self, *, rc=0, report=None):
+            self.rc = rc
+            self.report = report
+
+        def descriptor(self, image):
+            return {"runner": "inspect", "image": image}
+
+        def run(self, image, mounts, command, seconds, env, *, resources=None):
+            seen["mounts"] = mounts
+            seen["resources"] = resources
+            out_dir = mounts[1][0]
+            if self.report is not None:
+                (out_dir / "report.json").write_text(json.dumps(self.report), encoding="utf-8")
+            return self.rc
+
+    # 1. Normal succeeded evaluation checks static RO mounts and GPU resource passthrough.
+    pub, _ = db_evaluate(
+        case,
+        InspectScorer(rc=0, report={"status": "succeeded", "metrics": {"objective": 0.71}}),
+        {"sequence": "A" * 120},
+    )
+    assert pub == {"status": "succeeded", "reason": None, "metrics": {"objective": 0.71}}
+    assert seen["resources"]["gpu"] == "3"
+    mount_targets = {target: ro for _, target, ro in seen["mounts"]}
+    assert mount_targets["/assets/current"] is True
+    assert mount_targets["/verifier/task_spec.json"] is True
+    assert mount_targets["/models/esmfold2"] is True
+    assert mount_targets["/extra"] is True
+
+    # 2. invalid_vhh maps cleanly to reason="invalid_vhh" when configured.
+    pub_vhh, _ = db_evaluate(
+        case,
+        InspectScorer(rc=0, report={"status": "invalid_vhh", "metrics": {}}),
+        {"sequence": "A" * 120},
+    )
+    assert pub_vhh == {"status": "invalid_vhh", "reason": "invalid_vhh", "metrics": {}}
+
+    # 3. Scoped infra_exit_codes: rc=2 raises ScorerInfraError(ambiguous=False).
+    with pytest.raises(ScorerInfraError) as exc_info:
+        db_evaluate(
+            case,
+            InspectScorer(rc=2, report={"status": "infra_error", "metrics": {}, "error": "oom"}),
+            {"sequence": "A" * 120},
+        )
+    assert exc_info.value.ambiguous is False
+    assert "infra code 2" in str(exc_info.value)
+
+    # 4. Scoped infra_exit_codes also catches receipt status == "infra_error" even if rc == 0.
+    with pytest.raises(ScorerInfraError) as exc_info2:
+        db_evaluate(
+            case,
+            InspectScorer(rc=0, report={"status": "infra_error", "metrics": {}, "error": "corrupt asset"}),
+            {"sequence": "A" * 120},
+        )
+    assert exc_info2.value.ambiguous is False
+
+    # 5. DB36 non-regression: when infra_exit_codes is unset/empty, rc=2 becomes status="failed", NOT ScorerInfraError.
+    db36_case = CaseConfig.load("d689")
+    assert not db36_case.scorer.get("infra_exit_codes")
+    pub_db36, receipt_db36 = db_evaluate(db36_case, InspectScorer(rc=2, report=None), {"x": 1})
+    assert pub_db36 == {"status": "failed", "reason": "scorer_failed", "metrics": {}}
+    assert "scorer exited 2" in receipt_db36["error"]
+
+    pub_db36_infra, _ = db_evaluate(
+        db36_case,
+        InspectScorer(rc=0, report={"status": "infra_error", "metrics": {}}),
+        {"x": 1},
+    )
+    assert pub_db36_infra == {"status": "infra_error", "reason": "scorer_failed", "metrics": {}}
+
+
+def _write_v8_task(
+    suite_dir: Path,
+    *,
+    task_id: str,
+    family: str,
+    target_group_id: str,
+    split: str,
+    asset_relpath: str,
+    task_spec_extra: dict[str, Any] | None = None,
+    public_spec_override: dict[str, Any] | None = None,
+    include_tools_md: bool = False,
+) -> None:
+    oracle_engine = "struct" if family in ("M", "V") else ("vina" if family == "S" else "absolut")
+    _write_harbor_task(
+        suite_dir,
+        task_id=task_id,
+        family="A" if family == "S" else family,
+        target_group_id=target_group_id,
+        split=split,
+    )
+    task_dir = suite_dir / "tasks" / task_id
+    payload_dir = task_dir / "environment" / "payload"
+    if not include_tools_md and (payload_dir / "TOOLS.md").exists():
+        (payload_dir / "TOOLS.md").unlink()
+    ts_path = task_dir / "tests" / "verifier_env" / "task_spec.json"
+    ts = json.loads(ts_path.read_text(encoding="utf-8"))
+    ts["task_family"] = family
+    ts["oracle_engine"] = oracle_engine
+    ts["asset_relpath"] = asset_relpath
+    if task_spec_extra:
+        ts.update(task_spec_extra)
+    ts_path.write_text(json.dumps(ts), encoding="utf-8")
+    if public_spec_override is not None:
+        (payload_dir / "public_spec.json").write_text(json.dumps(public_spec_override), encoding="utf-8")
+
+
+def test_v8_multifamily_import_governance_policy_v5_and_v2_contract(tmp_path):
+    suite_root = tmp_path / "v8_suite"
+    assets_root = tmp_path / "bio_assets"
+    models_root = tmp_path / "models"
+    (models_root / "esmfold2").mkdir(parents=True)
+    out_dir = tmp_path / "out_cases"
+
+    # Family A (EXT_*) with policy v5, constraints, and opt-in v2 reward contract
+    a_ext_dir = suite_root / "absolut"
+    (assets_root / "absolut" / "EXT_DEMO_A").mkdir(parents=True)
+    _write_v8_task(
+        a_ext_dir,
+        task_id="A0095",
+        family="A",
+        target_group_id="ext_demo",
+        split="train",
+        asset_relpath="absolut/EXT_DEMO_A",
+        task_spec_extra={
+            "antigen_id": "EXT_DEMO_A",
+            "antigen_def_sha256": "a" * 64,
+            "verifier_image_id": "sha256:" + "1" * 64,
+            "scientific_status": "engineering",
+            "homology_cluster_id": "cluster_001",
+            "constraints": {
+                "length": 11,
+                "max_cysteine": 1,
+                "max_aromatic": 2,
+                "max_hydrophobic_run": 4,
+                "net_charge_range": [-1.0, 2.0],
+                "forbid_regex": ["N[^P][ST]"],
+            },
+            "scoring_profile": {
+                "id": "score-absolut-v2",
+                "version": "2",
+                "reward_contract_version": 2,
+                "invalid_reward": -0.25,
+                "metric": "objective",
+                "direction": "maximize",
+                "public_fields": ["objective"],
+                "failure_reasons": ["invalid_candidate", "infra_error"],
+            },
+        },
+        public_spec_override={
+            "task_id": "A0095",
+            "task_family": "A",
+            "split": "train",
+            "target_group_id": "ext_demo",
+            "scientific_status": "engineering",
+            "candidate_format": "json",
+            "candidate_key": "cdrh3",
+            "max_bytes": 16384,
+            "direction": "maximize",
+            "public_structure_mode": "sequence_only",
+            "public_files": ["public_spec.json", "check_submission.py"],
+        },
+        include_tools_md=False,
+    )
+    (a_ext_dir / "MANIFEST.json").write_text(json.dumps({"public_policy_version": 5}), encoding="utf-8")
+
+    # Family M: one eligible train, one quarantined train, one calibration_pending eval
+    m_dir = suite_root / "minibinder"
+    (assets_root / "struct" / "demo_m").mkdir(parents=True)
+    for tid, grp, sp, sci in (
+        ("M0003", "m_elig", "train", "engineering"),
+        ("M0001", "m_quar", "train", "quarantined"),
+        ("M0099", "m_pend", "eval", "calibration_pending"),
+    ):
+        _write_v8_task(
+            m_dir,
+            task_id=tid,
+            family="M",
+            target_group_id=grp,
+            split=sp,
+            asset_relpath="struct/demo_m",
+            task_spec_extra={
+                "target_id": "demo_m",
+                "scientific_status": sci,
+                "cpus": 8,
+            },
+            public_spec_override={
+                "task_id": tid,
+                "task_family": "M",
+                "split": sp,
+                "target_group_id": grp,
+                "scientific_status": sci,
+                "candidate_format": "json",
+                "candidate_key": "sequence",
+                "max_bytes": 16384,
+                "direction": "maximize",
+                "public_structure_mode": "sequence_only",
+                "public_files": ["public_spec.json", "check_submission.py"],
+            },
+            include_tools_md=False,
+        )
+    (m_dir / "MANIFEST.json").write_text(json.dumps({"public_policy_version": 5}), encoding="utf-8")
+
+    # Dock S pilot directory MUST be ignored by default
+    dock_dir = suite_root / "dock"
+    _write_v8_task(
+        dock_dir,
+        task_id="S0001",
+        family="S",
+        target_group_id="s_pilot",
+        split="train",
+        asset_relpath="dock/S0001",
+        task_spec_extra={"production_eligible": False, "scientific_status": "engineering"},
+        include_tools_md=False,
+    )
+
+    # Default import excludes quarantined, calibration_pending, and dock/
+    imported = import_bio_harbor_suite(
+        suite_root, out_dir, assets_root=assets_root, models_root=models_root, gpu="4"
+    )
+    assert sorted(p.name for p in imported) == ["A0095", "M0003"]
+
+    case_a = CaseConfig.load(out_dir / "A0095")
+    assert case_a.direction == "maximize"
+    assert case_a.metadata["reward_contract_version"] == 2
+    assert case_a.metadata["invalid_reward"] == -0.25
+    assert case_a.metadata["antigen_def_sha256"] == "a" * 64
+    assert case_a.metadata["public_policy_version"] == 5
+    assert case_a.metadata["homology_cluster_id"] == "cluster_001"
+    assert case_a.metadata["verifier_image_id"] == "sha256:" + "1" * 64
+    assert case_a.bo["encoder"]["params"]["max_cysteine"] == 1
+    assert case_a.bo["encoder"]["params"]["forbid_regex"] == ["N[^P][ST]"]
+    assert case_a.public["files"] == ["check_submission.py", "public_spec.json"]
+    assert not (out_dir / "A0095" / "public" / "antigen.pdb").exists()
+
+    # Split filter
+    train_cases = import_bio_harbor_suite(
+        suite_root,
+        tmp_path / "out_train",
+        assets_root=assets_root,
+        models_root=models_root,
+        split="train",
+        include_quarantined=True,
+    )
+    assert sorted(p.name for p in train_cases) == ["A0095", "M0001", "M0003"]
+
+    # Explicit include_quarantined + include_calibration_pending brings all 4 A/M/V (still excluding dock/)
+    all_amv = import_bio_harbor_suite(
+        suite_root,
+        tmp_path / "out_all",
+        assets_root=assets_root,
+        models_root=models_root,
+        include_quarantined=True,
+        include_calibration_pending=True,
+    )
+    assert sorted(p.name for p in all_amv) == ["A0095", "M0001", "M0003", "M0099"]
+
+    # Resolve case IDs from generated/ and bio_harbor/ dirs
+    gen_dir = tmp_path / "cases_root" / "generated" / "A0095"
+    gen_dir.mkdir(parents=True)
+    (gen_dir / "case.yaml").write_text((out_dir / "A0095" / "case.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    assert resolve_case_config_path("a0095", cases_dir=tmp_path / "cases_root") == gen_dir / "case.yaml"
+
+
+def test_v8_policy_v5_rejects_tools_md_antigen_def_and_bad_scientific_status(tmp_path):
+    suite_dir = tmp_path / "bad_v5"
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "EXT_BAD").mkdir(parents=True)
+    _write_v8_task(
+        suite_dir,
+        task_id="A0100",
+        family="A",
+        target_group_id="g_bad",
+        split="train",
+        asset_relpath="absolut/EXT_BAD",
+        include_tools_md=True,
+    )
+    (suite_dir / "MANIFEST.json").write_text(json.dumps({"public_policy_version": 5}), encoding="utf-8")
+    with pytest.raises(ValueError, match="TOOLS\\.md is forbidden"):
+        import_bio_harbor_task(suite_dir, "A0100", tmp_path / "out1", assets_root=assets_root)
+
+    # antigen_def.txt inside payload must always be rejected
+    payload_dir = suite_dir / "tasks" / "A0100" / "environment" / "payload"
+    (payload_dir / "TOOLS.md").unlink()
+    (payload_dir / "antigen_def.txt").write_text("schema_version=1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="forbidden private file"):
+        import_bio_harbor_task(suite_dir, "A0100", tmp_path / "out2", assets_root=assets_root)
+
+    # Unknown scientific_status rejected fail-closed
+    (payload_dir / "antigen_def.txt").unlink()
+    ts_path = suite_dir / "tasks" / "A0100" / "tests" / "verifier_env" / "task_spec.json"
+    ts = json.loads(ts_path.read_text(encoding="utf-8"))
+    ts["scientific_status"] = "mystery_status"
+    ts_path.write_text(json.dumps(ts), encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown scientific_status"):
+        import_bio_harbor_task(suite_dir, "A0100", tmp_path / "out3", assets_root=assets_root)
+
+
+def test_v8_multifamily_cross_split_leakage_detected(tmp_path):
+    suite_root = tmp_path / "leak_v8"
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "her2").mkdir(parents=True)
+    _write_v8_task(
+        suite_root / "absolut",
+        task_id="A0001",
+        family="A",
+        target_group_id="shared_her2",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    _write_v8_task(
+        suite_root / "minibinder",
+        task_id="M0010",
+        family="M",
+        target_group_id="shared_her2",
+        split="eval",
+        asset_relpath="struct/her2",
+    )
+    with pytest.raises(ValueError, match="cross-family train/eval split leakage"):
+        import_bio_harbor_suite(suite_root, tmp_path / "out", assets_root=assets_root)
+
+
+def test_importer_agent_image_manifests_and_world_readable_perms(tmp_path):
+    suite_root = tmp_path / "suite_v8"
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "egfr").mkdir(parents=True)
+    (assets_root / "struct" / "pdcd1").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    _write_v8_task(
+        suite_root / "absolut",
+        task_id="A0001",
+        family="A",
+        target_group_id="g_a",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    _write_v8_task(
+        suite_root / "minibinder",
+        task_id="M0003",
+        family="M",
+        target_group_id="g_m",
+        split="train",
+        asset_relpath="struct/egfr",
+    )
+    _write_v8_task(
+        suite_root / "vhh",
+        task_id="V0001",
+        family="V",
+        target_group_id="g_v",
+        split="eval",
+        asset_relpath="struct/pdcd1",
+    )
+
+    out_dir = tmp_path / "cases_out"
+    rc = importer_main([
+        "--suite", str(suite_root),
+        "--out", str(out_dir),
+        "--assets-root", str(assets_root),
+        "--models-root", str(models_root),
+        "--agent-image", "ldmrl-bio-agent:v1",
+        "--rounds", "4",
+        "--leaves", "2",
+        "--submit-max", "8",
+        "--pool-size", "32",
+        "--selector-k", "8",
+        "--write-manifests",
+    ])
+    assert rc == 0
+
+    case_a = CaseConfig.load(out_dir / "A0001", m=2)
+    assert case_a.images["agent"] == "ldmrl-bio-agent:v1"
+    assert case_a.campaign == {"rounds": 4, "leaves": 2}
+    assert case_a.candidate["submit_max"] == 8
+    assert (case_a.root / "verifier" / "task_spec.json").stat().st_mode & 0o444 == 0o444
+    assert (case_a.root / "verifier").stat().st_mode & 0o555 == 0o555
+
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["total"] == 3
+    assert manifest["splits"] == {"train": 2, "eval": 1}
+    assert manifest["families"] == {"A": 1, "M": 1, "V": 1}
+    train_lines = (out_dir / "train_cases.txt").read_text(encoding="utf-8").splitlines()
+    eval_lines = (out_dir / "eval_cases.txt").read_text(encoding="utf-8").splitlines()
+    assert len(train_lines) == 2 and len(eval_lines) == 1
+
+
+def test_cli_cases_file_parsing(tmp_path):
+    from ldm_rl.cli import _load_cases_file
+
+    sub_case = tmp_path / "A0001" / "case.yaml"
+    sub_case.parent.mkdir(parents=True)
+    sub_case.write_text("case_id: a0001\n", encoding="utf-8")
+    manifest = tmp_path / "cases.txt"
+    manifest.write_text(
+        "# comment\n\nA0001/case.yaml\n/abs/path/M0003/case.yaml\n",
+        encoding="utf-8",
+    )
+    loaded = _load_cases_file(manifest)
+    assert loaded == [sub_case, Path("/abs/path/M0003/case.yaml")]
+
+
+def test_fake_campaign_synthetic_bio_harbor_candidates(tmp_path):
+    from ldm_rl.testing.fake_campaign import synthetic_db_candidate
+
+    suite_root = tmp_path / "suite_fake"
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "egfr").mkdir(parents=True)
+    (assets_root / "struct" / "pdcd1").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    _write_v8_task(
+        suite_root / "absolut",
+        task_id="A0001",
+        family="A",
+        target_group_id="g_a",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={
+            "constraints": {
+                "length": 11,
+                "max_cysteine": 1,
+                "max_hydrophobic_run": 4,
+                "max_aromatic": 2,
+                "net_charge_range": [-1.0, 2.0],
+                "forbid_regex": ["N[^P][ST]"],
+            },
+        },
+    )
+    _write_v8_task(
+        suite_root / "minibinder",
+        task_id="M0003",
+        family="M",
+        target_group_id="g_m",
+        split="train",
+        asset_relpath="struct/egfr",
+    )
+    _write_v8_task(
+        suite_root / "vhh",
+        task_id="V0001",
+        family="V",
+        target_group_id="g_v",
+        split="eval",
+        asset_relpath="struct/pdcd1",
+    )
+
+    out_dir = tmp_path / "cases_fake"
+    import_bio_harbor_suite(suite_root, out_dir, assets_root=assets_root, models_root=models_root)
+    for tid in ("A0001", "M0003", "V0001"):
+        case = CaseConfig.load(out_dir / tid, m=2)
+        adapter = CaseAdapter(case)
+        c0 = synthetic_db_candidate(case, 0)
+        c1 = synthetic_db_candidate(case, 1)
+        assert c0 != c1
+        for cand in (c0, c1):
+            p = tmp_path / f"{tid}.json"
+            p.write_text(json.dumps(cand), encoding="utf-8")
+            adm = adapter.admit([p], [])
+            assert adm[0]["reason"] is None, (tid, cand, adm)
+            assert adapter.encode([p]).shape == (1, adapter.encoder.dimension)
+        if tid == "V0001":
+            seq = c0["sequence"]
+            assert seq.startswith("QVQLVESGGGLVQAGGSLRLSCAAS")
+            assert seq.endswith("WGQGTQVTVSS")
+            assert 100 <= len(seq) <= 150
+
+
+def test_db_evaluate_routing_scorer_chmods_mounts_for_local_docker(monkeypatch, tmp_path):
+    suite_dir = tmp_path / "suite_perm"
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    _write_v8_task(
+        suite_dir,
+        task_id="A0001",
+        family="A",
+        target_group_id="g_a",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    case_dir = import_bio_harbor_task(suite_dir, "A0001", tmp_path / "cases", assets_root=assets_root)
+    case = CaseConfig.load(case_dir, m=2)
+
+    observed_modes: dict[str, int] = {}
+    local_runner = LocalDockerScorer()
+
+    def fake_run(image, mounts, command, seconds, env, *, resources=None):
+        cand_path = mounts[0][0]
+        out_dir = mounts[1][0]
+        observed_modes["root"] = cand_path.parent.stat().st_mode & 0o777
+        observed_modes["cand"] = cand_path.stat().st_mode & 0o777
+        observed_modes["out"] = out_dir.stat().st_mode & 0o777
+        (out_dir / "report.json").write_text(
+            json.dumps({"status": "succeeded", "metrics": {"objective": -42.5}}),
+            encoding="utf-8",
+        )
+        return 0
+
+    monkeypatch.setattr(local_runner, "run", fake_run)
+
+    class DummyWorker:
+        def run(self, *args, **kwargs):
+            raise AssertionError("CPU A-family task must not hit GPU struct pool")
+
+        def close(self):
+            pass
+
+    pool = ResidentScorerPool(gpus=["4"], image="bio-verifier-struct:v1", workers=[DummyWorker()])
+    routed = RoutingScorerRunner(local_runner, pool)
+    assert routed.needs_world_accessible_mounts is True
+
+    pub, _ = db_evaluate(case, routed, {"cdrh3": "GQPSTGQPSTG"})
+    assert pub["status"] == "succeeded"
+    assert observed_modes == {"root": 0o755, "cand": 0o644, "out": 0o777}
+    pool.close()
+
+
+def test_importer_symlinks_incremental_leak_and_governance(tmp_path):
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "her2").mkdir(parents=True)
+
+    # HIGH #1: reject symlinked instruction.md and task_spec.json
+    sym_suite = tmp_path / "sym_suite"
+    _write_v8_task(
+        sym_suite,
+        task_id="A0001",
+        family="A",
+        target_group_id="g_sym",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    inst = sym_suite / "tasks" / "A0001" / "instruction.md"
+    spec = sym_suite / "tasks" / "A0001" / "tests" / "verifier_env" / "task_spec.json"
+    inst.unlink()
+    inst.symlink_to(spec)
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_task(sym_suite, "A0001", tmp_path / "sym_out1", assets_root=assets_root)
+
+    sym_suite2 = tmp_path / "sym_suite2"
+    _write_v8_task(
+        sym_suite2,
+        task_id="A0002",
+        family="A",
+        target_group_id="g_sym2",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    real_spec = tmp_path / "external_spec.json"
+    spec2 = sym_suite2 / "tasks" / "A0002" / "tests" / "verifier_env" / "task_spec.json"
+    real_spec.write_text(spec2.read_text(encoding="utf-8"), encoding="utf-8")
+    spec2.unlink()
+    spec2.symlink_to(real_spec)
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_task(sym_suite2, "A0002", tmp_path / "sym_out2", assets_root=assets_root)
+
+    # HIGH #2: incremental cross-split leakage when updated A task is filtered out as quarantined
+    out_inc = tmp_path / "inc_out"
+    old_suite = tmp_path / "old_suite"
+    _write_v8_task(
+        old_suite,
+        task_id="A0010",
+        family="A",
+        target_group_id="shared_g",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    import_bio_harbor_suite(old_suite, out_inc, assets_root=assets_root)
+
+    new_suite = tmp_path / "new_suite"
+    _write_v8_task(
+        new_suite / "absolut",
+        task_id="A0010",
+        family="A",
+        target_group_id="shared_g",
+        split="eval",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"scientific_status": "quarantined"},
+        public_spec_override={
+            "task_id": "A0010",
+            "task_family": "A",
+            "split": "eval",
+            "target_group_id": "shared_g",
+            "scientific_status": "quarantined",
+            "candidate_format": "json",
+            "candidate_key": "cdrh3",
+            "max_bytes": 16384,
+            "direction": "minimize",
+        },
+    )
+    _write_v8_task(
+        new_suite / "minibinder",
+        task_id="M0010",
+        family="M",
+        target_group_id="shared_g",
+        split="eval",
+        asset_relpath="struct/her2",
+    )
+    with pytest.raises(ValueError, match="split leakage.*shared_g"):
+        import_bio_harbor_suite(new_suite, out_inc, assets_root=assets_root, split="eval")
+
+    # MEDIUM #1: explicit task_ids respect quarantined filter and CLI --split
+    quar_only = import_bio_harbor_suite(
+        new_suite,
+        tmp_path / "gov_out",
+        assets_root=assets_root,
+        task_ids=["A0010"],
+    )
+    assert quar_only == []
+    cli_split_rc = importer_main([
+        "--suite", str(new_suite / "absolut"),
+        "--out", str(tmp_path / "cli_split_out"),
+        "--assets-root", str(assets_root),
+        "--task-id", "A0010",
+        "--split", "train",
+        "--include-quarantined",
+    ])
+    assert cli_split_rc == 0
+    assert not (tmp_path / "cli_split_out" / "A0010").exists()
+
+
+def test_importer_symlink_split_case_sensitivity_and_task_id_match(tmp_path):
+    assets_root = tmp_path / "assets"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "her2").mkdir(parents=True)
+
+    # HIGH #1 residual: suite split validation rejects symlinked task_spec.json before reading it
+    sym_suite = tmp_path / "sym_suite_r2"
+    _write_v8_task(
+        sym_suite,
+        task_id="A0001",
+        family="A",
+        target_group_id="g_sym",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    spec_path = sym_suite / "tasks" / "A0001" / "tests" / "verifier_env" / "task_spec.json"
+    huge_target = tmp_path / "target.json"
+    huge_target.write_text("{}", encoding="utf-8")
+    spec_path.unlink()
+    spec_path.symlink_to(huge_target)
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_suite(sym_suite, tmp_path / "sym_out_r2", assets_root=assets_root)
+
+    # HIGH #2 residual: case-sensitive directory exclusion catches A0010 (train) vs a0010 (eval)
+    out_case = tmp_path / "case_out"
+    old_suite = tmp_path / "old_case_suite"
+    _write_v8_task(
+        old_suite,
+        task_id="A0010",
+        family="A",
+        target_group_id="case_g",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    import_bio_harbor_suite(old_suite, out_case, assets_root=assets_root)
+
+    new_case_suite = tmp_path / "new_case_suite"
+    _write_v8_task(
+        new_case_suite,
+        task_id="a0010",
+        family="A",
+        target_group_id="case_g",
+        split="eval",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    with pytest.raises(ValueError, match="split leakage.*case_g"):
+        import_bio_harbor_suite(new_case_suite, out_case, assets_root=assets_root)
+
+    # task_spec.task_id mismatch with directory name rejected
+    mismatch_suite = tmp_path / "mismatch_suite"
+    _write_v8_task(
+        mismatch_suite,
+        task_id="A0010",
+        family="A",
+        target_group_id="case_g",
+        split="eval",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"task_id": "a0010"},
+    )
+    with pytest.raises(ValueError, match="does not match task directory"):
+        import_bio_harbor_suite(mismatch_suite, out_case, assets_root=assets_root)
+
+
+def test_importer_security_and_governance_regressions(tmp_path):
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "demo_m").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    # H1: symlinked ancestor directories (verifier_env/ and environment/payload/) rejected
+    anc_suite = tmp_path / "anc_suite"
+    _write_v8_task(
+        anc_suite,
+        task_id="A0001",
+        family="A",
+        target_group_id="g_anc",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    real_ver = tmp_path / "real_ver"
+    ver_dir = anc_suite / "tasks" / "A0001" / "tests" / "verifier_env"
+    ver_dir.rename(real_ver)
+    ver_dir.symlink_to(real_ver)
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_suite(anc_suite, tmp_path / "anc_out1", assets_root=assets_root)
+
+    anc_suite2 = tmp_path / "anc_suite2"
+    _write_v8_task(
+        anc_suite2,
+        task_id="A0002",
+        family="A",
+        target_group_id="g_anc2",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    real_pay = tmp_path / "real_pay"
+    pay_dir = anc_suite2 / "tasks" / "A0002" / "environment" / "payload"
+    pay_dir.rename(real_pay)
+    pay_dir.symlink_to(real_pay)
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_task(anc_suite2, "A0002", tmp_path / "anc_out2", assets_root=assets_root)
+
+    # H2: traversal task_id and asset_relpath rejected
+    with pytest.raises(ValueError, match="single path component"):
+        import_bio_harbor_task(anc_suite2, "../escape", tmp_path / "esc_out", assets_root=assets_root)
+
+    trav_suite = tmp_path / "trav_suite"
+    _write_v8_task(
+        trav_suite,
+        task_id="A0003",
+        family="A",
+        target_group_id="g_trav",
+        split="train",
+        asset_relpath="../outside",
+    )
+    with pytest.raises(ValueError, match="safe relative path"):
+        import_bio_harbor_task(trav_suite, "A0003", tmp_path / "trav_out", assets_root=assets_root)
+
+    # H3: public_files allowlist excludes undeclared files & destination symlink rejected on reimport
+    pub_suite = tmp_path / "pub_suite"
+    _write_v8_task(
+        pub_suite,
+        task_id="A0004",
+        family="A",
+        target_group_id="g_pub",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        public_spec_override={
+            "task_id": "A0004",
+            "task_family": "A",
+            "split": "train",
+            "target_group_id": "g_pub",
+            "candidate_format": "json",
+            "candidate_key": "cdrh3",
+            "max_bytes": 16384,
+            "direction": "minimize",
+            "public_files": ["public_spec.json", "check_submission.py"],
+        },
+    )
+    (pub_suite / "tasks" / "A0004" / "environment" / "payload" / "private_notes.txt").write_text(
+        "secret", encoding="utf-8"
+    )
+    pub_out = tmp_path / "pub_out"
+    case_dir = import_bio_harbor_task(pub_suite, "A0004", pub_out, assets_root=assets_root)
+    assert not (case_dir / "public" / "private_notes.txt").exists()
+    assert sorted(p.name for p in (case_dir / "public").iterdir()) == [
+        "check_submission.py",
+        "public_spec.json",
+        "task.md",
+    ]
+    leak_link = case_dir / "public" / "public_spec.json"
+    leak_link.unlink()
+    leak_link.symlink_to(case_dir / "verifier" / "task_spec.json")
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        import_bio_harbor_task(pub_suite, "A0004", pub_out, assets_root=assets_root)
+
+    # H4: agent_image == verifier_image rejected
+    same_img_suite = tmp_path / "same_img_suite"
+    _write_v8_task(
+        same_img_suite,
+        task_id="A0005",
+        family="A",
+        target_group_id="g_img",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"agent_image": "bio-verifier-absolut:v1"},
+    )
+    with pytest.raises(ValueError, match="must be distinct from verifier image"):
+        import_bio_harbor_task(same_img_suite, "A0005", tmp_path / "same_out", assets_root=assets_root)
+
+    # H5: whitespace task_id, empty target_group_id vs catalog, and explicit task_ids on leaky suite
+    with pytest.raises(ValueError, match="whitespace"):
+        import_bio_harbor_task(pub_suite, "A0004 ", tmp_path / "ws_out", assets_root=assets_root)
+
+    empty_grp_suite = tmp_path / "empty_grp_suite"
+    _write_v8_task(
+        empty_grp_suite,
+        task_id="A0006",
+        family="A",
+        target_group_id="g_real",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"target_group_id": ""},
+    )
+    (empty_grp_suite / "catalog.jsonl").write_text(
+        json.dumps({"task_id": "A0006", "target_group_id": "g_real", "split": "train"}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="inconsistent target_group_id"):
+        import_bio_harbor_task(empty_grp_suite, "A0006", tmp_path / "eg_out", assets_root=assets_root)
+
+    leaky_suite = tmp_path / "leaky_suite"
+    _write_v8_task(leaky_suite, task_id="A0010", family="A", target_group_id="leak_g", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(leaky_suite, task_id="A0011", family="A", target_group_id="leak_g", split="eval", asset_relpath="absolut/1N8Z_C")
+    with pytest.raises(ValueError, match="split leakage.*leak_g"):
+        import_bio_harbor_suite(leaky_suite, tmp_path / "leak_out", assets_root=assets_root, task_ids=["A0010"])
+
+    # M5: missing task_spec.task_id and conflicting production_eligible rejected
+    miss_id_suite = tmp_path / "miss_id_suite"
+    _write_v8_task(miss_id_suite, task_id="A0020", family="A", target_group_id="g_mid", split="train", asset_relpath="absolut/1N8Z_C")
+    ts_p = miss_id_suite / "tasks" / "A0020" / "tests" / "verifier_env" / "task_spec.json"
+    ts_doc = json.loads(ts_p.read_text(encoding="utf-8"))
+    del ts_doc["task_id"]
+    ts_p.write_text(json.dumps(ts_doc), encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or invalid task_spec.task_id"):
+        import_bio_harbor_task(miss_id_suite, "A0020", tmp_path / "mid_out", assets_root=assets_root)
+
+    conflict_prod_suite = tmp_path / "conflict_prod_suite"
+    _write_v8_task(
+        conflict_prod_suite,
+        task_id="A0021",
+        family="A",
+        target_group_id="g_prod",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"production_eligible": True},
+    )
+    (conflict_prod_suite / "catalog.jsonl").write_text(
+        json.dumps({"task_id": "A0021", "target_group_id": "g_prod", "split": "train", "production_eligible": False}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="inconsistent production_eligible"):
+        import_bio_harbor_suite(conflict_prod_suite, tmp_path / "prod_out", assets_root=assets_root)
+
+    # M6 & M7: variable-length tasks forward developability constraints and V-family sets scaffold='vhh'
+    varlen_suite = tmp_path / "varlen_suite"
+    _write_v8_task(
+        varlen_suite,
+        task_id="V0009",
+        family="V",
+        target_group_id="g_v9",
+        split="eval",
+        asset_relpath="struct/demo_m",
+        task_spec_extra={
+            "constraints": {
+                "min_length": 110,
+                "max_length": 140,
+                "max_cysteine": 2,
+                "forbid_regex": ["N[^P][ST]"],
+            }
+        },
+    )
+    v_dir = import_bio_harbor_task(
+        varlen_suite, "V0009", tmp_path / "varlen_out", assets_root=assets_root, models_root=models_root
+    )
+    v_case = CaseConfig.load(v_dir, m=2)
+    assert v_case.bo["encoder"]["params"]["max_cysteine"] == 2
+    assert v_case.bo["encoder"]["params"]["forbid_regex"] == ["N[^P][ST]"]
+    assert v_case.metadata["scaffold"] == "vhh"
+
+    # Explicit public_files: null rejected instead of falling back to unrestricted copy
+    null_pub_suite = tmp_path / "null_pub_suite"
+    _write_v8_task(
+        null_pub_suite,
+        task_id="A0030",
+        family="A",
+        target_group_id="g_null_pub",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        public_spec_override={
+            "task_id": "A0030",
+            "task_family": "A",
+            "split": "train",
+            "target_group_id": "g_null_pub",
+            "candidate_format": "json",
+            "candidate_key": "cdrh3",
+            "max_bytes": 16384,
+            "direction": "minimize",
+            "public_files": None,
+        },
+    )
+    with pytest.raises(ValueError, match="invalid public_spec.public_files"):
+        import_bio_harbor_task(null_pub_suite, "A0030", tmp_path / "null_pub_out", assets_root=assets_root)
+
+    # Duplicate task_id in catalog.jsonl rejected
+    dup_cat_suite = tmp_path / "dup_cat_suite"
+    _write_v8_task(dup_cat_suite, task_id="A0031", family="A", target_group_id="g_dup", split="train", asset_relpath="absolut/1N8Z_C")
+    (dup_cat_suite / "catalog.jsonl").write_text(
+        json.dumps({"task_id": "A0031", "production_eligible": False}) + "\n"
+        + json.dumps({"task_id": "A0031", "production_eligible": True}) + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate task_id"):
+        import_bio_harbor_suite(dup_cat_suite, tmp_path / "dup_cat_out", assets_root=assets_root)
+
+    # Missing task_spec.json in catalog-listed task fails closed even when task_ids omits it
+    miss_cat_suite = tmp_path / "miss_cat_suite"
+    _write_v8_task(miss_cat_suite, task_id="A0040", family="A", target_group_id="g_mc", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(miss_cat_suite, task_id="A0041", family="A", target_group_id="g_mc", split="eval", asset_relpath="absolut/1N8Z_C")
+    (miss_cat_suite / "catalog.jsonl").write_text(
+        json.dumps({"task_id": "A0040", "target_group_id": "g_mc", "split": "train"}) + "\n"
+        + json.dumps({"task_id": "A0041", "target_group_id": "g_mc", "split": "eval"}) + "\n",
+        encoding="utf-8",
+    )
+    (miss_cat_suite / "tasks" / "A0041" / "tests" / "verifier_env" / "task_spec.json").unlink()
+    with pytest.raises(FileNotFoundError, match="missing Harbor task_spec.json"):
+        import_bio_harbor_suite(miss_cat_suite, tmp_path / "mc_out", assets_root=assets_root, task_ids=["A0040"])
+
+    # Case-insensitive case_id collision rejected for distinct groups
+    col_suite = tmp_path / "col_suite"
+    _write_v8_task(col_suite, task_id="A0050", family="A", target_group_id="g_c1", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(col_suite, task_id="a0050", family="A", target_group_id="g_c2", split="train", asset_relpath="absolut/1N8Z_C")
+    with pytest.raises(ValueError, match="normalized case_id collision"):
+        import_bio_harbor_suite(col_suite, tmp_path / "col_out", assets_root=assets_root)
+
+    # Atomic batch staging: failed 2nd task leaves 1st task unwritten and existing 2nd task untouched
+    atomic_out = tmp_path / "atomic_out"
+    init_suite = tmp_path / "init_suite"
+    _write_v8_task(init_suite, task_id="A0061", family="A", target_group_id="g_old", split="train", asset_relpath="absolut/1N8Z_C")
+    import_bio_harbor_suite(init_suite, atomic_out, assets_root=assets_root)
+    old_yaml_text = (atomic_out / "A0061" / "case.yaml").read_text(encoding="utf-8")
+    bad_batch = tmp_path / "bad_batch"
+    _write_v8_task(bad_batch, task_id="A0060", family="A", target_group_id="g_new", split="eval", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(
+        bad_batch,
+        task_id="A0061",
+        family="A",
+        target_group_id="g_h",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"agent_image": "bio-verifier-absolut:v1"},
+    )
+    with pytest.raises(ValueError, match="must be distinct from verifier image"):
+        import_bio_harbor_suite(bad_batch, atomic_out, assets_root=assets_root)
+    assert not (atomic_out / "A0060").exists()
+    assert (atomic_out / "A0061" / "case.yaml").read_text(encoding="utf-8") == old_yaml_text
+
+    # Manifest symlink destination rejected before write and leaves committed case & manifests intact
+    man_out = tmp_path / "man_out"
+    import_bio_harbor_suite(init_suite, man_out, assets_root=assets_root, write_manifests=True)
+    orig_case_yaml = (man_out / "A0061" / "case.yaml").read_text(encoding="utf-8")
+    orig_train_txt = (man_out / "train_cases.txt").read_text(encoding="utf-8")
+    eval_reimport = tmp_path / "eval_reimport"
+    _write_v8_task(eval_reimport, task_id="A0061", family="A", target_group_id="g_old", split="eval", asset_relpath="absolut/1N8Z_C")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep", encoding="utf-8")
+    (man_out / "all_cases.txt").unlink()
+    (man_out / "all_cases.txt").symlink_to(victim)
+    with pytest.raises(ValueError, match="symlink forbidden for manifest output"):
+        import_bio_harbor_suite(eval_reimport, man_out, assets_root=assets_root, write_manifests=True)
+    assert victim.read_text(encoding="utf-8") == "keep"
+    assert (man_out / "A0061" / "case.yaml").read_text(encoding="utf-8") == orig_case_yaml
+    assert (man_out / "train_cases.txt").read_text(encoding="utf-8") == orig_train_txt
+
+    # Unmanaged destination directory and extra user files rejected without deletion
+    unmanaged_out = tmp_path / "unmanaged_out"
+    (unmanaged_out / "A0061").mkdir(parents=True)
+    notes_file = unmanaged_out / "A0061" / "notes.txt"
+    notes_file.write_text("do not delete", encoding="utf-8")
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        import_bio_harbor_task(init_suite, "A0061", unmanaged_out, assets_root=assets_root)
+    assert notes_file.read_text(encoding="utf-8") == "do not delete"
+
+    extra_out = tmp_path / "extra_out"
+    extra_case_dir = import_bio_harbor_task(init_suite, "A0061", extra_out, assets_root=assets_root)
+    extra_file = extra_case_dir / "custom.txt"
+    extra_file.write_text("user data", encoding="utf-8")
+    with pytest.raises(ValueError, match="unrecognized entries"):
+        import_bio_harbor_task(init_suite, "A0061", extra_out, assets_root=assets_root)
+    assert extra_file.read_text(encoding="utf-8") == "user data"
+
+    # Catalog-free discovery fails closed on incomplete task dir even when omitted from task_ids
+    nocat_suite = tmp_path / "nocat_suite"
+    _write_v8_task(nocat_suite, task_id="A0070", family="A", target_group_id="g_nc", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(nocat_suite, task_id="A0071", family="A", target_group_id="g_nc", split="eval", asset_relpath="absolut/1N8Z_C")
+    (nocat_suite / "tasks" / "A0071" / "tests" / "verifier_env" / "task_spec.json").unlink()
+    with pytest.raises(FileNotFoundError, match="missing Harbor task_spec.json"):
+        import_bio_harbor_suite(nocat_suite, tmp_path / "nocat_out", assets_root=assets_root, task_ids=["A0070"])
+
+    # Invalid generated case.yaml (pool_size too small) rejected without replacing working case
+    valid_out = tmp_path / "valid_out"
+    import_bio_harbor_task(init_suite, "A0061", valid_out, assets_root=assets_root)
+    valid_yaml = (valid_out / "A0061" / "case.yaml").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="selector pool_size"):
+        import_bio_harbor_task(init_suite, "A0061", valid_out, assets_root=assets_root, pool_size=1)
+    assert (valid_out / "A0061" / "case.yaml").read_text(encoding="utf-8") == valid_yaml
+
+    # Hidden and newline task IDs rejected
+    for bad_id in (".A0001", "A0001\nA0002", "A0001\r"):
+        with pytest.raises(ValueError, match="whitespace|ASCII alphanumeric"):
+            import_bio_harbor_task(init_suite, bad_id, tmp_path / "bad_id_out", assets_root=assets_root)
+
+    # Concurrent imports on overlapping group splits are serialized by out_dir lock
+    import threading
+    race_a = tmp_path / "race_a"
+    race_b = tmp_path / "race_b"
+    _write_v8_task(race_a, task_id="A0080", family="A", target_group_id="g_race", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(race_b, task_id="A0081", family="A", target_group_id="g_race", split="eval", asset_relpath="absolut/1N8Z_C")
+    race_out = tmp_path / "race_out"
+    outcomes: list[str] = []
+    out_lock = threading.Lock()
+
+    def _run_imp(sdir, tid):
+        try:
+            import_bio_harbor_task(sdir, tid, race_out, assets_root=assets_root)
+            with out_lock:
+                outcomes.append("ok")
+        except ValueError as exc:
+            with out_lock:
+                outcomes.append(f"err:{exc}")
+
+    t1 = threading.Thread(target=_run_imp, args=(race_a, "A0080"))
+    t2 = threading.Thread(target=_run_imp, args=(race_b, "A0081"))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert sorted(o.split(":")[0] for o in outcomes) == ["err", "ok"]
+    assert any("split leakage" in o for o in outcomes)
+
+    # R4 #1: incremental task reimport refreshes existing train/eval manifests automatically
+    inc_man_out = tmp_path / "inc_man_out"
+    import_bio_harbor_suite(init_suite, inc_man_out, assets_root=assets_root, write_manifests=True)
+    assert "A0061" in (inc_man_out / "train_cases.txt").read_text(encoding="utf-8")
+    assert (inc_man_out / "eval_cases.txt").read_text(encoding="utf-8") == ""
+    import_bio_harbor_task(eval_reimport, "A0061", inc_man_out, assets_root=assets_root)
+    assert (inc_man_out / "train_cases.txt").read_text(encoding="utf-8") == ""
+    assert "A0061" in (inc_man_out / "eval_cases.txt").read_text(encoding="utf-8")
+
+    # R4 #2: public/ extra file, mismatched case_id, and directory verifier/task_spec.json rejected
+    pub_extra_out = tmp_path / "pub_extra_out"
+    pe_dir = import_bio_harbor_task(init_suite, "A0061", pub_extra_out, assets_root=assets_root)
+    pub_notes = pe_dir / "public" / "notes.txt"
+    pub_notes.write_text("user notes", encoding="utf-8")
+    with pytest.raises(ValueError, match="unrecognized file"):
+        import_bio_harbor_task(init_suite, "A0061", pub_extra_out, assets_root=assets_root)
+    assert pub_notes.read_text(encoding="utf-8") == "user notes"
+
+    bad_cid_out = tmp_path / "bad_cid_out"
+    bc_dir = import_bio_harbor_task(init_suite, "A0061", bad_cid_out, assets_root=assets_root)
+    bc_yaml = bc_dir / "case.yaml"
+    bc_yaml.write_text(bc_yaml.read_text(encoding="utf-8").replace("case_id: a0061", "case_id: wrong_id"), encoding="utf-8")
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        import_bio_harbor_task(init_suite, "A0061", bad_cid_out, assets_root=assets_root)
+
+    dir_spec_out = tmp_path / "dir_spec_out"
+    ds_dir = import_bio_harbor_task(init_suite, "A0061", dir_spec_out, assets_root=assets_root)
+    ts_file = ds_dir / "verifier" / "task_spec.json"
+    ts_file.unlink()
+    ts_file.mkdir()
+    (ts_file / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="missing or non-file verifier spec"):
+        import_bio_harbor_task(init_suite, "A0061", dir_spec_out, assets_root=assets_root)
+    assert (ts_file / "keep.txt").read_text(encoding="utf-8") == "keep"
+
+    # R4 #3: reserved manifest filename rejected as task_id; directory at manifest path rejected
+    with pytest.raises(ValueError, match="reserved manifest filename"):
+        import_bio_harbor_task(init_suite, "manifest.json", tmp_path / "res_out", assets_root=assets_root)
+    man_dir_out = tmp_path / "man_dir_out"
+    (man_dir_out / "eval_cases.txt").mkdir(parents=True)
+    with pytest.raises(ValueError, match="non-file destination"):
+        import_bio_harbor_suite(init_suite, man_dir_out, assets_root=assets_root, write_manifests=True)
+
+    # R4 #4: rollback continues restoring cases even if restoring one manifest raises OSError
+    from ldm_rl.cases.bio_harbor import importer as imp_mod
+    rb_out = tmp_path / "rb_out"
+    import_bio_harbor_suite(init_suite, rb_out, assets_root=assets_root, write_manifests=True)
+    rb_orig_yaml = (rb_out / "A0061" / "case.yaml").read_text(encoding="utf-8")
+    rb_stage_case = rb_out / ".A0061.stage-test"
+    rb_stage_case.mkdir()
+    (rb_stage_case / "case.yaml").write_text("new: 1\n", encoding="utf-8")
+    rb_stage_m1 = rb_out / ".all_cases.txt.stage-test"
+    rb_stage_m2 = rb_out / ".eval_cases.txt.stage-test"
+    rb_stage_m1.write_text("new1\n", encoding="utf-8")
+    rb_stage_m2.write_text("new2\n", encoding="utf-8")
+    orig_rename = Path.rename
+
+    def flaky_rename(self, target):
+        if Path(target).name == "eval_cases.txt":
+            raise OSError("persistent manifest rename error")
+        return orig_rename(self, target)
+
+    Path.rename = flaky_rename  # type: ignore[method-assign]
+    try:
+        with pytest.raises(OSError, match="persistent manifest rename error"):
+            imp_mod._commit_staged_cases(
+                [(rb_stage_case, rb_out / "A0061")],
+                [(rb_stage_m1, rb_out / "all_cases.txt"), (rb_stage_m2, rb_out / "eval_cases.txt")],
+            )
+    finally:
+        Path.rename = orig_rename  # type: ignore[method-assign]
+    assert (rb_out / "A0061" / "case.yaml").read_text(encoding="utf-8") == rb_orig_yaml
+
+    # R4 #5: single-root mixed-family suite respects families=['A']
+    mixed_suite = tmp_path / "mixed_single"
+    _write_v8_task(mixed_suite, task_id="A0090", family="A", target_group_id="g_ma", split="train", asset_relpath="absolut/1N8Z_C")
+    _write_v8_task(mixed_suite, task_id="M0090", family="M", target_group_id="g_mm", split="train", asset_relpath="struct/demo_m")
+    only_a = import_bio_harbor_suite(
+        mixed_suite, tmp_path / "mixed_out", assets_root=assets_root, models_root=models_root, families=["A"]
+    )
+    assert [p.name for p in only_a] == ["A0090"]
+
+    # R5 micro-fixes: regular-file public, missing verifier spec, absolute public.files, symlink dir skipped in manifest refresh
+    file_pub_out = tmp_path / "file_pub_out"
+    fp_dir = import_bio_harbor_task(init_suite, "A0061", file_pub_out, assets_root=assets_root)
+    import shutil
+    shutil.rmtree(fp_dir / "public")
+    (fp_dir / "public").write_text("keep", encoding="utf-8")
+    with pytest.raises(ValueError, match="non-directory"):
+        import_bio_harbor_task(init_suite, "A0061", file_pub_out, assets_root=assets_root)
+    assert (fp_dir / "public").read_text(encoding="utf-8") == "keep"
+
+    miss_ver_out = tmp_path / "miss_ver_out"
+    mv_dir = import_bio_harbor_task(init_suite, "A0061", miss_ver_out, assets_root=assets_root)
+    (mv_dir / "verifier" / "task_spec.json").unlink()
+    with pytest.raises(ValueError, match="missing or non-file verifier spec"):
+        import_bio_harbor_task(init_suite, "A0061", miss_ver_out, assets_root=assets_root)
+
+    abs_pub_out = tmp_path / "abs_pub_out"
+    ap_dir = import_bio_harbor_task(init_suite, "A0061", abs_pub_out, assets_root=assets_root)
+    ap_yaml = ap_dir / "case.yaml"
+    ap_yaml.write_text(ap_yaml.read_text(encoding="utf-8").replace("check_submission.py", "/notes.txt"), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsafe public.files entry"):
+        import_bio_harbor_task(init_suite, "A0061", abs_pub_out, assets_root=assets_root)
+
+    ext_case = import_bio_harbor_task(eval_reimport, "A0061", tmp_path / "ext_case_root", assets_root=assets_root)
+    sym_man_out = tmp_path / "sym_man_out"
+    import_bio_harbor_suite(init_suite, sym_man_out, assets_root=assets_root, write_manifests=True)
+    (sym_man_out / "ext_link").symlink_to(ext_case)
+    import_bio_harbor_task(init_suite, "A0061", sym_man_out, assets_root=assets_root)
+    assert "ext_link" not in (sym_man_out / "all_cases.txt").read_text(encoding="utf-8")
+    assert "ext_case_root" not in (sym_man_out / "all_cases.txt").read_text(encoding="utf-8")
