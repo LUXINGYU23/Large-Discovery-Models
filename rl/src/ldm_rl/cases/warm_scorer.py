@@ -760,6 +760,49 @@ class WarmScorerPool:
                 self._atexit_registered = False
 
 
+def _inspect_ro_mounts_size(mounts: list[Mount], max_bytes: int) -> tuple[bool, str | None]:
+    """Walk read-only mounts with stat() only before reading any file content.
+
+    Checks every read-only directory mount completely before checking the aggregate
+    limit across all mounts, so an earlier oversized file cannot mask an oversized
+    directory and route it to ephemeral transfer.
+    """
+    # Base64 inflates payloads by ~4/3; checking raw bytes fails fast on multi-GB mounts.
+    total = 0
+    file_paths: list[Path] = []
+    for src, target, readonly in mounts:
+        if not readonly:
+            continue
+        path = Path(src)
+        try:
+            if path.is_dir():
+                dir_total = 0
+                for root, _dirs, files in os.walk(path):
+                    for name in files:
+                        fp = Path(root) / name
+                        try:
+                            dir_total += fp.stat().st_size
+                        except OSError:
+                            continue
+                        if dir_total > max_bytes:
+                            return True, target
+                total += dir_total
+            elif path.is_file():
+                file_paths.append(path)
+        except OSError:
+            continue
+    if total > max_bytes:
+        return True, None
+    for path in file_paths:
+        try:
+            total += path.stat().st_size
+            if total > max_bytes:
+                return True, None
+        except OSError:
+            continue
+    return False, None
+
+
 class WarmServiceScorerRunner:
     """ScorerRunner dispatching jobs to WarmScorerPool with safe ephemeral fallback."""
 
@@ -997,6 +1040,17 @@ class WarmServiceScorerRunner:
         *,
         resources: dict[str, Any] | None = None,
     ) -> int:
+        # Pre-read stat-only guard: reject oversized read-only directory mounts before any
+        # base64 encoding or multi-GB ephemeral transfer.
+        exceeds_limit, oversized_dir = _inspect_ro_mounts_size(mounts, self.pool.max_body_bytes)
+        if oversized_dir is not None:
+            raise ScorerInfraError(
+                f"read-only directory mount {oversized_dir!r} exceeds warm_http transfer limit "
+                f"({self.pool.max_body_bytes} bytes); configure execution.scorer='local_docker' "
+                "or a resident scorer pool",
+                ambiguous=False,
+            )
+
         # Fallback 1: any mount target not matched as a standalone argv path/prefix (e.g. dev_d085 shell).
         if not scorer_daemon.mounts_covered_by_argv(command, mounts):
             return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
@@ -1007,6 +1061,10 @@ class WarmServiceScorerRunner:
             and resources.get("memory_gb") is not None
             and float(resources["memory_gb"]) >= self.pool.ephemeral_memory_threshold_gb
         ):
+            return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
+
+        # Fallback 2 (pre-read guard): oversized raw read-only files skip base64 encoding entirely.
+        if exceeds_limit:
             return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
 
         job_id = f"j-{uuid.uuid4().hex}"

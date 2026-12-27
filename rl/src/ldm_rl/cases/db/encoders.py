@@ -955,17 +955,88 @@ class RNASequenceEncoder(BaseDBEncoder):
         return doc, values
 
 
+def _check_protein_constraints(seq: str, params: dict) -> None:
+    """Enforce optional protein sequence constraints when configured in params."""
+    max_cys = params.get('max_cysteine')
+    if max_cys is not None and seq.count('C') > int(max_cys):
+        raise ValueError(f'cysteine count exceeds {int(max_cys)}')
+
+    max_hrun = params.get('max_hydrophobic_run')
+    if max_hrun is not None:
+        h_alpha = str(params.get('hydrophobic_residues') or _D609_HYDROPHOBIC)
+        longest = max((len(x) for x in re.findall(f'[{re.escape(h_alpha)}]+', seq)), default=0)
+        if longest > int(max_hrun):
+            raise ValueError(f'hydrophobic run exceeds {int(max_hrun)}')
+
+    max_arom = params.get('max_aromatic')
+    if max_arom is not None:
+        a_alpha = str(params.get('aromatic_residues') or 'FWY')
+        arom_count = sum(1 for ch in seq if ch in a_alpha)
+        if arom_count > int(max_arom):
+            raise ValueError(f'aromatic count exceeds {int(max_arom)}')
+
+    charge_rng = params.get('net_charge_range')
+    if charge_rng is not None:
+        lo, hi = float(charge_rng[0]), float(charge_rng[1])
+        charge = round(
+            sum(1.0 if ch in 'RK' else 0.1 if ch == 'H' else -1.0 if ch in 'DE' else 0.0 for ch in seq),
+            6,
+        )
+        if charge < lo or charge > hi:
+            raise ValueError(f'net charge {charge} outside [{lo}, {hi}]')
+
+    forbid = params.get('forbid_regex')
+    if forbid:
+        for pat in forbid:
+            if re.search(str(pat), seq):
+                raise ValueError(f'sequence matches forbidden motif {pat!r}')
+
+
 class ProteinSequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
-        self._dims(cat=params['length'], cont=params['length'] * 20 + 5)
+        mode = params.get('mode', 'fixed')
+        if mode == 'fixed':
+            self._dims(cat=params['length'], cont=params['length'] * 20 + 5)
+        elif mode == 'variable_length':
+            min_length = int(params['min_length'])
+            max_length = int(params['max_length'])
+            if min_length < 1 or max_length < min_length:
+                raise ValueError('invalid protein length bounds')
+            self._min_length = min_length
+            self._max_length = max_length
+            self._dims(cont=30)
+        else:
+            raise ValueError(f'unknown protein mode {mode!r}')
 
     def _transform(self, doc):
         p = self.params
         _require_keys(doc, [p['seq_key']])
         seq = doc[p['seq_key']]
+        mode = p.get('mode', 'fixed')
+        if mode == 'variable_length':
+            if (not isinstance(seq, str) or not seq
+                    or not self._min_length <= len(seq) <= self._max_length
+                    or any(c not in D609_AMINO_ACIDS for c in seq)):
+                raise ValueError('invalid protein sequence')
+            _check_protein_constraints(seq, p)
+            length = len(seq)
+            aa_freqs = [seq.count(aa) / length for aa in D609_AMINO_ACIDS]
+            norm_len = (length - self._min_length) / max(self._max_length - self._min_length, 1)
+            net_charge = (sum(seq.count(a) for a in 'KR') - sum(seq.count(a) for a in 'DE')) / length
+            mean_kd = sum(_D609_KYTE_DOOLITTLE[a] for a in seq) / length
+            aromatic_frac = sum(seq.count(a) for a in 'FWY') / length
+            c1, c2 = length // 3, (2 * length) // 3
+            segments = (seq[:c1] or seq, seq[c1:c2] or seq, seq[c2:] or seq)
+            seg_kd = [sum(_D609_KYTE_DOOLITTLE[a] for a in seg) / len(seg) for seg in segments]
+            seg_charge = [
+                (sum(seg.count(a) for a in 'KR') - sum(seg.count(a) for a in 'DE')) / len(seg)
+                for seg in segments
+            ]
+            return doc, aa_freqs + [norm_len, net_charge, mean_kd, aromatic_frac] + seg_kd + seg_charge
         if not isinstance(seq, str) or len(seq) != p['length'] or any(c not in D609_AMINO_ACIDS for c in seq):
             raise ValueError('invalid protein sequence')
+        _check_protein_constraints(seq, p)
         indices = [_D609_AA_INDEX[c] for c in seq]
         profile = [v for idx in indices for v in _D609_BLOSUM62[idx]]
         descriptors = [sum(seq.count(a) for a in 'KR') - sum(seq.count(a) for a in 'DE'),

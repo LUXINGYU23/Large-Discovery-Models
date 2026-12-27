@@ -1,5 +1,6 @@
 """Load case configuration and check the selection pool budget."""
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ class CaseConfig:
     campaign: dict[str, Any]
     root: Path = field(repr=False, compare=False)
     backend: str = "discovery_suite"
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path, m: int = 4) -> "CaseConfig":
@@ -48,17 +50,19 @@ def _legacy_case_path(path: Path) -> Path | None:
 
 
 def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = None) -> Path:
-    """Resolve a bundled case ID (or existing case.yaml path) to its YAML file."""
+    """Resolve a bundled case ID (or existing case.yaml / case directory path) to its YAML file."""
+    name = str(case_id).strip()
     raw = Path(case_id)
-    if raw.is_file():
+    if name and raw.is_file():
         return raw
+    if name and name not in (".", "..") and raw.is_dir() and (raw / "case.yaml").is_file():
+        return raw / "case.yaml"
     if (migrated := _legacy_case_path(raw)) is not None:
         return migrated
     root = CASES_DIR if cases_dir is None else Path(cases_dir)
-    name = str(case_id).strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise FileNotFoundError(f"case configuration not found: {case_id!r}")
-    candidates = (
+    candidates_list = [
         root / name / "case.yaml",
         root / "db36" / name / "case.yaml",
         root / "db36" / name.upper() / "case.yaml",
@@ -66,9 +70,23 @@ def resolve_case_config_path(case_id: str | Path, *, cases_dir: Path | None = No
         root / "db37_train" / name / "case.yaml",
         root / "db37_train" / name.upper() / "case.yaml",
         root / "db37_train" / name.lower() / "case.yaml",
-    )
+        root / "generated" / name / "case.yaml",
+        root / "generated" / name.upper() / "case.yaml",
+        root / "generated" / name.lower() / "case.yaml",
+    ]
+    env_dirs = os.environ.get("LDM_CASES_DIRS")
+    if env_dirs:
+        for raw_dir in env_dirs.split(os.pathsep):
+            if not raw_dir.strip():
+                continue
+            ext_root = Path(raw_dir.strip()).expanduser()
+            candidates_list.extend([
+                ext_root / name / "case.yaml",
+                ext_root / name.upper() / "case.yaml",
+                ext_root / name.lower() / "case.yaml",
+            ])
     seen: set[Path] = set()
-    for candidate in candidates:
+    for candidate in candidates_list:
         if candidate in seen:
             continue
         seen.add(candidate)

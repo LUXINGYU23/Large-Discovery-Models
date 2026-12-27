@@ -4,6 +4,7 @@ import argparse
 import copy
 import csv
 import json
+import re
 import socket
 from pathlib import Path
 
@@ -583,18 +584,67 @@ def _synthetic_rna(case, params, spec, index):
     return {seq_key: "".join(chars)}
 
 
-def _synthetic_protein(params, spec, index):
+_VHH_FRAMEWORK_PREFIX = (
+    "QVQLVESGGGLVQAGGSLRLSCAASGRTFSSYAMGWFRQAPGKEREFVAAISWSGGSTYY"
+    "ADSVKGRFTISRDNAKNTVYLQMNSLKPEDTAVYYCAA"
+)
+_VHH_FRAMEWORK_SUFFIX = "WGQGTQVTVSS"
+
+
+def _encode_base_alphabet(index: int, length: int, alphabet: str) -> str:
+    chars = []
+    val = abs(int(index))
+    base = len(alphabet)
+    for _ in range(length):
+        chars.append(alphabet[val % base])
+        val //= base
+    return "".join(chars)
+
+
+def _synthetic_protein(params, spec, index, *, case=None):
     seq_key = params["seq_key"]
+    mode = params.get("mode", "fixed")
+    if mode == "variable_length":
+        min_len = int(params.get("min_length", 40))
+        max_len = int(params.get("max_length", 100))
+        meta = (getattr(case, "metadata", None) or {}) if case is not None else {}
+        scaffold = str(params.get("scaffold") or meta.get("scaffold") or "").strip().lower()
+        is_vhh = scaffold == "vhh"
+        if is_vhh:
+            cdr3_len = 12
+            if len(_VHH_FRAMEWORK_PREFIX) + cdr3_len + len(_VHH_FRAMEWORK_SUFFIX) < min_len:
+                cdr3_len = min_len - len(_VHH_FRAMEWORK_PREFIX) - len(_VHH_FRAMEWORK_SUFFIX)
+            if len(_VHH_FRAMEWORK_PREFIX) + cdr3_len + len(_VHH_FRAMEWORK_SUFFIX) > max_len:
+                cdr3_len = max(1, max_len - len(_VHH_FRAMEWORK_PREFIX) - len(_VHH_FRAMEWORK_SUFFIX))
+            cdr3 = _encode_base_alphabet(index, cdr3_len, "GRYDTASV")
+            return {seq_key: _VHH_FRAMEWORK_PREFIX + cdr3 + _VHH_FRAMEWORK_SUFFIX}
+        target_len = min(max(60, min_len), max_len)
+        base_seq = ("AELKRVDTGQSIPN" * ((target_len // 14) + 1))[:target_len]
+        if index == 0:
+            return {seq_key: base_seq}
+        chars = list(base_seq)
+        pos = index % len(chars)
+        alts = [aa for aa in _NEUTRAL_AAS if aa != chars[pos]]
+        chars[pos] = alts[(index // len(chars)) % len(alts)]
+        if index >= len(chars):
+            pos2 = (index * 7 + 3) % len(chars)
+            alts2 = [aa for aa in _NEUTRAL_AAS if aa != chars[pos2]]
+            chars[pos2] = alts2[(index // len(chars)) % len(alts2)]
+        return {seq_key: "".join(chars)}
     starter = _starter_from_spec(spec)
-    base_seq = starter[seq_key] if (starter and seq_key in starter) else "A" * params["length"]
-    if index == 0:
-        return {seq_key: base_seq}
-    chars = list(base_seq)
-    neutral_positions = [i for i, aa in enumerate(chars) if aa not in "KRDE"]
-    pos = neutral_positions[index % len(neutral_positions)]
-    alts = [aa for aa in _NEUTRAL_AAS if aa != chars[pos]]
-    chars[pos] = alts[(index // len(neutral_positions)) % len(alts)]
-    return {seq_key: "".join(chars)}
+    length = int(params["length"])
+    if starter is not None and seq_key in starter:
+        base_seq = starter[seq_key]
+        if index == 0:
+            return {seq_key: base_seq}
+        chars = list(base_seq)
+        neutral_positions = [i for i, aa in enumerate(chars) if aa not in "KRDE"]
+        pos = neutral_positions[index % len(neutral_positions)]
+        alts = [aa for aa in _NEUTRAL_AAS if aa != chars[pos]]
+        chars[pos] = alts[(index // len(neutral_positions)) % len(alts)]
+        return {seq_key: "".join(chars)}
+    # Guarantee 0 Cys, 0 aromatic, 0 hydrophobic run, net charge 0.0, and 0 N[^P][ST] motif.
+    return {seq_key: _encode_base_alphabet(index, length, "GQPST")}
 
 
 def _synthetic_subset(case, params, spec, index):
@@ -751,7 +801,7 @@ def synthetic_db_candidate(case, index: int) -> dict:
     if name == "RNASequenceEncoder":
         return _synthetic_rna(case, params, spec, index)
     if name == "ProteinSequenceEncoder":
-        return _synthetic_protein(params, spec, index)
+        return _synthetic_protein(params, spec, index, case=case)
     if name == "DiscreteSubsetEncoder":
         return _synthetic_subset(case, params, spec, index)
     if name == "BinaryStructureEncoder":
@@ -759,6 +809,16 @@ def synthetic_db_candidate(case, index: int) -> dict:
     if name == "PermutationEncoder":
         return _synthetic_permutation(params, spec, index)
     raise ValueError(f"unsupported discovery_bench encoder {name!r}")
+
+
+def _match_case_from_message(app, message_text: str):
+    cases_by_id = app.get("cases_by_id") or {}
+    if cases_by_id:
+        lower_msg = message_text.lower()
+        for cid in sorted(cases_by_id, key=len, reverse=True):
+            if re.search(rf"\b{re.escape(cid)}\b", lower_msg):
+                return cases_by_id[cid]
+    return app.get("case_config")
 
 
 async def response(request):
@@ -806,15 +866,16 @@ async def response(request):
             "mix_depth": 1,
             "weather": 0,
         }
-        case_config = request.app.get("case_config")
-        if request.app["case"] == "d609":
+        case_config = _match_case_from_message(request.app, content)
+        if request.app["case"] == "d609" and case_config is None:
             # The counter is shared by all requests to produce distinct synthetic peptides.
             number = request.app["counter"]
             request.app["counter"] += 1
             payloads = [{"peptide_11": d609_peptide(number * 2 + offset)} for offset in range(2)]
         elif case_config is not None and case_config.backend == "discovery_bench":
-            number = request.app["counter"]
-            request.app["counter"] += 1
+            counters = request.app["case_counters"]
+            number = counters.get(case_config.case_id, 0)
+            counters[case_config.case_id] = number + 1
             payloads = [synthetic_db_candidate(case_config, number * 2 + offset) for offset in range(2)]
         else:
             payloads = [{**base, "model_share": start + i * 0.25} for i in range(2)]
@@ -839,13 +900,21 @@ def main():
     parser.add_argument("--port-file", type=Path, required=True)
     parser.add_argument("--data-root", type=Path, required=True)
     parser.add_argument("--case", default="d085", help="Case ID (d085, d609, d304, ...) or path to case.yaml")
+    parser.add_argument("--cases-dir", type=Path, default=None, help="Directory of materialized case subdirectories for multi-case serving")
     parser.add_argument("--listen", default="0.0.0.0")
     args = parser.parse_args()
     app = web.Application()
     app["data_root"] = args.data_root
     app["case"] = args.case
     app["case_config"] = None
-    if args.case not in ("d085", "d609"):
+    app["cases_by_id"] = {}
+    app["case_counters"] = {}
+    if args.cases_dir is not None:
+        cases_root = args.cases_dir.expanduser().resolve()
+        for yaml_path in sorted(cases_root.glob("*/case.yaml")):
+            loaded = load_case(yaml_path, m=1)
+            app["cases_by_id"][loaded.case_id.lower()] = loaded
+    elif args.case not in ("d085", "d609"):
         loaded = load_case(args.case, m=1)
         if loaded.case_id == "d609":
             app["case"] = "d609"

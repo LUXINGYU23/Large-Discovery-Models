@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import tempfile
 from pathlib import Path
 
@@ -33,6 +34,48 @@ def _candidate_bytes(candidate, domain):
     raise ValueError(f"unsupported candidate type {type(candidate).__name__}")
 
 
+def _resolve_static_ro_mounts(case):
+    raw_mounts = case.scorer.get("static_ro_mounts") or []
+    resolved = []
+    case_root = Path(case.root) if getattr(case, "root", None) is not None else None
+    for entry in raw_mounts:
+        if isinstance(entry, (list, tuple)) and len(entry) == 2:
+            src_path = Path(entry[0])
+            if not src_path.is_absolute() and case_root is not None:
+                candidate_path = case_root / src_path
+                if candidate_path.exists():
+                    src_path = candidate_path
+            target = str(entry[1])
+        elif isinstance(entry, dict):
+            target = str(entry["target"])
+            if "source" in entry:
+                src_path = Path(entry["source"])
+                if not src_path.is_absolute() and case_root is not None:
+                    candidate_path = case_root / src_path
+                    if candidate_path.exists():
+                        src_path = candidate_path
+            elif "case_relpath" in entry:
+                if case_root is None:
+                    raise ValueError("case_relpath static mount requires case.root")
+                src_path = case_root / str(entry["case_relpath"])
+            elif "host_env" in entry:
+                env_name = str(entry["host_env"])
+                env_root = os.environ.get(env_name)
+                if not env_root:
+                    raise ScorerInfraError(
+                        f"missing required environment variable {env_name!r} for static mount",
+                        ambiguous=False,
+                    )
+                relpath = entry.get("relpath")
+                src_path = Path(env_root) / str(relpath) if relpath else Path(env_root)
+            else:
+                raise ValueError(f"unsupported static_ro_mounts entry: {entry!r}")
+        else:
+            raise ValueError(f"unsupported static_ro_mounts entry: {entry!r}")
+        resolved.append((src_path, target, True))
+    return resolved
+
+
 def db_evaluate(case, scorer, candidate, *, domain=None):
     """Evaluate a Discovery-Bench candidate through a ScorerRunner without leaking private details."""
     try:
@@ -46,7 +89,7 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 cand_path, out_dir = root / "candidate.json", root / "out"
                 cand_path.write_bytes(cand_bytes)
                 out_dir.mkdir()
-                if isinstance(scorer, LocalDockerScorer):
+                if isinstance(scorer, LocalDockerScorer) or getattr(scorer, "needs_world_accessible_mounts", False):
                     root.chmod(0o755)
                     cand_path.chmod(0o644)
                     out_dir.chmod(0o777)
@@ -57,10 +100,11 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 threads = str(case.scorer.get("threads", 1))
                 env = {key: threads for key in _THREAD_ENV_KEYS}
                 mounts = [(cand_path, "/input/candidate.json", True), (out_dir, "/output", False)]
+                mounts.extend(_resolve_static_ro_mounts(case))
                 if isinstance(scorer, LocalDockerScorer) or getattr(scorer, "supports_resources", False):
                     resources = {
                         key: case.scorer[key]
-                        for key in ("threads", "memory_gb", "tmpfs_mb", "shm_mb", "pids_limit", "tmpfs_exec")
+                        for key in ("threads", "memory_gb", "tmpfs_mb", "shm_mb", "pids_limit", "tmpfs_exec", "gpu")
                         if key in case.scorer
                     }
                     rc = scorer.run(
@@ -80,11 +124,25 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                         env,
                     )
                 report_path = out_dir / "report.json"
+                infra_codes = {int(code) for code in (case.scorer.get("infra_exit_codes") or ())}
+                if infra_codes and rc in infra_codes:
+                    detail = f"scorer exited with infra code {rc}"
+                    if report_path.is_file():
+                        try:
+                            err_doc = json.loads(report_path.read_text(encoding="utf-8"))
+                            if isinstance(err_doc, dict) and err_doc.get("error"):
+                                detail = f"{detail}: {err_doc['error']}"
+                        except Exception:  # noqa: BLE001
+                            pass
+                    raise ScorerInfraError(detail, ambiguous=False)
                 if rc != 0 and not report_path.is_file():
                     raise ValueError(f"scorer exited {rc}")
                 receipt = json.loads(report_path.read_text(encoding="utf-8"))
                 if not isinstance(receipt, dict) or "status" not in receipt:
                     raise ValueError("malformed scorer report")
+                if infra_codes and receipt.get("status") == "infra_error":
+                    detail = receipt.get("error") or "scorer reported infra_error"
+                    raise ScorerInfraError(str(detail), ambiguous=False)
                 if rc != 0:
                     receipt["scorer_exit_code"] = rc
                     if receipt["status"] == "succeeded":
@@ -101,9 +159,20 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                     if not math.isfinite(value):
                         raise ValueError("non-finite objective")
                     metrics[case.metric] = value
-                reason = {"succeeded": None, "invalid": "invalid_candidate"}.get(
-                    receipt["status"], "scorer_failed"
-                )
+                allowed_reasons = set(case.public.get("failure_reasons") or ())
+                status = receipt["status"]
+                if status == "succeeded":
+                    reason = None
+                elif status == "invalid":
+                    declared = receipt.get("reason")
+                    if isinstance(declared, str) and declared in allowed_reasons:
+                        reason = declared
+                    else:
+                        reason = "invalid_candidate"
+                elif isinstance(status, str) and status in allowed_reasons:
+                    reason = status
+                else:
+                    reason = "scorer_failed"
     except ScorerInfraError:
         raise
     except Exception as exc:  # noqa: BLE001 - scorer errors remain private

@@ -77,6 +77,62 @@ class HarborEpisodeRunner:
         write_json(out / "raw/exec.json", asdict(ex))
         return ex
 
+def _count_matching_pending_episodes(
+    pending_rows,
+    *,
+    run_id: str,
+    mapped_img: str,
+    cur_case_id: str,
+    cur_backend: str | None,
+    prov_name: str,
+    deploy,
+) -> int:
+    from ldm_rl.cases.config import CaseConfig
+    from ldm_rl.scheduler.paths import resolve_path
+
+    pfx_run = f"episode:{run_id}/"
+    has_case_payloads = any(
+        isinstance(r.get("payload"), Mapping) and r["payload"].get("case")
+        for r in pending_rows
+        if str(r.get("task_id") or "").startswith(pfx_run)
+    )
+    if has_case_payloads:
+        image_cache: dict[str, str | None] = {}
+        count = 0
+        for r in pending_rows:
+            tid = str(r.get("task_id") or "")
+            if not tid.startswith(pfx_run):
+                continue
+            payload = r.get("payload")
+            case_path = payload.get("case") if isinstance(payload, Mapping) else None
+            if not case_path:
+                continue
+            key = str(case_path)
+            if key not in image_cache:
+                try:
+                    loaded = CaseConfig.load(resolve_path(key), m=1)
+                    raw_img = (loaded.images or {}).get("agent")
+                    image_cache[key] = map_image(raw_img, prov_name, deploy) if raw_img else None
+                except Exception:  # noqa: BLE001
+                    image_cache[key] = None
+            if image_cache[key] == mapped_img:
+                count += 1
+        return count
+    if cur_backend == "discovery_bench":
+        # DB36 tasks share one universal agent image; exclude non-DB36 cases (e.g. d609, dev_d085).
+        return sum(
+            1 for r in pending_rows
+            if (tid := str(r.get("task_id") or "")).startswith(pfx_run)
+            and (cid := tid[len(pfx_run):].split("/", 1)[0].lower())
+            and cid not in ("d609", "dev_d085", "dev_d313")
+            and cid.startswith("d") and cid[1:].isdigit()
+        )
+    if cur_case_id:
+        pfx = f"{pfx_run}{cur_case_id}/"
+        return sum(1 for r in pending_rows if str(r.get("task_id") or "").lower().startswith(pfx))
+    return 0
+
+
 class SandboxEpisodeRunner:
     def run(self, *, out: Path, snapshot: Path, case, profile: Path, spec, provider, model, base_url: str, gateway_host: str, ctx) -> EpisodeExecution:
         task, cfg, skills = _prep(snapshot, case, profile, gateway_host, Path(ctx.data_root))
@@ -136,18 +192,15 @@ class SandboxEpisodeRunner:
                         pending_rows = ctx.index.query("tasks", {"run_id": spec.run_id, "kind": "episode", "state": "pending"})
                         cur_case_id = (spec.snapshot.split("/", 1)[0] if getattr(spec, "snapshot", None) else "").lower()
                         cur_backend = case.get("backend") if isinstance(case, Mapping) else getattr(case, "backend", None)
-                        if cur_backend == "discovery_bench":
-                            # DB36 tasks share one universal agent image; exclude non-DB36 cases (e.g. d609, dev_d085).
-                            rem_after = sum(
-                                1 for r in pending_rows
-                                if (tid := str(r.get("task_id") or "")).startswith(f"episode:{spec.run_id}/")
-                                and (cid := tid[len(f"episode:{spec.run_id}/"):].split("/", 1)[0].lower())
-                                and cid not in ("d609", "dev_d085", "dev_d313")
-                                and cid.startswith("d") and cid[1:].isdigit()
-                            )
-                        elif cur_case_id:
-                            pfx = f"episode:{spec.run_id}/{cur_case_id}/"
-                            rem_after = sum(1 for r in pending_rows if str(r.get("task_id") or "").lower().startswith(pfx))
+                        rem_after = _count_matching_pending_episodes(
+                            pending_rows,
+                            run_id=spec.run_id,
+                            mapped_img=mapped_img,
+                            cur_case_id=cur_case_id,
+                            cur_backend=cur_backend,
+                            prov_name=prov_name,
+                            deploy=ctx.deploy,
+                        )
                     except Exception:
                         rem_after = 0
                 sid, sb_prov = pool.claim(
