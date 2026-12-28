@@ -992,6 +992,36 @@ def _check_protein_constraints(seq: str, params: dict) -> None:
                 raise ValueError(f'sequence matches forbidden motif {pat!r}')
 
 
+_PROT_HELIX = dict(zip(
+    D609_AMINO_ACIDS,
+    (1.42, 0.98, 0.67, 1.01, 0.70, 1.11, 1.51, 0.57, 1.00, 1.08,
+     1.21, 1.16, 1.45, 1.13, 0.57, 0.77, 0.83, 1.08, 0.69, 1.06),
+    strict=True,
+))
+_PROT_SHEET = dict(zip(
+    D609_AMINO_ACIDS,
+    (0.83, 0.93, 0.89, 0.54, 1.19, 1.10, 0.37, 0.75, 0.87, 1.60,
+     1.30, 0.74, 1.05, 1.38, 0.55, 0.75, 1.19, 1.37, 1.47, 1.70),
+    strict=True,
+))
+_PROT_TURN = dict(zip(
+    D609_AMINO_ACIDS,
+    (0.66, 0.95, 1.56, 1.46, 1.19, 0.98, 0.74, 1.56, 0.95, 0.47,
+     0.59, 1.01, 0.60, 0.60, 1.52, 1.43, 0.96, 0.96, 1.14, 0.50),
+    strict=True,
+))
+_PROT_CHARGE = {
+    a: (1.0 if a in 'KR' else (-1.0 if a in 'DE' else (0.1 if a == 'H' else 0.0)))
+    for a in D609_AMINO_ACIDS
+}
+_PROT_AROM = {a: (1.0 if a in 'FWY' else 0.0) for a in D609_AMINO_ACIDS}
+_PROT_RED7 = {
+    a: i
+    for i, grp in enumerate(('ILVM', 'FWY', 'AGSTNQ', 'KRH', 'DE', 'P', 'C'))
+    for a in grp
+}
+
+
 class ProteinSequenceEncoder(BaseDBEncoder):
     def __init__(self, case, params, version):
         super().__init__(case, params, version)
@@ -1003,9 +1033,16 @@ class ProteinSequenceEncoder(BaseDBEncoder):
             max_length = int(params['max_length'])
             if min_length < 1 or max_length < min_length:
                 raise ValueError('invalid protein length bounds')
+            rep = str(params.get('representation', 'compact'))
+            if rep not in ('compact', 'spectrum_v2'):
+                raise ValueError(f'unknown variable_length representation {rep!r}')
             self._min_length = min_length
             self._max_length = max_length
-            self._dims(cont=30)
+            self._representation = rep
+            if rep == 'compact':
+                self._dims(cont=30)
+            else:
+                self._dims(tan=743, cont=120)
         else:
             raise ValueError(f'unknown protein mode {mode!r}')
 
@@ -1026,14 +1063,77 @@ class ProteinSequenceEncoder(BaseDBEncoder):
             net_charge = (sum(seq.count(a) for a in 'KR') - sum(seq.count(a) for a in 'DE')) / length
             mean_kd = sum(_D609_KYTE_DOOLITTLE[a] for a in seq) / length
             aromatic_frac = sum(seq.count(a) for a in 'FWY') / length
-            c1, c2 = length // 3, (2 * length) // 3
-            segments = (seq[:c1] or seq, seq[c1:c2] or seq, seq[c2:] or seq)
-            seg_kd = [sum(_D609_KYTE_DOOLITTLE[a] for a in seg) / len(seg) for seg in segments]
-            seg_charge = [
-                (sum(seg.count(a) for a in 'KR') - sum(seg.count(a) for a in 'DE')) / len(seg)
-                for seg in segments
+            if self._representation == 'compact':
+                c1, c2 = length // 3, (2 * length) // 3
+                segments = (seq[:c1] or seq, seq[c1:c2] or seq, seq[c2:] or seq)
+                seg_kd = [sum(_D609_KYTE_DOOLITTLE[a] for a in seg) / len(seg) for seg in segments]
+                seg_charge = [
+                    (sum(seg.count(a) for a in 'KR') - sum(seg.count(a) for a in 'DE')) / len(seg)
+                    for seg in segments
+                ]
+                return doc, aa_freqs + [norm_len, net_charge, mean_kd, aromatic_frac] + seg_kd + seg_charge
+
+            # spectrum_v2: 743 Tanimoto (400 exact 2-mers + 343 reduced-7 3-mers) + 120 continuous
+            tan_2mer = [0.0] * 400
+            if length >= 2:
+                inv2 = 1.0 / (length - 1)
+                for i in range(length - 1):
+                    tan_2mer[_D609_AA_INDEX[seq[i]] * 20 + _D609_AA_INDEX[seq[i + 1]]] += inv2
+            tan_red3 = [0.0] * 343
+            if length >= 3:
+                inv3 = 1.0 / (length - 2)
+                for i in range(length - 2):
+                    idx3 = (_PROT_RED7[seq[i]] * 49
+                            + _PROT_RED7[seq[i + 1]] * 7
+                            + _PROT_RED7[seq[i + 2]])
+                    tan_red3[idx3] += inv3
+            aa_indices = [_D609_AA_INDEX[a] for a in seq]
+            blosum_mean = [
+                sum(_D609_BLOSUM62[idx][j] for idx in aa_indices) / length
+                for j in range(20)
             ]
-            return doc, aa_freqs + [norm_len, net_charge, mean_kd, aromatic_frac] + seg_kd + seg_charge
+            cont_comp = aa_freqs + blosum_mean
+            pos = sum(seq.count(a) for a in 'KR') / length
+            neg = sum(seq.count(a) for a in 'DE') / length
+            hydrophobic_frac = sum(seq.count(a) for a in _D609_HYDROPHOBIC) / length
+            polar_frac = sum(seq.count(a) for a in 'STNQH') / length
+            pro_gly_frac = sum(seq.count(a) for a in 'PG') / length
+            cys_frac = seq.count('C') / length
+            max_hrun = max((len(x) for x in re.findall(f'[{_D609_HYDROPHOBIC}]+', seq)), default=0)
+            mean_helix = sum(_PROT_HELIX[a] for a in seq) / length
+            mean_sheet = sum(_PROT_SHEET[a] for a in seq) / length
+            cont_global = [
+                norm_len, pos - neg, pos + neg, mean_kd, aromatic_frac, hydrophobic_frac,
+                polar_frac, pro_gly_frac, cys_frac, max_hrun / length, mean_helix, mean_sheet,
+            ]
+            cont_seg6: list[float] = []
+            for k in range(6):
+                a_i = (k * length) // 6
+                b_i = max(a_i + 1, ((k + 1) * length) // 6)
+                sub = seq[a_i:b_i] or seq
+                sub_len = len(sub)
+                kd_vals = [_D609_KYTE_DOOLITTLE[a] for a in sub]
+                seg_mkd = sum(kd_vals) / sub_len
+                seg_skd = math.sqrt(sum((v - seg_mkd) ** 2 for v in kd_vals) / sub_len)
+                seg_chg = (sum(sub.count(a) for a in 'KR') - sum(sub.count(a) for a in 'DE')) / sub_len
+                seg_arom = sum(sub.count(a) for a in 'FWY') / sub_len
+                seg_hyd = sum(sub.count(a) for a in _D609_HYDROPHOBIC) / sub_len
+                seg_hel = sum(_PROT_HELIX[a] for a in sub) / sub_len
+                seg_sht = sum(_PROT_SHEET[a] for a in sub) / sub_len
+                seg_trn = sum(_PROT_TURN[a] for a in sub) / sub_len
+                cont_seg6.extend((seg_mkd, seg_skd, seg_chg, seg_arom, seg_hyd, seg_hel, seg_sht, seg_trn))
+            cont_ac: list[float] = []
+            for pmap in (_D609_KYTE_DOOLITTLE, _PROT_CHARGE, _PROT_HELIX, _PROT_SHEET, _PROT_AROM):
+                vals = [pmap[a] for a in seq]
+                mu = sum(vals) / length
+                var = sum((v - mu) ** 2 for v in vals) / length
+                for lag in (1, 2, 3, 4):
+                    if length > lag:
+                        cov = sum((vals[i] - mu) * (vals[i + lag] - mu) for i in range(length - lag))
+                        cont_ac.append(cov / ((length - lag) * (var + 1e-6)))
+                    else:
+                        cont_ac.append(0.0)
+            return doc, tan_2mer + tan_red3 + cont_comp + cont_global + cont_seg6 + cont_ac
         if not isinstance(seq, str) or len(seq) != p['length'] or any(c not in D609_AMINO_ACIDS for c in seq):
             raise ValueError('invalid protein sequence')
         _check_protein_constraints(seq, p)

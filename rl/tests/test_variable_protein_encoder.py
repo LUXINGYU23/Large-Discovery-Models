@@ -224,3 +224,153 @@ def test_protein_encoder_optional_developability_constraints(tmp_path):
     assert enc.canonicalize({"cdrh3": "ANASGSGRDGD"}) is None
     # N-P-S is allowed
     assert enc.canonicalize({"cdrh3": "ANPSGSGRDGD"}) is not None
+
+
+def test_variable_length_spectrum_v2_features_and_gp_integration(tmp_path):
+    import numpy as np
+
+    from ldm_rl.cases.gp import kernel_matrix
+    from ldm_rl.reward.gp_joint import gp_joint
+    from ldm_rl.reward.rewards import reward_marginal, reward_single
+
+    enc = _make_encoder(
+        tmp_path,
+        {
+            "mode": "variable_length",
+            "representation": "spectrum_v2",
+            "seq_key": "sequence",
+            "min_length": 1,
+            "max_length": 100,
+        },
+        version="bio-harbor-m-varlen-v2",
+    )
+    assert enc.dimension == 863
+    assert enc.categorical_dims == ()
+    assert enc.tanimoto_dims == tuple(range(743))
+    assert enc.continuous_dims == tuple(range(743, 863))
+    assert enc.continuous_groups == ()
+
+    # Edge lengths 1, 2, 3 remain finite and normalize k-mer frequencies cleanly.
+    v1 = _encode(enc, {"sequence": "A"})
+    assert v1.metadata["representable"] is True and len(v1.values) == 863
+    assert all(math.isfinite(x) for x in v1.values)
+    assert sum(v1.values[:400]) == 0.0 and sum(v1.values[400:743]) == 0.0
+
+    v2 = _encode(enc, {"sequence": "AK"})
+    assert v2.metadata["representable"] is True and all(math.isfinite(x) for x in v2.values)
+    assert math.isclose(sum(v2.values[:400]), 1.0, rel_tol=1e-12)
+    assert sum(v2.values[400:743]) == 0.0
+
+    v3 = _encode(enc, {"sequence": "AKD"})
+    assert v3.metadata["representable"] is True and all(math.isfinite(x) for x in v3.values)
+    assert math.isclose(sum(v3.values[:400]), 1.0, rel_tol=1e-12)
+    assert math.isclose(sum(v3.values[400:743]), 1.0, rel_tol=1e-12)
+
+    # Identical composition with reversed sequence yields distinct Tanimoto, segment, and AC blocks.
+    seq = "ILVMFWYKRDEAGSTNQHPC" * 2 + "AAKKDDLLFFWWYYGGSSPP"
+    rev = seq[::-1]
+    vs = _encode(enc, {"sequence": seq})
+    vr = _encode(enc, {"sequence": rev})
+    assert vs.metadata["representable"] is True and vr.metadata["representable"] is True
+    assert math.isclose(sum(vs.values[:400]), 1.0, rel_tol=1e-12)
+    assert math.isclose(sum(vs.values[400:743]), 1.0, rel_tol=1e-12)
+    assert vs.values[:743] != vr.values[:743]
+    assert vs.values[743:795] == pytest.approx(vr.values[743:795], rel=0, abs=1e-12)
+    assert vs.values[795:843] != vr.values[795:843]
+
+    # Alternating vs blocky composition yields distinct lag autocorrelation features.
+    alt = ("KD" * 25)
+    blk = ("K" * 25) + ("D" * 25)
+    va = _encode(enc, {"sequence": alt})
+    vb = _encode(enc, {"sequence": blk})
+    assert va.values[843:] != vb.values[843:]
+
+    # Unknown representation fails loudly.
+    with pytest.raises(ValueError, match="unknown variable_length representation"):
+        _make_encoder(
+            tmp_path,
+            {
+                "mode": "variable_length",
+                "representation": "invalid_rep",
+                "seq_key": "sequence",
+                "min_length": 40,
+                "max_length": 100,
+            },
+        )
+
+    # Full CaseAdapter + additive_tanimoto_matern52 GP + gp_joint + reward parity.
+    (tmp_path / "public").mkdir(exist_ok=True)
+    (tmp_path / "public" / "task.md").write_text("# test\n", encoding="utf-8")
+    case = CaseConfig(
+        case_id="m0002",
+        version="1",
+        backend="discovery_bench",
+        metric="objective",
+        direction="maximize",
+        candidate={"format": "json", "suffixes": [".json"], "max_bytes": 16384, "submit_max": 4},
+        images={"scorer": "bio-verifier-struct:v1", "agent": "bio-agent:v1"},
+        scorer={"argv": ["python3", "/opt/bench/grade_struct.py"], "timeout_sec": 300},
+        bo={
+            "encoder": {
+                "name": "ProteinSequenceEncoder",
+                "version": "bio-harbor-m-varlen-v2",
+                "params": {
+                    "mode": "variable_length",
+                    "representation": "spectrum_v2",
+                    "seq_key": "sequence",
+                    "min_length": 40,
+                    "max_length": 100,
+                },
+            },
+            "gp": {"kernel": "additive_tanimoto_matern52", "feature_scale_floor": 0.2, "min_fit": 2},
+            "selector": {"name": "ucb_kb", "beta": 2.0, "pool_size": 16, "k": 2, "seed": 0},
+        },
+        reward={"utility": "improvement_over_incumbent"},
+        public={
+            "instruction": "public/task.md",
+            "files": [],
+            "metric_keys": ["objective"],
+            "failure_reasons": ["invalid_candidate", "scorer_failed", "timeout"],
+        },
+        campaign={"rounds": 5, "leaves": 2},
+        root=tmp_path,
+    )
+    adapter = CaseAdapter(case)
+    obs = [
+        {"status": "succeeded", "candidate": {"sequence": "A" * 45}, "metrics": {"objective": 0.2}},
+        {"status": "succeeded", "candidate": {"sequence": "K" * 75}, "metrics": {"objective": 0.8}},
+        {"status": "succeeded", "candidate": {"sequence": "D" * 95}, "metrics": {"objective": 0.4}},
+        {"status": "succeeded", "candidate": {"sequence": ("ILV" * 20)}, "metrics": {"objective": 0.6}},
+    ]
+    pool = [{"sequence": "K" * 70}, {"sequence": "E" * 55}, {"sequence": "W" * 80}]
+    selected = adapter.select(pool, obs, round_idx=1)
+    assert len(selected) == 2
+    snap = adapter.gp_snapshot()
+    assert snap["available"] is True
+    assert snap["dimension"] == 863
+    gp = adapter.selector.gp
+    assert [c["type"] for c in gp.kernel["components"]] == ["tanimoto", "matern52"]
+
+    q_vecs = [adapter.encoder.encode(Candidate(str(i), json.dumps(d), str(i))).values for i, d in enumerate(pool)]
+    q_arr = np.asarray(q_vecs, dtype=float)
+    z = (q_arr - gp.x_mean) / gp.x_std
+    cross = kernel_matrix(z, gp.Xz, gp.kernel)
+    projected = np.linalg.solve(gp.L, cross.T)
+    expected_mean = gp.y_mean + cross @ gp.alpha * gp.y_std
+    expected_cov = (kernel_matrix(z, z, gp.kernel) - projected.T @ projected) * gp.y_std ** 2
+    actual_mean, actual_cov = gp_joint(snap, q_arr)
+    np.testing.assert_allclose(actual_mean, expected_mean, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(actual_cov, expected_cov, rtol=0, atol=1e-12)
+
+    reward_snap = {"snapshot_id": "test", "incumbent": {"I_t": 0.5}, "gp": snap}
+    episodes = [
+        {
+            "episode_id": str(i),
+            "status": "ok",
+            "admission": [{"canonical_id": str(i), "reason": None}],
+            "features_by_canonical_id": {str(i): q_vecs[i]},
+        }
+        for i in range(2)
+    ]
+    assert math.isfinite(reward_single(reward_snap, episodes[0], n_mc=32, seed=4).value)
+    assert all(math.isfinite(r.value) for r in reward_marginal(reward_snap, episodes, n_mc=32, seed=4))

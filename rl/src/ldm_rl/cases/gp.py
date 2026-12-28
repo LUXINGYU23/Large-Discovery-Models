@@ -283,9 +283,23 @@ class ModularGPSurrogate:
                 raise ValueError("continuous groups must partition continuous dimensions")
             components = [(kind, dims_) for kind, dims_ in components if kind != "cont"]
             components.extend(("cont", group) for group in groups)
-        nscale = sum(len(d) if kind == "ard" else len(groups) if kind == "grouped"
-                     else 0 if kind == "tan" else 1 for kind, d in components)
+        scale_refs: list[float] = []
+        for kind, dims_ in components:
+            if kind == "tan":
+                continue
+            if kind == "cat":
+                scale_refs.append(1.0)
+            elif kind == "cont":
+                scale_refs.append(math.sqrt(max(len(dims_), 1)))
+            elif kind == "ard":
+                scale_refs.extend([math.sqrt(max(len(dims_), 1))] * len(dims_))
+            else:
+                scale_refs.extend(math.sqrt(max(len(g), 1)) for g in groups)
+        nscale = len(scale_refs)
+        log_refs = [math.log(max(ref, 1.0)) for ref in scale_refs]
         nweight = len(components) if len(components) > 1 else 0
+        lo_bounds = [lr - 4.0 for lr in log_refs] + [-4.0] * nweight + [-9.0]
+        hi_bounds = [lr + 4.0 for lr in log_refs] + [4.0] * nweight + [0.0]
 
         def spec_for(p):
             offset, parts = 0, []
@@ -362,7 +376,7 @@ class ModularGPSurrogate:
 
         best, value = None, -np.inf
         for scale, noise in itertools.product((0.3, 1.0, 3.0), (1e-4, 0.1)):
-            p = np.array([math.log(scale)] * nscale + [0.0] * nweight + [math.log(noise)])
+            p = np.array([lr + math.log(scale) for lr in log_refs] + [0.0] * nweight + [math.log(noise)])
             score = objective(p)
             if score > value:
                 best, value = p, score
@@ -373,8 +387,7 @@ class ModularGPSurrogate:
             for i in range(len(best)):
                 for sign in (-1, 1):
                     trial = best.copy()
-                    trial[i] = np.clip(trial[i] + sign * step, -9.0 if i == len(best) - 1 else -4.0,
-                                       0.0 if i == len(best) - 1 else 4.0)
+                    trial[i] = np.clip(trial[i] + sign * step, lo_bounds[i], hi_bounds[i])
                     score = objective(trial)
                     if score > value:
                         best, value = trial, score

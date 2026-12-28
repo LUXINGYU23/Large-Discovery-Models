@@ -358,3 +358,42 @@ def test_flat_score_kb_downdate_preserves_batch_diversity():
     hsel.fit(h_obs)
     hchosen = hsel.select(h_cands, h_reps, count=2, round_idx=0).selected_candidate_ids
     assert set(hchosen) == {'X', 'Z'} or set(hchosen) == {'Y', 'Z'}
+
+
+def test_modular_gp_high_dim_sqrt_d_lengthscale_scaling():
+    rng = np.random.default_rng(7)
+    n_train, n_test = 60, 40
+    n_cat, n_cont = 11, 225
+    cat_all = rng.integers(0, 20, size=(n_train + n_test, n_cat)).astype(float)
+    # Correlated 225-D continuous block (analogous to 11x20 BLOSUM62 features) with a smooth latent signal.
+    latent = rng.normal(size=(n_train + n_test, 4))
+    cont_all = latent @ rng.normal(size=(4, n_cont)) + 0.1 * rng.normal(size=(n_train + n_test, n_cont))
+    y_all = latent @ np.array([1.2, -0.8, 0.5, 0.3]) + 0.05 * rng.normal(size=n_train + n_test)
+    x_all = np.hstack([cat_all, cont_all])
+
+    obs = [BOObservation.scalar(str(i), float(y_all[i]), x_all[i]) for i in range(n_train)]
+    gp = ModularGPSurrogate(
+        obs,
+        kernel_kind="additive_cat_matern52",
+        categorical_dims=tuple(range(n_cat)),
+        continuous_dims=tuple(range(n_cat, n_cat + n_cont)),
+    )
+    assert gp.ready
+    cont_comp = next(c for c in gp.kernel["components"] if c["type"] == "matern52")
+    assert cont_comp["lengthscale"] > 5.0
+
+    x_test = x_all[n_train:]
+    y_test = y_all[n_train:]
+    mean, cov = gp_joint({"available": True, **gp.snapshot_fields()}, x_test)
+    z = (x_test - gp.x_mean) / gp.x_std
+    cross = kernel_matrix(z, gp.Xz, gp.kernel)
+    projected = np.linalg.solve(gp.L, cross.T)
+    expected_mean = gp.y_mean + cross @ gp.alpha * gp.y_std
+    expected_cov = (kernel_matrix(z, z, gp.kernel) - projected.T @ projected) * gp.y_std ** 2
+    np.testing.assert_allclose(mean, expected_mean, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(cov, expected_cov, rtol=0, atol=1e-12)
+
+    ss_res = float(np.sum((y_test - mean) ** 2))
+    ss_tot = float(np.sum((y_test - y_test.mean()) ** 2))
+    r2 = 1.0 - ss_res / ss_tot
+    assert r2 > 0.6
