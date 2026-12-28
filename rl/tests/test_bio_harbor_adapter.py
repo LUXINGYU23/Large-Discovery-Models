@@ -1577,3 +1577,82 @@ def test_importer_security_and_governance_regressions(tmp_path):
     import_bio_harbor_task(init_suite, "A0061", sym_man_out, assets_root=assets_root)
     assert "ext_link" not in (sym_man_out / "all_cases.txt").read_text(encoding="utf-8")
     assert "ext_case_root" not in (sym_man_out / "all_cases.txt").read_text(encoding="utf-8")
+
+
+def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> None:
+    import yaml
+
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (models_root / "esmfold2").mkdir(parents=True)
+    struct_dir = assets_root / "struct" / "demo_d"
+    struct_dir.mkdir(parents=True)
+    (struct_dir / "target.fasta").write_text(">demo_d\n" + "A" * 60 + "\n", encoding="utf-8")
+    (struct_dir / "target_only.cif").write_text("data_demo\n#\n", encoding="utf-8")
+
+    # Base profile (tools-a-v1-base) must NOT append bio-tool instructions
+    base_suite = tmp_path / "base_suite"
+    _write_v8_task(
+        base_suite,
+        task_id="M0901",
+        family="M",
+        target_group_id="g_base",
+        split="train",
+        asset_relpath="struct/demo_d",
+    )
+    base_task = base_suite / "tasks" / "M0901"
+    ts_base = json.loads((base_task / "tests" / "verifier_env" / "task_spec.json").read_text(encoding="utf-8"))
+    ts_base["tool_profile"] = "tools-a-v1-base"
+    ts_base["public_structure_mode"] = "sequence_only"
+    (base_task / "tests" / "verifier_env" / "task_spec.json").write_text(
+        json.dumps(ts_base, indent=2), encoding="utf-8"
+    )
+    base_case = import_bio_harbor_task(
+        base_suite, "M0901", tmp_path / "out_base", assets_root=assets_root, models_root=models_root
+    )
+    base_cfg = yaml.safe_load((base_case / "case.yaml").read_text(encoding="utf-8"))
+    assert base_cfg["metadata"]["tool_profile"] == "tools-a-v1-base"
+    assert base_cfg["metadata"]["public_structure_mode"] == "sequence_only"
+    assert "bio-tool" not in (base_case / "public" / "task.md").read_text(encoding="utf-8")
+
+    # tools-design-v1 profile copies target.cif, preserves bio-agent:v2, and appends bio-tool docs
+    design_suite = tmp_path / "design_suite"
+    _write_v8_task(
+        design_suite,
+        task_id="M0902",
+        family="M",
+        target_group_id="g_design",
+        split="train",
+        asset_relpath="struct/demo_d",
+    )
+    design_task = design_suite / "tasks" / "M0902"
+    (design_task / "environment" / "payload" / "target.cif").write_text("data_demo\n#\n", encoding="utf-8")
+    ps_path = design_task / "environment" / "payload" / "public_spec.json"
+    ps = json.loads(ps_path.read_text(encoding="utf-8"))
+    ps["public_structure_mode"] = "target_only_cif"
+    ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"target.cif"})
+    ps_path.write_text(json.dumps(ps, indent=2), encoding="utf-8")
+    ts_path = design_task / "tests" / "verifier_env" / "task_spec.json"
+    ts = json.loads(ts_path.read_text(encoding="utf-8"))
+    ts["tool_profile"] = "tools-design-v1"
+    ts["public_structure_mode"] = "target_only_cif"
+    ts["agent_image"] = "bio-agent:v2"
+    ts_path.write_text(json.dumps(ts, indent=2), encoding="utf-8")
+
+    design_case = import_bio_harbor_task(
+        design_suite, "M0902", tmp_path / "out_design", assets_root=assets_root, models_root=models_root
+    )
+    design_cfg = yaml.safe_load((design_case / "case.yaml").read_text(encoding="utf-8"))
+    assert design_cfg["images"]["agent"] == "bio-agent:v2"
+    assert design_cfg["metadata"]["tool_profile"] == "tools-design-v1"
+    assert design_cfg["metadata"]["public_structure_mode"] == "target_only_cif"
+    assert "target.cif" in design_cfg["public"]["files"]
+    assert (design_case / "public" / "target.cif").read_text(encoding="utf-8") == "data_demo\n#\n"
+    design_md = (design_case / "public" / "task.md").read_text(encoding="utf-8")
+    assert "bio-tool health" in design_md
+    assert "bio-tool call rfd3" in design_md
+    assert "bio-tool call proteinmpnn" in design_md
+    assert "bio-tool call solublempnn" in design_md
+    assert "never** pass a file path" in design_md
+    assert "anarci" in design_md
+

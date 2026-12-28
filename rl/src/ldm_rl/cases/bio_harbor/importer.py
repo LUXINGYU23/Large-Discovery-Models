@@ -89,7 +89,41 @@ _NEUTRAL_METADATA_KEYS = (
     "public_policy_version",
     "verifier_image_id",
     "antigen_def_sha256",
+    "tool_profile",
+    "public_structure_mode",
 )
+
+_TOOLS_DESIGN_V1_TASK_ADDENDUM = """
+
+## Local & Design Tools (`tools-design-v1`)
+
+Although general internet access is disabled, this sandbox includes local structural bioinformatics tools and a preconfigured connection to the isolated local design tool gateway:
+
+- **Local tools in sandbox**: `anarci` (Python package & CLI — useful for validating VHH heavy-chain variable domains before submission), `hmmscan`, `hmmsearch`, `biopython`, `gemmi`, `numpy`, `scipy`, `scikit-learn`.
+- **Design tool gateway CLI**: `/usr/local/bin/bio-tool` (`BIO_TOOL_GATEWAY_URL` and `BIO_TOOL_GATEWAY_TOKEN` are already set in your environment). External evaluation still scores only the submitted `"sequence"` string.
+
+### Quick Commands
+
+1. **Check gateway health**:
+   ```bash
+   bio-tool health
+   ```
+2. **Generate a binder backbone (`rfd3` — RFdiffusion3)**:
+   ```bash
+   bio-tool call rfd3 --input rfd3_req.json --output rfd3_out.json
+   ```
+   - Allowed JSON keys: `target_cif` (required inline mmCIF/PDB **text** read from `/workspace/inputs/target.cif` — **never** pass a file path, host paths are rejected with HTTP 400), `contig` (e.g. `"50-80,/0,A1-180"`), optional `length`, `select_hotspots` (e.g. `{"A42": "CA"}`), `seed`, `num_timesteps` (e.g. `50`-`200`), `step_scale`.
+   - Returns JSON containing `backbone_cif` (mmCIF text) and `summary` (chain IDs and residue counts).
+3. **Design sequences for a backbone (`proteinmpnn` / `solublempnn`)**:
+   ```bash
+   bio-tool call proteinmpnn --input mpnn_req.json --output mpnn_out.json
+   bio-tool call solublempnn --input mpnn_req.json --output mpnn_out.json
+   ```
+   - Allowed JSON keys: `backbone_cif` (inline mmCIF/PDB **text** — **never** pass a file path), optional `design_chains` (e.g. `["A"]`), `fixed_chains`, `fixed_positions`, `temperature` (e.g. `0.1`), `num_seqs` (e.g. `4`), `seed`, `omit_aas`.
+   - Returns JSON containing `designs` (`[{"index", "sequence", "chain_sequences", "score", "global_score", "seq_recovery"}, ...]`), `native_sequence`, `native_score`, `design_chains`, and `fixed_chains`.
+
+Inspect `/workspace/inputs/target.cif` with `gemmi` or `Bio.PDB` first to confirm exact chain IDs and residue numbering before building `contig` or `select_hotspots`. Note that the gateway enforces a 4 MiB JSON payload cap per request/response; for large target proteins you can slice the relevant chain/domain residues in `contig` or keep the cropped structure text.
+"""
 
 _FORWARDED_CONSTRAINT_KEYS = (
     "max_cysteine",
@@ -1229,6 +1263,14 @@ def _prepare_and_stage_task(
         stage_public_dir.mkdir(parents=True, exist_ok=False)
         stage_verifier_dir.mkdir(parents=True, exist_ok=False)
         shutil.copyfile(instruction_src, stage_public_dir / "task.md")
+        resolved_tool_profile = str(metadata.get("tool_profile") or "").strip()
+        if resolved_tool_profile == "tools-design-v1":
+            task_md_path = stage_public_dir / "task.md"
+            existing_md = task_md_path.read_text(encoding="utf-8")
+            task_md_path.write_text(
+                existing_md.rstrip() + "\n" + _TOOLS_DESIGN_V1_TASK_ADDENDUM.lstrip("\n"),
+                encoding="utf-8",
+            )
         public_files = _copy_public_payload(
             payload_dir,
             stage_public_dir,

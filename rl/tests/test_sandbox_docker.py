@@ -6,9 +6,81 @@ import time
 import pytest
 
 from ldm_rl.sandbox.base import SandboxSpec
+from ldm_rl.sandbox.config import build_provider
 from ldm_rl.sandbox.docker import DockerSandbox
 from ldm_rl.sandbox.layout import agent_command, apply
 from ldm_rl.sandbox.transfer import get_tree, put_tree
+
+
+def test_docker_sandbox_env_and_validation(monkeypatch):
+    seen = []
+
+    def fake_run(cmd, capture_output=True, timeout=None, check=False):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"cid123\n", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    provider = DockerSandbox(env={"FOO": "bar", "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"})
+    sid = provider.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+    assert sid == "cid123"
+    cmd = seen[0]
+    assert "-e" in cmd
+    env_pairs = {cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"}
+    assert env_pairs == {"FOO=bar", "BIO_TOOL_GATEWAY_URL=http://172.17.0.1:9000"}
+
+    for bad_env in ({"BAD=KEY": "1"}, {"": "1"}, {"K": "a\x00b"}, ["not-a-dict"]):
+        with pytest.raises(ValueError):
+            DockerSandbox(env=bad_env)
+
+
+def test_build_provider_docker_env_from_file(tmp_path):
+    tok_file = tmp_path / "gw.token"
+    tok_file.write_text("ephemeral-secret-token\n", encoding="utf-8")
+    deploy = {
+        "sandbox": {
+            "ledger": str(tmp_path / "ledger.jsonl"),
+            "providers": {
+                "local": {
+                    "type": "docker",
+                    "env": {"BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"},
+                    "env_from_file": {"BIO_TOOL_GATEWAY_TOKEN": str(tok_file)},
+                }
+            },
+        }
+    }
+    wrapped = build_provider("local", deploy)
+    assert wrapped.provider.env == {
+        "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000",
+        "BIO_TOOL_GATEWAY_TOKEN": "ephemeral-secret-token",
+    }
+
+    missing_deploy = {
+        "sandbox": {
+            "providers": {
+                "local": {
+                    "type": "docker",
+                    "env_from_file": {"BIO_TOOL_GATEWAY_TOKEN": str(tmp_path / "missing.token")},
+                }
+            }
+        }
+    }
+    with pytest.raises(FileNotFoundError):
+        build_provider("local", missing_deploy)
+
+    empty_file = tmp_path / "empty.token"
+    empty_file.write_text("   \n", encoding="utf-8")
+    empty_deploy = {
+        "sandbox": {
+            "providers": {
+                "local": {
+                    "type": "docker",
+                    "env_from_file": {"BIO_TOOL_GATEWAY_TOKEN": str(empty_file)},
+                }
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="empty"):
+        build_provider("local", empty_deploy)
 
 
 @pytest.mark.skipif(os.environ.get("LDM_SANDBOX_DOCKER_SMOKE") != "1", reason="explicit Docker smoke only")

@@ -50,10 +50,45 @@ def load_standby_pool_config(deploy: dict | None) -> dict:
     }
 
 
+def _load_docker_env(cfg: dict) -> dict[str, str]:
+    merged: dict[str, str] = {}
+    raw_env = cfg.get("env")
+    if raw_env is not None:
+        if not isinstance(raw_env, dict):
+            raise ValueError("sandbox provider 'env' must be a mapping")
+        for k, v in raw_env.items():
+            if not isinstance(k, str) or not k or "=" in k or "\x00" in k:
+                raise ValueError(f"invalid env key in sandbox provider config: {k!r}")
+            if not isinstance(v, str) or "\x00" in v:
+                raise ValueError(f"invalid env value for {k!r} in sandbox provider config")
+            merged[k] = v
+    raw_files = cfg.get("env_from_file")
+    if raw_files is not None:
+        if not isinstance(raw_files, dict):
+            raise ValueError("sandbox provider 'env_from_file' must be a mapping")
+        for k, fpath in raw_files.items():
+            if not isinstance(k, str) or not k or "=" in k or "\x00" in k:
+                raise ValueError(f"invalid env_from_file key in sandbox provider config: {k!r}")
+            if not isinstance(fpath, str) or not fpath.strip():
+                raise ValueError(f"invalid env_from_file path for {k!r}")
+            p = Path(fpath).expanduser()
+            if not p.is_file():
+                raise FileNotFoundError(f"env_from_file for {k!r} not found: {p}")
+            val = p.read_text(encoding="utf-8").strip()
+            if not val or "\x00" in val:
+                raise ValueError(f"env_from_file for {k!r} is empty or contains NUL: {p}")
+            merged[k] = val
+    return merged
+
+
 def build_provider(name, deploy):
     sb, cfg = (s := load_sandbox_config(deploy)), s["providers"][name]
     if (kind := cfg["type"]) not in ("delta_cli", "docker"):
         raise ValueError(f"unknown sandbox provider type: {kind}")
-    p = DeltaCliSandbox(cli_bin=cfg.get("cli_bin", "delta-cli"), bypass_proxy=cfg.get("bypass_proxy", False), no_proxy=cfg.get("no_proxy")) if kind == "delta_cli" else DockerSandbox(docker_bin=cfg.get("docker_bin", "docker"), caps=cfg.get("caps", ()))
+    p = (
+        DeltaCliSandbox(cli_bin=cfg.get("cli_bin", "delta-cli"), bypass_proxy=cfg.get("bypass_proxy", False), no_proxy=cfg.get("no_proxy"))
+        if kind == "delta_cli"
+        else DockerSandbox(docker_bin=cfg.get("docker_bin", "docker"), caps=cfg.get("caps", ()), env=_load_docker_env(cfg))
+    )
     ledger = sb.get("ledger") if sb.get("ledger") is not None else (str(Path(deploy["data_root"]) / "sandbox/ledger.jsonl") if deploy.get("data_root") else None)
     return LedgerProvider(p, name, ledger) if ledger else p

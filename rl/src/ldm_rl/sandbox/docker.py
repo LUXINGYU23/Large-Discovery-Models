@@ -10,9 +10,24 @@ from .transfer import get_tree, put_tree
 
 _SCRIPT = 'printf \'%s\\n\' "$$" > "$1/pid"; if [ -e "$1/cancelled" ]; then rm -rf -- "$1"; exit 125; fi; bash -c "$2"'
 _CLEANUP = 'if [ -d "$1" ]; then touch "$1/cancelled" 2>/dev/null || exit 0; if [ -s "$1/pid" ]; then read -r pid < "$1/pid" || true; [ -z "$pid" ] || kill -KILL -- "-$pid" 2>/dev/null || true; rm -rf -- "$1"; fi; fi'
+def _validate_env(env) -> dict[str, str]:
+    if env is None:
+        return {}
+    if not isinstance(env, dict):
+        raise ValueError("DockerSandbox env must be a mapping of str -> str")
+    out: dict[str, str] = {}
+    for k, v in env.items():
+        if not isinstance(k, str) or not k or "=" in k or "\x00" in k:
+            raise ValueError(f"invalid environment variable name: {k!r}")
+        if not isinstance(v, str) or "\x00" in v:
+            raise ValueError(f"invalid environment variable value for {k!r}")
+        out[k] = v
+    return out
+
+
 class DockerSandbox:
-    def __init__(self, *, docker_bin="docker", caps=()):
-        self.docker_bin, self.caps = docker_bin, caps
+    def __init__(self, *, docker_bin="docker", caps=(), env=None):
+        self.docker_bin, self.caps, self.env = docker_bin, caps, _validate_env(env)
         install_cleanup()
     _run = lambda self, *a, timeout=None: subprocess.run([self.docker_bin, *map(str, a)], capture_output=True, timeout=timeout, check=False)
     working_dir = lambda self, sandbox_id: "/workspace"
@@ -27,7 +42,8 @@ class DockerSandbox:
         return res.stdout
     def create(self, spec):
         sec = ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"] if "SYS_ADMIN" in self.caps else []
-        out = self._check(self._run("run", "-d", "--name", f"ldmsb-{uuid.uuid4().hex[:12]}", *sec, *(x for c in self.caps for x in ("--cap-add", c)), spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec), SandboxCreateError)
+        env_args = [x for k, v in self.env.items() for x in ("-e", f"{k}={v}")]
+        out = self._check(self._run("run", "-d", "--name", f"ldmsb-{uuid.uuid4().hex[:12]}", *sec, *(x for c in self.caps for x in ("--cap-add", c)), *env_args, spec.image, "sleep", "infinity", timeout=spec.ready_timeout_sec), SandboxCreateError)
         return register(self, sid := out.decode().strip()) or sid
     def exec(self, sandbox_id, command, *, timeout_sec, cancel=None):
         t0 = time.monotonic()
