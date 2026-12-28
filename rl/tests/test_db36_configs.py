@@ -405,7 +405,7 @@ def test_db_evaluate_passes_resources_and_preserves_legacy_mock_compat(monkeypat
     case_d669 = CaseConfig.load("d669")
     pub, _ = db_evaluate(case_d669, LegacyMockScorer(), {"smiles": "CCO"})
     assert pub == {"status": "succeeded", "reason": None, "metrics": {"objective": 1.25}}
-    assert seen_legacy == [("ldmrl-scorer-pysci-core:v2", "16")]
+    assert seen_legacy == [("ldmrl-scorer-pysci-core:v3", "16")]
 
     # 2. Resource-aware scorer (LocalDockerScorer or supports_resources=True) receives case.scorer resources.
     seen_res = []
