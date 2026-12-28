@@ -1081,6 +1081,7 @@ def _prepare_and_stage_task(
         max_length = int(constraints.get("max_length", 150 if task_family == "V" else 100))
         enc_params: dict[str, Any] = {
             "mode": "variable_length",
+            "representation": "spectrum_v2",
             "seq_key": candidate_key,
             "min_length": min_length,
             "max_length": max_length,
@@ -1091,11 +1092,11 @@ def _prepare_and_stage_task(
         bo_cfg: dict[str, Any] = {
             "encoder": {
                 "name": "ProteinSequenceEncoder",
-                "version": f"bio-harbor-{task_family.lower()}-varlen-v1",
+                "version": f"bio-harbor-{task_family.lower()}-varlen-v2",
                 "params": enc_params,
             },
             "gp": {
-                "kernel": "matern52",
+                "kernel": "additive_tanimoto_matern52",
                 "feature_scale_floor": 0.2,
                 "min_fit": 2,
             },

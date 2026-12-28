@@ -214,13 +214,15 @@ def test_import_bio_harbor_suite_all_families_and_no_double_inversion(tmp_path):
     assert case_m.direction == "maximize"
     assert case_m.scorer["gpu"] == "4"
     assert case_m.scorer["argv"][:2] == ["python3", "/opt/bench/grade_struct.py"]
+    assert case_m.bo["encoder"]["version"] == "bio-harbor-m-varlen-v2"
     assert case_m.bo["encoder"]["params"] == {
         "mode": "variable_length",
+        "representation": "spectrum_v2",
         "seq_key": "sequence",
         "min_length": 40,
         "max_length": 100,
     }
-    assert case_m.bo["gp"]["kernel"] == "matern52"
+    assert case_m.bo["gp"]["kernel"] == "additive_tanimoto_matern52"
     assert case_m.metadata["model_revision"] == "rev-esmfold2-abc123"
     assert any(m["target"] == "/models/esmfold2" for m in case_m.scorer["static_ro_mounts"])
 
