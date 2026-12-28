@@ -1654,5 +1654,7 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert "bio-tool call proteinmpnn" in design_md
     assert "bio-tool call solublempnn" in design_md
     assert "never** pass a file path" in design_md
+    assert 'resp["result"]["backbone_cif"]' in design_md
+    assert 'resp["result"]["designs"]' in design_md
     assert "anarci" in design_md
 

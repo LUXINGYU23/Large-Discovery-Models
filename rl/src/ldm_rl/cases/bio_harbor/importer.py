@@ -113,14 +113,14 @@ Although general internet access is disabled, this sandbox includes local struct
    bio-tool call rfd3 --input rfd3_req.json --output rfd3_out.json
    ```
    - Allowed JSON keys: `target_cif` (required inline mmCIF/PDB **text** read from `/workspace/inputs/target.cif` — **never** pass a file path, host paths are rejected with HTTP 400), `contig` (e.g. `"50-80,/0,A1-180"`), optional `length`, `select_hotspots` (e.g. `{"A42": "CA"}`), `seed`, `num_timesteps` (e.g. `50`-`200`), `step_scale`.
-   - Returns JSON containing `backbone_cif` (mmCIF text) and `summary` (chain IDs and residue counts).
+   - Returns JSON envelope `{"req_id", "status", "tool", "timing_sec", "result": {"backbone_cif": "...", "summary": {"chains": [...], "num_residues": ...}}}` (note: read `resp["result"]["backbone_cif"]`, where the diffused binder is typically chain `"A"` and the fixed target is chain `"B"`).
 3. **Design sequences for a backbone (`proteinmpnn` / `solublempnn`)**:
    ```bash
    bio-tool call proteinmpnn --input mpnn_req.json --output mpnn_out.json
    bio-tool call solublempnn --input mpnn_req.json --output mpnn_out.json
    ```
    - Allowed JSON keys: `backbone_cif` (inline mmCIF/PDB **text** — **never** pass a file path), optional `design_chains` (e.g. `["A"]`), `fixed_chains`, `fixed_positions`, `temperature` (e.g. `0.1`), `num_seqs` (e.g. `4`), `seed`, `omit_aas`.
-   - Returns JSON containing `designs` (`[{"index", "sequence", "chain_sequences", "score", "global_score", "seq_recovery"}, ...]`), `native_sequence`, `native_score`, `design_chains`, and `fixed_chains`.
+   - Returns JSON envelope `{"req_id", "status", "tool", "timing_sec", "result": {"designs": [{"index", "sequence", "chain_sequences", "score", "global_score", "seq_recovery"}, ...], "native_sequence": "...", "native_score": ..., "design_chains": [...], "fixed_chains": [...]}}` (read `resp["result"]["designs"]`).
 
 Inspect `/workspace/inputs/target.cif` with `gemmi` or `Bio.PDB` first to confirm exact chain IDs and residue numbering before building `contig` or `select_hotspots`. Note that the gateway enforces a 4 MiB JSON payload cap per request/response; for large target proteins you can slice the relevant chain/domain residues in `contig` or keep the cropped structure text.
 """
