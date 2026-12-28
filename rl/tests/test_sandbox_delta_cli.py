@@ -257,7 +257,7 @@ def test_create_empty_sandbox_id_retries_and_kill_empty_is_noop(monkeypatch):
     with pytest.raises(SandboxCreateError, match="empty sandbox_id") as exc:
         provider.create(SandboxSpec("img", 2, "4Gi"))
     assert exc.value.retryable is True
-    assert len(sleeps) == 3
+    assert len(sleeps) == 5
     assert all(sid != "" for _, sid in _live.values())
 
     # kill("") must return without invoking the CLI.
@@ -265,3 +265,31 @@ def test_create_empty_sandbox_id_retries_and_kill_empty_is_noop(monkeypatch):
     monkeypatch.setattr(provider, "_call", lambda *a, **kw: called.append(a))
     provider.kill("")
     assert called == []
+
+
+def test_create_retries_failed_operation_with_fresh_idempotency_key(monkeypatch):
+    from ldm_rl.sandbox.base import unregister
+
+    provider = DeltaCliSandbox()
+    sleeps = []
+    seen_keys = []
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", sleeps.append)
+
+    replies = iter([
+        (1, {"ok": False, "error": {"type": "api", "message": "Failed to create the sandbox. Please retry; contact support if the problem persists.", "details": {"operation_status": "failed"}}}),
+        (0, {"ok": True, "data": {"sandbox_id": "", "status": "creating"}}),
+        (0, {"ok": True, "data": {"sandbox_id": "s-ok"}}),
+    ])
+
+    def fake_call(args, **kw):
+        idx = args.index("--idempotency-key")
+        seen_keys.append(args[idx + 1])
+        return next(replies)
+
+    monkeypatch.setattr(provider, "_call", fake_call)
+    assert provider.create(SandboxSpec("img", 2, "4Gi", key="fixed-key")) == "s-ok"
+    assert len(sleeps) == 2
+    assert seen_keys[0] == "fixed-key"
+    assert seen_keys[1] != "fixed-key"
+    assert seen_keys[2] == seen_keys[1]
+    unregister(provider, "s-ok")

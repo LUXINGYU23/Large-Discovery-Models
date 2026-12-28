@@ -160,7 +160,8 @@ RUN --mount=type=bind,source=support/D561/calibration,target=/tmp/d561_refs,read
     && rm -rf /tmp/d561_cal \
     && rm -f /tmp/prepare_task_payloads.py \
     && chmod -R a+rX /opt/venvs /opt/python312 /opt/chem /opt/su2 /opt/fccee /opt/raven_src /opt/bmsc /opt/cardamom /opt/petab_bench /opt/amici_raimundez /opt/build-revisions \
-    && chmod -R a+rX,u+w,go-w /opt/db_tasks /opt/bench
+    && chmod -R a+rX,u+w,go-w /opt/db_tasks /opt/bench \
+    && chmod 555 /opt/db_tasks/D916/bench/checker
 
 WORKDIR /tmp
 CMD ["sleep", "infinity"]

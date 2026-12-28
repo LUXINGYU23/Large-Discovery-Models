@@ -30,7 +30,7 @@ from ldm_rl.testing.fake_campaign import synthetic_db_candidate
 
 DB36_DIR = Path(__file__).parents[1] / "src/ldm_rl/cases/db36"
 REGISTRY_PATH = DB36_DIR / "registry.yaml"
-EXPECTED_HF_COMMIT = "e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154"
+EXPECTED_HF_COMMIT = "2fc53468459495934262eacd8d7f912722d8aca3"
 EXPECTED_PACK_COUNTS = {
     "S1": 26,
     "S2": 6,
@@ -38,8 +38,8 @@ EXPECTED_PACK_COUNTS = {
     "S4": 2,
 }
 VALID_SCORER_IMAGES = {
-    "ldmrl-scorer-pysci-core:v2",
-    "ldmrl-scorer-phys-heavy:v2",
+    "ldmrl-scorer-pysci-core:v3",
+    "ldmrl-scorer-phys-heavy:v3",
     "ldmrl-scorer-ubuntu-sim:v2",
     "ldmrl-scorer-dafoam:v2",
 }
@@ -470,7 +470,7 @@ def test_case_adapter_discovery_bench_end_to_end(tmp_path, monkeypatch):
             return {"runner": "test", "image": image}
 
         def run(self, image, mounts, argv, seconds, env):
-            assert image == "ldmrl-scorer-pysci-core:v2"
+            assert image == "ldmrl-scorer-pysci-core:v3"
             assert argv == ["python3", "/opt/bench/ldm_grade.py", "--task", "D689",
                             "/input/candidate.json", "/output/report.json"]
             assert env["OMP_NUM_THREADS"] == "1"

@@ -10,7 +10,7 @@ Your design is specified by **95 continuous Fourier level-set coefficients** (`k
 $$\phi(X, Y) = \sum_{k_y=0}^4 \cos(2\pi k_y Y) \left[ w_{k_y,0} + \sum_{k_x=1}^9 \left( w_{k_y,k_x,c}\cos(2\pi k_x X) + w_{k_y,k_x,s}\sin(2\pi k_x X) \right) \right]$$
 where $X_i = (i + 0.5)/118$, $Y_j = (j + 0.5)/45$, and the binary silicon distribution is $\rho_{ij} = \mathbb{I}[\phi(X_i, Y_j) \ge 0]$ (`gray_frac = 0.0%`, `binarization_degree = 1.0`).
 
-Maximize the exact 3D RCWA `(1,0)` diffraction efficiency (`eval_metric` $\in [0, 1]$):
+Maximize the 3D RCWA `(1,0)` diffraction efficiency (`eval_metric` $\in [0, 1]$, capped at `1.0` within a `1e-6` numerical tolerance):
 - **Public Baseline ($x_{S_0}$)**: Classical 50%-duty-cycle 1D silicon Bragg grating (`w[2] = 1.0`, all other coefficients `0.0`, provided in `/workspace/inputs/public/public_spec.json`), achieving **`0.242951`** (`min_width = 59 px`, `min_spacing = 59 px`).
 ## Hard Fabrication & Feasibility Constraints
 1. **Schema & Bounds**: Exact JSON object with sole key `"fourier_coeffs"` containing 95 finite numbers in `[-10.0, 10.0]` (`||w||_2 >= 1e-6`).

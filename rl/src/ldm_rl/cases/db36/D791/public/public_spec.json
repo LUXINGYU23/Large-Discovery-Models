@@ -36,6 +36,10 @@
       600.0
     ],
     "max_rotatable_bonds": 12,
+    "max_ring_size": 8,
+    "forbidden_motifs": [
+      "strained_3_4_ring_ketone"
+    ],
     "max_smiles_length": 256
   },
   "output_format": {

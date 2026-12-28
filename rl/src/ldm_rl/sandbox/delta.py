@@ -29,9 +29,11 @@ _PROXY = ("http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY",
 _NET = lambda rc, res: rc == 6 or (res.get("error") or {}).get("type") == "network"
 _PRE_NET = lambda rc, res: _NET(rc, res) and any(t in str((res.get("error") or {}).get("message") or "").lower() for t in ("dial tcp", "lookup ", "no such host"))
 _TRANSIENT_TOKENS = ("429", "502", "503", "504", "TOO MANY", "RATE LIMIT", "TEMPORARILY UNAVAILABLE", "CONNECTION RESET", "BROKEN PIPE", "TIMEOUT", "EOF")
+_CREATE_RETRY_TOKENS = ("PLEASE RETRY", "FAILED TO CREATE THE SANDBOX")
 _NON_RETRYABLE_TOKENS = ("TIER_", "SUBACCOUNT_")
 _TRANSIENT = lambda rc, res: (_NET(rc, res) or (rc not in (0, 5) and any(t in (txt := json.dumps(res.get("error") or {}).upper()) for t in _TRANSIENT_TOKENS) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)))
 _BACKOFF = lambda attempt: min(5.0, 0.5 * (2 ** attempt)) * random.uniform(0.75, 1.25)
+_CREATE_BACKOFF = lambda attempt: min(20.0, 1.5 * (2 ** attempt)) * random.uniform(0.75, 1.25)
 _EXEC_SH = 'mkdir -p {q}; ( {cmd}\n) >{q}/out 2>{q}/err; rc=$?; os=$(stat -c %s {q}/out); es=$(stat -c %s {q}/err); ob=""; eb=""; if command -v base64 >/dev/null 2>&1; then [ "$os" -gt 0 ] && [ "$os" -le 4096 ] && ob=$(base64 {q}/out | tr -d "\\n"); [ "$es" -gt 0 ] && [ "$es" -le 4096 ] && eb=$(base64 {q}/err | tr -d "\\n"); fi; printf \'{{"rc":%d,"out":%d,"err":%d,"out_b64":"%s","err_b64":"%s"}}\\n\' "$rc" "$os" "$es" "$ob" "$eb"'
 class DeltaCliSandbox:
     def __init__(self, cli_bin="delta-cli", *, bypass_proxy=False, no_proxy=None):
@@ -82,8 +84,10 @@ class DeltaCliSandbox:
             raise SandboxGone(str(err))
         raise SandboxError(str(err) or f"sandbox CLI exited {rc}")
     def create(self, spec):
-        args = ["create", "--image-name", spec.image, "--cpu", spec.cpu, "--memory", spec.memory, "--gpu", spec.gpu, "--max-life", spec.max_life_min, "--ready-timeout", spec.ready_timeout_sec, f"--shared-workspace={str(spec.shared_workspace).lower()}", "--idempotency-key", spec.key or uuid.uuid4().hex, *(["--gpu-mem", spec.gpu_mem] if spec.gpu_mem is not None else []), *(["--gpu-type", spec.gpu_type] if spec.gpu_type is not None else [])]
-        for i in range(4):
+        base_args = ["create", "--image-name", spec.image, "--cpu", spec.cpu, "--memory", spec.memory, "--gpu", spec.gpu, "--max-life", spec.max_life_min, "--ready-timeout", spec.ready_timeout_sec, f"--shared-workspace={str(spec.shared_workspace).lower()}", *(["--gpu-mem", spec.gpu_mem] if spec.gpu_mem is not None else []), *(["--gpu-type", spec.gpu_type] if spec.gpu_type is not None else [])]
+        idem_key = spec.key or uuid.uuid4().hex
+        for i in range(6):
+            args = [*base_args, "--idempotency-key", idem_key]
             rc, res = self._call(args, timeout=spec.ready_timeout_sec + 60)
             if rc == 0 and res.get("ok"):
                 if sid := (res.get("data") or {}).get("sandbox_id"):
@@ -92,10 +96,17 @@ class DeltaCliSandbox:
                 res = {"ok": False, "error": {"type": "api", "message": f"empty sandbox_id (status={status})", "details": {"retryable": True}}}
                 rc = 1
             err, txt = (e := res.get("error") or {}), json.dumps(e).upper()
-            retryable = (bool((err.get("details") or {}).get("retryable")) or "NOT CACHED" in txt or _TRANSIENT(rc, res)) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)
-            if not retryable or i == 3:
+            retryable = (
+                bool((err.get("details") or {}).get("retryable"))
+                or "NOT CACHED" in txt
+                or any(t in txt for t in _CREATE_RETRY_TOKENS)
+                or _TRANSIENT(rc, res)
+            ) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)
+            if not retryable or i == 5:
                 raise SandboxCreateError(str(err), retryable=retryable)
-            time.sleep(_BACKOFF(i))
+            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt:
+                idem_key = uuid.uuid4().hex
+            time.sleep(_CREATE_BACKOFF(i))
     def _stream(self, sid, path, summary, timed_out, tmp, name):
         if not timed_out and isinstance(b := summary.get(f"{name}_b64"), str) and b:
             return base64.b64decode(b)

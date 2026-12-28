@@ -7,13 +7,13 @@ Optimize this fixed analytical chromatography design problem within four CPU cor
 Design a five-segment reversed-phase HPLC methanol gradient (`times_min` and `methanol_pct`, four internal knots each) that separates a 12-component lignin phenolic standard within 60 minutes. Write one UTF-8 JSON file per candidate containing **one single JSON object** with keys `times_min` and `methanol_pct` directly (do **not** wrap designs in a `{"candidates": [...]}` array envelope); submit multiple separate single-design `.json` files via `submit_candidates`.
 
 ## Public Specification & Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
-*(Mirrored at `/workspace/inputs/public/public_spec.json` when mounted; full specification and verified starter design included below for blank-container self-containment.)*
+*(The public problem specification is mirrored at `/workspace/inputs/public/public_spec.json`.)*
 ```json
 {
   "title": "Five-segment reversed-phase liquid chromatography gradient for a 12-component lignin phenolic standard",
   "controls": {
-    "times_min": "exactly four increasing internal knot times between 0 and 60 min",
-    "methanol_pct": "exactly four nondecreasing internal solvent B percentages, each in [10,30]"
+    "times_min": "four strictly increasing internal knot times in (0, 60) min with each of the five segments spanning at least 1.0 min",
+    "methanol_pct": "four nondecreasing internal solvent B percentages in [10, 30] with each segment ramp rate at most 20.0 %B/min"
   },
   "endpoint_knots": [
     [
@@ -25,7 +25,7 @@ Design a five-segment reversed-phase HPLC methanol gradient (`times_min` and `me
       30
     ]
   ],
-  "gradient": "linear between successive knots; hold final B after 60 min; fixed 0.8 mL/min, 35 °C, 150 × 4.6 mm C18, 5 µm; A is water with 1% v/v acetic acid, B is methanol with 1% v/v acetic acid",
+  "gradient": "linear between successive knots (min segment duration 1.0 min, max ramp rate 20.0 %B/min); hold final B after 60 min; fixed 0.8 mL/min, 35 °C, 150 × 4.6 mm C18, 5 µm; A is water with 1% v/v acetic acid, B is methanol with 1% v/v acetic acid",
   "analytes": [
     "p-hydroxybenzoic acid",
     "vanillic acid",

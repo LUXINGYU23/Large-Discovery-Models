@@ -12,7 +12,7 @@ where $E_a = E(\text{TS}) - E(\text{Reactant})$ is the 3D activation barrier and
 ## Hard Chemical & Structural Constraints
 1. **Valid Neutral Single-Component Molecule**: Valid canonicalizable SMILES (<= 512 chars), neutral formal charge `0`, zero radical electrons, no isotope labels, elements in `{H, B, C, N, O, F, Si, P, S, Cl, Br, I}`, `14 <= heavy_atoms <= 85`.
 2. **Synthetic Accessibility**: RDKit `SA_Score <= 6.0` (exact Tartarus Table 4 constraint).
-3. **Reactive Core Preservation**: Must pass Tartarus's exact `substructure_preserver(mol)` check for the *syn*-sesquinorbornene reactive scaffold and have zero `substructure_violations(mol)` (no unstable peroxides, strained cyclopropenes/allenes, reactive anhydrides, etc.).
+3. **Reactive Core Preservation**: Must preserve the *syn*-sesquinorbornene reactive scaffold (`substructure_preserver(mol)`) and contain no unstable reactive motifs (peroxides, cyclopropenes, allenes, anhydrides, cyclopropanones `[CX3;r3]=[OX1]`, acyclic imines `[CX3;R0]=[NX2]`, etc.).
 4. **3D Transition-State Convergence**: Reactant, product, and 3D transition state must all converge cleanly under `GFN2-xTB` + `Polanyi` with valid reaction-coordinate verification (`Ea > 0`, finite `Ea + Er < 5000`).
 
 ## Submission Contract

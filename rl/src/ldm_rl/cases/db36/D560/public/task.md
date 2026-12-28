@@ -26,7 +26,7 @@ Write one UTF-8 JSON file per candidate containing **one single pump-schedule ob
   - `B6`: local booster near Tank 74 (`Convencional` flat: `0.2393`)
 
 ## Public Specification & Constructive Starter Baseline ($x_{S_0}$, $r = 0$, all pumps ON = `2997.08`)
-*(Mirrored at `/workspace/inputs/public/public_spec.json` when mounted; full specification and verified starter design included below for blank-container self-containment.)*
+*(The public problem specification is mirrored at `/workspace/inputs/public/public_spec.json`.)*
 ```json
 {
   "name": "Florianópolis seven-pump daily scheduling (D560)",

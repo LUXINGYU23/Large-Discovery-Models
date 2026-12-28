@@ -480,6 +480,39 @@ def test_invalid_feedback_sanitized_and_scrubbed(monkeypatch, tmp_path):
         "details": {"feedback": "MFE secondary structure mismatch (18/400 positions differ)"},
     }
 
+    # Pre-v2 D853 quantitative telemetry (voxels / Dmax / Gy) must be scrubbed while keeping qualitative reasons.
+    d853_leaky = {
+        "feasible": False,
+        "error": (
+            "Hard constraint(s) violated: urethra V120 violated: 2228/4062 voxels >= 45.6 Gy > allowed 40 voxels (1%); "
+            "rectum maximum dose violated: Dmax=147.4606 Gy > 38.0 Gy"
+        ),
+    }
+    monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=lambda v: d853_leaky))
+    d853_out = grade.score_one(config, candidate, tmp_path)
+    assert d853_out["status"] == "invalid"
+    fb = d853_out["details"]["feedback"]
+    for forbidden in ("2228", "4062", "45.6", "147.4606", "voxels", "Dmax", "Gy"):
+        assert forbidden not in fb, f"{forbidden!r} leaked in {fb!r}"
+    assert "urethra V120 violated" in fb
+    assert "rectum maximum dose violated" in fb
+
+    # D789 key-value efficiency float telemetry is stripped.
+    d789_leaky = {"feasible": False, "error": "efficiency=0.9123"}
+    monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=lambda v: d789_leaky))
+    d789_out = grade.score_one(config, candidate, tmp_path)
+    assert d789_out["status"] == "invalid"
+    assert "0.9123" not in d789_out["details"].get("feedback", "")
+
+    # Qualitative motif/schema diagnostics remain intact.
+    motif_row = {"feasible": False, "error": "forbidden motif: carbonate_ester"}
+    monkeypatch.setattr(grade.importlib, "import_module", lambda name: SimpleNamespace(grade=lambda v: motif_row))
+    assert grade.score_one(config, candidate, tmp_path) == {
+        "status": "invalid",
+        "metrics": {},
+        "details": {"feedback": "forbidden motif: carbonate_ester"},
+    }
+
     # Sensitive/oracle/path strings are strictly dropped.
     for leaky in (
         "below baseline 0.198",

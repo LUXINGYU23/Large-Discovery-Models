@@ -10,7 +10,7 @@ Submit one whole-minute duration per activity in ID order. There must be a singl
 
 For each candidate you submit in this round, write a separate UTF-8 JSON file containing **one single plan object** directly—sole field `durations`, a list of 6,385 integers in activity-ID order (for example `{"durations": [...]}`). Do **not** wrap plans inside a `{"candidates": [...]}` array envelope (ignore any legacy batch `"candidates"` schema in `public_spec.json`); submit multiple separate single-candidate `.json` files via `submit_candidates`.
 
-The feedback object contains `results` in submission order. For each plan, `valid` is 1 when legal and 0 on rejection. `objective` gives passenger-minutes per period, or null on rejection. `error` is null for a legal plan and explains a rejection. For a legal plan, `diagnostics.slack_minutes` gives the unweighted sum of excess minutes per period, or null when unavailable. A rejected plan has an empty `diagnostics` object. An invalid batch envelope returns one rejection.
+The feedback object contains `results` in submission order. For each plan, `valid` is 1 when legal and 0 on rejection. `objective` gives passenger-minutes per period, or null on rejection. `error` is null for a legal plan and explains a rejection. For a legal plan, `diagnostics.slack_minutes` gives the unweighted sum of excess minutes per period, or null when unavailable. A rejected plan has an empty `diagnostics` object. An invalid batch envelope in `round32` mode sets `batch_error="invalid_round_envelope"` and returns 32 rejected slot entries with zero evaluations.
 
 The complete starting plan is also available as `baseline_candidate` in `/workspace/inputs/public/public_spec.json`.
 

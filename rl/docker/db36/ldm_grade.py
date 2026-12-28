@@ -37,6 +37,25 @@ _FEEDBACK_KEYS = (
 )
 
 
+_D305_MFE_RE = re.compile(r"^MFE secondary structure mismatch \(\d+/400 positions differ\)$")
+_VIOLATION_DETAIL_RE = re.compile(
+    r"\b(violated|exceeded|failed)\s*:\s*(?![^;]*\b(?:violated|exceeded|failed)\b)([^;]*\d[^;]*)",
+    re.IGNORECASE,
+)
+_METRIC_KV_RE = re.compile(
+    r"\b(?:Dmax|Dmin|Dmean|V\d+|efficiency|dose|voxels?|margin|residual|gap|ramp|dt|energy|barrier)\b"
+    r"\s*[:=<>!~]+\s*[^;,)]+",
+    re.IGNORECASE,
+)
+_INEQ_NUM_RE = re.compile(
+    r"(?:[<>]=?|=)\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*%?[A-Za-z/_-]+)?"
+)
+_VOXEL_RATIO_RE = re.compile(r"\b\d+/\d+\s+voxels?\b", re.IGNORECASE)
+_FLOAT_NUM_RE = re.compile(r"\b-?\d+\.\d+(?:[eE][+-]?\d+)?\b")
+_TELEMETRY_UNIT_RE = re.compile(r"\b(?:voxels?|Dmax|Dmin|Dmean|Gy)\b", re.IGNORECASE)
+_SEP_CLEAN_RE = re.compile(r"(?:\s*[;,:]\s*){2,}")
+
+
 def _sanitize_text(text):
     if not isinstance(text, str):
         return ""
@@ -45,7 +64,19 @@ def _sanitize_text(text):
         return ""
     if _FORBIDDEN_FEEDBACK_RE.search(cleaned):
         return ""
+    if _D305_MFE_RE.match(cleaned):
+        return cleaned
     cleaned = _ABS_PATH_RE.sub("<path>", cleaned)
+    cleaned = _VIOLATION_DETAIL_RE.sub(r"\1", cleaned)
+    cleaned = _METRIC_KV_RE.sub("", cleaned)
+    cleaned = _VOXEL_RATIO_RE.sub("", cleaned)
+    cleaned = _INEQ_NUM_RE.sub("", cleaned)
+    cleaned = _FLOAT_NUM_RE.sub("", cleaned)
+    cleaned = _TELEMETRY_UNIT_RE.sub("", cleaned)
+    cleaned = _SEP_CLEAN_RE.sub("; ", cleaned)
+    cleaned = " ".join(cleaned.split()).strip(" ;,:")
+    if not cleaned:
+        return ""
     if len(cleaned) > 240:
         cleaned = cleaned[:237] + "..."
     return cleaned

@@ -9,7 +9,7 @@ Design an Alpha v2 level-1 stormwater controller (`constant_flow` with 10 contin
 Write one UTF-8 JSON file per candidate containing **one single stormwater-controller object** directly (either `{"policy": "all_open"}` or `{"policy": "constant_flow", "params": [...]}`); do **not** wrap designs in a `{"candidates": [...]}` array envelope. Submit multiple separate single-design `.json` files via `submit_candidates`.
 
 ## Public Specification & Constructive Starter Baseline ($x_{S_0}$, $r = 0$)
-*(Mirrored at `/workspace/inputs/public/public_spec.json` when mounted; full specification and verified starter design included below for blank-container self-containment.)*
+*(The public problem specification is mirrored at `/workspace/inputs/public/public_spec.json`.)*
 ```json
 {
   "name": "pystorms Alpha v2 level 1 stormwater control",

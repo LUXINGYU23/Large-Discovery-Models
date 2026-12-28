@@ -1,8 +1,8 @@
 {
   "title": "Five-segment reversed-phase liquid chromatography gradient for a 12-component lignin phenolic standard",
   "controls": {
-    "times_min": "exactly four increasing internal knot times between 0 and 60 min",
-    "methanol_pct": "exactly four nondecreasing internal solvent B percentages, each in [10,30]"
+    "times_min": "four strictly increasing internal knot times in (0, 60) min with each of the five segments spanning at least 1.0 min",
+    "methanol_pct": "four nondecreasing internal solvent B percentages in [10, 30] with each segment ramp rate at most 20.0 %B/min"
   },
   "endpoint_knots": [
     [
@@ -14,7 +14,7 @@
       30
     ]
   ],
-  "gradient": "linear between successive knots; hold final B after 60 min; fixed 0.8 mL/min, 35 °C, 150 × 4.6 mm C18, 5 µm; A is water with 1% v/v acetic acid, B is methanol with 1% v/v acetic acid",
+  "gradient": "linear between successive knots (min segment duration 1.0 min, max ramp rate 20.0 %B/min); hold final B after 60 min; fixed 0.8 mL/min, 35 °C, 150 × 4.6 mm C18, 5 µm; A is water with 1% v/v acetic acid, B is methanol with 1% v/v acetic acid",
   "analytes": [
     "p-hydroxybenzoic acid",
     "vanillic acid",

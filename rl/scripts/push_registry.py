@@ -19,6 +19,8 @@ from pathlib import Path
 DB_SUITE_IMAGES = (
     "ldmrl-controller:v8",
     "ldmrl-db-agent:v1",
+    "ldmrl-scorer-pysci-core:v3",
+    "ldmrl-scorer-phys-heavy:v3",
     "ldmrl-scorer-pysci-core:v2",
     "ldmrl-scorer-phys-heavy:v2",
     "ldmrl-scorer-ubuntu-sim:v2",

@@ -1,6 +1,6 @@
 {
   "task_id": "D814",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "title": "Morita-Baylis-Hillman (MBH) Tertiary Amine Organocatalyst De Novo Quantum Transition-State Design",
   "objective_direction": "minimize",
   "objective_units": "kcal/mol",
@@ -55,7 +55,9 @@
     "amidine_or_guanidine",
     "nitrile",
     "hemiacetal_aminal_gemdiol",
-    "aliphatic_halide"
+    "aliphatic_halide",
+    "carbonate_ester",
+    "triflamide"
   ],
   "source_paper_doi": "10.1002/anie.202218565"
 }

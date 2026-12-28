@@ -20,7 +20,7 @@ All candidates must strictly satisfy every rule below (violations are marked `In
 2. RDKit-parsable and sanitizable single connected organic molecule (no salts or multi-fragment mixtures).
 3. Strictly neutral: net formal charge `= 0`, zero formal charges on individual atoms (no zwitterions), zero radical electrons, and zero explicit isotopic labels.
 4. Allowed elements only: `C, H, N, O, F, P, S, Cl, Br, I`.
-5. Heavy atom count in `[6, 50]`, molecular weight in `[100.0, 600.0]` Da, and rotatable bonds `<= 12`.
+5. Heavy atom count in `[6, 50]`, molecular weight in `[100.0, 600.0]` Da, rotatable bonds `<= 12`, maximum ring size `<= 8` (SSSR), and no strained 3- or 4-membered ring carbonyls (e.g., cyclopropanones, cyclobutanones, beta-lactams; SMARTS `[CX3;r3,r4]=[OX1]`).
 6. All three AutoDock Vina docking runs (`PPARA`, `PPARD`, `PPARG`) must complete with finite scores.
 
 ## Anchors

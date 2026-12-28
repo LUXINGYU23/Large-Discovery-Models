@@ -23,6 +23,10 @@
     "neutral_closed_shell_single_component": true,
     "must_preserve_syn_sesquinorbornene_core": true,
     "no_tartarus_substructure_violations": true,
+    "excluded_reactive_motifs": [
+      "cyclopropanone",
+      "acyclic_imine"
+    ],
     "valid_3d_transition_state_convergence": true
   },
   "core_reference_smiles": "C1=CC2CC1C13CC21C1CC3CC1",

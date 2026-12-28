@@ -29,12 +29,12 @@ from typing import Any
 import yaml
 
 HF_REPO = "Disvovery-Bench/Discovery-Bench"
-HF_COMMIT = "e1f0b5a2b3b1763fd3eb0a3bfed64d90c111d154"
+HF_COMMIT = "2fc53468459495934262eacd8d7f912722d8aca3"
 AGENT_IMAGE = "ldmrl-db-agent:v1"
 
 SCORER_IMAGES = {
-    "S1": "ldmrl-scorer-pysci-core:v2",
-    "S2": "ldmrl-scorer-phys-heavy:v2",
+    "S1": "ldmrl-scorer-pysci-core:v3",
+    "S2": "ldmrl-scorer-phys-heavy:v3",
     "S3": "ldmrl-scorer-ubuntu-sim:v2",
     "S4": "ldmrl-scorer-dafoam:v2",
 }
@@ -201,8 +201,9 @@ _SUBMISSION_REWRITES: dict[str, tuple[tuple[str, str], ...]] = {
             "has exactly two fields.",
         ),
         (
-            "Malformed JSON or a wrong batch envelope yields one rejection. "
-            "A bad plan in a well-formed batch loses its own slot.",
+            "In `round32` mode, malformed JSON or a wrong batch envelope sets "
+            "`batch_error=\"invalid_round_envelope\"` and returns 32 rejected slot entries "
+            "with zero evaluations. A bad plan in a well-formed batch loses its own slot.",
             "Malformed JSON, a wrapped `{\"candidates\": [...]}` envelope, or an invalid plan is rejected.",
         ),
     ),

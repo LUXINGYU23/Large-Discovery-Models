@@ -17,13 +17,13 @@ m = min_{lambda in [1265,1270,1275,1285,1290,1295] nm} min(
     )
 ```
 
-Notice $m = 0$ corresponds to meeting both optical specifications across all 6 wavelengths, and $m = 1.0$ is the ideal lossless physical ceiling ($|S_{11}|^2 = 0, |S_{21}|^2 = 1$). To avoid upper saturation near the ideal lossless ceiling, the scalar objective uses the Discovery-Bench Near-Ceiling unbounded log-residual scale:
+Notice $m = 0$ corresponds to meeting both optical specifications across all 6 wavelengths, and $m = 1.0$ is the ideal lossless physical ceiling ($|S_{11}|^2 = 0, |S_{21}|^2 = 1$). To avoid upper saturation near the ideal lossless ceiling, the scalar objective uses the Discovery-Bench Near-Ceiling log-residual scale (floored at `1e-15` defect, yielding a numerical ceiling of `15.0`):
 
 ```text
 objective = -log10(max(1.0 - m, 1e-15)) [MAXIMIZE]
 ```
 
-where meeting spec ($m = 0$) gives `objective = 0.0`, and every factor-of-10 reduction in worst-case defect $(1 - m)$ adds `+1.0` with no upper saturation.
+where meeting spec ($m = 0$) gives `objective = 0.0`, and every factor-of-10 reduction in worst-case defect $(1 - m)$ adds `+1.0` up to the `1e-15` residual floor (`objective = 15.0`).
 
 You have **no local FDFD simulator or verifier** inside the agent container.
 

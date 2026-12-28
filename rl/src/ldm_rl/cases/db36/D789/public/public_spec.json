@@ -125,5 +125,9 @@
     0.0,
     0.0
   ],
-  "baseline_score": 0.242951
+  "baseline_score": 0.242951,
+  "efficiency_bounds": [
+    0.0,
+    1.0
+  ]
 }
