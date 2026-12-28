@@ -741,29 +741,40 @@ def _discover_suite_roots(
     return discovered
 
 
-def _check_case_id_collision(out_root: Path, resolved_task_id: str) -> None:
+def _load_existing_case_id_owners(out_root: Path) -> dict[str, list[str]]:
+    owners: dict[str, list[str]] = {}
     if not out_root.is_dir():
-        return
-    norm = resolved_task_id.lower()
+        return owners
     for child in sorted(out_root.iterdir()):
         if child.is_symlink() or not child.is_dir() or child.name.startswith("."):
             continue
-        if child.name == resolved_task_id:
-            continue
-        if child.name.lower() == norm:
-            raise ValueError(
-                f"normalized case_id collision {norm!r} between {child.name!r} and {resolved_task_id!r}"
-            )
+        owners.setdefault(child.name.lower(), []).append(child.name)
         cy = child / "case.yaml"
         if cy.is_file() and not cy.is_symlink():
             try:
                 doc = yaml.safe_load(cy.read_text(encoding="utf-8"))
             except Exception:  # noqa: BLE001
                 continue
-            if isinstance(doc, dict) and str(doc.get("case_id") or "").lower() == norm:
-                raise ValueError(
-                    f"normalized case_id collision {norm!r} between {child.name!r} and {resolved_task_id!r}"
-                )
+            if isinstance(doc, dict):
+                cid = str(doc.get("case_id") or "").lower()
+                if cid and child.name not in owners.get(cid, ()):
+                    owners.setdefault(cid, []).append(child.name)
+    return owners
+
+
+def _check_case_id_collision(
+    out_root: Path,
+    resolved_task_id: str,
+    *,
+    existing_owners: dict[str, list[str]] | None = None,
+) -> None:
+    owners = _load_existing_case_id_owners(out_root) if existing_owners is None else existing_owners
+    norm = resolved_task_id.lower()
+    for owner in owners.get(norm, ()):
+        if owner != resolved_task_id:
+            raise ValueError(
+                f"normalized case_id collision {norm!r} between {owner!r} and {resolved_task_id!r}"
+            )
 
 
 def _commit_staged_cases(
@@ -1578,8 +1589,9 @@ def import_bio_harbor_suite(
             out_dir=out_root,
         )
 
+        existing_owners = _load_existing_case_id_owners(out_root)
         for _, tid, _, _ in selected_entries:
-            _check_case_id_collision(out_root, tid)
+            _check_case_id_collision(out_root, tid, existing_owners=existing_owners)
 
         staged: list[tuple[Path, Path]] = []
         staged_manifests: list[tuple[Path, Path]] = []
