@@ -215,6 +215,6 @@ def test_sanitize_campaign_artifacts_and_key_rules(tmp_path):
     assert rj["alignment"]["guestEnv"] == {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>"}
 
     # Fails closed on corrupt sandbox_env.json
-    (run_dir / "sandbox_env.json").write_text("[not-a-dict]", encoding="utf-8")
+    (run_dir / "sandbox_env.json").write_text('["not-a-dict"]', encoding="utf-8")
     with pytest.raises(ValueError, match="sandbox_env.json"):
         runtime.sanitize_campaign_artifacts(run_dir)

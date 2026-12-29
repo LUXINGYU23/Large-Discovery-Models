@@ -1792,4 +1792,5 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
     d4.pop("agent_image", None)
     ts4.write_text(json.dumps(d4), encoding="utf-8")
     case_d = import_bio_harbor_task(s4, "M0930", tmp_path / "o4c", assets_root=assets_root, models_root=models_root)
+    import yaml
     assert yaml.safe_load((case_d / "case.yaml").read_text(encoding="utf-8"))["images"]["agent"] == "bio-agent:v2"

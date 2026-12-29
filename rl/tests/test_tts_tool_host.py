@@ -1069,7 +1069,7 @@ def test_batch_evaluator_compacts_inflight_and_infra_error_receipts(tmp_path):
 
     run_dir = tmp_path / "run"
     storage = MemStorage()
-    ev = campaign_module._BatchEvaluator(adapter, run_dir, max_workers=2, storage=storage, storage_prefix="campaigns/d609/r1")
+    ev = campaign_module._BatchEvaluator(adapter, run_dir, max_workers=2, storage=storage, storage_prefix="campaigns/d609/r1", idempotent_replay=True)
     budget = CampaignBudget(rounds=1, reservoir_size=4, batch_size=4, target_observations=4, max_empty_reservoir_rounds=1)
     recipe = CampaignRecipe(
         task_spec=adapter.task_spec(bo_pool_size=4, seed=0),

@@ -825,6 +825,7 @@ def test_sandbox_episode_runner_fails_fast_on_offline_docker(tmp_path, monkeypat
 
 
 def test_sandbox_episode_runner_redacts_secrets_in_exec_json(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.base import SandboxError
     monkeypatch.setattr("ldm_rl.episode.runners._prep", lambda *a, **kw: (tmp_path, {}, ()))
     secret = "ep-super-secret-777"
 
