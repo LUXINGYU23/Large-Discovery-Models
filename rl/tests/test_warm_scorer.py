@@ -1048,7 +1048,7 @@ def test_real_docker_sandbox_reuses_warm_sid_d609_details_and_d085_ephemeral(tmp
 
     pool = WarmScorerPool(
         deploy,
-        provider_factory=lambda name, cfg: LedgerProvider(_TrackingDockerSandbox(), name, ledger, owner="docker-it"),
+        provider_factory=lambda name, cfg: LedgerProvider(_TrackingDockerSandbox(network="bridge"), name, ledger, owner="docker-it"),
         register_atexit=False,
     )
     try:

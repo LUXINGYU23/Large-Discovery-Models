@@ -84,3 +84,64 @@ def test_teacher_reads_compaction_from_shared_settings(tmp_path, monkeypatch):
     )
     assert teacher.alignment["contextWindow"] == 131072
     assert teacher.alignment["compaction"] == compaction
+
+
+def test_ensure_sandbox_env_strips_secrets_and_refreshes_provider_env(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.layout import TaskLayout
+
+    captured = {
+        "PATH": "/usr/local/bin:/usr/bin",
+        "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:11111",
+        "BIO_TOOL_GATEWAY_TOKEN": "secret-round-1",
+    }
+    monkeypatch.setattr(TaskLayout, "apply", staticmethod(lambda *a, **kw: {"user": "ldmagent", "readonly": "permissions", "egress": "open"}))
+    monkeypatch.setattr(TaskLayout, "capture_env", staticmethod(lambda *a, **kw: dict(captured)))
+
+    class _FakeProv:
+        def __init__(self, url, tok):
+            self.env = {"BIO_TOOL_GATEWAY_URL": url, "BIO_TOOL_GATEWAY_TOKEN": tok}
+            self.secret_env_keys = frozenset({"BIO_TOOL_GATEWAY_TOKEN"})
+        def create(self, spec):
+            return "sid-probe"
+        def kill(self, sid):
+            return None
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    profile = load_profile()
+    profile.pop("model", None)
+    case = SimpleNamespace(case_id="m0003", campaign={"leaves": 4}, images={"agent": "ldmrl-bio-agent:v2"})
+    endpoint = SimpleNamespace(base_url="http://127.0.0.1:9999/r/r0", model="fake")
+    model = ModelSpec("fake", 131072, 32768, "high", "plaintext", {}, {})
+    sb_profile = {"provider": "docker", "cpu": 2, "memory": "4Gi"}
+    transport = SimpleNamespace(kind="process", resources=lambda: runtime.PROFILE_DIR, base_url=lambda u: u, close=lambda: None)
+
+    t1 = runtime.TeacherPi(
+        case, profile, endpoint, run_dir, provider=SimpleNamespace(api="openai-responses"), model=model,
+        transport=transport, tool_backend="remote",
+        sandbox_provider=_FakeProv("http://172.18.0.1:11111", "secret-round-1"),
+        sandbox_profile=sb_profile, sandbox_provider_name="docker", sandbox_profile_name="docker-perm",
+    )
+    env1 = t1._ensure_sandbox_env()
+    persisted = json.loads((run_dir / "sandbox_env.json").read_text(encoding="utf-8"))
+    assert persisted == {"PATH": "/usr/local/bin:/usr/bin"}
+    assert "BIO_TOOL_GATEWAY_TOKEN" not in persisted
+    assert "BIO_TOOL_GATEWAY_URL" not in persisted
+    assert env1 == {"PATH": "/usr/local/bin:/usr/bin", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:11111"}
+    assert "BIO_TOOL_GATEWAY_TOKEN" not in env1
+
+    # Resume with legacy token+stale URL on disk and a new live gateway URL/token.
+    (run_dir / "sandbox_env.json").write_text(json.dumps({
+        "PATH": "/usr/local/bin:/usr/bin",
+        "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:11111",
+        "BIO_TOOL_GATEWAY_TOKEN": "stale-legacy-secret",
+    }), encoding="utf-8")
+    t2 = runtime.TeacherPi(
+        case, profile, endpoint, run_dir, provider=SimpleNamespace(api="openai-responses"), model=model,
+        transport=transport, tool_backend="remote",
+        sandbox_provider=_FakeProv("http://172.18.0.1:22222", "secret-round-2"),
+        sandbox_profile=sb_profile, sandbox_provider_name="docker", sandbox_profile_name="docker-perm",
+    )
+    env2 = t2._ensure_sandbox_env()
+    assert env2 == {"PATH": "/usr/local/bin:/usr/bin", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:22222"}
+    assert "BIO_TOOL_GATEWAY_TOKEN" not in env2

@@ -245,9 +245,16 @@ class RemoteToolHost:
         _req(timeout > 0, "EINVAL", "exec", cwd, "timeoutSec must be positive")
         session = self._require_session(request.profile_id, "exec", cwd)
         meta["sandbox_id"], meta["bytes_in"] = session.sandbox_id, len(command.encode("utf-8"))
-        cmd = TaskLayout.guard_command(session.sandbox_id, TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=args.get("env") or self.guest_env))
+        provider = self._provider_for(session.sandbox_id)
+        base_env = args.get("env") if args.get("env") is not None else self.guest_env
+        prov_env = getattr(provider, "env", None)
+        if base_env is not None and isinstance(prov_env, dict) and prov_env:
+            eff_env = {**base_env, **prov_env}
+        else:
+            eff_env = base_env
+        cmd = TaskLayout.guard_command(session.sandbox_id, TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=eff_env))
         try:
-            res = self._provider_for(session.sandbox_id).exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
+            res = provider.exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
         except (SandboxError, OSError) as exc:
             raise HarnessToolError("EIO", "exec", cwd, str(exc)) from exc
         if not res.timed_out and res.exit_code == SANDBOX_MISMATCH_EXIT:

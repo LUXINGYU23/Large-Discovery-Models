@@ -3,6 +3,7 @@ import atexit
 import math
 import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import make_dataclass
 from pathlib import Path
 from typing import Protocol
@@ -54,14 +55,22 @@ class SandboxProvider(Protocol):
 
 _lock, _live, _installed, _previous = threading.RLock(), {}, False, {}
 
+def _kill_one(provider: SandboxProvider, sid: str) -> None:
+    try:
+        provider.kill(sid)
+    except Exception:
+        pass
+
+
 def cleanup() -> None:
     with _lock:
         entries = list(_live.values())
-    for provider, sid in entries:
-        try:
-            provider.kill(sid)
-        except Exception:
-            pass
+    if len(entries) <= 1:
+        for provider, sid in entries:
+            _kill_one(provider, sid)
+        return
+    with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
+        list(pool.map(lambda pair: _kill_one(pair[0], pair[1]), entries))
 
 def _signal_handler(signum, frame):
     cleanup()

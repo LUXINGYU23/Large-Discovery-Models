@@ -5,14 +5,14 @@ import time
 
 import pytest
 
-from ldm_rl.sandbox.base import SandboxSpec
+from ldm_rl.sandbox.base import SandboxError, SandboxSpec
 from ldm_rl.sandbox.config import build_provider
 from ldm_rl.sandbox.docker import DockerSandbox
 from ldm_rl.sandbox.layout import agent_command, apply
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
 
-def test_docker_sandbox_env_and_validation(monkeypatch):
+def test_docker_sandbox_env_network_and_validation(monkeypatch):
     seen = []
 
     def fake_run(cmd, capture_output=True, timeout=None, check=False):
@@ -20,20 +20,34 @@ def test_docker_sandbox_env_and_validation(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, stdout=b"cid123\n", stderr=b"")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    provider = DockerSandbox(env={"FOO": "bar", "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"})
-    sid = provider.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+    # Default is strictly offline (--network none) and rejects expose().
+    offline = DockerSandbox(env={"FOO": "bar", "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"})
+    sid = offline.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
     assert sid == "cid123"
     cmd = seen[0]
+    net_idx = cmd.index("--network")
+    assert cmd[net_idx + 1] == "none"
     assert "-e" in cmd
     env_pairs = {cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"}
     assert env_pairs == {"FOO=bar", "BIO_TOOL_GATEWAY_URL=http://172.17.0.1:9000"}
+    with pytest.raises(SandboxError, match="network='none'"):
+        offline.expose(sid, 8080)
+
+    # Custom internal Docker network passes through cleanly.
+    custom = DockerSandbox(network="ldm-bio-tools-net")
+    custom.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+    cmd2 = seen[1]
+    assert cmd2[cmd2.index("--network") + 1] == "ldm-bio-tools-net"
 
     for bad_env in ({"BAD=KEY": "1"}, {"": "1"}, {"K": "a\x00b"}, ["not-a-dict"]):
         with pytest.raises(ValueError):
             DockerSandbox(env=bad_env)
+    for bad_net in ("", "--host", "my net", "net\x00a", None):
+        with pytest.raises(ValueError):
+            DockerSandbox(network=bad_net)
 
 
-def test_build_provider_docker_env_from_file(tmp_path):
+def test_build_provider_docker_network_and_env_from_file(tmp_path):
     tok_file = tmp_path / "gw.token"
     tok_file.write_text("ephemeral-secret-token\n", encoding="utf-8")
     deploy = {
@@ -49,10 +63,22 @@ def test_build_provider_docker_env_from_file(tmp_path):
         }
     }
     wrapped = build_provider("local", deploy)
+    assert wrapped.provider.network == "none"
+    assert wrapped.provider.secret_env_keys == frozenset({"BIO_TOOL_GATEWAY_TOKEN"})
     assert wrapped.provider.env == {
         "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000",
         "BIO_TOOL_GATEWAY_TOKEN": "ephemeral-secret-token",
     }
+
+    deploy["sandbox"]["providers"]["local"]["network"] = "ldm-bio-tools-net"
+    wrapped_net = build_provider("local", deploy)
+    assert wrapped_net.provider.network == "ldm-bio-tools-net"
+
+    bad_net_deploy = {
+        "sandbox": {"providers": {"local": {"type": "docker", "network": ""}}}
+    }
+    with pytest.raises(ValueError, match="network"):
+        build_provider("local", bad_net_deploy)
 
     missing_deploy = {
         "sandbox": {

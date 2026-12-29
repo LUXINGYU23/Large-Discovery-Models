@@ -30,7 +30,17 @@ scheduler:
 sandbox:
   default_profile: bio-docker
   providers:
-    docker: {type: docker}
+    docker:
+      type: docker
+      # Default is strictly offline ("none"). For tools-design-v1, create an
+      # --internal Docker network (no public egress) and set its name here:
+      #   docker network create --internal ldm-bio-tools-net
+      network: none
+      # Optional env & secret file forwarding for tools-design-v1 gateways:
+      # env:
+      #   BIO_TOOL_GATEWAY_URL: "http://<INTERNAL_BRIDGE_GW_IP>:<PORT>"
+      # env_from_file:
+      #   BIO_TOOL_GATEWAY_TOKEN: /dev/shm/bio-tool-gw-token
   profiles:
     bio-docker: {provider: docker, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
   images:

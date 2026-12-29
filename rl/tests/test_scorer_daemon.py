@@ -847,7 +847,7 @@ def test_docker_real_uid_65534_drop_and_capabilities(tmp_path):
     secret_local = tmp_path / "daemon.secret"
     secret_local.write_text(secret + "\n", encoding="utf-8")
 
-    provider = DockerSandbox()
+    provider = DockerSandbox(network="bridge")
     sid = provider.create(SandboxSpec(image=image, cpu=2, memory="2Gi"))
     try:
         provider.write(sid, "/ldm/daemon.secret", secret_local)

@@ -50,8 +50,9 @@ def load_standby_pool_config(deploy: dict | None) -> dict:
     }
 
 
-def _load_docker_env(cfg: dict) -> dict[str, str]:
+def _load_docker_env(cfg: dict) -> tuple[dict[str, str], frozenset[str]]:
     merged: dict[str, str] = {}
+    secret_keys: set[str] = set()
     raw_env = cfg.get("env")
     if raw_env is not None:
         if not isinstance(raw_env, dict):
@@ -78,17 +79,27 @@ def _load_docker_env(cfg: dict) -> dict[str, str]:
             if not val or "\x00" in val:
                 raise ValueError(f"env_from_file for {k!r} is empty or contains NUL: {p}")
             merged[k] = val
-    return merged
+            secret_keys.add(k)
+    return merged, frozenset(secret_keys)
 
 
 def build_provider(name, deploy):
     sb, cfg = (s := load_sandbox_config(deploy)), s["providers"][name]
     if (kind := cfg["type"]) not in ("delta_cli", "docker"):
         raise ValueError(f"unknown sandbox provider type: {kind}")
-    p = (
-        DeltaCliSandbox(cli_bin=cfg.get("cli_bin", "delta-cli"), bypass_proxy=cfg.get("bypass_proxy", False), no_proxy=cfg.get("no_proxy"))
-        if kind == "delta_cli"
-        else DockerSandbox(docker_bin=cfg.get("docker_bin", "docker"), caps=cfg.get("caps", ()), env=_load_docker_env(cfg))
-    )
+    if kind == "delta_cli":
+        p = DeltaCliSandbox(cli_bin=cfg.get("cli_bin", "delta-cli"), bypass_proxy=cfg.get("bypass_proxy", False), no_proxy=cfg.get("no_proxy"))
+    else:
+        env, secret_keys = _load_docker_env(cfg)
+        network = cfg.get("network", "none") if "network" in cfg else "none"
+        if not isinstance(network, str) or not network:
+            raise ValueError(f"sandbox provider 'network' must be a non-empty string, got {network!r}")
+        p = DockerSandbox(
+            docker_bin=cfg.get("docker_bin", "docker"),
+            caps=cfg.get("caps", ()),
+            env=env,
+            network=network,
+            secret_env_keys=secret_keys,
+        )
     ledger = sb.get("ledger") if sb.get("ledger") is not None else (str(Path(deploy["data_root"]) / "sandbox/ledger.jsonl") if deploy.get("data_root") else None)
     return LedgerProvider(p, name, ledger) if ledger else p

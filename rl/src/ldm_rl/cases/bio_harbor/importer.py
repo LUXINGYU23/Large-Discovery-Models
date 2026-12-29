@@ -97,7 +97,7 @@ _TOOLS_DESIGN_V1_TASK_ADDENDUM = """
 
 ## Local & Design Tools (`tools-design-v1`)
 
-Although general internet access is disabled, this sandbox includes local structural bioinformatics tools and a preconfigured connection to the isolated local design tool gateway:
+Although general internet access is disabled (isolated `--internal` Docker network with zero public egress), this sandbox includes local structural bioinformatics tools and a preconfigured connection to the isolated local design tool gateway:
 
 - **Local tools in sandbox**: `anarci` (Python package & CLI — useful for validating VHH heavy-chain variable domains before submission), `hmmscan`, `hmmsearch`, `biopython`, `gemmi`, `numpy`, `scipy`, `scikit-learn`.
 - **Design tool gateway CLI**: `/usr/local/bin/bio-tool` (`BIO_TOOL_GATEWAY_URL` and `BIO_TOOL_GATEWAY_TOKEN` are already set in your environment). External evaluation still scores only the submitted `"sequence"` string.
@@ -112,7 +112,7 @@ Although general internet access is disabled, this sandbox includes local struct
    ```bash
    bio-tool call rfd3 --input rfd3_req.json --output rfd3_out.json
    ```
-   - Allowed JSON keys: `target_cif` (required inline mmCIF/PDB **text** read from `/workspace/inputs/target.cif` — **never** pass a file path, host paths are rejected with HTTP 400), `contig` (e.g. `"50-80,/0,A1-180"`), optional `length`, `select_hotspots` (e.g. `{"A42": "CA"}`), `seed`, `num_timesteps` (e.g. `50`-`200`), `step_scale`.
+   - Allowed JSON keys: `target_cif` (required inline mmCIF/PDB **text** read from `/workspace/inputs/public/target.cif` — **never** pass a file path, host paths are rejected with HTTP 400), `contig` (e.g. `"50-80,/0,A1-180"`), optional `length`, `select_hotspots` (e.g. `{"A42": "CA"}`), `seed`, `num_timesteps` (e.g. `50`-`200`), `step_scale`.
    - Returns JSON envelope `{"req_id", "status", "tool", "timing_sec", "result": {"backbone_cif": "...", "summary": {"chains": [...], "num_residues": ...}}}` (note: read `resp["result"]["backbone_cif"]`, where the diffused binder is typically chain `"A"` and the fixed target is chain `"B"`).
 3. **Design sequences for a backbone (`proteinmpnn` / `solublempnn`)**:
    ```bash
@@ -122,7 +122,7 @@ Although general internet access is disabled, this sandbox includes local struct
    - Allowed JSON keys: `backbone_cif` (inline mmCIF/PDB **text** — **never** pass a file path), optional `design_chains` (e.g. `["A"]`), `fixed_chains`, `fixed_positions`, `temperature` (e.g. `0.1`), `num_seqs` (e.g. `4`), `seed`, `omit_aas`.
    - Returns JSON envelope `{"req_id", "status", "tool", "timing_sec", "result": {"designs": [{"index", "sequence", "chain_sequences", "score", "global_score", "seq_recovery"}, ...], "native_sequence": "...", "native_score": ..., "design_chains": [...], "fixed_chains": [...]}}` (read `resp["result"]["designs"]`).
 
-Inspect `/workspace/inputs/target.cif` with `gemmi` or `Bio.PDB` first to confirm exact chain IDs and residue numbering before building `contig` or `select_hotspots`. Note that the gateway enforces a 4 MiB JSON payload cap per request/response; for large target proteins you can slice the relevant chain/domain residues in `contig` or keep the cropped structure text.
+Inspect `/workspace/inputs/public/target.cif` with `gemmi` or `Bio.PDB` first to confirm exact chain IDs and residue numbering before building `contig` or `select_hotspots`. Note that the gateway enforces a 4 MiB JSON payload cap per request/response; for large target proteins (`>250` residues), slice the relevant chain/domain residues in `contig` (e.g. `"55-75,/0,A310-500"`) or keep cropped structure text to avoid RFD3 OOM/worker errors and keep generation fast (~15-25s).
 """
 
 _FORWARDED_CONSTRAINT_KEYS = (
@@ -1262,15 +1262,6 @@ def _prepare_and_stage_task(
     try:
         stage_public_dir.mkdir(parents=True, exist_ok=False)
         stage_verifier_dir.mkdir(parents=True, exist_ok=False)
-        shutil.copyfile(instruction_src, stage_public_dir / "task.md")
-        resolved_tool_profile = str(metadata.get("tool_profile") or "").strip()
-        if resolved_tool_profile == "tools-design-v1":
-            task_md_path = stage_public_dir / "task.md"
-            existing_md = task_md_path.read_text(encoding="utf-8")
-            task_md_path.write_text(
-                existing_md.rstrip() + "\n" + _TOOLS_DESIGN_V1_TASK_ADDENDUM.lstrip("\n"),
-                encoding="utf-8",
-            )
         public_files = _copy_public_payload(
             payload_dir,
             stage_public_dir,
@@ -1278,6 +1269,17 @@ def _prepare_and_stage_task(
             policy_version=policy_version,
             declared_public_files=declared_public_files,
         )
+        shutil.copyfile(instruction_src, stage_public_dir / "task.md")
+        task_md_path = stage_public_dir / "task.md"
+        task_md_text = task_md_path.read_text(encoding="utf-8")
+        # Rewrite Harbor-style /workspace/inputs/<file> references to LDM-RL's mounted /workspace/inputs/public/<file>.
+        for pub_rel in sorted(public_files, key=len, reverse=True):
+            pat = re.compile(rf"/workspace/inputs/(?!public/){re.escape(pub_rel)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
+            task_md_text = pat.sub(f"/workspace/inputs/public/{pub_rel}", task_md_text)
+        resolved_tool_profile = str(metadata.get("tool_profile") or "").strip()
+        if resolved_tool_profile == "tools-design-v1":
+            task_md_text = task_md_text.rstrip() + "\n" + _TOOLS_DESIGN_V1_TASK_ADDENDUM.lstrip("\n")
+        task_md_path.write_text(task_md_text, encoding="utf-8")
         stage_task_spec_path = stage_verifier_dir / "task_spec.json"
         shutil.copyfile(task_spec_src, stage_task_spec_path)
         try:

@@ -1098,3 +1098,47 @@ def test_batch_evaluator_compacts_inflight_and_infra_error_receipts(tmp_path):
     assert all(r["candidate_id"] != "orphan-cid" for r in final_rows)
     # Storage blob must match compacted local receipt cleanly (even after transient upload error).
     assert storage.blobs["campaigns/d609/r1/receipts/r1.jsonl"] == r1.read_bytes()
+
+
+def test_tool_host_exec_overlays_live_provider_env(tmp_path):
+    from ldm_rl.sandbox.base import ExecResult
+    from ldm_rl.tts.tool_host import RemoteToolHost, _ProfileSandbox
+
+    seen_cmds = []
+
+    class _EnvProv:
+        env = {
+            "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:54661",
+            "BIO_TOOL_GATEWAY_TOKEN": "fresh-ephemeral-tok",
+        }
+
+        def exec(self, sid, cmd, *, timeout_sec, cancel=None):
+            seen_cmds.append(cmd)
+            return ExecResult(0, b"ok", b"", False, 0.01)
+
+    host = RemoteToolHost(
+        _EnvProv(),
+        lambda pid: None,
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=tmp_path,
+        mounts={},
+        guest_env={
+            "PATH": "/usr/bin",
+            "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:60583",
+            "BIO_TOOL_GATEWAY_TOKEN": "stale-tok",
+        },
+    )
+    host._sessions["p1"] = _ProfileSandbox(
+        "sid-1", "img", {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        "/workspace", tmp_path, (), "2026-12-29T00:00:00Z",
+    )
+    req = _req("p1", "exec", {"command": "echo hi", "cwd": "/workspace"}, turn_id="t1")
+    res = host(req)
+    assert res["exitCode"] == 0
+    assert len(seen_cmds) == 1
+    assert "BIO_TOOL_GATEWAY_URL=http://172.18.0.1:54661" in seen_cmds[0]
+    assert "BIO_TOOL_GATEWAY_TOKEN=fresh-ephemeral-tok" in seen_cmds[0]
+    assert "60583" not in seen_cmds[0]
+    assert "stale-tok" not in seen_cmds[0]
+    rpc_text = (tmp_path / "sessions/p1/turns/t1/tool_rpc.jsonl").read_text(encoding="utf-8")
+    assert "fresh-ephemeral-tok" not in rpc_text

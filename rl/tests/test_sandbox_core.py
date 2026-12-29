@@ -358,3 +358,29 @@ def test_reap_is_host_scoped_and_legacy_compatible(tmp_path, monkeypatch):
     assert reap(ledger, providers, all_hosts=True) == ["local", "remote"]
     assert killed == ["container-local", "legacy", "local", "remote"]
     assert json.loads(ledger.read_text().splitlines()[0])["host"] == "machine-a"
+
+
+def test_parallel_cleanup_kills_all_even_on_error():
+    import threading
+
+    from ldm_rl.sandbox.base import cleanup, register, reset_cleanup
+
+    reset_cleanup()
+    lock = threading.Lock()
+    killed = []
+
+    class _P:
+        def kill(self, sid):
+            if sid == "s2":
+                raise RuntimeError("boom")
+            with lock:
+                killed.append(sid)
+
+    p = _P()
+    for sid in ("s1", "s2", "s3", "s4"):
+        register(p, sid)
+    try:
+        cleanup()
+        assert sorted(killed) == ["s1", "s3", "s4"]
+    finally:
+        reset_cleanup()

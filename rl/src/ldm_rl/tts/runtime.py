@@ -107,23 +107,35 @@ class TeacherPi:
     _close_transport = lambda self: self.transport.close(cleanup=False) if isinstance(self.transport, DockerTransport) else self.transport.close()
     cleanup = lambda self: self.transport.cleanup() if isinstance(self.transport, DockerTransport) else None
 
+    def _provider_env_info(self) -> tuple[dict[str, str], frozenset[str]]:
+        raw_env = getattr(self.sandbox_provider, "env", None)
+        prov_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
+        raw_secrets = getattr(self.sandbox_provider, "secret_env_keys", ())
+        secret_keys = frozenset(str(k) for k in raw_secrets) if raw_secrets else frozenset()
+        return prov_env, secret_keys
+
     def _ensure_sandbox_env(self) -> dict[str, str]:
         assert self.sandbox_provider is not None and self.sandbox_profile is not None and self.sandbox_layout is not None and self.sandbox_image is not None
+        prov_env, secret_keys = self._provider_env_info()
+        stripped_keys = set(prov_env) | set(secret_keys)
         if (env_path := self.run_dir / "sandbox_env.json").is_file():
-            guest_env = read_json(env_path)
+            persisted_env = read_json(env_path)
+            base_env = {k: v for k, v in persisted_env.items() if k not in stripped_keys}
         else:
             spec = SandboxSpec.from_profile(self.sandbox_profile, self.sandbox_image, min_life_min=15, key=f"tts-probe-{self.run_dir.name}-{uuid.uuid4().hex[:8]}")
             sid = self.sandbox_provider.create(spec)
             try:
                 with tempfile.TemporaryDirectory() as empty_inputs:
                     applied = TaskLayout.apply(self.sandbox_provider, sid, layout=self.sandbox_layout, workspace_seed=None, inputs=Path(empty_inputs))
-                guest_env, self.sandbox_layout = TaskLayout.capture_env(self.sandbox_provider, sid, applied), applied
+                raw_guest_env, self.sandbox_layout = TaskLayout.capture_env(self.sandbox_provider, sid, applied), applied
                 self.remote_environment = {"provider": self.sandbox_provider_name, "profile": self.sandbox_profile_name, "image": self.sandbox_image, "layout": dict(applied)}
             finally:
                 self.sandbox_provider.kill(sid)
-            atomic_json_write(env_path, guest_env)
-        self.alignment["guestEnv"] = guest_env
-        return guest_env
+            base_env = {k: v for k, v in raw_guest_env.items() if k not in stripped_keys}
+            atomic_json_write(env_path, base_env)
+        alignment_env = {**base_env, **{k: v for k, v in prov_env.items() if k not in secret_keys}}
+        self.alignment["guestEnv"] = alignment_env
+        return alignment_env
 
     def __enter__(self):
         self.run_dir.mkdir(parents=True, exist_ok=True)

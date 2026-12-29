@@ -1615,7 +1615,7 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert base_cfg["metadata"]["public_structure_mode"] == "sequence_only"
     assert "bio-tool" not in (base_case / "public" / "task.md").read_text(encoding="utf-8")
 
-    # tools-design-v1 profile copies target.cif, preserves bio-agent:v2, and appends bio-tool docs
+    # tools-design-v1 profile copies target.cif, preserves bio-agent:v2, rewrites /workspace/inputs/<file> -> /workspace/inputs/public/<file>, and appends bio-tool docs
     design_suite = tmp_path / "design_suite"
     _write_v8_task(
         design_suite,
@@ -1626,11 +1626,19 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
         asset_relpath="struct/demo_d",
     )
     design_task = design_suite / "tasks" / "M0902"
+    (design_task / "instruction.md").write_text(
+        "Read /workspace/inputs/target.cif and /workspace/inputs/public_spec.json.\n"
+        "Run python3 /workspace/inputs/check_submission.py /workspace/candidate.json.\n"
+        "Already rewritten: /workspace/inputs/public/target.cif.\n",
+        encoding="utf-8",
+    )
     (design_task / "environment" / "payload" / "target.cif").write_text("data_demo\n#\n", encoding="utf-8")
     ps_path = design_task / "environment" / "payload" / "public_spec.json"
     ps = json.loads(ps_path.read_text(encoding="utf-8"))
     ps["public_structure_mode"] = "target_only_cif"
-    ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"target.cif"})
+    ps["public_files"] = sorted(
+        set(ps.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"}
+    )
     ps_path.write_text(json.dumps(ps, indent=2), encoding="utf-8")
     ts_path = design_task / "tests" / "verifier_env" / "task_spec.json"
     ts = json.loads(ts_path.read_text(encoding="utf-8"))
@@ -1649,6 +1657,10 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert "target.cif" in design_cfg["public"]["files"]
     assert (design_case / "public" / "target.cif").read_text(encoding="utf-8") == "data_demo\n#\n"
     design_md = (design_case / "public" / "task.md").read_text(encoding="utf-8")
+    assert "Read /workspace/inputs/public/target.cif and /workspace/inputs/public/public_spec.json." in design_md
+    assert "python3 /workspace/inputs/public/check_submission.py /workspace/candidate.json." in design_md
+    assert "Already rewritten: /workspace/inputs/public/target.cif." in design_md
+    assert "/workspace/inputs/public/public/" not in design_md
     assert "bio-tool health" in design_md
     assert "bio-tool call rfd3" in design_md
     assert "bio-tool call proteinmpnn" in design_md

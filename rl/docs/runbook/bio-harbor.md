@@ -66,6 +66,35 @@ CPU verifiers (`bio-verifier-absolut:v1`) run via `local_docker`, while
 `bio-verifier-struct:v1` jobs route automatically to the persistent GPU worker
 pool configured under `scorers.resident`.
 
+### Network Isolation & `tools-design-v1`
+
+By default, `DockerSandbox` runs with `network: none` (kernel-level offline, no
+public internet egress).
+
+When running `tools-design-v1` (`bio-tools-design:v1` with `RFD3` +
+`ProteinMPNN` + `SolubleMPNN`), keep public internet blocked by attaching both
+the tool gateway and the agent sandboxes to an isolated `--internal` Docker
+network:
+
+```bash
+docker network create --internal ldm-bio-tools-net
+GW_IP=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-tools-net)
+# Bind tool_gateway.py strictly to $GW_IP (with --agent-hide-metrics and a token file)
+```
+
+Then set `sandbox.providers.docker.network: ldm-bio-tools-net`,
+`env.BIO_TOOL_GATEWAY_URL: "http://<GW_IP>:<PORT>"`, and
+`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. Secrets from
+`env_from_file` are injected live into container processes and are never written
+to `sandbox_env.json` or harness alignment artifacts; updated gateway ports on
+resume override cached base environment entries automatically.
+
+After any interrupted run or `SIGTERM`, reap any remaining sandboxes with:
+
+```bash
+python -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.yaml
+```
+
 ## 4. Hybrid Cloud Agent + Local GPU Scorer Rollout
 
 To run unprivileged agent episodes in cloud sandboxes (e.g., `delta_sandbox`)
