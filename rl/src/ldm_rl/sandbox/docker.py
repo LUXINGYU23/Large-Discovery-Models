@@ -15,7 +15,7 @@ from .base import ExecResult, SandboxCreateError, SandboxError, install_cleanup,
 from .transfer import get_tree, put_tree
 
 GUEST_ENV_FILE = "/ldm/guest_env.json"
-_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ENV_KEY_RE = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
 _SCRIPT = 'printf \'%s\\n\' "$$" > "$1/pid"; if [ -e "$1/cancelled" ]; then rm -rf -- "$1"; exit 125; fi; bash -c "$2"'
 _CLEANUP = 'if [ -d "$1" ]; then touch "$1/cancelled" 2>/dev/null || exit 0; if [ -s "$1/pid" ]; then read -r pid < "$1/pid" || true; [ -z "$pid" ] || kill -KILL -- "-$pid" 2>/dev/null || true; rm -rf -- "$1"; fi; fi'
 
@@ -28,7 +28,7 @@ def validate_env_mapping(env, *, label: str = "env") -> dict[str, str]:
         raise ValueError(f"{label} must be a mapping of str -> str")
     out: dict[str, str] = {}
     for k, v in env.items():
-        if not isinstance(k, str) or not _ENV_KEY_RE.match(k):
+        if not isinstance(k, str) or not _ENV_KEY_RE.fullmatch(k):
             raise ValueError(f"invalid environment variable name: {k!r}")
         if not isinstance(v, str) or "\x00" in v:
             raise ValueError(f"invalid environment variable value for {k!r}")
@@ -130,9 +130,13 @@ class DockerSandbox:
 
     def create(self, spec):
         sec = ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"] if "SYS_ADMIN" in self.caps else []
+        cname = f"ldmsb-{uuid.uuid4().hex[:12]}"
+        # Track the deterministic container name before invoking docker run so ambiguous
+        # timeouts can be recovered or cleaned up by atexit/SIGTERM handlers.
+        register(self, cname)
         try:
             res = self._run(
-                "run", "-d", "--name", f"ldmsb-{uuid.uuid4().hex[:12]}",
+                "run", "-d", "--name", cname,
                 "--network", self.network, *sec,
                 *(x for c in self.caps for x in ("--cap-add", c)),
                 spec.image, "sleep", "infinity",
@@ -140,10 +144,15 @@ class DockerSandbox:
             )
             out = self._check(res, SandboxCreateError)
         except SandboxError as exc:
+            try:
+                self.kill(cname)
+            except Exception:
+                pass
             if isinstance(exc, SandboxCreateError):
                 raise
             raise SandboxCreateError(redact_secrets(str(exc), self._secret_values), retryable=True) from None
         sid = out.decode().strip()
+        unregister(self, cname)
         register(self, sid)
         if self.env:
             try:
@@ -182,9 +191,7 @@ class DockerSandbox:
                     return ExecResult(None, out, err, not cancelled, time.monotonic() - t0)
 
     def kill(self, sandbox_id):
-        try:
-            res = self._run("rm", "-f", sandbox_id, timeout=30)
-            if res.returncode and b"No such container" not in res.stderr:
-                self._check(res)
-        finally:
-            unregister(self, sandbox_id)
+        res = self._run("rm", "-f", sandbox_id, timeout=30)
+        if res.returncode and b"No such container" not in res.stderr:
+            self._check(res)
+        unregister(self, sandbox_id)

@@ -93,14 +93,23 @@ def assert_provider_allows_case(provider, case, *, provider_name: str = "") -> N
         )
     overrides_fn = getattr(provider, "guest_env_overrides", None)
     guest_env = overrides_fn() if callable(overrides_fn) else {}
-    if isinstance(guest_env, Mapping) and (_DESIGN_TOOL_ENV_KEYS & set(guest_env)):
-        is_bio_case = bool(case_tool_profile or metadata.get("task_family"))
-        if is_bio_case and case_tool_profile != "tools-design-v1":
-            raise ValueError(
-                f"sandbox provider {provider_name!r} carries design-tool gateway env "
-                f"({sorted(_DESIGN_TOOL_ENV_KEYS & set(guest_env))}) and cannot be used for "
-                f"case with tool_profile={case_tool_profile!r}; configure separate providers"
-            )
+    has_design_env = isinstance(guest_env, Mapping) and bool(_DESIGN_TOOL_ENV_KEYS & set(guest_env))
+    if has_design_env and case_tool_profile != "tools-design-v1":
+        raise ValueError(
+            f"sandbox provider {provider_name!r} carries design-tool gateway env "
+            f"({sorted(_DESIGN_TOOL_ENV_KEYS & set(guest_env))}) and requires "
+            f"tool_profile='tools-design-v1', got {case_tool_profile!r}; configure separate providers"
+        )
+    inner = getattr(provider, "provider", provider)
+    if (
+        case_tool_profile == "tools-design-v1"
+        and isinstance(inner, DockerSandbox)
+        and not (isinstance(guest_env, Mapping) and guest_env.get("BIO_TOOL_GATEWAY_URL"))
+    ):
+        raise ValueError(
+            f"case declares tool_profile='tools-design-v1', but Docker provider {provider_name!r} "
+            "is missing BIO_TOOL_GATEWAY_URL; route design tasks to a dedicated design provider"
+        )
 
 
 def build_provider(name, deploy, *, load_env: bool = True):

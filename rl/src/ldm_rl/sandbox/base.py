@@ -56,19 +56,24 @@ class SandboxProvider(Protocol):
 
 _lock, _live, _installed, _previous, _in_signal = threading.RLock(), {}, False, {}, False
 
-def _kill_one(provider: SandboxProvider, sid: str) -> None:
+def _kill_one(provider: SandboxProvider, sid: str) -> bool:
     try:
         provider.kill(sid)
     except Exception:
-        pass
+        return False
+    acquired = _lock.acquire(timeout=0.5)
+    if acquired:
+        try:
+            _live.pop((id(provider), sid), None)
+        finally:
+            _lock.release()
+    return True
 
 
 def cleanup(*, parallel: bool = True) -> None:
     acquired = _lock.acquire(timeout=0.5)
     try:
         entries = list(_live.values())
-        if acquired:
-            _live.clear()
     finally:
         if acquired:
             _lock.release()

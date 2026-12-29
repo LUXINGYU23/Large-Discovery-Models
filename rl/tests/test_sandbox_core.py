@@ -425,3 +425,32 @@ def test_signal_cleanup_while_lock_held_and_duplicate_sigterm(tmp_path):
     assert proc.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM)
     lines = out.read_text(encoding="utf-8").splitlines()
     assert "s1" in lines
+
+
+def test_cleanup_retains_failed_entry_and_agent_command_isolates_python():
+    from ldm_rl.sandbox.base import _live, cleanup, register, reset_cleanup
+
+    reset_cleanup()
+    killed = []
+
+    class _P:
+        def kill(self, sid):
+            if sid == "s2":
+                raise RuntimeError("busy")
+            killed.append(sid)
+
+    p = _P()
+    register(p, "s1")
+    register(p, "s2")
+    try:
+        cleanup(parallel=False)
+        assert killed == ["s1"]
+        assert (id(p), "s1") not in _live
+        assert (id(p), "s2") in _live
+    finally:
+        reset_cleanup()
+
+    cmd = agent_command({"user": "ldmagent"}, "echo hi", cwd="/workspace", env={"PATH": "/usr/bin"}, env_file="/ldm/guest_env.json")
+    assert cmd.startswith("{ cd / && ")
+    assert "-I -S -c" in cmd
+    assert "-u PYTHONPATH" in cmd

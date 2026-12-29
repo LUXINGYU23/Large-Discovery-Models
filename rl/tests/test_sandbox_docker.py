@@ -46,18 +46,41 @@ def test_docker_sandbox_env_network_and_validation(monkeypatch):
         cmd2, _ = next((c, t) for c, t in seen[1:] if c[:2] == ["docker", "run"])
         assert cmd2[cmd2.index("--network") + 1] == "ldm-bio-tools-net"
 
-        # Timeout on docker run must NOT leak argv/secret.
-        def fake_timeout(cmd, capture_output=True, timeout=None, check=False):
-            raise subprocess.TimeoutExpired(cmd=["docker", "run", secret], timeout=timeout or 1)
+        # Timeout on docker run must NOT leak argv/secret, attempts rm -f <cname>, and keeps cname registered if rm fails.
+        from ldm_rl.sandbox.base import _live
+        rm_targets = []
 
-        monkeypatch.setattr(subprocess, "run", fake_timeout)
+        def fake_timeout_and_fail_rm(cmd, capture_output=True, timeout=None, check=False):
+            if cmd[:2] == ["docker", "run"]:
+                raise subprocess.TimeoutExpired(cmd=["docker", "run", secret], timeout=timeout or 1)
+            if cmd[:3] == ["docker", "rm", "-f"]:
+                rm_targets.append(cmd[3])
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"daemon busy")
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+        monkeypatch.setattr(subprocess, "run", fake_timeout_and_fail_rm)
         with pytest.raises(SandboxCreateError) as exc_info:
             offline.create(SandboxSpec("bio-agent:v2", 2, "4Gi", ready_timeout_sec=5))
         assert secret not in str(exc_info.value)
         assert "timed out" in str(exc_info.value)
+        assert len(rm_targets) == 1 and rm_targets[0].startswith("ldmsb-")
+        assert (id(offline), rm_targets[0]) in _live
+        unregister(offline, rm_targets[0])
 
-        # kill() always passes a timeout.
+        # kill() always passes a timeout and retains sid in _live on non-missing failure.
         seen.clear()
+        monkeypatch.setattr(
+            subprocess, "run",
+            lambda cmd, capture_output=True, timeout=None, check=False: subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"daemon unreachable"),
+        )
+        register_sid = "cid-sticky"
+        from ldm_rl.sandbox.base import register
+        register(offline, register_sid)
+        with pytest.raises(SandboxError, match="daemon unreachable"):
+            offline.kill(register_sid)
+        assert (id(offline), register_sid) in _live
+        unregister(offline, register_sid)
+
         monkeypatch.setattr(subprocess, "run", fake_run)
         offline.kill(sid)
         assert seen[0][0][:3] == ["docker", "rm", "-f"]
@@ -70,6 +93,7 @@ def test_docker_sandbox_env_network_and_validation(monkeypatch):
         {"BAD=KEY": "1"},
         {"BAD KEY": "1"},
         {"BAD\nKEY": "1"},
+        {"VALID_NAME\n": "1"},
         {"1BAD": "1"},
         {"": "1"},
         {"K": "a\x00b"},
@@ -107,10 +131,23 @@ def test_build_provider_docker_network_and_env_from_file(tmp_path, monkeypatch):
     }
     assert wrapped.provider.allowed_tool_profiles == frozenset({"tools-design-v1"})
 
-    # assert_provider_allows_case blocks base profile and permits tools-design-v1
+    # assert_provider_allows_case blocks base profile, untagged metadata={}, and permits tools-design-v1
     with pytest.raises(ValueError, match="allowed_tool_profiles|design-tool"):
         assert_provider_allows_case(wrapped, {"metadata": {"tool_profile": "tools-a-v1-base", "task_family": "M"}}, provider_name="local")
+    with pytest.raises(ValueError, match="allowed_tool_profiles|design-tool"):
+        assert_provider_allows_case(wrapped, {"metadata": {}}, provider_name="local")
     assert_provider_allows_case(wrapped, {"metadata": {"tool_profile": "tools-design-v1", "task_family": "M"}}, provider_name="local")
+    # Even without allowed_tool_profiles, design env fails closed on untagged cases (H16).
+    no_allow = DockerSandbox(
+        env={"BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000", "BIO_TOOL_GATEWAY_TOKEN": "tok"},
+        secret_env_keys=("BIO_TOOL_GATEWAY_TOKEN",),
+    )
+    with pytest.raises(ValueError, match="tools-design-v1"):
+        assert_provider_allows_case(no_allow, {"metadata": {}}, provider_name="design_no_allow")
+    # Bidirectional guard: tools-design-v1 rejected on base Docker provider missing BIO_TOOL_GATEWAY_URL (M10).
+    base_docker = DockerSandbox(network="ldm-bio-net")
+    with pytest.raises(ValueError, match="BIO_TOOL_GATEWAY_URL"):
+        assert_provider_allows_case(base_docker, {"metadata": {"tool_profile": "tools-design-v1"}}, provider_name="base_docker")
 
     # Deleting token file breaks normal build_provider, but load_env=False and reap_sandboxes succeed.
     from ldm_rl.sandbox.ledger import append

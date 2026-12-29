@@ -198,50 +198,55 @@ class StandbySandboxPool:
         probe_prov: SandboxProvider | None = None
         expected_fp: str | None = None
 
-        with self._lock:
-            has_candidates = bool(self._ready.get(key) or self._inflight.get(key))
-        if has_candidates:
-            probe_prov = provider_factory()
-            expected_fp = _provider_fingerprint(probe_prov)
+        for _probe_attempt in range(2):
+            need_probe = False
+            with self._lock:
+                if not self._closed and self.target_standby > 0:
+                    has_candidates = bool(self._ready.get(key) or self._inflight.get(key))
+                    if has_candidates and expected_fp is None:
+                        need_probe = True
+                    else:
+                        self._factories[key] = provider_factory
+                        prev_tpl = self._templates.get(key)
+                        if prev_tpl is None or spec.max_life_min > prev_tpl.max_life_min:
+                            self._templates[key] = spec
 
-        with self._lock:
-            if not self._closed and self.target_standby > 0:
-                self._factories[key] = provider_factory
-                prev_tpl = self._templates.get(key)
-                if prev_tpl is None or spec.max_life_min > prev_tpl.max_life_min:
-                    self._templates[key] = spec
+                        if remaining_after is not None:
+                            self._demand[key] = max(0, int(remaining_after))
+                        elif key in self._demand:
+                            self._demand[key] = max(0, self._demand[key] - 1)
 
-                if remaining_after is not None:
-                    self._demand[key] = max(0, int(remaining_after))
-                elif key in self._demand:
-                    self._demand[key] = max(0, self._demand[key] - 1)
+                        hit, stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
 
-                hit, stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
+                        if hit is None:
+                            inflight_compat = self._compat_inflight_locked(key, spec.max_life_min)
+                            waiters = self._waiters.get(key, 0)
+                            if waiters < inflight_compat:
+                                self._waiters[key] = waiters + 1
+                                try:
+                                    while not self._closed:
+                                        hit, more_stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
+                                        stale.extend(more_stale)
+                                        if hit is not None:
+                                            break
+                                        inflight_compat = self._compat_inflight_locked(key, spec.max_life_min)
+                                        if inflight_compat == 0 or self._waiters.get(key, 0) > inflight_compat:
+                                            break
+                                        self._cond.wait()
+                                finally:
+                                    left = self._waiters.get(key, 1) - 1
+                                    if left > 0:
+                                        self._waiters[key] = left
+                                    else:
+                                        self._waiters.pop(key, None)
 
-                if hit is None:
-                    inflight_compat = self._compat_inflight_locked(key, spec.max_life_min)
-                    waiters = self._waiters.get(key, 0)
-                    if waiters < inflight_compat:
-                        self._waiters[key] = waiters + 1
-                        try:
-                            while not self._closed:
-                                hit, more_stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
-                                stale.extend(more_stale)
-                                if hit is not None:
-                                    break
-                                inflight_compat = self._compat_inflight_locked(key, spec.max_life_min)
-                                if inflight_compat == 0 or self._waiters.get(key, 0) > inflight_compat:
-                                    break
-                                self._cond.wait()
-                        finally:
-                            left = self._waiters.get(key, 1) - 1
-                            if left > 0:
-                                self._waiters[key] = left
-                            else:
-                                self._waiters.pop(key, None)
-
-                if not self._closed:
-                    self._replenish_locked(key)
+                        if not self._closed:
+                            self._replenish_locked(key)
+            if need_probe:
+                probe_prov = provider_factory()
+                expected_fp = _provider_fingerprint(probe_prov)
+                continue
+            break
 
         for entry in stale:
             self._safe_kill(entry.provider, entry.sid, expired=True)

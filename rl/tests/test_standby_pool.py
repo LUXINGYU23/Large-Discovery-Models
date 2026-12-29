@@ -855,5 +855,17 @@ def test_standby_pool_invalidates_stale_entry_on_env_fingerprint_rotation():
         assert sid == "sid-2-fp-token-b"
         assert prov.guest_env_fingerprint() == "fp-token-b"
         assert "sid-1-fp-token-a" in killed
+
+        # M7 race check: candidate inserted while pool appears empty still triggers fingerprint probe on claim.
+        stale_entry = pool._ready
+        with pool._lock:
+            from ldm_rl.sandbox.standby_pool import _StandbyEntry
+            stale_entry.setdefault(standby_key("docker", spec), __import__("collections").deque()).append(
+                _StandbyEntry("sid-racy-old", _FpProv("fp-token-a"), time.monotonic(), time.monotonic(), 30, "fp-token-a")
+            )
+        sid2, prov2 = pool.claim("docker", lambda: _FpProv("fp-token-b"), spec, remaining_after=0)
+        assert sid2 != "sid-racy-old"
+        assert "sid-racy-old" in killed
+        assert prov2.guest_env_fingerprint() == "fp-token-b"
     finally:
         pool.close()

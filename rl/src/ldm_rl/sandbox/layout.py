@@ -66,7 +66,12 @@ def agent_command(layout, script, *, cwd, env, env_file: str | None = None):
         env = validate_env_mapping(env, label="agent env")
     if env_file:
         base_env_json = "null" if env is None else json.dumps(env, ensure_ascii=False)
-        return shlex.join(["python3", "-c", _ENV_EXEC_SCRIPT, str(user), str(cwd), str(env_file), base_env_json, str(script)])
+        inner = shlex.join([
+            "env", "-u", "PYTHONPATH", "-u", "PYTHONSTARTUP", "-u", "PYTHONHOME",
+            "python3", "-I", "-S", "-c", _ENV_EXEC_SCRIPT,
+            str(user), str(cwd), str(env_file), base_env_json, str(script),
+        ])
+        return f"{{ cd / && {inner}; }}"
     cmd = (f"env -i {' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())} " if env is not None else "") + f"bash -c {shlex.quote('cd ' + shlex.quote(cwd) + ' && { ' + script + chr(10) + '}')}"
     return f"su -s /bin/bash {shlex.quote(user)} -c {shlex.quote(cmd)}" if user != "root" else cmd
 
