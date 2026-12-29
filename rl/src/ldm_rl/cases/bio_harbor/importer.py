@@ -473,6 +473,24 @@ def _parse_reward_contract(scoring_profile: dict[str, Any]) -> tuple[int, float]
     return 1, 0.0
 
 
+_STRUCTURE_FILE_SUFFIXES = frozenset({".cif", ".mmcif", ".pdb"})
+
+
+def _rewrite_public_input_paths(text: str, public_files: list[str]) -> str:
+    """Rewrite Harbor /workspace/inputs/<file> references to LDM-RL's /workspace/inputs/public/<file>."""
+    out = text
+    for pub_rel in sorted(public_files, key=len, reverse=True):
+        if "\\" in pub_rel:
+            raise ValueError(f"backslash forbidden in public file path: {pub_rel!r}")
+        guard = "public/public/" if pub_rel.startswith("public/") else "public/"
+        pat = re.compile(
+            rf"(?<![A-Za-z0-9_./-])/workspace/inputs/(?!{guard}){re.escape(pub_rel)}(?![A-Za-z0-9_/+=-]|\.[A-Za-z0-9])"
+        )
+        dst = f"/workspace/inputs/public/{pub_rel}"
+        out = pat.sub(lambda _m, target=dst: target, out)
+    return out
+
+
 def _copy_public_payload(
     payload_dir: Path,
     public_dir: Path,
@@ -480,11 +498,13 @@ def _copy_public_payload(
     task_dir: Path,
     policy_version: int | None = None,
     declared_public_files: Any = _UNSET,
+    public_structure_mode: str | None = None,
 ) -> list[str]:
     _assert_no_symlink_chain(payload_dir, task_dir, label="Harbor public payload directory")
     if not payload_dir.is_dir():
         raise FileNotFoundError(f"missing Harbor payload directory: {payload_dir}")
     forbid_tools_md = policy_version is not None and policy_version >= 5
+    forbid_structures = str(public_structure_mode or "").strip() == "sequence_only"
     copied: list[str] = []
 
     if declared_public_files is not _UNSET:
@@ -493,6 +513,8 @@ def _copy_public_payload(
         ):
             raise ValueError(f"invalid public_spec.public_files: {declared_public_files!r}")
         for raw_rel in _dedupe_str_list(declared_public_files):
+            if "\\" in raw_rel:
+                raise ValueError(f"backslash forbidden in declared public_files: {raw_rel!r}")
             src = _resolve_contained_relpath(payload_dir, raw_rel, label="declared public file")
             rel = src.relative_to(payload_dir.resolve())
             if any(part in FORBIDDEN_PUBLIC_NAMES for part in rel.parts):
@@ -500,6 +522,10 @@ def _copy_public_payload(
             if forbid_tools_md and rel.name == "TOOLS.md":
                 raise ValueError(
                     f"TOOLS.md is forbidden under public_policy_version={policy_version}: {raw_rel!r}"
+                )
+            if forbid_structures and rel.suffix.lower() in _STRUCTURE_FILE_SUFFIXES:
+                raise ValueError(
+                    f"structure file forbidden under public_structure_mode='sequence_only': {raw_rel!r}"
                 )
             if not src.is_file():
                 raise FileNotFoundError(f"declared public file missing from payload: {src}")
@@ -514,16 +540,23 @@ def _copy_public_payload(
         if src.is_dir():
             continue
         rel = src.relative_to(payload_dir)
+        rel_posix = rel.as_posix()
+        if "\\" in rel_posix or any("\\" in part for part in rel.parts):
+            raise ValueError(f"backslash forbidden in Harbor public payload path: {src}")
         if any(part in FORBIDDEN_PUBLIC_NAMES for part in rel.parts):
             raise ValueError(f"forbidden private file in Harbor public payload: {src}")
         if forbid_tools_md and src.name == "TOOLS.md":
             raise ValueError(
                 f"TOOLS.md is forbidden under public_policy_version={policy_version}: {src}"
             )
+        if forbid_structures and rel.suffix.lower() in _STRUCTURE_FILE_SUFFIXES:
+            raise ValueError(
+                f"structure file forbidden under public_structure_mode='sequence_only': {rel_posix!r}"
+            )
         dst = public_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)
-        copied.append(rel.as_posix())
+        copied.append(rel_posix)
     return sorted(copied)
 
 
@@ -1194,6 +1227,39 @@ def _prepare_and_stage_task(
         lower=False,
         reject_empty=True,
     )
+    resolved_tool_profile = _resolve_consistent_field(
+        task_id=resolved_task_id,
+        field_name="tool_profile",
+        values=[
+            ("task_spec.json", task_spec.get("tool_profile")),
+            ("catalog.jsonl", catalog_row.get("tool_profile")),
+            ("public_spec.json", public_spec.get("tool_profile")),
+        ],
+        lower=False,
+        reject_empty=True,
+    )
+    resolved_public_structure_mode = _resolve_consistent_field(
+        task_id=resolved_task_id,
+        field_name="public_structure_mode",
+        values=[
+            ("task_spec.json", task_spec.get("public_structure_mode")),
+            ("catalog.jsonl", catalog_row.get("public_structure_mode")),
+            ("public_spec.json", public_spec.get("public_structure_mode")),
+        ],
+        lower=False,
+        reject_empty=True,
+    )
+    if resolved_tool_profile == "tools-design-v1":
+        if resolved_public_structure_mode == "sequence_only":
+            raise ValueError(
+                f"task {resolved_task_id!r} with tool_profile='tools-design-v1' cannot use "
+                "public_structure_mode='sequence_only'"
+            )
+        if candidate_key != "sequence":
+            raise ValueError(
+                f"task {resolved_task_id!r} with tool_profile='tools-design-v1' requires "
+                f"candidate_key='sequence', got {candidate_key!r}"
+            )
     metadata: dict[str, Any] = {
         "task_id": resolved_task_id,
         "task_family": task_family,
@@ -1206,6 +1272,10 @@ def _prepare_and_stage_task(
     }
     if target_group_id is not None:
         metadata["target_group_id"] = target_group_id
+    if resolved_tool_profile is not None:
+        metadata["tool_profile"] = resolved_tool_profile
+    if resolved_public_structure_mode is not None:
+        metadata["public_structure_mode"] = resolved_public_structure_mode
     if task_family == "V" or task_spec.get("vhh_check"):
         metadata["scaffold"] = "vhh"
     if reward_contract_version == 2:
@@ -1268,15 +1338,16 @@ def _prepare_and_stage_task(
             task_dir=task_dir,
             policy_version=policy_version,
             declared_public_files=declared_public_files,
+            public_structure_mode=resolved_public_structure_mode,
         )
+        if resolved_tool_profile == "tools-design-v1" and "target.cif" not in public_files:
+            raise ValueError(
+                f"task {resolved_task_id!r} with tool_profile='tools-design-v1' requires "
+                "public file 'target.cif' in payload/public_files"
+            )
         shutil.copyfile(instruction_src, stage_public_dir / "task.md")
         task_md_path = stage_public_dir / "task.md"
-        task_md_text = task_md_path.read_text(encoding="utf-8")
-        # Rewrite Harbor-style /workspace/inputs/<file> references to LDM-RL's mounted /workspace/inputs/public/<file>.
-        for pub_rel in sorted(public_files, key=len, reverse=True):
-            pat = re.compile(rf"/workspace/inputs/(?!public/){re.escape(pub_rel)}(?![A-Za-z0-9_/-]|\.[A-Za-z0-9])")
-            task_md_text = pat.sub(f"/workspace/inputs/public/{pub_rel}", task_md_text)
-        resolved_tool_profile = str(metadata.get("tool_profile") or "").strip()
+        task_md_text = _rewrite_public_input_paths(task_md_path.read_text(encoding="utf-8"), public_files)
         if resolved_tool_profile == "tools-design-v1":
             task_md_text = task_md_text.rstrip() + "\n" + _TOOLS_DESIGN_V1_TASK_ADDENDUM.lstrip("\n")
         task_md_path.write_text(task_md_text, encoding="utf-8")

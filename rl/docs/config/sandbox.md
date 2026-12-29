@@ -2,8 +2,26 @@
 
 All sandbox configuration is optional. `sandbox.providers` maps names to
 `{type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}` or
-`{type: docker, docker_bin: docker, caps: [SYS_ADMIN]}`. The CLI reads its own
-credentials. `sandbox.profiles` maps names to resource settings: `provider`,
+`{type: docker, docker_bin: docker, network: none, caps: [SYS_ADMIN], env: {}, env_from_file: {}, allowed_tool_profiles: []}`.
+The CLI reads its own credentials. For Docker providers:
+
+- `network` defaults to `none` (kernel-level offline, no public egress).
+  `DockerSandbox.expose()` fails closed on `network: none`. Callers requiring
+  container-to-host connectivity (`SandboxEpisodeRunner` connecting to the model
+  gateway, or `warm_http` scorers) must explicitly configure an `--internal`
+  Docker network (recommended, no public egress) or `bridge`.
+- `env` accepts POSIX shell identifier keys (`[A-Za-z_][A-Za-z0-9_]*`).
+- `env_from_file` reads each secret file once at provider construction time,
+  strips trailing `\r\n` only, rejects empty/NUL content, overrides matching keys
+  in `env`, and marks those keys as secrets. `sandbox reap` and scorers pass
+  `load_env=False` so they never read or inherit agent tool credentials.
+- All Docker provider env entries are provisioned inside the container at
+  `/ldm/guest_env.json` (`0600 root:root`) and merged at exec time before
+  dropping privileges — never passed via `docker run -e` or `docker exec` argv.
+- `allowed_tool_profiles` restricts which case `metadata.tool_profile` values
+  may use the provider.
+
+`sandbox.profiles` maps names to resource settings: `provider`,
 `cpu`, `memory`, optional `gpu`, `gpu_mem`, `gpu_type`, `max_life_min`, and
 `ready_timeout_sec`. `sandbox.images` maps provider names and logical image names
 to platform image names. `sandbox.scorer_profile` names a profile and
@@ -12,7 +30,9 @@ to platform image names. `sandbox.scorer_profile` names a profile and
 `sandbox.layout` selects `user`, `readonly` (`permissions` or `bind_mount`),
 `egress` and `hide_platform_dirs`. Currently only `egress: open` and
 `hide_platform_dirs: false` are supported; `gateway_only` and hiding platform
-directories raise `ValueError`. These fields are retained for future implementations.
+directories raise `ValueError`. Note that `layout.egress: open` satisfies layout
+validation only and does not override Docker's `--network none`. These fields are
+retained for future implementations.
 Permissions mode requires a non-root user. Delta does not provide the capabilities required for bind mounts or network
 filtering. `sandbox.runtime.pi` selects `mode: image`, `bundle` with a bundle
 path, or `bootstrap` with a command; bundles must use gzip, not xz.

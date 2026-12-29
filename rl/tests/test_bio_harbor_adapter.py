@@ -1670,3 +1670,74 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert 'resp["result"]["designs"]' in design_md
     assert "anarci" in design_md
 
+
+def test_rewrite_public_input_paths_edge_cases():
+    from ldm_rl.cases.bio_harbor.importer import _rewrite_public_input_paths
+
+    files = ["target.cif", "target.cif.gz", "sub/data.json", "public/nested.txt"]
+    text = (
+        "ok1=/workspace/inputs/target.cif.\n"
+        "ok2=/workspace/inputs/target.cif.gz\n"
+        "ok3=/workspace/inputs/sub/data.json\n"
+        "already=/workspace/inputs/public/target.cif\n"
+        "nested_pub=/workspace/inputs/public/nested.txt\n"
+        "prefix_bad=/tmp/workspace/inputs/target.cif\n"
+        "suffix_bad=/workspace/inputs/target.cif+backup\n"
+        "other=/workspace/inputs/other.json\n"
+    )
+    rewritten = _rewrite_public_input_paths(text, files)
+    assert "ok1=/workspace/inputs/public/target.cif." in rewritten
+    assert "ok2=/workspace/inputs/public/target.cif.gz" in rewritten
+    assert "ok3=/workspace/inputs/public/sub/data.json" in rewritten
+    assert "already=/workspace/inputs/public/target.cif\n" in rewritten
+    assert "nested_pub=/workspace/inputs/public/public/nested.txt\n" in rewritten
+    assert "prefix_bad=/tmp/workspace/inputs/target.cif\n" in rewritten
+    assert "suffix_bad=/workspace/inputs/target.cif+backup\n" in rewritten
+    assert "other=/workspace/inputs/other.json\n" in rewritten
+    assert "/workspace/inputs/public/public/target.cif" not in rewritten
+
+
+def test_design_profile_and_sequence_only_validation(tmp_path):
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "struct" / "demo_v").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    # 1. tools-design-v1 missing target.cif must fail
+    s1 = tmp_path / "s1"
+    _write_v8_task(s1, task_id="M0910", family="M", target_group_id="gv1", split="train", asset_relpath="struct/demo_v")
+    ts1 = s1 / "tasks" / "M0910" / "tests" / "verifier_env" / "task_spec.json"
+    d1 = json.loads(ts1.read_text(encoding="utf-8"))
+    d1["tool_profile"] = "tools-design-v1"
+    d1["public_structure_mode"] = "target_only_cif"
+    ts1.write_text(json.dumps(d1), encoding="utf-8")
+    with pytest.raises(ValueError, match="target.cif"):
+        import_bio_harbor_task(s1, "M0910", tmp_path / "o1", assets_root=assets_root, models_root=models_root)
+
+    # 2. sequence_only with target.cif in payload (legacy recursive copy) must fail
+    s2 = tmp_path / "s2"
+    _write_v8_task(s2, task_id="M0911", family="M", target_group_id="gv2", split="train", asset_relpath="struct/demo_v")
+    t2 = s2 / "tasks" / "M0911"
+    (t2 / "environment" / "payload" / "target.cif").write_text("data_x\n#\n", encoding="utf-8")
+    ps2 = t2 / "environment" / "payload" / "public_spec.json"
+    p2 = json.loads(ps2.read_text(encoding="utf-8"))
+    p2.pop("public_files", None)
+    p2["public_structure_mode"] = "sequence_only"
+    ps2.write_text(json.dumps(p2), encoding="utf-8")
+    with pytest.raises(ValueError, match="sequence_only"):
+        import_bio_harbor_task(s2, "M0911", tmp_path / "o2", assets_root=assets_root, models_root=models_root)
+
+    # 3. Conflicting tool_profile between task_spec and public_spec must fail
+    s3 = tmp_path / "s3"
+    _write_v8_task(s3, task_id="M0912", family="M", target_group_id="gv3", split="train", asset_relpath="struct/demo_v")
+    t3 = s3 / "tasks" / "M0912"
+    ps3 = t3 / "environment" / "payload" / "public_spec.json"
+    p3 = json.loads(ps3.read_text(encoding="utf-8"))
+    p3["tool_profile"] = "tools-a-v1-base"
+    ps3.write_text(json.dumps(p3), encoding="utf-8")
+    ts3 = t3 / "tests" / "verifier_env" / "task_spec.json"
+    d3 = json.loads(ts3.read_text(encoding="utf-8"))
+    d3["tool_profile"] = "tools-design-v1"
+    ts3.write_text(json.dumps(d3), encoding="utf-8")
+    with pytest.raises(ValueError, match="tool_profile"):
+        import_bio_harbor_task(s3, "M0912", tmp_path / "o3", assets_root=assets_root, models_root=models_root)

@@ -7,10 +7,13 @@ providers: /path/to/providers.yaml
 storage: {backend: local}
 database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
 gateway:
-  # Bind to the Docker bridge IP (avoid 0.0.0.0 without network isolation).
-  listen: "<DOCKER_BRIDGE_IP>:8900"
-  url: "http://<DOCKER_BRIDGE_IP>:8900"
-  local_url: "http://<DOCKER_BRIDGE_IP>:8900"
+  # Create an isolated --internal Docker network (zero public egress) and bind
+  # the gateway to its bridge gateway IP (avoid 0.0.0.0 without isolation):
+  #   docker network create --internal ldm-bio-net
+  #   docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-net
+  listen: "<INTERNAL_BRIDGE_GW_IP>:8900"
+  url: "http://<INTERNAL_BRIDGE_GW_IP>:8900"
+  local_url: "http://<INTERNAL_BRIDGE_GW_IP>:8900"
   access_token_file: /path/to/gw-token
   state_dir: "{data_root}/gateway"
 scheduler:
@@ -30,22 +33,31 @@ scheduler:
 sandbox:
   default_profile: bio-docker
   providers:
-    docker:
+    # Default in code is strictly offline ("none"). SandboxEpisodeRunner needs
+    # container-to-gateway access, so attach it to the --internal network above
+    # (zero public egress). Host-sidecar TTS for base profiles can use network: none.
+    docker_base:
       type: docker
-      # Default is strictly offline ("none"). For tools-design-v1, create an
-      # --internal Docker network (no public egress) and set its name here:
-      #   docker network create --internal ldm-bio-tools-net
-      network: none
-      # Optional env & secret file forwarding for tools-design-v1 gateways:
-      # env:
-      #   BIO_TOOL_GATEWAY_URL: "http://<INTERNAL_BRIDGE_GW_IP>:<PORT>"
-      # env_from_file:
-      #   BIO_TOOL_GATEWAY_TOKEN: /dev/shm/bio-tool-gw-token
+      network: ldm-bio-net
+    # Separate provider/profile for tools-design-v1 so base profiles and scorers
+    # NEVER receive BIO_TOOL_GATEWAY_URL / BIO_TOOL_GATEWAY_TOKEN.
+    # docker_design:
+    #   type: docker
+    #   network: ldm-bio-tools-net
+    #   allowed_tool_profiles: [tools-design-v1]
+    #   env:
+    #     BIO_TOOL_GATEWAY_URL: "http://<TOOLS_INTERNAL_GW_IP>:<PORT>"
+    #   env_from_file:
+    #     BIO_TOOL_GATEWAY_TOKEN: /dev/shm/bio-tool-gw-token
   profiles:
-    bio-docker: {provider: docker, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+    bio-docker: {provider: docker_base, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+    # bio-docker-design: {provider: docker_design, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
   images:
-    docker:
+    docker_base:
       bio-agent:v1: ldmrl-bio-agent:v1
+      bio-agent:v2: ldmrl-bio-agent:v2
+    # docker_design:
+    #   bio-agent:v2: ldmrl-bio-agent:v2
   layout: {user: ldmagent, readonly: permissions, egress: open, hide_platform_dirs: false}
   runtime: {pi: {mode: image}}
   scorer_pool: {mode: ephemeral}

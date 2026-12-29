@@ -45,7 +45,7 @@ verify:
 # sandbox:
 #   providers:
 #     cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}
-#     docker: {type: docker, caps: [SYS_ADMIN]}
+#     docker: {type: docker, network: none, caps: [SYS_ADMIN]}  # use --internal network or bridge for SandboxEpisodeRunner / warm_http
 #   profiles:
 #     task-cpu: {provider: cloud, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
 #   images: {cloud: {logical-agent-image: platform-image}}

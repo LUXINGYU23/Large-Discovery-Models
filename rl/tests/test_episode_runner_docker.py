@@ -127,8 +127,8 @@ def test_harbor_and_sandbox_docker_regression_and_first_request_diff(tmp_path):
         "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url, "state_dir": str(root / "gateway")},
         "sandbox": {
             "providers": {
-                "docker_caps": {"type": "docker", "caps": ["SYS_ADMIN"]},
-                "docker_plain": {"type": "docker"},
+                "docker_caps": {"type": "docker", "caps": ["SYS_ADMIN"], "network": "bridge"},
+                "docker_plain": {"type": "docker", "network": "bridge"},
             },
             "profiles": {
                 "docker-bind": {

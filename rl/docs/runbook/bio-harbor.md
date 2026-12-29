@@ -7,22 +7,31 @@ GPU-resident structure verifiers use the generic `scorers.resident` pool.
 
 ## 1. Build the Agent Image
 
-Ensure the base image (`bio-agent:v1`, or pass `BASE_IMAGE=<image>`) is already
-present locally on the Docker host. Then build `ldmrl-bio-agent:v1` (override
-`DEBIAN_MIRROR` / `NPM_REGISTRY` if your environment uses mirrors):
+Ensure the base image (`bio-agent:v1` for base tasks, or `bio-agent:v2` for
+`tools-design-v1`) is already present locally on the Docker host. Then build the
+matching `ldmrl-bio-agent` image (override `DEBIAN_MIRROR` / `NPM_REGISTRY` if
+your environment uses mirrors):
 
 ```bash
+# Base profile (tools-a-v1-base)
 rl/scripts/build_bio_harbor_agent_image.sh
+
+# Design profile (tools-design-v1): verifies bio-tool and anarci are present
+BASE_IMAGE=bio-agent:v2 IMAGE_TAG=ldmrl-bio-agent:v2 REQUIRE_DESIGN_TOOLS=1 \
+  rl/scripts/build_bio_harbor_agent_image.sh
 ```
 
-The script verifies `pi --version` is `0.85.1` and confirms no verifier or
-asset directories (`/opt/bench`, `/opt/absolut`, `/assets`, `/models`) exist in
-the agent image.
+The script verifies `pi --version` is `0.85.1`, checks design-tool clients when
+`REQUIRE_DESIGN_TOOLS=1` (auto-enabled for `*:v2` / `*design*`), and confirms
+no verifier or asset directories (`/opt/bench`, `/opt/absolut`, `/assets`,
+`/models`) exist in the agent image.
 
 ## 2. Materialize a Suite
 
 Convert a Bio-Harbor suite directory into LDM-RL case directories and split
-manifest files (`all_cases.txt`, `train_cases.txt`, `eval_cases.txt`):
+manifest files (`all_cases.txt`, `train_cases.txt`, `eval_cases.txt`). Omit
+`--agent-image` for mixed suites so each task keeps its declared image
+(`bio-agent:v1` vs `bio-agent:v2`) and map logical names via `sandbox.images`:
 
 ```bash
 python3 -m ldm_rl.cases.bio_harbor.importer \
@@ -30,7 +39,6 @@ python3 -m ldm_rl.cases.bio_harbor.importer \
   --out /path/to/ldm-rl-cases \
   --assets-root /path/to/bio-assets \
   --models-root /path/to/models \
-  --agent-image ldmrl-bio-agent:v1 \
   --write-manifests
 ```
 
@@ -39,12 +47,16 @@ to resolve case IDs directly.
 
 ## 3. Local Docker + Multi-GPU Resident Scorer Rollout
 
-Copy `rl/config/deploy.bio_harbor.example.yaml` outside the repository, replace
-all placeholder paths, `<DOCKER_BRIDGE_IP>`, `access_token_file`,
+Create an isolated `--internal` Docker network (no public internet egress) for
+the model gateway when running `SandboxEpisodeRunner`, copy
+`rl/config/deploy.bio_harbor.example.yaml` outside the repository, and replace
+all placeholder paths, `<INTERNAL_BRIDGE_GW_IP>`, `access_token_file`,
 `expected_image_id`, and idle GPU IDs under `scorers.resident`. Start the
 gateway first (see [gateway.md](gateway.md)):
 
 ```bash
+docker network create --internal ldm-bio-net
+docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-net
 python -m ldm_rl.gateway --deploy /path/to/deploy.bio_harbor.yaml
 ```
 
@@ -69,12 +81,16 @@ pool configured under `scorers.resident`.
 ### Network Isolation & `tools-design-v1`
 
 By default, `DockerSandbox` runs with `network: none` (kernel-level offline, no
-public internet egress).
+public internet egress). Host-sidecar TTS (`ProcessTransport` /
+`DockerTransport` Unix socket relay) for `tools-a-v1-base` can remain on
+`network: none`. `SandboxEpisodeRunner` calls the model gateway from inside the
+container and fails fast if configured with `network: none`, so attach it to an
+`--internal` Docker network (`ldm-bio-net`).
 
 When running `tools-design-v1` (`bio-tools-design:v1` with `RFD3` +
-`ProteinMPNN` + `SolubleMPNN`), keep public internet blocked by attaching both
-the tool gateway and the agent sandboxes to an isolated `--internal` Docker
-network:
+`ProteinMPNN` + `SolubleMPNN`), keep public internet blocked by attaching the
+tool gateway and **only** the `tools-design-v1` agent provider to a dedicated
+`--internal` Docker network (`ldm-bio-tools-net`):
 
 ```bash
 docker network create --internal ldm-bio-tools-net
@@ -82,14 +98,20 @@ GW_IP=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-t
 # Bind tool_gateway.py strictly to $GW_IP (with --agent-hide-metrics and a token file)
 ```
 
-Then set `sandbox.providers.docker.network: ldm-bio-tools-net`,
+Configure a **separate** provider (e.g. `docker_design`) with
+`allowed_tool_profiles: [tools-design-v1]`, `network: ldm-bio-tools-net`,
 `env.BIO_TOOL_GATEWAY_URL: "http://<GW_IP>:<PORT>"`, and
-`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. Secrets from
-`env_from_file` are injected live into container processes and are never written
-to `sandbox_env.json` or harness alignment artifacts; updated gateway ports on
-resume override cached base environment entries automatically.
+`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. Never share a provider
+carrying design-tool credentials with `tools-a-v1-base` tasks or scorers (enforced
+at launch by `assert_provider_allows_case` and `load_env=False` on scorers).
+Provider env vars are stored inside `/ldm/guest_env.json` (`0600 root:root`) and
+merged at exec time before dropping privileges — they never enter `docker run`
+argv, container `Config.Env`, `docker exec` argv, `sandbox_env.json`, or Pi
+Harness `alignment.guestEnv` (keeping `initializationSha256` stable across
+port/token rotation on resume).
 
-After any interrupted run or `SIGTERM`, reap any remaining sandboxes with:
+After any interrupted run or `SIGTERM`, reap any remaining sandboxes with (works
+even after ephemeral token files are removed):
 
 ```bash
 python -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.yaml

@@ -460,7 +460,7 @@ def test_composite_docker_integration(tmp_path):
     deploy = {"data_root": str(root), "providers": str(provider_path), "storage": {"backend": "local"},
               "gateway": {"listen": f"0.0.0.0:{gateway_port}", "url": gateway_url,
                           "state_dir": str(root / "gateway")},
-              "sandbox": {"providers": {"docker": {"type": "docker"}},
+              "sandbox": {"providers": {"docker": {"type": "docker", "network": "bridge"}},
                           "profiles": {"cpu": {"provider": "docker", "cpu": 2, "memory": "4Gi",
                               "layout": {"user": "ldmagent", "readonly": "permissions", "egress": "open"}}},
                           "runtime": {"pi": {"mode": "image"}}},
