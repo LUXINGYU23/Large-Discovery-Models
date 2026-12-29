@@ -1741,3 +1741,55 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
     ts3.write_text(json.dumps(d3), encoding="utf-8")
     with pytest.raises(ValueError, match="tool_profile"):
         import_bio_harbor_task(s3, "M0912", tmp_path / "o3", assets_root=assets_root, models_root=models_root)
+
+    # 4. sequence_only rejects compressed structure files (target.cif.gz / target.pdb.zst) in BOTH declared & recursive paths (H14).
+    for idx, (fname, declared) in enumerate([("target.cif.gz", True), ("target.pdb.zst", False)], start=1):
+        sc = tmp_path / f"sc{idx}"
+        tid = f"M092{idx}"
+        _write_v8_task(sc, task_id=tid, family="M", target_group_id=f"gsc{idx}", split="train", asset_relpath="struct/demo_v")
+        tc = sc / "tasks" / tid
+        (tc / "environment" / "payload" / fname).write_bytes(b"compressed")
+        psc = tc / "environment" / "payload" / "public_spec.json"
+        pc = json.loads(psc.read_text(encoding="utf-8"))
+        pc["public_structure_mode"] = "sequence_only"
+        if declared:
+            pc["public_files"] = sorted(set(pc.get("public_files", [])) | {"public_spec.json", "check_submission.py", fname})
+        else:
+            pc.pop("public_files", None)
+        psc.write_text(json.dumps(pc), encoding="utf-8")
+        with pytest.raises(ValueError, match="sequence_only"):
+            import_bio_harbor_task(sc, tid, tmp_path / f"oc{idx}", assets_root=assets_root, models_root=models_root)
+
+    # 5. tools-design-v1 rejects missing/unknown public_structure_mode, conflicting candidate_key, and defaults agent_image to bio-agent:v2 (M9).
+    s4 = tmp_path / "s4"
+    _write_v8_task(s4, task_id="M0930", family="M", target_group_id="gv4", split="train", asset_relpath="struct/demo_v")
+    t4 = s4 / "tasks" / "M0930"
+    (t4 / "environment" / "payload" / "target.cif").write_text("data_x\n#\n", encoding="utf-8")
+    ps4 = t4 / "environment" / "payload" / "public_spec.json"
+    p4 = json.loads(ps4.read_text(encoding="utf-8"))
+    p4["public_files"] = sorted(set(p4.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
+    p4["public_structure_mode"] = "mystery_mode"
+    ps4.write_text(json.dumps(p4), encoding="utf-8")
+    ts4 = t4 / "tests" / "verifier_env" / "task_spec.json"
+    d4 = json.loads(ts4.read_text(encoding="utf-8"))
+    d4["tool_profile"] = "tools-design-v1"
+    d4["public_structure_mode"] = "mystery_mode"
+    ts4.write_text(json.dumps(d4), encoding="utf-8")
+    with pytest.raises(ValueError, match="public_structure_mode"):
+        import_bio_harbor_task(s4, "M0930", tmp_path / "o4", assets_root=assets_root, models_root=models_root)
+
+    p4["public_structure_mode"] = "target_only_cif"
+    p4["candidate_key"] = "cdrh3"
+    ps4.write_text(json.dumps(p4), encoding="utf-8")
+    d4["public_structure_mode"] = "target_only_cif"
+    d4["candidate_key"] = "sequence"
+    ts4.write_text(json.dumps(d4), encoding="utf-8")
+    with pytest.raises(ValueError, match="candidate_key"):
+        import_bio_harbor_task(s4, "M0930", tmp_path / "o4b", assets_root=assets_root, models_root=models_root)
+
+    p4["candidate_key"] = "sequence"
+    ps4.write_text(json.dumps(p4), encoding="utf-8")
+    d4.pop("agent_image", None)
+    ts4.write_text(json.dumps(d4), encoding="utf-8")
+    case_d = import_bio_harbor_task(s4, "M0930", tmp_path / "o4c", assets_root=assets_root, models_root=models_root)
+    assert yaml.safe_load((case_d / "case.yaml").read_text(encoding="utf-8"))["images"]["agent"] == "bio-agent:v2"

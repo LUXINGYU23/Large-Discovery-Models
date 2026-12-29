@@ -2,7 +2,8 @@
 
 All sandbox configuration is optional. `sandbox.providers` maps names to
 `{type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}` or
-`{type: docker, docker_bin: docker, network: none, caps: [SYS_ADMIN], env: {}, env_from_file: {}, allowed_tool_profiles: []}`.
+`{type: docker, docker_bin: docker, network: none, caps: [SYS_ADMIN], env: {}, env_from_file: {}}`
+(plus optional `allowed_tool_profiles: [tools-design-v1]`).
 The CLI reads its own credentials. For Docker providers:
 
 - `network` defaults to `none` (kernel-level offline, no public egress).
@@ -16,10 +17,14 @@ The CLI reads its own credentials. For Docker providers:
   in `env`, and marks those keys as secrets. `sandbox reap` and scorers pass
   `load_env=False` so they never read or inherit agent tool credentials.
 - All Docker provider env entries are provisioned inside the container at
-  `/ldm/guest_env.json` (`0600 root:root`) and merged at exec time before
-  dropping privileges — never passed via `docker run -e` or `docker exec` argv.
-- `allowed_tool_profiles` restricts which case `metadata.tool_profile` values
-  may use the provider.
+  `/ldm/guest_env.json` (`0600 root:root`) and merged at exec time by an
+  isolated `python3 -I -S` loader running from `/` before dropping privileges —
+  never passed via `docker run -e` or `docker exec` argv.
+- `allowed_tool_profiles` (optional) restricts which case `metadata.tool_profile`
+  values may use the provider. **Omit** it for unrestricted non-design providers;
+  an explicit empty list `[]` rejects every case. Providers carrying
+  `BIO_TOOL_GATEWAY_URL` or `BIO_TOOL_GATEWAY_TOKEN` always fail closed unless
+  `metadata.tool_profile == "tools-design-v1"`.
 
 `sandbox.profiles` maps names to resource settings: `provider`,
 `cpu`, `memory`, optional `gpu`, `gpu_mem`, `gpu_type`, `max_life_min`, and

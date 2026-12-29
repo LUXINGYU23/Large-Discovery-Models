@@ -474,6 +474,16 @@ def _parse_reward_contract(scoring_profile: dict[str, Any]) -> tuple[int, float]
 
 
 _STRUCTURE_FILE_SUFFIXES = frozenset({".cif", ".mmcif", ".pdb"})
+_COMPRESSED_SUFFIXES = frozenset({".gz", ".bz2", ".xz", ".zst", ".zip", ".tgz", ".tbz2", ".txz", ".tar"})
+_DESIGN_PUBLIC_STRUCTURE_MODES = frozenset({"target_only_cif", "target_cif", "target_pdb", "target_only_pdb"})
+
+
+def _is_structure_file(rel: Path) -> bool:
+    """Return True for raw or compressed coordinate structure files (e.g. target.cif.gz)."""
+    suffixes = [s.lower() for s in rel.suffixes]
+    while suffixes and suffixes[-1] in _COMPRESSED_SUFFIXES:
+        suffixes.pop()
+    return bool(suffixes) and suffixes[-1] in _STRUCTURE_FILE_SUFFIXES
 
 
 def _rewrite_public_input_paths(text: str, public_files: list[str]) -> str:
@@ -523,7 +533,7 @@ def _copy_public_payload(
                 raise ValueError(
                     f"TOOLS.md is forbidden under public_policy_version={policy_version}: {raw_rel!r}"
                 )
-            if forbid_structures and rel.suffix.lower() in _STRUCTURE_FILE_SUFFIXES:
+            if forbid_structures and _is_structure_file(rel):
                 raise ValueError(
                     f"structure file forbidden under public_structure_mode='sequence_only': {raw_rel!r}"
                 )
@@ -549,7 +559,7 @@ def _copy_public_payload(
             raise ValueError(
                 f"TOOLS.md is forbidden under public_policy_version={policy_version}: {src}"
             )
-        if forbid_structures and rel.suffix.lower() in _STRUCTURE_FILE_SUFFIXES:
+        if forbid_structures and _is_structure_file(rel):
             raise ValueError(
                 f"structure file forbidden under public_structure_mode='sequence_only': {rel_posix!r}"
             )
@@ -1023,13 +1033,17 @@ def _prepare_and_stage_task(
             "json",
         )
     )
-    candidate_key = str(
-        _first_non_null(
-            task_spec.get("candidate_key"),
-            public_spec.get("candidate_key"),
-            "cdrh3" if task_family == "A" else "sequence",
-        )
+    resolved_candidate_key = _resolve_consistent_field(
+        task_id=resolved_task_id,
+        field_name="candidate_key",
+        values=[
+            ("task_spec.json", task_spec.get("candidate_key")),
+            ("public_spec.json", public_spec.get("candidate_key")),
+        ],
+        lower=False,
+        reject_empty=True,
     )
+    candidate_key = str(resolved_candidate_key or ("cdrh3" if task_family == "A" else "sequence"))
     max_bytes = int(_first_non_null(task_spec.get("max_bytes"), public_spec.get("max_bytes"), 16384))
     constraints = dict(task_spec.get("constraints") or public_spec.get("constraints") or {})
 
@@ -1250,10 +1264,11 @@ def _prepare_and_stage_task(
         reject_empty=True,
     )
     if resolved_tool_profile == "tools-design-v1":
-        if resolved_public_structure_mode == "sequence_only":
+        if resolved_public_structure_mode not in _DESIGN_PUBLIC_STRUCTURE_MODES:
             raise ValueError(
-                f"task {resolved_task_id!r} with tool_profile='tools-design-v1' cannot use "
-                "public_structure_mode='sequence_only'"
+                f"task {resolved_task_id!r} with tool_profile='tools-design-v1' requires "
+                f"public_structure_mode in {sorted(_DESIGN_PUBLIC_STRUCTURE_MODES)}, "
+                f"got {resolved_public_structure_mode!r}"
             )
         if candidate_key != "sequence":
             raise ValueError(
@@ -1306,6 +1321,7 @@ def _prepare_and_stage_task(
             "bio-verifier-struct:v1" if oracle_engine == "struct" else "bio-verifier-absolut:v1",
         )
     ).strip()
+    default_agent_image = "bio-agent:v2" if resolved_tool_profile == "tools-design-v1" else "bio-agent:v1"
     resolved_agent_image = (
         str(agent_image).strip()
         if agent_image is not None and str(agent_image).strip()
@@ -1313,7 +1329,7 @@ def _prepare_and_stage_task(
             _first_non_empty(
                 task_spec.get("agent_image"),
                 catalog_row.get("agent_image"),
-                "bio-agent:v1",
+                default_agent_image,
             )
         ).strip()
     )

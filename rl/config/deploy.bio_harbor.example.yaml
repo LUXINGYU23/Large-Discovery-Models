@@ -36,11 +36,17 @@ sandbox:
     # Default in code is strictly offline ("none"). SandboxEpisodeRunner needs
     # container-to-gateway access, so attach it to the --internal network above
     # (zero public egress). Host-sidecar TTS for base profiles can use network: none.
+    # Note: one deploy profile routes one tool_profile class. Run tools-a-v1-base
+    # and tools-design-v1 suites with separate deploy configs (never mix them on
+    # a single provider; assert_provider_allows_case enforces both directions).
     docker_base:
       type: docker
       network: ldm-bio-net
-    # Separate provider/profile for tools-design-v1 so base profiles and scorers
-    # NEVER receive BIO_TOOL_GATEWAY_URL / BIO_TOOL_GATEWAY_TOKEN.
+      allowed_tool_profiles: [tools-a-v1-base]
+    # Separate deploy/provider for tools-design-v1 so base profiles and scorers
+    # NEVER receive BIO_TOOL_GATEWAY_URL / BIO_TOOL_GATEWAY_TOKEN. For
+    # SandboxEpisodeRunner, bind BOTH the model gateway and tool_gateway.py to
+    # the same --internal network (e.g. ldm-bio-tools-net).
     # docker_design:
     #   type: docker
     #   network: ldm-bio-tools-net

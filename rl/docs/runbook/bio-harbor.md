@@ -98,17 +98,36 @@ GW_IP=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-t
 # Bind tool_gateway.py strictly to $GW_IP (with --agent-hide-metrics and a token file)
 ```
 
-Configure a **separate** provider (e.g. `docker_design`) with
+Configure a **separate** deploy config and provider (e.g. `docker_design`) with
 `allowed_tool_profiles: [tools-design-v1]`, `network: ldm-bio-tools-net`,
 `env.BIO_TOOL_GATEWAY_URL: "http://<GW_IP>:<PORT>"`, and
-`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. Never share a provider
-carrying design-tool credentials with `tools-a-v1-base` tasks or scorers (enforced
-at launch by `assert_provider_allows_case` and `load_env=False` on scorers).
+`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. When running
+`SandboxEpisodeRunner` with `tools-design-v1`, bind **both** the model gateway
+and `tool_gateway.py` to that same `--internal` network (host-sidecar TTS uses
+a Unix socket relay for the model gateway and only needs `tool_gateway.py` on
+`ldm-bio-tools-net`). Run `tools-a-v1-base` and `tools-design-v1` case lists as
+separate deployments — `assert_provider_allows_case` enforces both directions
+(base providers reject `tools-design-v1`, design providers reject untagged or
+base cases, and scorers pass `load_env=False`).
+
 Provider env vars are stored inside `/ldm/guest_env.json` (`0600 root:root`) and
-merged at exec time before dropping privileges — they never enter `docker run`
-argv, container `Config.Env`, `docker exec` argv, `sandbox_env.json`, or Pi
-Harness `alignment.guestEnv` (keeping `initializationSha256` stable across
-port/token rotation on resume).
+merged at exec time by an isolated `python3 -I -S` loader from `/` before
+dropping privileges — they never enter `docker run` argv, container
+`Config.Env`, `docker exec` argv, `sandbox_env.json`, or Pi Harness
+`alignment.guestEnv` (keeping `initializationSha256` stable across port/token
+rotation on resume).
+
+> **Compatibility & trust-boundary notes**
+> - **Pre-fix Pi manifests**: Campaigns initialized by older commits that baked
+>   `BIO_TOOL_GATEWAY_URL` (or secrets) into `alignment.guestEnv` inside
+>   `harness/main/manifest.json` must be started in a fresh `run_dir` rather than
+>   weakening Pi Harness identity verification. Legacy `sandbox_env.json` and
+>   `run.json` artifacts are automatically scrubbed before every campaign
+>   publication (`sync()` and scheduler terminal `publish()`).
+> - **Model gateway access token**: In upstream `ldm_rl.gateway.server`, route
+>   inference and route administration currently share `access_token_file`. Keep
+>   the gateway bound strictly to an isolated `--internal` network and rotate
+>   the ephemeral token per run until inference/admin tokens are split upstream.
 
 After any interrupted run or `SIGTERM`, reap any remaining sandboxes with (works
 even after ephemeral token files are removed):

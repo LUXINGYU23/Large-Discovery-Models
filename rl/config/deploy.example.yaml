@@ -45,7 +45,13 @@ verify:
 # sandbox:
 #   providers:
 #     cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}
-#     docker: {type: docker, network: none, caps: [SYS_ADMIN]}  # use --internal network or bridge for SandboxEpisodeRunner / warm_http
+#     docker:
+#       type: docker
+#       network: none                  # use --internal network or bridge for SandboxEpisodeRunner / warm_http
+#       caps: [SYS_ADMIN]
+#       # env: {VAR: value}            # POSIX identifier keys only
+#       # env_from_file: {TOK: /dev/shm/tok}
+#       # allowed_tool_profiles: [tools-design-v1]  # omit for unrestricted; [] rejects all cases
 #   profiles:
 #     task-cpu: {provider: cloud, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
 #   images: {cloud: {logical-agent-image: platform-image}}
