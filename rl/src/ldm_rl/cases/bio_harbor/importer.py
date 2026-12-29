@@ -399,6 +399,7 @@ def _resolve_consistent_field(
     values: list[tuple[str, Any]],
     lower: bool = True,
     reject_empty: bool = False,
+    case_sensitive: bool = False,
 ) -> str | None:
     resolved: dict[str, tuple[str, list[str]]] = {}
     empty_sources: list[str] = []
@@ -409,8 +410,8 @@ def _resolve_consistent_field(
         if not text:
             empty_sources.append(source)
             continue
-        key = text.lower()
-        val = key if lower else text
+        key = text if case_sensitive else text.lower()
+        val = key if (lower and not case_sensitive) else text
         if key not in resolved:
             resolved[key] = (val, [source])
         else:
@@ -475,7 +476,7 @@ def _parse_reward_contract(scoring_profile: dict[str, Any]) -> tuple[int, float]
 
 _STRUCTURE_FILE_SUFFIXES = frozenset({".cif", ".mmcif", ".pdb"})
 _COMPRESSED_SUFFIXES = frozenset({".gz", ".bz2", ".xz", ".zst", ".zip", ".tgz", ".tbz2", ".txz", ".tar"})
-_DESIGN_PUBLIC_STRUCTURE_MODES = frozenset({"target_only_cif", "target_cif", "target_pdb", "target_only_pdb"})
+_DESIGN_PUBLIC_STRUCTURE_MODES = frozenset({"target_only_cif", "target_cif"})
 
 
 def _is_structure_file(rel: Path) -> bool:
@@ -533,9 +534,9 @@ def _copy_public_payload(
                 raise ValueError(
                     f"TOOLS.md is forbidden under public_policy_version={policy_version}: {raw_rel!r}"
                 )
-            if forbid_structures and _is_structure_file(rel):
+            if forbid_structures and (_is_structure_file(rel) or rel.suffix.lower() in _COMPRESSED_SUFFIXES):
                 raise ValueError(
-                    f"structure file forbidden under public_structure_mode='sequence_only': {raw_rel!r}"
+                    f"structure/archive file forbidden under public_structure_mode='sequence_only': {raw_rel!r}"
                 )
             if not src.is_file():
                 raise FileNotFoundError(f"declared public file missing from payload: {src}")
@@ -559,9 +560,9 @@ def _copy_public_payload(
             raise ValueError(
                 f"TOOLS.md is forbidden under public_policy_version={policy_version}: {src}"
             )
-        if forbid_structures and _is_structure_file(rel):
+        if forbid_structures and (_is_structure_file(rel) or rel.suffix.lower() in _COMPRESSED_SUFFIXES):
             raise ValueError(
-                f"structure file forbidden under public_structure_mode='sequence_only': {rel_posix!r}"
+                f"structure/archive file forbidden under public_structure_mode='sequence_only': {rel_posix!r}"
             )
         dst = public_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -1042,6 +1043,7 @@ def _prepare_and_stage_task(
         ],
         lower=False,
         reject_empty=True,
+        case_sensitive=True,
     )
     candidate_key = str(resolved_candidate_key or ("cdrh3" if task_family == "A" else "sequence"))
     max_bytes = int(_first_non_null(task_spec.get("max_bytes"), public_spec.get("max_bytes"), 16384))
@@ -1260,7 +1262,7 @@ def _prepare_and_stage_task(
             ("catalog.jsonl", catalog_row.get("public_structure_mode")),
             ("public_spec.json", public_spec.get("public_structure_mode")),
         ],
-        lower=False,
+        lower=True,
         reject_empty=True,
     )
     if resolved_tool_profile == "tools-design-v1":

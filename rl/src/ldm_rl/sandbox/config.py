@@ -51,6 +51,23 @@ def load_standby_pool_config(deploy: dict | None) -> dict:
     }
 
 
+def configured_provider_env_keys(deploy: dict | None) -> frozenset[str]:
+    """Return declared provider env/env_from_file key names without reading secret files."""
+    keys: set[str] = set()
+    provs = load_sandbox_config(deploy).get("providers") or {}
+    if isinstance(provs, Mapping):
+        for cfg in provs.values():
+            if not isinstance(cfg, Mapping):
+                continue
+            for field in ("env", "env_from_file"):
+                mapping = cfg.get(field)
+                if isinstance(mapping, Mapping):
+                    for k in mapping:
+                        if isinstance(k, str) and k:
+                            keys.add(k)
+    return frozenset(keys)
+
+
 def _load_docker_env(cfg: dict) -> tuple[dict[str, str], frozenset[str]]:
     merged: dict[str, str] = {}
     secret_keys: set[str] = set()

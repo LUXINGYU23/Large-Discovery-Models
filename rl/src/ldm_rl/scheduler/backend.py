@@ -119,8 +119,9 @@ class LocalDockerBackend:
             meta, ckpt, prefix = run_dir / "run.json", run_dir / "checkpoint.json", run_dir.relative_to(ctx.data_root).as_posix()
             _pull_if_missing(ctx.storage, prefix, run_dir, "run.json")
             def publish():
+                from ldm_rl.sandbox.config import configured_provider_env_keys
                 from ldm_rl.tts.runtime import sanitize_campaign_artifacts
-                sanitize_campaign_artifacts(run_dir)
+                sanitize_campaign_artifacts(run_dir, stripped_keys=configured_provider_env_keys(ctx.deploy))
                 vals = {**read_json(meta), "case_id": case.case_id, "run_id": run_dir.name}
                 ctx.storage.put_tree(prefix, run_dir, plain=("run.json", "checkpoint.json", "task.json"))
                 ctx.index.upsert("campaigns", [{k: vals[k] for k in columns("campaigns") if k in vals}])

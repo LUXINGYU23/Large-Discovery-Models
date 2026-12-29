@@ -393,10 +393,12 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
         if replay_ok or "output_tokens" not in metadata:
             updates["output_tokens"] = out_tok
         metadata.update(**updates)
+        from ldm_rl.sandbox.config import configured_provider_env_keys
         from ldm_rl.tts.runtime import _sanitize_base_env, sanitize_campaign_artifacts
+        stripped = configured_provider_env_keys(ctx.deploy)
         if isinstance(al := metadata.get("alignment"), dict) and isinstance(al.get("guestEnv"), dict):
-            metadata["alignment"] = {**al, "guestEnv": _sanitize_base_env(al["guestEnv"])}
-        sanitize_campaign_artifacts(run_dir)
+            metadata["alignment"] = {**al, "guestEnv": _sanitize_base_env(al["guestEnv"], stripped)}
+        sanitize_campaign_artifacts(run_dir, stripped_keys=stripped)
         atomic_json_write(meta_path, metadata)
         ctx.storage.put_tree(prefix, run_dir, plain=("run.json", "checkpoint.json"))
         fields = ("case_id", "provider", "api", "model", "reasoning_visibility", "rounds", "next_round", "state", "calls", "input_tokens", "output_tokens", "profile_version", "code_commit")

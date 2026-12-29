@@ -44,6 +44,38 @@ def redact_secrets(text: str, secrets: Iterable[str]) -> str:
     return out
 
 
+def redact_bytes(data: bytes, secrets: Iterable[str]) -> bytes:
+    """Replace any non-empty secret byte value in data with b'[REDACTED]'."""
+    out = data
+    for secret in sorted({s.encode("utf-8") for s in secrets if isinstance(s, str) and s}, key=len, reverse=True):
+        if secret in out:
+            out = out.replace(secret, b"[REDACTED]")
+    return out
+
+
+def redact_tree_files(root: Path, secrets: Iterable[str], *, max_file_bytes: int = 16 * 1024 * 1024) -> None:
+    """Scrub secret byte sequences from regular files under root (skipping symlinks and huge blobs)."""
+    targets = sorted({s.encode("utf-8") for s in secrets if isinstance(s, str) and s}, key=len, reverse=True)
+    if not targets or not root.exists():
+        return
+    for item in root.rglob("*"):
+        if item.is_symlink() or not item.is_file():
+            continue
+        try:
+            st = item.stat()
+            if st.st_size == 0 or st.st_size > max_file_bytes:
+                continue
+            raw = item.read_bytes()
+            clean = raw
+            for secret in targets:
+                if secret in clean:
+                    clean = clean.replace(secret, b"[REDACTED]")
+            if clean != raw:
+                item.write_bytes(clean)
+        except OSError:
+            continue
+
+
 def _validate_network(network) -> str:
     if not isinstance(network, str) or not network:
         raise ValueError(f"DockerSandbox network must be a non-empty string, got {network!r}")
@@ -128,12 +160,14 @@ class DockerSandbox:
             self._check(self._run("cp", env_path, f"{sandbox_id}:{GUEST_ENV_FILE}", timeout=30))
         self._check(self._run("exec", sandbox_id, "sh", "-lc", f"chown 0:0 {GUEST_ENV_FILE} && chmod 0600 {GUEST_ENV_FILE}", timeout=30))
 
-    def create(self, spec):
+    def create(self, spec, *, _on_pending=None, _on_reconciled=None):
         sec = ["--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined"] if "SYS_ADMIN" in self.caps else []
         cname = f"ldmsb-{uuid.uuid4().hex[:12]}"
-        # Track the deterministic container name before invoking docker run so ambiguous
-        # timeouts can be recovered or cleaned up by atexit/SIGTERM handlers.
+        # Track the deterministic container name in both process-local state and optional
+        # durable ledger callbacks before invoking docker run.
         register(self, cname)
+        if callable(_on_pending):
+            _on_pending(cname)
         try:
             res = self._run(
                 "run", "-d", "--name", cname,
@@ -146,20 +180,26 @@ class DockerSandbox:
         except SandboxError as exc:
             try:
                 self.kill(cname)
+                if callable(_on_reconciled):
+                    _on_reconciled(cname, None)
             except Exception:
                 pass
             if isinstance(exc, SandboxCreateError):
                 raise
             raise SandboxCreateError(redact_secrets(str(exc), self._secret_values), retryable=True) from None
         sid = out.decode().strip()
-        unregister(self, cname)
         register(self, sid)
+        unregister(self, cname)
+        if callable(_on_reconciled):
+            _on_reconciled(cname, sid)
         if self.env:
             try:
                 self._write_guest_env_file(sid)
             except BaseException as exc:
                 try:
                     self.kill(sid)
+                    if callable(_on_reconciled):
+                        _on_reconciled(sid, None)
                 except Exception:
                     pass
                 if isinstance(exc, SandboxCreateError):

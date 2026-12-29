@@ -864,6 +864,19 @@ def test_sandbox_episode_runner_redacts_secrets_in_exec_json(tmp_path, monkeypat
     assert secret not in (out / "raw/exec.json").read_text(encoding="utf-8")
 
 
+def test_redact_tree_files_scrubs_agent_logs(tmp_path):
+    from ldm_rl.sandbox.docker import redact_tree_files
+
+    logs = tmp_path / "raw/agent"
+    logs.mkdir(parents=True)
+    pi_txt = logs / "pi.txt"
+    pi_txt.write_text("env leak: tok-xyz-999\n", encoding="utf-8")
+    redact_tree_files(logs, ("tok-xyz-999",))
+    text = pi_txt.read_text(encoding="utf-8")
+    assert "tok-xyz-999" not in text
+    assert "[REDACTED]" in text
+
+
 @pytest.mark.parametrize("primary,legacy,expected", [
     ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, None),
 ])

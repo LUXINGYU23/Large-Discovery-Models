@@ -19,7 +19,7 @@ from ldm_rl._util import read_json, write_json
 from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxError, SandboxSpec, SandboxUnknownState
 from ldm_rl.sandbox.config import assert_provider_allows_case, build_provider, load_sandbox_config, map_image, resolve_profile
-from ldm_rl.sandbox.docker import DockerSandbox, redact_secrets
+from ldm_rl.sandbox.docker import DockerSandbox, redact_secrets, redact_tree_files
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
@@ -259,10 +259,16 @@ class SandboxEpisodeRunner:
             except SandboxUnknownState:
                 try:
                     get_tree(sb_prov, sid, "/logs/agent", out / "raw/agent")
+                    sfn = getattr(sb_prov, "guest_secret_values", None)
+                    if callable(sfn) and (secs := sfn()):
+                        redact_tree_files(out / "raw/agent", secs)
                 except Exception:
                     pass
                 raise
             get_tree(sb_prov, sid, "/logs/agent", out / "raw/agent")
+            sfn = getattr(sb_prov, "guest_secret_values", None)
+            if callable(sfn) and (secs := sfn()):
+                redact_tree_files(out / "raw/agent", secs)
             exc_type, finished = ("AgentTimeoutError", False) if eres.timed_out else (None, True)
         except (SandboxError, FileNotFoundError, OSError) as exc:
             err_text = _redact_for_provider(f"{type(exc).__name__}: {exc}", sb_prov or prov_check)

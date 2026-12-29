@@ -22,7 +22,7 @@ from typing import Any
 from ldm_tts.harness.protocol import HarnessToolError, HarnessToolRequest
 
 from ldm_rl.sandbox.base import SandboxError, SandboxProvider, SandboxSpec
-from ldm_rl.sandbox.docker import redact_secrets, validate_env_mapping
+from ldm_rl.sandbox.docker import redact_bytes, redact_secrets, redact_tree_files, validate_env_mapping
 from ldm_rl.sandbox.layout import SANDBOX_MISMATCH_EXIT, TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 
@@ -101,7 +101,12 @@ class RemoteToolHost:
             _req(handler is not None, "EINVAL", request.op, "", f"unsupported tool op: {request.op}")
             return handler(request, meta)
         except HarnessToolError as exc:
-            error_record = self._redact_error_record(exc.to_dict(), meta.get("sandbox_id"))
+            red_rec = self._redact_error_record(exc.to_dict(), meta.get("sandbox_id"))
+            error_record = red_rec
+            red_path = self._redact_for_sid(exc.path, meta.get("sandbox_id"))
+            red_msg = self._redact_for_sid(exc.message, meta.get("sandbox_id"))
+            if red_path != exc.path or red_msg != exc.message:
+                raise HarnessToolError(exc.code, exc.syscall, red_path, red_msg) from None
             raise
         except Exception as exc:
             raw_msg = str(exc) or type(exc).__name__
@@ -230,7 +235,7 @@ class RemoteToolHost:
                             self._created_sids.discard(sid)
                             self._sid_providers.pop(sid, None)
                     sid = None
-                    prov = self.provider
+                    prov = self._provider_factory()
                     sid = prov.create(self.spec_for(request.profile_id))
                     with self._lock:
                         self._created_sids.add(sid)
@@ -296,10 +301,13 @@ class RemoteToolHost:
         out = res.stdout + res.stderr
         secrets_fn = getattr(provider, "guest_secret_values", None)
         secrets = secrets_fn() if callable(secrets_fn) else ()
+        truncated = len(out) > self.max_rpc_bytes
+        if truncated:
+            max_sec = max((len(s.encode("utf-8")) for s in secrets if isinstance(s, str) and s), default=0)
+            out = out[-(self.max_rpc_bytes + max_sec):]
         if secrets:
-            for s in sorted({x for x in secrets if isinstance(x, str) and x}, key=len, reverse=True):
-                out = out.replace(s.encode("utf-8"), b"[REDACTED]")
-        if truncated := len(out) > self.max_rpc_bytes:
+            out = redact_bytes(out, secrets)
+        if len(out) > self.max_rpc_bytes:
             out = out[-self.max_rpc_bytes:]
         meta["exit_code"], meta["bytes_out"] = res.exit_code, len(out)
         return {"exitCode": res.exit_code, "timedOut": res.timed_out, "outputBase64": base64.b64encode(out).decode("ascii"), "truncatedHead": truncated}
@@ -328,8 +336,14 @@ class RemoteToolHost:
         meta["sandbox_id"] = session.sandbox_id
         payload = self._run_agent_python(request.profile_id, session, [op, path, *extra], op=request.op, path=path, cancel=request.cancelled)
         if op == "read":
-            meta["bytes_out"] = len(base64.b64decode(payload["dataBase64"]))
-            return {"dataBase64": payload["dataBase64"]}
+            raw = base64.b64decode(payload["dataBase64"])
+            prov = self._provider_for(session.sandbox_id)
+            secrets_fn = getattr(prov, "guest_secret_values", None)
+            secrets = secrets_fn() if callable(secrets_fn) else ()
+            if secrets:
+                raw = redact_bytes(raw, secrets)
+            meta["bytes_out"] = len(raw)
+            return {"dataBase64": base64.b64encode(raw).decode("ascii")}
         return {k: payload[k] for k in ("type", "size", "realpath")} if op == "stat" else {}
     def _op_write_file(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         path, data_b64 = _nonempty_str(request.args.get("path"), "open", "path"), request.args.get("dataBase64")
@@ -372,6 +386,11 @@ class RemoteToolHost:
                 for rel in dict.fromkeys(["inputs", *(r for r in rels if r != ".ldm-resources")]):
                     _rm_path(staged / rel)
                     (staged / rel).mkdir(parents=True, exist_ok=True)
+                prov = self._provider_for(session.sandbox_id)
+                secrets_fn = getattr(prov, "guest_secret_values", None)
+                secrets = secrets_fn() if callable(secrets_fn) else ()
+                if secrets:
+                    redact_tree_files(staged, secrets)
                 if os.path.lexists(host_ws):
                     host_ws.rename(backup)
                 try:

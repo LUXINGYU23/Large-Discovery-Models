@@ -1162,11 +1162,31 @@ def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
     assert "fresh-ephemeral-tok" not in rpc_text
     assert "[REDACTED]" in rpc_text
 
-    # 5. Non-exec RPC path containing a secret is redacted in tool_rpc.jsonl (H13).
-    with pytest.raises(HarnessToolError):
+    # 5. Non-exec RPC path containing a secret is redacted in BOTH rethrown HarnessToolError and tool_rpc.jsonl (H13/H19).
+    with pytest.raises(HarnessToolError) as open_exc:
         host(_req("p1", "open", {"workspace": "../escape/fresh-ephemeral-tok"}, turn_id="t1"))
+    assert "fresh-ephemeral-tok" not in str(open_exc.value)
+    assert "fresh-ephemeral-tok" not in open_exc.value.path
     rpc_text2 = (tmp_path / "sessions/p1/turns/t1/tool_rpc.jsonl").read_text(encoding="utf-8")
     assert "fresh-ephemeral-tok" not in rpc_text2
+
+    # 6. read_file redacts secrets from returned bytes (H19).
+    raw_secret_b64 = base64.b64encode(b"token=fresh-ephemeral-tok\n").decode("ascii")
+    host._run_agent_python = lambda *a, **kw: {"ok": True, "dataBase64": raw_secret_b64}
+    rf = host(_req("p1", "read_file", {"path": "/workspace/note.txt"}, turn_id="t1"))
+    assert b"fresh-ephemeral-tok" not in base64.b64decode(rf["dataBase64"])
+    assert b"[REDACTED]" in base64.b64decode(rf["dataBase64"])
+
+    # 7. _op_exec bounds output before redaction when exceeding max_rpc_bytes (H22).
+    host.max_rpc_bytes = 32
+    long_prov = _EnvFileProv()
+    long_prov.exec = lambda sid, cmd, *, timeout_sec, cancel=None: ExecResult(0, b"x" * 200 + b"fresh-ephemeral-tok", b"", False, 0.01)
+    host._sid_providers["sid-1"] = long_prov
+    r_trunc = host(_req("p1", "exec", {"command": "spam", "cwd": "/workspace"}, turn_id="t1"))
+    assert r_trunc["truncatedHead"] is True
+    dec_trunc = base64.b64decode(r_trunc["outputBase64"])
+    assert len(dec_trunc) <= 32
+    assert b"fresh-ephemeral-tok" not in dec_trunc
 
 
 def test_tool_host_exec_ignores_delta_host_env(tmp_path, monkeypatch):

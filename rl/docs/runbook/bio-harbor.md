@@ -45,6 +45,25 @@ python3 -m ldm_rl.cases.bio_harbor.importer \
 Export `LDM_CASES_DIRS=/path/to/ldm-rl-cases` if you want `--case` / `--cases`
 to resolve case IDs directly.
 
+If a suite mixes `tools-a-v1-base` and `tools-design-v1` tasks, filter
+`train_cases.txt` into separate per-profile manifests before launching each
+deployment (since `assert_provider_allows_case` enforces strict per-profile
+provider isolation in both directions):
+
+```bash
+python3 -c '
+import pathlib, yaml
+cases_dir = pathlib.Path("/path/to/ldm-rl-cases")
+for target_prof, out_name in [("tools-a-v1-base", "train_base.txt"), ("tools-design-v1", "train_design.txt")]:
+    ids = []
+    for cid in (cases_dir / "train_cases.txt").read_text().splitlines():
+        cid = cid.strip()
+        if cid and (yaml.safe_load((cases_dir / cid / "case.yaml").read_text()).get("metadata") or {}).get("tool_profile") == target_prof:
+            ids.append(cid)
+    (cases_dir / out_name).write_text("\n".join(ids) + ("\n" if ids else ""))
+'
+```
+
 ## 3. Local Docker + Multi-GPU Resident Scorer Rollout
 
 Create an isolated `--internal` Docker network (no public internet egress) for

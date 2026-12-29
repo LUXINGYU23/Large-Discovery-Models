@@ -200,15 +200,17 @@ def test_sanitize_campaign_artifacts_and_key_rules(tmp_path):
     (run_dir / "sandbox_env.json").write_text(json.dumps({
         "PATH": "/usr/bin",
         "EOS_TOKEN": "<eos>",
+        "SERVICE_TOKEN": "svc-secret",
+        "CUSTOM_TOK": "custom-secret",
         "AWS_SECRET_ACCESS_KEY": "aws-secret",
         "BIO_TOOL_GATEWAY_TOKEN": "gw-secret",
         "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:9999",
     }), encoding="utf-8")
     (run_dir / "run.json").write_text(json.dumps({
         "state": "completed",
-        "alignment": {"guestEnv": {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>", "AWS_SECRET_ACCESS_KEY": "aws-secret", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:9999"}},
+        "alignment": {"guestEnv": {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>", "SERVICE_TOKEN": "svc-secret", "AWS_SECRET_ACCESS_KEY": "aws-secret", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:9999"}},
     }), encoding="utf-8")
-    runtime.sanitize_campaign_artifacts(run_dir)
+    runtime.sanitize_campaign_artifacts(run_dir, stripped_keys={"CUSTOM_TOK"})
     sb = json.loads((run_dir / "sandbox_env.json").read_text(encoding="utf-8"))
     rj = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert sb == {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>"}

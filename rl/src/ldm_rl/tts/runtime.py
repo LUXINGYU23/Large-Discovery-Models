@@ -41,7 +41,9 @@ _SENSITIVE_ENV_EXACT = frozenset({
     "OSS_ACCESS_KEY_SECRET",
     "OSS_SECURITY_TOKEN",
 })
+_SAFE_TOKEN_ENV_KEYS = frozenset({"EOS_TOKEN", "BOS_TOKEN", "PAD_TOKEN", "UNK_TOKEN", "SEP_TOKEN", "CLS_TOKEN", "MASK_TOKEN"})
 _SENSITIVE_ENV_SUFFIXES = (
+    "_TOKEN",
     "_API_KEY",
     "_ACCESS_KEY",
     "_SECRET_KEY",
@@ -50,10 +52,6 @@ _SENSITIVE_ENV_SUFFIXES = (
     "_PASSWD",
     "_CREDENTIAL",
     "_CREDENTIALS",
-    "_GATEWAY_TOKEN",
-    "_AUTH_TOKEN",
-    "_ACCESS_TOKEN",
-    "_BEARER_TOKEN",
     "_PRIVATE_KEY",
 )
 _abspath = lambda path: Path(os.path.abspath(os.fspath(path)))
@@ -61,6 +59,8 @@ _abspath = lambda path: Path(os.path.abspath(os.fspath(path)))
 
 def _is_sensitive_or_dynamic_key(key: str) -> bool:
     upper = key.upper()
+    if upper in _SAFE_TOKEN_ENV_KEYS:
+        return False
     return upper in _SENSITIVE_ENV_EXACT or upper.endswith(_SENSITIVE_ENV_SUFFIXES)
 
 

@@ -60,7 +60,9 @@ scheduler:
       remote: {type: sandbox, profile: task-cpu}
     by_kind: {campaign: local, episode: remote, close: remote}
 sandbox:
-  providers: {docker: {type: docker, caps: [SYS_ADMIN]}}
+  # Use an --internal Docker network (recommended, no public egress) or bridge when
+  # routing SandboxEpisodeRunner or warm_http scorers to Docker.
+  providers: {docker: {type: docker, network: ldm-net, caps: [SYS_ADMIN]}}
   profiles: {task-cpu: {provider: docker, cpu: 2, memory: 4Gi}}
   layout: {user: root, readonly: bind_mount, egress: open}
 ```

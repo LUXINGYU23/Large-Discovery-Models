@@ -204,6 +204,43 @@ def test_build_provider_docker_network_and_env_from_file(tmp_path, monkeypatch):
         build_provider("local", empty_deploy)
 
 
+def test_ledger_provider_docker_pending_survives_failed_create_and_reaps(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.ledger import LedgerProvider, reap
+    from ldm_rl.sandbox.base import unregister
+
+    ledger = tmp_path / "ledger.jsonl"
+    dp = DockerSandbox(env={"FOO": "bar"})
+    lp = LedgerProvider(dp, "docker", ledger, owner="test")
+
+    def fail_env_and_rm(cmd, capture_output=True, timeout=None, check=False):
+        if cmd[:2] == ["docker", "run"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"cid-pending-999\n", stderr=b"")
+        if cmd[:2] == ["docker", "exec"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"exec failed")
+        if cmd[:3] == ["docker", "rm", "-f"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"daemon down")
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", fail_env_and_rm)
+    try:
+        with pytest.raises(SandboxCreateError):
+            lp.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+        # Rewrite pid in ledger to a dead PID and verify reap() discovers and kills cid-pending-999.
+        rows = [line for line in ledger.read_text(encoding="utf-8").splitlines() if line.strip()]
+        patched = []
+        import json
+        for line in rows:
+            ev = json.loads(line)
+            ev["pid"] = 99999999
+            patched.append(json.dumps(ev))
+        ledger.write_text("\n".join(patched) + "\n", encoding="utf-8")
+        killed = []
+        assert "cid-pending-999" in reap(ledger, {"docker": type("P", (), {"kill": lambda self, sid: killed.append(sid)})()})
+        assert "cid-pending-999" in killed
+    finally:
+        unregister(dp, "cid-pending-999")
+
+
 @pytest.mark.skipif(os.environ.get("LDM_SANDBOX_DOCKER_SMOKE") != "1", reason="explicit Docker smoke only")
 def test_docker_real(tmp_path):
     provider = DockerSandbox(caps=["SYS_ADMIN"])

@@ -1794,3 +1794,43 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
     case_d = import_bio_harbor_task(s4, "M0930", tmp_path / "o4c", assets_root=assets_root, models_root=models_root)
     import yaml
     assert yaml.safe_load((case_d / "case.yaml").read_text(encoding="utf-8"))["images"]["agent"] == "bio-agent:v2"
+
+    # 6. H18: SEQUENCE_ONLY vs sequence_only canonicalizes and blocks structures; arbitrary .zip archive rejected.
+    s5 = tmp_path / "s5"
+    _write_v8_task(s5, task_id="M0940", family="M", target_group_id="gv5", split="train", asset_relpath="struct/demo_v")
+    t5 = s5 / "tasks" / "M0940"
+    (t5 / "environment" / "payload" / "target.cif").write_text("data_x\n#\n", encoding="utf-8")
+    ts5 = t5 / "tests" / "verifier_env" / "task_spec.json"
+    d5 = json.loads(ts5.read_text(encoding="utf-8"))
+    d5["public_structure_mode"] = "SEQUENCE_ONLY"
+    ts5.write_text(json.dumps(d5), encoding="utf-8")
+    ps5 = t5 / "environment" / "payload" / "public_spec.json"
+    p5 = json.loads(ps5.read_text(encoding="utf-8"))
+    p5["public_structure_mode"] = "sequence_only"
+    p5.pop("public_files", None)
+    ps5.write_text(json.dumps(p5), encoding="utf-8")
+    with pytest.raises(ValueError, match="sequence_only"):
+        import_bio_harbor_task(s5, "M0940", tmp_path / "o5", assets_root=assets_root, models_root=models_root)
+
+    (t5 / "environment" / "payload" / "target.cif").unlink()
+    (t5 / "environment" / "payload" / "bundle.zip").write_bytes(b"PK\x03\x04")
+    with pytest.raises(ValueError, match="archive|sequence_only"):
+        import_bio_harbor_task(s5, "M0940", tmp_path / "o5b", assets_root=assets_root, models_root=models_root)
+
+    # 7. M12: target_pdb rejected for tools-design-v1 (requires target.cif).
+    p4["public_structure_mode"] = "target_pdb"
+    ps4.write_text(json.dumps(p4), encoding="utf-8")
+    d4["public_structure_mode"] = "target_pdb"
+    ts4.write_text(json.dumps(d4), encoding="utf-8")
+    with pytest.raises(ValueError, match="public_structure_mode"):
+        import_bio_harbor_task(s4, "M0930", tmp_path / "o4d", assets_root=assets_root, models_root=models_root)
+
+    # 8. M14: case-sensitive candidate_key conflict (sequence vs Sequence) rejected.
+    p4["public_structure_mode"] = "target_only_cif"
+    p4["candidate_key"] = "Sequence"
+    ps4.write_text(json.dumps(p4), encoding="utf-8")
+    d4["public_structure_mode"] = "target_only_cif"
+    d4["candidate_key"] = "sequence"
+    ts4.write_text(json.dumps(d4), encoding="utf-8")
+    with pytest.raises(ValueError, match="candidate_key"):
+        import_bio_harbor_task(s4, "M0930", tmp_path / "o4e", assets_root=assets_root, models_root=models_root)
