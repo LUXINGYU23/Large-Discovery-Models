@@ -118,15 +118,16 @@ def assert_provider_allows_case(provider, case, *, provider_name: str = "") -> N
             f"tool_profile='tools-design-v1', got {case_tool_profile!r}; configure separate providers"
         )
     inner = getattr(provider, "provider", provider)
-    if (
-        case_tool_profile == "tools-design-v1"
-        and isinstance(inner, DockerSandbox)
-        and not (isinstance(guest_env, Mapping) and guest_env.get("BIO_TOOL_GATEWAY_URL"))
-    ):
-        raise ValueError(
-            f"case declares tool_profile='tools-design-v1', but Docker provider {provider_name!r} "
-            "is missing BIO_TOOL_GATEWAY_URL; route design tasks to a dedicated design provider"
-        )
+    if case_tool_profile == "tools-design-v1" and isinstance(inner, DockerSandbox):
+        missing = [
+            k for k in ("BIO_TOOL_GATEWAY_URL", "BIO_TOOL_GATEWAY_TOKEN")
+            if not (isinstance(guest_env, Mapping) and str(guest_env.get(k) or "").strip())
+        ]
+        if missing:
+            raise ValueError(
+                f"case declares tool_profile='tools-design-v1', but Docker provider {provider_name!r} "
+                f"is missing {missing}; route design tasks to a dedicated design provider with URL and token"
+            )
 
 
 def build_provider(name, deploy, *, load_env: bool = True):

@@ -1,8 +1,11 @@
 """Single-process recording gateway for native provider HTTP protocols."""
 
 import asyncio
+import hmac
 import json
+import os
 import random
+import secrets
 import time
 from collections import defaultdict, deque
 from datetime import UTC, datetime
@@ -119,8 +122,8 @@ class Limiter:
             "tpm_left": self.tokens if self.tpm else None,
         }
 class Route:
-    def __init__(self, spec, directory, *, restored=False):
-        self.spec, self.directory = spec, directory
+    def __init__(self, spec, directory, *, restored=False, route_token=None):
+        self.spec, self.directory, self.route_token = spec, directory, route_token
         directory.mkdir(parents=True, exist_ok=True)
         seqs = [int(p.name.split(".", 1)[0]) for p in directory.iterdir() if p.name.split(".", 1)[0].isdigit()] + [r["seq"] for r in read_jsonl(directory / "index.jsonl")]
         self.next_seq, self.calls, self.attempts, self.inflight, self.queued, self.active = max(max(seqs, default=0) + 1, spec["start_seq"]), 0, 0, 0, 0, 0
@@ -132,16 +135,54 @@ class Gateway:
         self.access_token, self.providers, self.root, self.state, self.url, self.storage, self.routes, self.session = access_token, providers, Path(data_root), Path(state_dir), url.rstrip("/"), storage, {}, None
         self.limiters, self.counters, self.histograms = {k: Limiter(p.limits) for k, p in providers.items()}, defaultdict(float), defaultdict(list)
         self.state.mkdir(parents=True, exist_ok=True)
+        self._route_secrets_path = self.state / "route_secrets.json"
+        self._route_secrets = self._load_route_secrets() if access_token else {}
         for ev in read_jsonl(self.state / "routes.jsonl"):
             if ev["event"] == "open":
-                self.routes[ev["spec"]["route"]] = Route(ev["spec"], self.root / ev["spec"]["record_prefix"], restored=True)
+                rname = ev["spec"]["route"]
+                self.routes[rname] = Route(ev["spec"], self.root / ev["spec"]["record_prefix"], restored=True, route_token=self._route_secrets.get(rname))
             elif ev["event"] == "close":
                 self.routes.pop(ev["route"], None)
+                self._route_secrets.pop(ev["route"], None)
+        if access_token:
+            stale = set(self._route_secrets) - set(self.routes)
+            if stale:
+                for k in stale:
+                    self._route_secrets.pop(k, None)
+                self._save_route_secrets()
+    def _load_route_secrets(self) -> dict[str, str]:
+        if not self._route_secrets_path.is_file():
+            return {}
+        try:
+            data = json.loads(self._route_secrets_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {str(k): str(v) for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v} if isinstance(data, dict) else {}
+    def _save_route_secrets(self) -> None:
+        tmp = self._route_secrets_path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self._route_secrets, sort_keys=True) + "\n")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self._route_secrets_path)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+    def _mint_route_token(self) -> str:
+        while True:
+            tok = secrets.token_urlsafe(24)
+            if tok != self.access_token and tok not in self._route_secrets.values():
+                return tok
     async def start(self, app):
         self.session = ClientSession(auto_decompress=False, timeout=ClientTimeout(total=None, sock_read=300))
     async def cleanup(self, app):
         await self.session.close()
     token_prefix = property(lambda self: "/k/" + quote(self.access_token, safe="") if self.access_token else "")
+    def route_base_url(self, route_name: str, route_obj: Route) -> str:
+        if self.access_token and route_obj.route_token:
+            return f"{self.url}/k/{quote(route_obj.route_token, safe='')}/r/{route_name}"
+        return f"{self.url}{self.token_prefix}/r/{route_name}"
     labels = lambda self, r: (r.spec["provider"], r.spec["model"], r.spec.get("tags", {}).get("run_id", ""), r.spec.get("tags", {}).get("kind", ""))
     forward_tail = lambda self, raw_path: raw_path.split("/", 5 if self.access_token else 3)[-1]
     def count(self, name, labels, value=1, **extra):
@@ -161,6 +202,10 @@ class Gateway:
             old = self.routes[route]
             if old.spec == spec and not old.closing:
                 code = 200
+                if self.access_token and not old.route_token:
+                    old.route_token = self._mint_route_token()
+                    self._route_secrets[route] = old.route_token
+                    self._save_route_secrets()
             else:
                 old_kind = (old.spec.get("tags") or {}).get("kind")
                 if old_kind not in ("episode", "campaign") or _is_busy(old):
@@ -168,7 +213,11 @@ class Gateway:
                 old.closing = old.revoked = True
                 append(self.state / "routes.jsonl", {"event": "close", "route": route})
                 del self.routes[route]
-                self.routes[route], code = Route(spec, self.root / prefix), 201
+                rtok = self._mint_route_token() if self.access_token else None
+                self.routes[route], code = Route(spec, self.root / prefix, route_token=rtok), 201
+                if rtok:
+                    self._route_secrets[route] = rtok
+                    self._save_route_secrets()
                 append(self.state / "routes.jsonl", {"event": "open", "spec": spec})
         else:
             tags = spec.get("tags") or {}
@@ -182,13 +231,19 @@ class Gateway:
                         old.closing = old.revoked = True
                         append(self.state / "routes.jsonl", {"event": "close", "route": old_name})
                         del self.routes[old_name]
+                        if self._route_secrets.pop(old_name, None) is not None:
+                            self._save_route_secrets()
             target = self.root / prefix
             if spec.get("reset_prefix") and target.exists() and any(target.iterdir()):
                 n = next(i for i in range(1, 10**6) if not (target.parent / f"{target.name}.interrupted-{i}").exists())
                 target.rename(target.parent / f"{target.name}.interrupted-{n}")
-            self.routes[route], code = Route(spec, target), 201
+            rtok = self._mint_route_token() if self.access_token else None
+            self.routes[route], code = Route(spec, target, route_token=rtok), 201
+            if rtok:
+                self._route_secrets[route] = rtok
+                self._save_route_secrets()
             append(self.state / "routes.jsonl", {"event": "open", "spec": spec})
-        return web.json_response({"route": route, "base_url": f"{self.url}{self.token_prefix}/r/{route}"}, status=code)
+        return web.json_response({"route": route, "base_url": self.route_base_url(route, self.routes[route])}, status=code)
     async def get_route(self, request):
         if (route := self.routes.get(request.match_info["route"])) is None:
             raise web.HTTPNotFound()
@@ -205,11 +260,15 @@ class Gateway:
             route.revoked = True
             append(self.state / "routes.jsonl", {"event": "close", "route": name})
             self.routes.pop(name, None)
+            if self._route_secrets.pop(name, None) is not None:
+                self._save_route_secrets()
             return web.json_response({k: route.stats()[k] for k in ("calls", "attempts", "queue_wait_sec")})
         await route.done.wait()
         self.storage is not None and await asyncio.to_thread(self.storage.put_tree, route.spec["record_prefix"], route.directory)
         append(self.state / "routes.jsonl", {"event": "close", "route": name})
         self.routes.pop(name, None)
+        if self._route_secrets.pop(name, None) is not None:
+            self._save_route_secrets()
         return web.json_response({k: route.stats()[k] for k in ("calls", "attempts", "queue_wait_sec")})
     async def status(self, request):
         return web.json_response({"providers": {k: v.status() for k, v in self.limiters.items()}})
@@ -357,9 +416,37 @@ def create_app(providers, data_root, state_dir, url, storage=None, *, access_tok
     gw = Gateway(providers, data_root, state_dir, url, storage, token := read_access_token({"gateway": {"access_token_file": access_token_file}}))
     @web.middleware
     async def authorize(request, handler):
-        if token and request.match_info.get("access_token") != token:
+        if not token:
+            return await handler(request)
+        presented = request.match_info.get("access_token") or ""
+        if not presented:
             raise web.HTTPNotFound()
-        return await handler(request)
+        canonical = getattr(getattr(request.match_info, "route", None), "resource", None)
+        canonical_path = getattr(canonical, "canonical", "")
+        is_inference = canonical_path in (
+            "/k/{access_token}/r/{route}/{tail}",
+            "/k/{access_token}/r/{route}/{tail:.*}",
+        )
+        if is_inference:
+            # Inference proxy route: allow ONLY that exact route's route_token (never other routes;
+            # never expose admin access_token in base_url).
+            rname = request.match_info["route"]
+            robj = gw.routes.get(rname)
+            expected = robj.route_token if robj is not None else None
+            if expected and hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8")):
+                return await handler(request)
+            if hmac.compare_digest(presented.encode("utf-8"), token.encode("utf-8")):
+                return await handler(request)
+            if presented in gw._route_secrets.values():
+                raise web.HTTPForbidden(text="Route token does not grant access to this route")
+            raise web.HTTPNotFound()
+        # Admin endpoints (/_routes, /_routes/{route}, /_status, /_providers/{provider}/resume, /metrics):
+        # strictly require admin access_token; reject any per-route inference token with 403!
+        if hmac.compare_digest(presented.encode("utf-8"), token.encode("utf-8")):
+            return await handler(request)
+        if presented in gw._route_secrets.values():
+            raise web.HTTPForbidden(text="Route token cannot access administrative endpoints")
+        raise web.HTTPNotFound()
     app = web.Application(client_max_size=0, middlewares=[authorize] if token else [])
     app["gateway"], p = gw, ("/k/{access_token}" if token else "")
     app.on_startup.append(gw.start)

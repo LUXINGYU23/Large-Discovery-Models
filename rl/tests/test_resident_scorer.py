@@ -386,9 +386,10 @@ def test_resident_scorer_lifecycle_infra_error_crash_timeout_and_stderr(tmp_path
             pid3 = rec_after_bad["details"]["pid"]
             assert pid3 != pid2
 
-            # Timeout kills worker, maps to timeout, replaces worker
-            pub_to, _ = db_evaluate(case, scorer, {"sequence": "SLEEP" + "A" * 105})
-            assert pub_to == {"status": "failed", "reason": "timeout", "metrics": {}}
+            # Timeout kills worker, raises ambiguous ScorerInfraError (H6a/H6b), replaces worker
+            with pytest.raises(ScorerInfraError, match="timed out") as exc_to:
+                db_evaluate(case, scorer, {"sequence": "SLEEP" + "A" * 105})
+            assert exc_to.value.ambiguous is True
             pub_after_to, rec_after_to = db_evaluate(case, scorer, {"sequence": "G" * 108})
             assert pub_after_to["status"] == "succeeded"
             assert rec_after_to["details"]["pid"] != pid3
@@ -907,8 +908,8 @@ def test_db_evaluate_generic_failure_reason_passthrough(tmp_path):
     pub3, _ = db_evaluate(case, StubScorer({"status": "custom_status"}), {"x": 1})
     assert pub3["reason"] == "custom_status"
 
-    pub4, _ = db_evaluate(case, StubScorer({"status": "mystery"}), {"x": 1})
-    assert pub4["reason"] == "scorer_failed"
+    with pytest.raises(ScorerInfraError, match="invalid scorer report status 'mystery'"):
+        db_evaluate(case, StubScorer({"status": "mystery"}), {"x": 1})
 
 
 def test_standby_rem_after_groups_by_mapped_agent_image(tmp_path):

@@ -58,12 +58,28 @@ def test_token_native_replay_and_restart(tmp_path, api, path):
                     auth = base + '/k/token-secret'
                     async with client.post(auth + '/_routes', json=route()) as response:
                         assert response.status == 201
-                        assert (await response.json())['base_url'] == 'http://gateway/k/token-secret/r/r1'
+                        r1_base = (await response.json())['base_url']
+                        assert r1_base.startswith('http://gateway/k/') and r1_base.endswith('/r/r1')
+                        assert 'token-secret' not in r1_base
+                        r1_tok = r1_base.split('/k/', 1)[1].split('/r/', 1)[0]
+                    # Per-route token MUST be rejected (403) on ALL real admin endpoints!
+                    for method, endpoint in [('post', '/_routes'), ('get', '/_routes/r1'),
+                                             ('delete', '/_routes/r1'), ('get', '/_status'),
+                                             ('post', '/_providers/p/resume'), ('get', '/metrics')]:
+                        async with client.request(method, f'{base}/k/{r1_tok}{endpoint}') as response:
+                            assert response.status == 403, f'{method} {endpoint} returned {response.status}'
                     for endpoint in ('/_routes/r1', '/_status', '/metrics'):
                         async with client.get(auth + endpoint) as response:
                             assert response.status == 200
                             assert 'token-secret' not in await response.text()
-                    url = URL(auth + '/r/r1' + path + '/a%2Fb?x=a%20b&%6bey=credential&z=%2F', encoded=True)
+                            assert r1_tok not in await response.text()
+                    # Register r2 and verify r1_tok cannot call r2 (403)!
+                    r2 = {**route(), 'route': 'r2', 'record_prefix': 'records2'}
+                    async with client.post(auth + '/_routes', json=r2) as response:
+                        assert response.status == 201
+                    async with client.post(f'{base}/k/{r1_tok}/r/r2/test', data=payload) as response:
+                        assert response.status == 403
+                    url = URL(f'{base}/k/{r1_tok}/r/r1' + path + '/a%2Fb?x=a%20b&%6bey=credential&z=%2F', encoded=True)
                     async with client.post(url, data=payload) as response:
                         assert response.status == 200
                         assert await response.read() == events
@@ -72,7 +88,9 @@ def test_token_native_replay_and_restart(tmp_path, api, path):
                 async with ClientSession() as client:
                     async with client.post(auth + '/_routes', json=route()) as response:
                         assert response.status == 200
-                    async with client.post(auth + '/r/r1/again', data=payload) as response:
+                        # Idempotent re-registration preserves route token across restart!
+                        assert (await response.json())['base_url'] == r1_base
+                    async with client.post(f'{str(gw.make_url("/")).rstrip("/")}/k/{r1_tok}/r/r1/again', data=payload) as response:
                         assert await response.read() == events
                     async with client.delete(auth + '/_routes/r1') as response:
                         assert response.status == 200
@@ -83,7 +101,13 @@ def test_token_native_replay_and_restart(tmp_path, api, path):
         assert [row['path'] for row in index] == [path + '/a%2Fb', '/again']
         assert [row['seq'] for row in index] == [1, 2]
         for file in [tmp_path / 'records/index.jsonl', tmp_path / 'state/routes.jsonl']:
-            assert 'token-secret' not in file.read_text()
+            txt = file.read_text()
+            assert 'token-secret' not in txt
+            assert r1_tok not in txt
+        # route_secrets.json must be 0600 and drop revoked r1!
+        rsec = tmp_path / 'state/route_secrets.json'
+        assert (rsec.stat().st_mode & 0o777) == 0o600
+        assert 'r1' not in json.loads(rsec.read_text())
     asyncio.run(run())
 
 

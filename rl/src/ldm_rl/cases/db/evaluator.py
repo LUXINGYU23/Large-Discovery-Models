@@ -125,8 +125,11 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                     )
                 report_path = out_dir / "report.json"
                 infra_codes = {int(code) for code in (case.scorer.get("infra_exit_codes") or ())}
-                if infra_codes and rc in infra_codes:
-                    detail = f"scorer exited with infra code {rc}"
+                # Abnormal runtime/container exits (Docker CLI error, OOM/SIGKILL, segfault, SIGTERM)
+                # must never settle as a terminal candidate failure (0.0 reward).
+                abnormal_codes = {125, 126, 127, 137, 139, -9, -11, -15}
+                if (infra_codes and rc in infra_codes) or (isinstance(rc, int) and rc in abnormal_codes):
+                    detail = f"scorer exited with infra/abnormal code {rc}"
                     if report_path.is_file():
                         try:
                             err_doc = json.loads(report_path.read_text(encoding="utf-8"))
@@ -134,33 +137,71 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                                 detail = f"{detail}: {err_doc['error']}"
                         except Exception:  # noqa: BLE001
                             pass
-                    raise ScorerInfraError(detail, ambiguous=False)
-                if rc != 0 and not report_path.is_file():
-                    raise ValueError(f"scorer exited {rc}")
-                receipt = json.loads(report_path.read_text(encoding="utf-8"))
+                    raise ScorerInfraError(detail, ambiguous=(rc in (137, -9, -15)))
+                if not report_path.is_file():
+                    raise ScorerInfraError(
+                        f"scorer exited {rc} without writing report.json",
+                        ambiguous=False,
+                    )
+                try:
+                    receipt = json.loads(report_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError, TypeError) as exc:
+                    raise ScorerInfraError(
+                        f"malformed scorer report JSON (rc={rc}): {exc}",
+                        ambiguous=False,
+                    ) from exc
                 if not isinstance(receipt, dict) or "status" not in receipt:
-                    raise ValueError("malformed scorer report")
-                if infra_codes and receipt.get("status") == "infra_error":
+                    raise ScorerInfraError(
+                        f"malformed scorer report envelope (rc={rc})",
+                        ambiguous=False,
+                    )
+                status = receipt.get("status")
+                if status == "infra_error":
                     detail = receipt.get("error") or "scorer reported infra_error"
                     raise ScorerInfraError(str(detail), ambiguous=False)
+                allowed_reasons = set(case.public.get("failure_reasons") or ())
+                allowed_statuses = {"succeeded", "invalid", "failed"} | (
+                    allowed_reasons - {"infra_error", "timeout"}
+                )
+                if not isinstance(status, str) or status not in allowed_statuses:
+                    raise ScorerInfraError(
+                        f"invalid scorer report status {status!r} (rc={rc})",
+                        ambiguous=False,
+                    )
                 if rc != 0:
                     receipt["scorer_exit_code"] = rc
-                    if receipt["status"] == "succeeded":
-                        receipt["status"] = "failed"
-                        receipt["error"] = f"scorer exited {rc} after reporting success"
-                if receipt["status"] == "succeeded":
+                    if status == "succeeded":
+                        raise ScorerInfraError(
+                            f"scorer exited {rc} after reporting succeeded",
+                            ambiguous=False,
+                        )
+                if status == "succeeded":
                     metrics = receipt.get("metrics")
                     if not isinstance(metrics, dict) or case.metric not in metrics:
-                        raise ValueError(f"missing metric {case.metric!r} in scorer report")
+                        raise ScorerInfraError(
+                            f"missing metric {case.metric!r} in succeeded scorer report",
+                            ambiguous=False,
+                        )
                     raw_value = metrics[case.metric]
                     if isinstance(raw_value, bool):
-                        raise ValueError("boolean objective")
-                    value = float(raw_value)
+                        raise ScorerInfraError(
+                            f"boolean objective {case.metric!r} in succeeded scorer report",
+                            ambiguous=False,
+                        )
+                    try:
+                        value = float(raw_value)
+                    except (TypeError, ValueError) as exc:
+                        raise ScorerInfraError(
+                            f"non-numeric objective {case.metric!r} in succeeded scorer report: {raw_value!r}",
+                            ambiguous=False,
+                        ) from exc
                     if not math.isfinite(value):
-                        raise ValueError("non-finite objective")
+                        raise ScorerInfraError(
+                            f"non-finite objective {case.metric!r} in succeeded scorer report: {raw_value!r}",
+                            ambiguous=False,
+                        )
                     metrics[case.metric] = value
                 allowed_reasons = set(case.public.get("failure_reasons") or ())
-                status = receipt["status"]
                 if status == "succeeded":
                     reason = None
                 elif status == "invalid":
@@ -169,14 +210,16 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                         reason = declared
                     else:
                         reason = "invalid_candidate"
-                elif isinstance(status, str) and status in allowed_reasons:
+                elif status in allowed_reasons:
                     reason = status
                 else:
                     reason = "scorer_failed"
     except ScorerInfraError:
         raise
+    except TimeoutError as exc:
+        raise ScorerInfraError(f"scorer timed out: {exc}", ambiguous=True) from exc
     except Exception as exc:  # noqa: BLE001 - scorer errors remain private
-        reason = "timeout" if isinstance(exc, TimeoutError) else "scorer_failed"
+        reason = "scorer_failed"
         receipt = {"status": "failed", "metrics": {}, "error": f"{type(exc).__name__}: {exc}"}
     receipt["scorer"] = scorer.descriptor(case.images["scorer"])
     public_metrics = {}

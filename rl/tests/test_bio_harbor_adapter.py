@@ -475,7 +475,7 @@ def test_db_evaluate_static_ro_mounts_gpu_and_scoped_infra_error(tmp_path):
             {"sequence": "A" * 120},
         )
     assert exc_info.value.ambiguous is False
-    assert "infra code 2" in str(exc_info.value)
+    assert "infra/abnormal code 2" in str(exc_info.value)
 
     # 4. Scoped infra_exit_codes also catches receipt status == "infra_error" even if rc == 0.
     with pytest.raises(ScorerInfraError) as exc_info2:
@@ -486,19 +486,19 @@ def test_db_evaluate_static_ro_mounts_gpu_and_scoped_infra_error(tmp_path):
         )
     assert exc_info2.value.ambiguous is False
 
-    # 5. DB36 non-regression: when infra_exit_codes is unset/empty, rc=2 becomes status="failed", NOT ScorerInfraError.
+    # 5. H6a/H6b contract: even when infra_exit_codes is unset/empty, missing report.json
+    # and status="infra_error" must raise ScorerInfraError rather than settling as 0.0.
     db36_case = CaseConfig.load("d689")
     assert not db36_case.scorer.get("infra_exit_codes")
-    pub_db36, receipt_db36 = db_evaluate(db36_case, InspectScorer(rc=2, report=None), {"x": 1})
-    assert pub_db36 == {"status": "failed", "reason": "scorer_failed", "metrics": {}}
-    assert "scorer exited 2" in receipt_db36["error"]
+    with pytest.raises(ScorerInfraError, match="without writing report.json"):
+        db_evaluate(db36_case, InspectScorer(rc=2, report=None), {"x": 1})
 
-    pub_db36_infra, _ = db_evaluate(
-        db36_case,
-        InspectScorer(rc=0, report={"status": "infra_error", "metrics": {}}),
-        {"x": 1},
-    )
-    assert pub_db36_infra == {"status": "infra_error", "reason": "scorer_failed", "metrics": {}}
+    with pytest.raises(ScorerInfraError, match="infra_error"):
+        db_evaluate(
+            db36_case,
+            InspectScorer(rc=0, report={"status": "infra_error", "metrics": {}}),
+            {"x": 1},
+        )
 
 
 def _write_v8_task(
@@ -1579,6 +1579,34 @@ def test_importer_security_and_governance_regressions(tmp_path):
     assert "ext_case_root" not in (sym_man_out / "all_cases.txt").read_text(encoding="utf-8")
 
 
+def _minimal_target_cif(block: str = "demo", chains: tuple[str, ...] = ("A",)) -> str:
+    rows = [
+        f"ATOM {idx} CA ALA {ch} 1 {idx}.000 0.000 0.000 1.00 50.00 C {ch} 1"
+        for idx, ch in enumerate(chains, start=1)
+    ]
+    return "\n".join([
+        f"data_{block}",
+        "loop_",
+        "_atom_site.group_PDB",
+        "_atom_site.id",
+        "_atom_site.label_atom_id",
+        "_atom_site.label_comp_id",
+        "_atom_site.label_asym_id",
+        "_atom_site.label_seq_id",
+        "_atom_site.Cartn_x",
+        "_atom_site.Cartn_y",
+        "_atom_site.Cartn_z",
+        "_atom_site.occupancy",
+        "_atom_site.B_iso_or_equiv",
+        "_atom_site.type_symbol",
+        "_atom_site.auth_asym_id",
+        "_atom_site.auth_seq_id",
+        *rows,
+        "#",
+        "",
+    ])
+
+
 def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> None:
     import yaml
 
@@ -1587,8 +1615,9 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     (models_root / "esmfold2").mkdir(parents=True)
     struct_dir = assets_root / "struct" / "demo_d"
     struct_dir.mkdir(parents=True)
+    target_cif_text = _minimal_target_cif()
     (struct_dir / "target.fasta").write_text(">demo_d\n" + "A" * 60 + "\n", encoding="utf-8")
-    (struct_dir / "target_only.cif").write_text("data_demo\n#\n", encoding="utf-8")
+    (struct_dir / "target_only.cif").write_text(target_cif_text, encoding="utf-8")
 
     # Base profile (tools-a-v1-base) must NOT append bio-tool instructions
     base_suite = tmp_path / "base_suite"
@@ -1615,7 +1644,7 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert base_cfg["metadata"]["public_structure_mode"] == "sequence_only"
     assert "bio-tool" not in (base_case / "public" / "task.md").read_text(encoding="utf-8")
 
-    # tools-design-v1 profile copies target.cif, preserves bio-agent:v2, rewrites /workspace/inputs/<file> -> /workspace/inputs/public/<file>, and appends bio-tool docs
+    # tools-design-v1 copies target.cif, preserves bio-agent:v2, and performs neutral path rewrite only (H4: no injected addendum).
     design_suite = tmp_path / "design_suite"
     _write_v8_task(
         design_suite,
@@ -1632,7 +1661,7 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
         "Already rewritten: /workspace/inputs/public/target.cif.\n",
         encoding="utf-8",
     )
-    (design_task / "environment" / "payload" / "target.cif").write_text("data_demo\n#\n", encoding="utf-8")
+    (design_task / "environment" / "payload" / "target.cif").write_text(target_cif_text, encoding="utf-8")
     ps_path = design_task / "environment" / "payload" / "public_spec.json"
     ps = json.loads(ps_path.read_text(encoding="utf-8"))
     ps["public_structure_mode"] = "target_only_cif"
@@ -1655,20 +1684,23 @@ def test_import_tools_design_v1_and_base_profile_unchanged(tmp_path: Path) -> No
     assert design_cfg["metadata"]["tool_profile"] == "tools-design-v1"
     assert design_cfg["metadata"]["public_structure_mode"] == "target_only_cif"
     assert "target.cif" in design_cfg["public"]["files"]
-    assert (design_case / "public" / "target.cif").read_text(encoding="utf-8") == "data_demo\n#\n"
+    assert (design_case / "public" / "target.cif").read_text(encoding="utf-8") == target_cif_text
     design_md = (design_case / "public" / "task.md").read_text(encoding="utf-8")
-    assert "Read /workspace/inputs/public/target.cif and /workspace/inputs/public/public_spec.json." in design_md
-    assert "python3 /workspace/inputs/public/check_submission.py /workspace/candidate.json." in design_md
-    assert "Already rewritten: /workspace/inputs/public/target.cif." in design_md
+    expected_md = (
+        "Read /workspace/inputs/public/target.cif and /workspace/inputs/public/public_spec.json.\n"
+        "Run python3 /workspace/inputs/public/check_submission.py /workspace/candidate.json.\n"
+        "Already rewritten: /workspace/inputs/public/target.cif.\n"
+    )
+    assert design_md == expected_md
     assert "/workspace/inputs/public/public/" not in design_md
-    assert "bio-tool health" in design_md
-    assert "bio-tool call rfd3" in design_md
-    assert "bio-tool call proteinmpnn" in design_md
-    assert "bio-tool call solublempnn" in design_md
-    assert "never** pass a file path" in design_md
-    assert 'resp["result"]["backbone_cif"]' in design_md
-    assert 'resp["result"]["designs"]' in design_md
-    assert "anarci" in design_md
+    for forbidden in (
+        "bio-tool",
+        "anarci",
+        "never** pass a file path",
+        'resp["result"]["backbone_cif"]',
+        'resp["result"]["designs"]',
+    ):
+        assert forbidden not in design_md
 
 
 def test_rewrite_public_input_paths_edge_cases():
@@ -1764,7 +1796,7 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
     s4 = tmp_path / "s4"
     _write_v8_task(s4, task_id="M0930", family="M", target_group_id="gv4", split="train", asset_relpath="struct/demo_v")
     t4 = s4 / "tasks" / "M0930"
-    (t4 / "environment" / "payload" / "target.cif").write_text("data_x\n#\n", encoding="utf-8")
+    (t4 / "environment" / "payload" / "target.cif").write_text(_minimal_target_cif("x"), encoding="utf-8")
     ps4 = t4 / "environment" / "payload" / "public_spec.json"
     p4 = json.loads(ps4.read_text(encoding="utf-8"))
     p4["public_files"] = sorted(set(p4.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
@@ -1834,3 +1866,478 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
     ts4.write_text(json.dumps(d4), encoding="utf-8")
     with pytest.raises(ValueError, match="candidate_key"):
         import_bio_harbor_task(s4, "M0930", tmp_path / "o4e", assets_root=assets_root, models_root=models_root)
+
+
+def test_h1_scorer_specs_dir_resolution_and_mode_0644(tmp_path: Path) -> None:
+    import shutil
+    import stat
+
+    from ldm_rl.cases.bio_harbor.importer import _prepare_and_stage_task, _resolve_scorer_spec_path
+
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "demo_h1").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    suite_root = tmp_path / "sanitized_suite"
+    specs_dir = tmp_path / "scorer_specs"
+
+    # Build sanitized A and M tasks with tests/verifier_env/task_spec.json removed.
+    _write_v8_task(
+        suite_root / "absolut",
+        task_id="A0950",
+        family="A",
+        target_group_id="g_h1_a",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+    a_orig_spec = suite_root / "absolut" / "tasks" / "A0950" / "tests" / "verifier_env" / "task_spec.json"
+    a_op_spec = specs_dir / "absolut" / "A0950" / "scorer_spec.json"
+    a_op_spec.parent.mkdir(parents=True)
+    a_op_spec.write_text(a_orig_spec.read_text(encoding="utf-8"), encoding="utf-8")
+    shutil.rmtree(suite_root / "absolut" / "tasks" / "A0950" / "tests")
+
+    _write_v8_task(
+        suite_root / "minibinder",
+        task_id="M0950",
+        family="M",
+        target_group_id="g_h1_m",
+        split="eval",
+        asset_relpath="struct/demo_h1",
+    )
+    m_orig_spec = suite_root / "minibinder" / "tasks" / "M0950" / "tests" / "verifier_env" / "task_spec.json"
+    m_op_spec = specs_dir / "minibinder" / "M0950" / "task_spec.json"
+    m_op_spec.parent.mkdir(parents=True)
+    m_op_spec.write_text(m_orig_spec.read_text(encoding="utf-8"), encoding="utf-8")
+    shutil.rmtree(suite_root / "minibinder" / "tasks" / "M0950" / "tests")
+
+    # Direct resolver supports both scorer_spec.json and task_spec.json operator layouts.
+    assert _resolve_scorer_spec_path(
+        suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
+    ) == a_op_spec.resolve()
+    assert _resolve_scorer_spec_path(
+        suite_root / "minibinder" / "tasks" / "M0950", suite_root / "minibinder", "M0950", specs_dir
+    ) == m_op_spec.resolve()
+
+    # Missing operator spec and symlinked operator spec fail closed.
+    with pytest.raises(FileNotFoundError, match="A0959"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0959", suite_root / "absolut", "A0959", specs_dir
+        )
+    sym_target = tmp_path / "outside_spec.json"
+    sym_target.write_text(a_op_spec.read_text(encoding="utf-8"), encoding="utf-8")
+    sym_spec = specs_dir / "absolut" / "A0958" / "scorer_spec.json"
+    sym_spec.parent.mkdir(parents=True)
+    sym_spec.symlink_to(sym_target)
+    with pytest.raises(ValueError, match="symlink"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0958", suite_root / "absolut", "A0958", specs_dir
+        )
+    shutil.rmtree(sym_spec.parent)
+
+    # _prepare_and_stage_task resolves from scorer_specs_dir and writes verifier/task_spec.json mode 0644 (UID 65534 readable).
+    stage_dir, _ = _prepare_and_stage_task(
+        suite_root / "absolut",
+        "A0950",
+        tmp_path / "stage_out",
+        assets_root=assets_root,
+        models_root=models_root,
+        skip_split_check=True,
+        scorer_specs_dir=specs_dir,
+    )
+    try:
+        staged_spec = stage_dir / "verifier" / "task_spec.json"
+        assert staged_spec.is_file()
+        assert stat.S_IMODE(staged_spec.stat().st_mode) == 0o644
+        assert not (stage_dir / "public" / "task_spec.json").exists()
+        assert not (stage_dir / "public" / "scorer_spec.json").exists()
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+    # End-to-end suite import using CLI --scorer-specs-dir on sanitized suite without tests/.
+    out_dir = tmp_path / "sanitized_out"
+    rc = importer_main([
+        "--suite", str(suite_root),
+        "--out", str(out_dir),
+        "--assets-root", str(assets_root),
+        "--models-root", str(models_root),
+        "--scorer-specs-dir", str(specs_dir),
+        "--write-manifests",
+    ])
+    assert rc == 0
+    for tid in ("A0950", "M0950"):
+        ver_spec = out_dir / tid / "verifier" / "task_spec.json"
+        assert ver_spec.is_file()
+        assert stat.S_IMODE(ver_spec.stat().st_mode) == 0o644
+        assert not (out_dir / tid / "public" / "task_spec.json").exists()
+        assert not (out_dir / tid / "public" / "scorer_spec.json").exists()
+
+
+def _write_sha256sums(root: Path) -> Path:
+    import hashlib
+
+    lines = []
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or p == root / "SHA256SUMS":
+            continue
+        digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        lines.append(f"{digest}  {p.relative_to(root).as_posix()}")
+    sums = root / "SHA256SUMS"
+    sums.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return sums
+
+
+def test_h8a_sha256sums_target_only_cif_and_policy_v6(tmp_path: Path) -> None:
+    import hashlib
+
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "struct" / "demo_h8").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    # 1. Missing SHA256SUMS rejected when require_checksums=True
+    s_no_sums = tmp_path / "s_no_sums"
+    _write_v8_task(s_no_sums, task_id="M0970", family="M", target_group_id="gh8_0", split="train", asset_relpath="struct/demo_h8")
+    with pytest.raises(FileNotFoundError, match="SHA256SUMS"):
+        import_bio_harbor_suite(
+            s_no_sums,
+            tmp_path / "o_no_sums",
+            assets_root=assets_root,
+            models_root=models_root,
+            require_checksums=True,
+        )
+
+    # 2. Valid SHA256SUMS passes; tampering triggers SHA256 mismatch
+    s_sums = tmp_path / "s_sums"
+    _write_v8_task(s_sums, task_id="M0971", family="M", target_group_id="gh8_1", split="train", asset_relpath="struct/demo_h8")
+    _write_sha256sums(s_sums)
+    imported = import_bio_harbor_suite(
+        s_sums,
+        tmp_path / "o_sums_ok",
+        assets_root=assets_root,
+        models_root=models_root,
+        require_checksums=True,
+    )
+    assert [p.name for p in imported] == ["M0971"]
+
+    (s_sums / "tasks" / "M0971" / "instruction.md").write_text("tampered\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        import_bio_harbor_suite(
+            s_sums,
+            tmp_path / "o_sums_bad",
+            assets_root=assets_root,
+            models_root=models_root,
+            require_checksums=True,
+        )
+
+    # Helper to construct a v6 tools-design-v1 task with customizable target.cif and public_spec
+    def _make_design_task(root: Path, tid: str, *, cif_text: str, mode: str = "target_only_cif", policy_version: int = 6, cif_sha: str | None = None, target_chains: list[str] | None = None) -> None:
+        _write_v8_task(root, task_id=tid, family="M", target_group_id=f"g_{tid}", split="train", asset_relpath="struct/demo_h8")
+        tdir = root / "tasks" / tid
+        (tdir / "environment" / "payload" / "target.cif").write_text(cif_text, encoding="utf-8")
+        ps_p = tdir / "environment" / "payload" / "public_spec.json"
+        ps = json.loads(ps_p.read_text(encoding="utf-8"))
+        ps["public_structure_mode"] = mode
+        ps["public_policy_version"] = policy_version
+        ps["tool_profile"] = "tools-design-v1"
+        ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
+        if cif_sha is not None:
+            ps["target_cif_sha256"] = cif_sha
+        if target_chains is not None:
+            ps["target_chains"] = target_chains
+        ps_p.write_text(json.dumps(ps), encoding="utf-8")
+        ts_p = tdir / "tests" / "verifier_env" / "task_spec.json"
+        ts = json.loads(ts_p.read_text(encoding="utf-8"))
+        ts["tool_profile"] = "tools-design-v1"
+        ts["public_structure_mode"] = mode
+        ts["public_policy_version"] = policy_version
+        ts["agent_image"] = "bio-agent:v2"
+        ts_p.write_text(json.dumps(ts), encoding="utf-8")
+
+    # 3. Valid single-chain target_only_cif under policy v6 succeeds
+    good_cif = _minimal_target_cif("target", ("A",))
+    good_sha = hashlib.sha256(good_cif.encode("utf-8")).hexdigest()
+    s_good = tmp_path / "s_cif_good"
+    _make_design_task(s_good, "M0972", cif_text=good_cif, cif_sha=good_sha, target_chains=["A"])
+    ok_case = import_bio_harbor_task(s_good, "M0972", tmp_path / "o_cif_good", assets_root=assets_root, models_root=models_root)
+    assert (ok_case / "public" / "target.cif").is_file()
+
+    # 4. Extra binder chain rejected
+    s_extra = tmp_path / "s_cif_extra"
+    _make_design_task(s_extra, "M0973", cif_text=_minimal_target_cif("complex", ("A", "B")), target_chains=["A"])
+    with pytest.raises(ValueError, match="chain mismatch"):
+        import_bio_harbor_task(s_extra, "M0973", tmp_path / "o_cif_extra", assets_root=assets_root, models_root=models_root)
+
+    # 5. target_cif_sha256 mismatch rejected
+    s_sha = tmp_path / "s_cif_sha"
+    _make_design_task(s_sha, "M0974", cif_text=good_cif, cif_sha="0" * 64, target_chains=["A"])
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        import_bio_harbor_task(s_sha, "M0974", tmp_path / "o_cif_sha", assets_root=assets_root, models_root=models_root)
+
+    # 6. Forbidden metadata tags rejected
+    for idx, tag in enumerate(
+        ("_entity_poly.pdbx_seq_one_letter_code_can", "_struct_ref_seq.", "pdbx_binder", "baseline_sequence"),
+        start=1,
+    ):
+        s_tag = tmp_path / f"s_cif_tag_{idx}"
+        bad_cif = good_cif + f"# {tag} LEAK\n"
+        _make_design_task(s_tag, f"M098{idx}", cif_text=bad_cif, target_chains=["A"])
+        with pytest.raises(ValueError, match="prohibited metadata tag"):
+            import_bio_harbor_task(s_tag, f"M098{idx}", tmp_path / f"o_cif_tag_{idx}", assets_root=assets_root, models_root=models_root)
+
+    # 7. Legacy public_structure_mode='target_cif' rejected under public_policy_version=6
+    s_legacy = tmp_path / "s_cif_legacy"
+    _make_design_task(s_legacy, "M0975", cif_text=good_cif, mode="target_cif", policy_version=6, target_chains=["A"])
+    with pytest.raises(ValueError, match="target_only_cif"):
+        import_bio_harbor_task(s_legacy, "M0975", tmp_path / "o_cif_legacy", assets_root=assets_root, models_root=models_root)
+
+
+def test_m4_profile_by_split_manifests_and_strict_current_only(tmp_path: Path) -> None:
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "demo_m4").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    suite_root = tmp_path / "m4_suite"
+    cif_text = _minimal_target_cif()
+
+    def _add_task(fam_dir: str, tid: str, fam: str, grp: str, split: str, profile: str, mode: str, *, quarantined: bool = False) -> None:
+        asset_rel = "absolut/1N8Z_C" if fam == "A" else "struct/demo_m4"
+        extra: dict[str, Any] = {
+            "tool_profile": profile,
+            "public_structure_mode": mode,
+            "public_policy_version": 6,
+        }
+        if quarantined:
+            extra["scientific_status"] = "quarantined"
+        if profile == "tools-design-v1":
+            extra["agent_image"] = "bio-agent:v2"
+        _write_v8_task(
+            suite_root / fam_dir,
+            task_id=tid,
+            family=fam,
+            target_group_id=grp,
+            split=split,
+            asset_relpath=asset_rel,
+            task_spec_extra=extra,
+        )
+        tdir = suite_root / fam_dir / "tasks" / tid
+        if mode == "sequence_only":
+            ag = tdir / "environment" / "payload" / "antigen.pdb"
+            if ag.exists():
+                ag.unlink()
+        if profile == "tools-design-v1":
+            (tdir / "environment" / "payload" / "target.cif").write_text(cif_text, encoding="utf-8")
+            ps_p = tdir / "environment" / "payload" / "public_spec.json"
+            ps = json.loads(ps_p.read_text(encoding="utf-8"))
+            ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
+            ps["public_structure_mode"] = mode
+            ps["tool_profile"] = profile
+            ps_p.write_text(json.dumps(ps), encoding="utf-8")
+
+    _add_task("absolut", "A0961", "A", "g_a_tr", "train", "tools-a-v1-base", "sequence_only")
+    _add_task("absolut", "A0962", "A", "g_a_ev", "eval", "tools-a-v1-base", "sequence_only")
+    _add_task("minibinder", "M0961", "M", "g_m_tr", "train", "tools-design-v1", "target_only_cif")
+    _add_task("vhh", "V0961", "V", "g_v_ev", "eval", "tools-design-v1", "target_only_cif")
+    _add_task("minibinder", "M0962", "M", "g_m_q", "train", "tools-design-v1", "target_only_cif", quarantined=True)
+
+    out_dir = tmp_path / "m4_out"
+    stale_dir = out_dir / "Z9999"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "case.yaml").write_text(
+        "case_id: z9999\nmetadata:\n  task_id: Z9999\n  task_family: A\n  split: train\n  tool_profile: tools-a-v1-base\n",
+        encoding="utf-8",
+    )
+
+    import_bio_harbor_suite(
+        suite_root,
+        out_dir,
+        assets_root=assets_root,
+        models_root=models_root,
+        include_quarantined=True,
+        write_manifests=True,
+    )
+
+    def _read_names(fname: str) -> list[str]:
+        raw = (out_dir / fname).read_text(encoding="utf-8").splitlines()
+        return [Path(line).parent.name for line in raw if line.strip()]
+
+    # Unfiltered import uses strict_current_only=True so stale Z9999 is excluded from all manifests.
+    assert "Z9999" not in _read_names("all_cases.txt")
+    assert _read_names("all_cases.txt") == ["A0961", "A0962", "M0961", "M0962", "V0961"]
+    assert _read_names("train_base_cases.txt") == ["A0961"]
+    assert _read_names("eval_base_cases.txt") == ["A0962"]
+    assert _read_names("train_design_cases.txt") == ["M0961"]
+    assert _read_names("eval_design_cases.txt") == ["V0961"]
+    # Quarantined M0962 is excluded from all 4 profile-by-split manifests.
+    for mf in ("train_base_cases.txt", "eval_base_cases.txt", "train_design_cases.txt", "eval_design_cases.txt"):
+        assert "M0962" not in _read_names(mf)
+        assert "Z9999" not in _read_names(mf)
+
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["profile_splits"] == {
+        "train_base": 1,
+        "eval_base": 1,
+        "train_design": 1,
+        "eval_design": 1,
+    }
+    for key in ("train_base", "eval_base", "train_design", "eval_design"):
+        assert manifest["manifests"][key].endswith(f"{key}_cases.txt")
+
+    # Filtered import (split='train') sets strict_current_only=False so existing eval cases remain listed.
+    import_bio_harbor_suite(
+        suite_root,
+        out_dir,
+        assets_root=assets_root,
+        models_root=models_root,
+        split="train",
+        write_manifests=True,
+    )
+    assert _read_names("eval_base_cases.txt") == ["A0962"]
+    assert _read_names("eval_design_cases.txt") == ["V0961"]
+
+
+def test_m5_tools_design_v1_requires_gateway_url_and_token() -> None:
+    from ldm_rl.sandbox.config import assert_provider_allows_case
+    from ldm_rl.sandbox.docker import DockerSandbox
+
+    design_case = {"metadata": {"tool_profile": "tools-design-v1", "task_family": "M"}}
+    base_case = {"metadata": {"tool_profile": "tools-a-v1-base", "task_family": "A"}}
+
+    # Missing both URL and token
+    with pytest.raises(ValueError) as exc_both:
+        assert_provider_allows_case(DockerSandbox(), design_case, provider_name="empty")
+    assert "BIO_TOOL_GATEWAY_URL" in str(exc_both.value)
+    assert "BIO_TOOL_GATEWAY_TOKEN" in str(exc_both.value)
+
+    # Missing token only
+    only_url = DockerSandbox(env={"BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:18888"})
+    with pytest.raises(ValueError, match="BIO_TOOL_GATEWAY_TOKEN"):
+        assert_provider_allows_case(only_url, design_case, provider_name="only_url")
+
+    # Missing URL only
+    only_tok = DockerSandbox(env={"BIO_TOOL_GATEWAY_TOKEN": "tok-123"})
+    with pytest.raises(ValueError, match="BIO_TOOL_GATEWAY_URL"):
+        assert_provider_allows_case(only_tok, design_case, provider_name="only_tok")
+
+    # Blank/whitespace values rejected
+    blank_tok = DockerSandbox(env={"BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:18888", "BIO_TOOL_GATEWAY_TOKEN": "   "})
+    with pytest.raises(ValueError, match="BIO_TOOL_GATEWAY_TOKEN"):
+        assert_provider_allows_case(blank_tok, design_case, provider_name="blank_tok")
+    blank_url = DockerSandbox(env={"BIO_TOOL_GATEWAY_URL": "   ", "BIO_TOOL_GATEWAY_TOKEN": "tok-123"})
+    with pytest.raises(ValueError, match="BIO_TOOL_GATEWAY_URL"):
+        assert_provider_allows_case(blank_url, design_case, provider_name="blank_url")
+
+    # Valid design provider passes design case and rejects base case
+    full_design = DockerSandbox(env={"BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:18888", "BIO_TOOL_GATEWAY_TOKEN": "tok-123"})
+    assert_provider_allows_case(full_design, design_case, provider_name="full_design")
+    with pytest.raises(ValueError, match="tools-design-v1"):
+        assert_provider_allows_case(full_design, base_case, provider_name="full_design")
+
+
+def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
+    import hashlib
+    import shutil
+    from ldm_rl.cases.bio_harbor.importer import _prepare_and_stage_task
+
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (assets_root / "struct" / "t_disc").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+    out_dir = tmp_path / "out"
+
+    # Base profile (A family) under v6 must reject 'bio-tool' in materialized public/task.md.
+    suite_base = tmp_path / "suite_base"
+    _write_v8_task(
+        suite_base,
+        task_id="A0970",
+        family="A",
+        target_group_id="grp_a970",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"public_policy_version": 6, "tool_profile": "tools-a-v1-base"},
+        public_spec_override={
+            "task_id": "A0970",
+            "task_family": "A",
+            "target_group_id": "grp_a970",
+            "split": "train",
+            "public_policy_version": 6,
+            "public_structure_mode": "sequence_only",
+            "public_files": ["check_submission.py", "public_spec.json"],
+        },
+    )
+    inst_base = suite_base / "tasks" / "A0970" / "instruction.md"
+    inst_base.write_text("# Task\nUse bio-tool health.\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="must not disclose 'bio-tool'"):
+        _prepare_and_stage_task(
+            suite_base,
+            "A0970",
+            out_dir,
+            assets_root=assets_root,
+            models_root=models_root,
+            skip_split_check=True,
+        )
+
+    # Design profile under v6 allows neutral 'bio-tool' CLI text but rejects internal terms.
+    suite_design = tmp_path / "suite_design"
+    cif_text = _minimal_target_cif("disc")
+    cif_sha = hashlib.sha256(cif_text.encode("utf-8")).hexdigest()
+    _write_v8_task(
+        suite_design,
+        task_id="M0970",
+        family="M",
+        target_group_id="grp_m970",
+        split="train",
+        asset_relpath="struct/t_disc",
+        task_spec_extra={
+            "public_policy_version": 6,
+            "tool_profile": "tools-design-v1",
+            "public_structure_mode": "target_only_cif",
+        },
+        public_spec_override={
+            "task_id": "M0970",
+            "task_family": "M",
+            "target_group_id": "grp_m970",
+            "split": "train",
+            "public_policy_version": 6,
+            "public_structure_mode": "target_only_cif",
+            "public_files": ["check_submission.py", "public_spec.json", "target.cif", "target.fasta"],
+            "reference_structure": {
+                "file": "target.cif",
+                "chains": ["A"],
+                "target_cif_sha256": cif_sha,
+            },
+        },
+    )
+    (suite_design / "tasks" / "M0970" / "environment" / "payload" / "target.cif").write_text(
+        cif_text, encoding="utf-8"
+    )
+    (suite_design / "tasks" / "M0970" / "environment" / "payload" / "target.fasta").write_text(
+        ">target\nAAAA\n", encoding="utf-8"
+    )
+    inst_design = suite_design / "tasks" / "M0970" / "instruction.md"
+    inst_design.write_text("# Task\nUse bio-tool health.\n", encoding="utf-8")
+    stage_dir, _ = _prepare_and_stage_task(
+        suite_design,
+        "M0970",
+        out_dir,
+        assets_root=assets_root,
+        models_root=models_root,
+        skip_split_check=True,
+    )
+    shutil.rmtree(stage_dir, ignore_errors=True)
+
+    for term in ("tools-design-v1", "bio-agent:v2", "no-network", "allowlist", "anarci", "hmmer", "ESMFold2", "ipSAE", "verifier"):
+        inst_design.write_text(f"# Task\nLeak: {term}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="forbidden v6 disclosure term"):
+            _prepare_and_stage_task(
+                suite_design,
+                "M0970",
+                out_dir,
+                assets_root=assets_root,
+                models_root=models_root,
+                skip_split_check=True,
+            )

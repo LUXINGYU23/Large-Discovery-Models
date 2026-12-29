@@ -1,173 +1,246 @@
-# Bio-Harbor Suite Rollout Runbook
+# Bio-Harbor Suite Rollout Runbook (Zero-External-Repo Handoff)
 
-Bio-Harbor suites are imported into standard LDM-RL `discovery_bench` case
-directories via `ldm_rl.cases.bio_harbor.importer`. No Bio-Harbor-specific
-logic lives in the core scheduler, CLI, evaluator, or warm-scorer code paths;
-GPU-resident structure verifiers use the generic `scorers.resident` pool.
+This runbook takes a fresh operator from **zero to full 1,008-task Bio-Harbor rollout** using **only**:
+1. This `ldm-rl` repository;
+2. The private Hugging Face dataset **`Zhouhc/bio-harbor-eval`** (`v8.1.0` sanitized suite + `runtime/v8.1.0/` operator bundle);
+3. Public upstream sources (PyTorch/Debian/npm, `biohub/ESMFold2`, `files.ipd.uw.edu`, `dauparas/ProteinMPNN`, Absolut! archives).
 
-## 1. Build the Agent Image
+> **No external `bio-harbor-eval` GitHub repository is required.**
+>
+> **Trust-boundary honesty note**: The `bio-verifier-absolut:v1` and `bio-verifier-struct:v1` images and `runtime/v8.1.0/scorer_specs_v8.1.0.tar.zst` are **trusted-operator** artifacts (they do not hide verifier logic from the operator). Isolation strictly protects the **untrusted Agent** trust domain: separate containers, `network_mode = "no-network"` on verifiers, read-only mounts, and zero private reference sequences anywhere in the HF suite or runtime tools.
 
-Ensure the base image (`bio-agent:v1` for base tasks, or `bio-agent:v2` for
-`tools-design-v1`) is already present locally on the Docker host. Then build the
-matching `ldmrl-bio-agent` image (override `DEBIAN_MIRROR` / `NPM_REGISTRY` if
-your environment uses mirrors):
+---
+
+## 0. Host Prerequisites
+
+- Linux (x86_64) with NVIDIA GPU(s) (driver supporting CUDA 12.6+ / 13.0 for local inference & `ESMFold2` / `RFD3`).
+- Tools installed on host: `docker` (with Compose v2 + NVIDIA Container Toolkit), `zstd`, `python3` (`>= 3.12`), `uv`, `node` (`>= 22`), `npm`, and `hf` CLI (`huggingface_hub`).
+- Disk & RAM guidance (observed on H20):
+  - Shared Docker images (5 source + 2 derived): **~20–25 GiB**;
+  - `ESMFold2` weights + `design` weights (`rfd3.ckpt` `2.69 GB` + `proteinmpnn` `13 MB`): **~12–15 GiB**;
+  - `bio-assets/struct` (`280` targets): **~1 GiB**;
+  - `bio-assets/absolut` caches: **multi-GB** depending on antigens (large antigen `1N8Z_C` is `2.3 GB` and peaks at `5.06 GiB` RSS — give Absolut! verifier containers `>= 8 GiB` RAM).
+- **Large downloads**: Never route multi-GB weights, wheels, APT, or Docker layers through a metered proxy; use direct or domestic mirrors (`HF_ENDPOINT`, `DEBIAN_MIRROR`, `NPM_REGISTRY`).
+
+Install host Python & Pi normalizer dependencies from `rl/`:
 
 ```bash
-# Base profile (tools-a-v1-base)
+uv sync # or install rl + ldm_tts into your Python 3.12 venv
+(cd tools/pi_normalize && npm ci)
+```
+
+---
+
+## 1. Download & Authenticate `runtime/v8.1.0/` from Hugging Face
+
+Authenticate with standard HF tooling (never paste tokens into commands or logs):
+
+```bash
+hf auth login
+# Or: export HF_TOKEN_PATH="$HOME/.config/ldm-rl/hf_token"
+```
+
+Pin the **immutable 40-hex commit SHA** published in the release notice for both runtime and suite downloads:
+
+```bash
+export BIO_HF_REV="<40-hex-commit-sha-from-release-notice>"
+export BIO_RUNTIME_CACHE="$HOME/bio-handoff/runtime_cache"
+export BIO_ASSETS_ROOT="$HOME/bio-handoff/bio-assets"
+export BIO_MODELS_ROOT="$HOME/bio-handoff/bio-models"
+export BIO_SUITE_DIR="$HOME/bio-handoff/suite_v8_1_0"
+
+hf download Zhouhc/bio-harbor-eval \
+  --repo-type dataset \
+  --revision "$BIO_HF_REV" \
+  --include "runtime/v8.1.0/*" "runtime/v8.1.0/**" \
+  --local-dir "$BIO_RUNTIME_CACHE"
+```
+
+### Mandatory Out-of-Band Bootstrap Verification (BEFORE Execution)
+
+Verify `bootstrap_runtime.py` against the independently published SHA-256 from the release notice **before** executing it:
+
+```bash
+cd "$BIO_RUNTIME_CACHE/runtime/v8.1.0"
+echo "<EXPECTED_BOOTSTRAP_SHA256>  tools/bootstrap_runtime.py" | sha256sum -c -
+sha256sum -c SHA256SUMS
+```
+
+---
+
+## 2. Bootstrap Images, Assets, Scorer Specs & Public Models
+
+Run the authenticated standalone bootstrap script (validates exact 5-image set + `MANIFEST.json` + `SHA256SUMS` fail-closed, unpacks `struct/` and `absolut_ext_defs/` into **separate** namespaces, unpacks operator-only `scorer_specs/v8.1.0/` with `0644`/`0755` permissions for UID `65534` readability, downloads pinned `ESMFold2` and `design` weights verified against bundled SHA-256 manifests, and downloads the sanitized `v8.1.0` suite at the **same** `--hf-revision`):
+
+```bash
+python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/bootstrap_runtime.py" \
+  --bundle-dir "$BIO_RUNTIME_CACHE/runtime/v8.1.0" \
+  --hf-revision "$BIO_HF_REV" \
+  --assets-root "$BIO_ASSETS_ROOT" \
+  --models-root "$BIO_MODELS_ROOT" \
+  --with-esmfold2 \
+  --with-design-models \
+  --suite-out "$BIO_SUITE_DIR"
+```
+
+Note:
+- `absolut_ext_defs` unpacks to **`${BIO_ASSETS_ROOT}/absolut_ext_defs/`** (definition-only `EXT_*` inputs, never colliding with completed caches in `${BIO_ASSETS_ROOT}/absolut/`).
+- `scorer_specs` unpacks to **`${BIO_ASSETS_ROOT}/scorer_specs/v8.1.0/`** (operator-only; never mounted into Agent sandboxes).
+
+### Stage Family `A` `Absolut!` Scoring Caches
+
+The runtime bundle ships `464` `EXT_*` definitions rather than multi-GB lattice `.txt` caches. Stage single targets for smoke tests or batch-initialize the full set:
+
+```bash
+# Single built-in target (quick smoke, e.g., PD-1 5GGR_Y_FuC_5.25 ~370 MB)
+python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
+  5GGR_Y_FuC_5.25 --out "$BIO_ASSETS_ROOT"
+
+# Batch built-in (92 targets from Absolut! public archive; may need --base-url mirror if upstream returns 503)
+python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
+  --all-builtin --out "$BIO_ASSETS_ROOT" --workers 4
+
+# Batch external EXT_* (464 targets computed locally offline from absolut_ext_defs/)
+python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
+  --all-ext --defs-dir "$BIO_ASSETS_ROOT/absolut_ext_defs" \
+  --out "$BIO_ASSETS_ROOT" --workers 4
+```
+
+---
+
+## 3. Build Derived `ldmrl-bio-agent` Images
+
+Build both derived Agent images (injecting Pi `0.85.1`; verifies zero `/opt/bench`, `/opt/absolut`, `/assets`, `/models` exist inside):
+
+```bash
+# Base profile (tools-a-v1-base / Family A)
 rl/scripts/build_bio_harbor_agent_image.sh
 
-# Design profile (tools-design-v1): verifies bio-tool and anarci are present
+# Design profile (tools-design-v1 / Families M & V: checks bio-tool and anarci)
 BASE_IMAGE=bio-agent:v2 IMAGE_TAG=ldmrl-bio-agent:v2 REQUIRE_DESIGN_TOOLS=1 \
   rl/scripts/build_bio_harbor_agent_image.sh
 ```
 
-The script verifies `pi --version` is `0.85.1`, checks design-tool clients when
-`REQUIRE_DESIGN_TOOLS=1` (auto-enabled for `*:v2` / `*design*`), and confirms
-no verifier or asset directories (`/opt/bench`, `/opt/absolut`, `/assets`,
-`/models`) exist in the agent image.
+*(Pass `DEBIAN_MIRROR=... NPM_REGISTRY=...` if building behind domestic mirrors.)*
 
-## 2. Materialize a Suite
+---
 
-Convert a Bio-Harbor suite directory into LDM-RL case directories and split
-manifest files (`all_cases.txt`, `train_cases.txt`, `eval_cases.txt`). Omit
-`--agent-image` for mixed suites so each task keeps its declared image
-(`bio-agent:v1` vs `bio-agent:v2`) and map logical names via `sandbox.images`:
+## 4. Import the `1,008`-Task Suite & Partition Primary Manifests
+
+Import the sanitized HF suite using the operator-only `--scorer-specs-dir` (verifies suite `SHA256SUMS`, `target_only_cif` coordinate purity, and cross-checks `task_spec.json` consistency; writes `case/verifier/task_spec.json` with `0644` permissions so UID `65534` local Docker verifiers can read it):
 
 ```bash
+export BIO_CASES_DIR="$HOME/bio-handoff/ldm_cases_v8_1_0"
+
 python3 -m ldm_rl.cases.bio_harbor.importer \
-  --suite /path/to/bio-harbor-suite \
-  --out /path/to/ldm-rl-cases \
-  --assets-root /path/to/bio-assets \
-  --models-root /path/to/models \
+  --suite "$BIO_SUITE_DIR" \
+  --scorer-specs-dir "$BIO_ASSETS_ROOT/scorer_specs/v8.1.0" \
+  --out "$BIO_CASES_DIR" \
+  --assets-root "$BIO_ASSETS_ROOT" \
+  --models-root "$BIO_MODELS_ROOT" \
+  --require-checksums \
   --write-manifests
 ```
 
-Export `LDM_CASES_DIRS=/path/to/ldm-rl-cases` if you want `--case` / `--cases`
-to resolve case IDs directly.
+The importer generates **4 clean primary manifests** strictly from the current invocation and automatically excluding the `11` diagnostic quarantined tasks (`997` primary total; each line is already an absolute path to `case.yaml`):
 
-If a suite mixes `tools-a-v1-base` and `tools-design-v1` tasks, filter
-`train_cases.txt` into separate per-profile manifests before launching each
-deployment (since `assert_provider_allows_case` enforces strict per-profile
-provider isolation in both directions):
+| Manifest | Profile | Count |
+|---|---|---:|
+| `train_base_cases.txt` | `tools-a-v1-base` (`A`) | `264` |
+| `eval_base_cases.txt` | `tools-a-v1-base` (`A`) | `292` |
+| `train_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `217` |
+| `eval_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `224` |
 
-```bash
-python3 -c '
-import pathlib, yaml
-cases_dir = pathlib.Path("/path/to/ldm-rl-cases")
-for target_prof, out_name in [("tools-a-v1-base", "train_base.txt"), ("tools-design-v1", "train_design.txt")]:
-    ids = []
-    for cid in (cases_dir / "train_cases.txt").read_text().splitlines():
-        cid = cid.strip()
-        if cid and (yaml.safe_load((cases_dir / cid / "case.yaml").read_text()).get("metadata") or {}).get("tool_profile") == target_prof:
-            ids.append(cid)
-    (cases_dir / out_name).write_text("\n".join(ids) + ("\n" if ids else ""))
-'
-```
+*(Agent runtime episodes also receive normal runner-generated context files such as `state.json` and `history.json` in their workspace alongside the benchmark payload.)*
 
-## 3. Local Docker + Multi-GPU Resident Scorer Rollout
+---
 
-Create an isolated `--internal` Docker network (no public internet egress) for
-the model gateway when running `SandboxEpisodeRunner`, copy
-`rl/config/deploy.bio_harbor.example.yaml` outside the repository, and replace
-all placeholder paths, `<INTERNAL_BRIDGE_GW_IP>`, `access_token_file`,
-`expected_image_id`, and idle GPU IDs under `scorers.resident`. Start the
-gateway first (see [gateway.md](gateway.md)):
+## 5. Network Isolation, `tool_gateway.py` & Preflight Verification
 
-```bash
-docker network create --internal ldm-bio-net
-docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-net
-python -m ldm_rl.gateway --deploy /path/to/deploy.bio_harbor.yaml
-```
+### Network Boundaries (Profile-Specific)
+- **Harbor native Agent profiles**: `tools-a-v1-base` runs strictly offline (`network_mode = "no-network"`); `tools-design-v1` uses an internal allowlist strictly scoped to the design tool gateway.
+- **Harbor / LDM-RL verifiers**: Always isolated (`network_mode = "no-network"`, UID `65534:65534`, read-only mounts).
+- **LDM-RL `SandboxEpisodeRunner`**: Connects to the model gateway from inside the sandbox, so attach base sandboxes to an isolated `--internal` Docker network (`ldm-bio-base-net`, zero public egress). Host-sidecar TTS for `tools-a-v1-base` may keep `DockerSandbox(network="none")`.
+- **Note on adapter-specific validation**: `rl/src/ldm_rl/sandbox/config.py` includes explicit `tools-design-v1` checks ensuring both `BIO_TOOL_GATEWAY_URL` and `BIO_TOOL_GATEWAY_TOKEN` are present on design providers and absent from base providers and scorers.
 
-Then launch the rollout:
-
-```bash
-python -m ldm_rl.cli pipeline \
-  --deploy /path/to/deploy.bio_harbor.yaml \
-  --cases-file /path/to/ldm-rl-cases/train_cases.txt \
-  --sampling sequential \
-  --teacher <provider/model> \
-  --student <provider/model> \
-  --reward all \
-  --m 2 --student-rounds 1 --scorer-parallel 2 \
-  --through-stage reward
-```
-
-CPU verifiers (`bio-verifier-absolut:v1`) run via `local_docker`, while
-`bio-verifier-struct:v1` jobs route automatically to the persistent GPU worker
-pool configured under `scorers.resident`.
-
-### Network Isolation & `tools-design-v1`
-
-By default, `DockerSandbox` runs with `network: none` (kernel-level offline, no
-public internet egress). Host-sidecar TTS (`ProcessTransport` /
-`DockerTransport` Unix socket relay) for `tools-a-v1-base` can remain on
-`network: none`. `SandboxEpisodeRunner` calls the model gateway from inside the
-container and fails fast if configured with `network: none`, so attach it to an
-`--internal` Docker network (`ldm-bio-net`).
-
-When running `tools-design-v1` (`bio-tools-design:v1` with `RFD3` +
-`ProteinMPNN` + `SolubleMPNN`), keep public internet blocked by attaching the
-tool gateway and **only** the `tools-design-v1` agent provider to a dedicated
-`--internal` Docker network (`ldm-bio-tools-net`):
+Create the isolated `--internal` network and start `tool_gateway.py` (mandatory non-empty `BIO_TOOL_GATEWAY_TOKEN` via environment variable — `--auth-token` CLI argv is rejected):
 
 ```bash
 docker network create --internal ldm-bio-tools-net
 GW_IP=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-tools-net)
-# Bind tool_gateway.py strictly to $GW_IP (with --agent-hide-metrics and a token file)
+
+umask 077
+python3 -c "import secrets; print(secrets.token_hex(24))" > /dev/shm/bio-tool-gw-token
+python3 -c "import secrets; print(secrets.token_hex(24))" > /dev/shm/ldmrl-base-gw-token
+python3 -c "import secrets; print(secrets.token_hex(24))" > /dev/shm/ldmrl-design-gw-token
+
+BIO_TOOL_GATEWAY_TOKEN="$(cat /dev/shm/bio-tool-gw-token)" \
+nohup python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/tool_gateway.py" \
+  --host "$GW_IP" --port 18890 \
+  --gpus 0 \
+  --models-dir "$BIO_MODELS_ROOT/design" \
+  --pool-sizes rfd3=1,proteinmpnn=1,solublempnn=1 \
+  --agent-hide-metrics \
+  > /tmp/bio_tool_gateway.log 2>&1 < /dev/null &
 ```
 
-Configure a **separate** deploy config and provider (e.g. `docker_design`) with
-`allowed_tool_profiles: [tools-design-v1]`, `network: ldm-bio-tools-net`,
-`env.BIO_TOOL_GATEWAY_URL: "http://<GW_IP>:<PORT>"`, and
-`env_from_file.BIO_TOOL_GATEWAY_TOKEN: <token_file>`. When running
-`SandboxEpisodeRunner` with `tools-design-v1`, bind **both** the model gateway
-and `tool_gateway.py` to that same `--internal` network (host-sidecar TTS uses
-a Unix socket relay for the model gateway and only needs `tool_gateway.py` on
-`ldm-bio-tools-net`). Run `tools-a-v1-base` and `tools-design-v1` case lists as
-separate deployments — `assert_provider_allows_case` enforces both directions
-(base providers reject `tools-design-v1`, design providers reject untagged or
-base cases, and scorers pass `load_env=False`).
-
-Provider env vars are stored inside `/ldm/guest_env.json` (`0600 root:root`) and
-merged at exec time by an isolated `python3 -I -S` loader from `/` before
-dropping privileges — they never enter `docker run` argv, container
-`Config.Env`, `docker exec` argv, `sandbox_env.json`, or Pi Harness
-`alignment.guestEnv` (keeping `initializationSha256` stable across port/token
-rotation on resume).
-
-> **Compatibility & trust-boundary notes**
-> - **Pre-fix Pi manifests**: Campaigns initialized by older commits that baked
->   `BIO_TOOL_GATEWAY_URL` (or secrets) into `alignment.guestEnv` inside
->   `harness/main/manifest.json` must be started in a fresh `run_dir` rather than
->   weakening Pi Harness identity verification. Legacy `sandbox_env.json` and
->   `run.json` artifacts are automatically scrubbed before every campaign
->   publication (`sync()` and scheduler terminal `publish()`).
-> - **Model gateway access token**: In upstream `ldm_rl.gateway.server`, route
->   inference and route administration currently share `access_token_file`. Keep
->   the gateway bound strictly to an isolated `--internal` network and rotate
->   the ephemeral token per run until inference/admin tokens are split upstream.
-
-After any interrupted run or `SIGTERM`, reap any remaining sandboxes with (works
-even after ephemeral token files are removed):
+### Run One-Command Preflight Check
 
 ```bash
-python -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.yaml
+BIO_TOOL_GATEWAY_TOKEN="$(cat /dev/shm/bio-tool-gw-token)" \
+python3 rl/scripts/check_bio_harbor_env.py \
+  --profile all \
+  --deploy /path/to/deploy.bio_harbor.design.yaml \
+  --assets-root "$BIO_ASSETS_ROOT" \
+  --models-root "$BIO_MODELS_ROOT" \
+  --scorer-specs-dir "$BIO_ASSETS_ROOT/scorer_specs/v8.1.0" \
+  --runtime-manifest "$BIO_RUNTIME_CACHE/runtime/v8.1.0/MANIFEST.json" \
+  --check-network ldm-bio-tools-net \
+  --tool-gateway-url "http://$GW_IP:18890"
 ```
 
-## 4. Hybrid Cloud Agent + Local GPU Scorer Rollout
+---
 
-To run unprivileged agent episodes in cloud sandboxes (e.g., `delta_sandbox`)
-while keeping large read-only asset/model mounts local on GPU hosts:
+## 6. Configure Providers & Launch Separate Base / Design Rollouts
 
-1. Push `ldmrl-bio-agent:v1` to your cloud sandbox registry (see
-   [cloud.md](cloud.md) and `rl/scripts/push_registry.py`).
-2. Configure `storage` with S3/OSS credentials (see [oss.md](oss.md)) and an
-   exposed token-protected `gateway.url` (see [gateway.md](gateway.md)).
-3. Route task kinds with `scheduler.backend.type: composite`:
-   - `episode`: `delta_sandbox` using `execution: {episode: sandbox, scorer: local_docker}` and mapping `ldmrl-bio-agent:v1` under `sandbox.images.cloud`.
-   - `close` / `advance`: `local_docker` with `scorers.resident` configured for your GPU verifier image(s) and local read-only `mounts`.
-4. Avoid `sandbox.scorer_pool.mode: warm_http` for suites with multi-GB
-   read-only asset directory mounts; `warm_http` fails fast before base64
-   encoding or ephemeral upload when a read-only directory exceeds
-   `max_body_bytes`.
+Copy the runnable templates outside the repository and replace placeholders:
+- `rl/config/providers.example.yaml` (includes the verified local SGLang `Qwen4-35B-A3B-FP8` `openai-completions` entry alongside cloud API templates).
+- `rl/config/deploy.bio_harbor.base.example.yaml` (`tools-a-v1-base` / Family `A`).
+- `rl/config/deploy.bio_harbor.design.example.yaml` (`tools-design-v1` / Families `M` & `V`).
+
+Start one `ldm_rl.gateway` per deployment (fails closed if `access_token_file` is missing; mints per-route inference `route_token` separate from admin `/_routes`, `/_status`, `/_providers/{provider}/resume`, `/metrics`):
+
+```bash
+python3 -m ldm_rl.gateway --deploy /path/to/deploy.bio_harbor.base.yaml &
+python3 -m ldm_rl.gateway --deploy /path/to/deploy.bio_harbor.design.yaml &
+```
+
+Launch base (`A`) and design (`M`/`V`) rollouts against their separate manifests:
+
+```bash
+# Family A (base)
+python3 -m ldm_rl.cli pipeline \
+  --deploy /path/to/deploy.bio_harbor.base.yaml \
+  --cases-file "$BIO_CASES_DIR/train_base_cases.txt" \
+  --sampling sequential \
+  --teacher local-sglang/Qwen4-35B-A3B-FP8 \
+  --student local-sglang/Qwen4-35B-A3B-FP8 \
+  --reward all --m 2 --student-rounds 1 --scorer-parallel 2 \
+  --through-stage reward
+
+# Families M & V (tools-design-v1)
+python3 -m ldm_rl.cli pipeline \
+  --deploy /path/to/deploy.bio_harbor.design.yaml \
+  --cases-file "$BIO_CASES_DIR/train_design_cases.txt" \
+  --sampling sequential \
+  --teacher local-sglang/Qwen4-35B-A3B-FP8 \
+  --student local-sglang/Qwen4-35B-A3B-FP8 \
+  --reward all --m 2 --student-rounds 1 --scorer-parallel 2 \
+  --through-stage reward
+```
+
+Reap any leftover sandboxes after interruption:
+
+```bash
+python3 -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.design.yaml
+```

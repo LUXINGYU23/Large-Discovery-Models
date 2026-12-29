@@ -1,0 +1,52 @@
+# Runnable example deploy config for Bio-Harbor base profile (tools-a-v1-base / Family A).
+# Copy outside the repository and replace all placeholders before running.
+# Do NOT mix tools-design-v1 tasks onto this deployment (use deploy.bio_harbor.design.example.yaml).
+#
+# Network policy notes:
+# - Harbor's native base profile runs strictly offline (network_mode = "no-network").
+# - For host-sidecar TTS (ProcessTransport), DockerSandbox can stay strictly offline (`network: none`).
+# - For SandboxEpisodeRunner, attach ONLY to an isolated --internal Docker network (zero public egress)
+#   and bind the model gateway to that bridge gateway IP:
+#     docker network create --internal ldm-bio-base-net
+#     docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-base-net
+
+data_root: /path/to/ldm-rl/runs/bio_base
+providers: /path/to/providers.yaml
+storage: {backend: local}
+database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
+gateway:
+  listen: "<INTERNAL_BRIDGE_GW_IP>:8910"
+  url: "http://<INTERNAL_BRIDGE_GW_IP>:8910"
+  local_url: "http://<INTERNAL_BRIDGE_GW_IP>:8910"
+  access_token_file: /dev/shm/ldmrl-base-gw-token
+  state_dir: "{data_root}/gateway"
+scheduler:
+  slots: {episode: 4, campaign: 1, scorer: 2}
+  backend:
+    type: sandbox
+    execution:
+      episode: sandbox
+      scorer: local_docker
+    profile: bio-docker-base
+    slots: {episode: 4, campaign: 1, scorer: 2}
+  duty_cycle: 1.0
+  lease_sec: 300
+  heartbeat_sec: 30
+  retry_backoff_sec: 30
+  throttle_ratio: 0.2
+sandbox:
+  default_profile: bio-docker-base
+  providers:
+    docker_base:
+      type: docker
+      network: ldm-bio-base-net
+      allowed_tool_profiles: [tools-a-v1-base]
+  profiles:
+    bio-docker-base: {provider: docker_base, cpu: 4, memory: 8Gi, gpu: 0, max_life_min: 90}
+  images:
+    docker_base:
+      bio-agent:v1: ldmrl-bio-agent:v1
+  layout: {user: ldmagent, readonly: permissions, egress: open, hide_platform_dirs: false}
+  runtime: {pi: {mode: image}}
+  scorer_pool: {mode: ephemeral}
+  standby_pool: {enabled: false}

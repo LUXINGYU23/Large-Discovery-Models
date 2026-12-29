@@ -36,3 +36,29 @@ providers:
     auth: {scheme: x-goog-api-key, key_file: /path/to/google-key}
     limits: {max_inflight: 16}
     models: {replace-with-model-id: *model}
+  # Verified local SGLang / vLLM OpenAI-compatible server example (e.g. Qwen4-35B-A3B-FP8 --tp 2).
+  # Launch with --reasoning-parser qwen4 --tool-call-parser qwen4 --mamba-ssm-dtype float32.
+  local-sglang:
+    api: openai-completions
+    base_url: http://127.0.0.1:30000/v1
+    auth: {scheme: none}
+    limits: {max_inflight: 8}
+    retry: {max: 3, base_delay_sec: 1, max_delay_sec: 15}
+    models:
+      Qwen4-35B-A3B-FP8:
+        context_window: 131072
+        max_output_tokens: 32768
+        thinking: "high"
+        reasoning_visibility: plaintext
+        capabilities: {tools: true, streaming: true, prompt_cache: auto}
+        pi:
+          reasoning: true
+          input: [text]
+          compat:
+            supportsStrictMode: true
+            supportsReasoningEffort: true
+            supportsDeveloperRole: false
+            thinkingFormat: qwen
+            maxTokensField: max_completion_tokens
+            requiresReasoningContentOnAssistantMessages: true
+          thinking_level_map: {off: none, minimal: minimal, low: low, medium: medium, high: high, xhigh: xhigh, max: max}
