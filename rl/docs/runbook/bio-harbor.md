@@ -142,13 +142,13 @@ python3 -m ldm_rl.cases.bio_harbor.importer \
   --write-manifests
 ```
 
-The importer generates **4 clean primary manifests** strictly from the current invocation and automatically excluding the `11` diagnostic quarantined tasks (`997` primary total; each line is already an absolute path to `case.yaml`):
+The importer generates **4 clean primary manifests** strictly from the current invocation and automatically excluding the `17` diagnostic quarantined tasks (`991` primary total; each line is already an absolute path to `case.yaml`):
 
 | Manifest | Profile | Count |
 |---|---|---:|
-| `train_base_cases.txt` | `tools-a-v1-base` (`A`) | `264` |
-| `eval_base_cases.txt` | `tools-a-v1-base` (`A`) | `292` |
-| `train_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `217` |
+| `train_base_cases.txt` | `tools-a-v1-base` (`A`) | `263` |
+| `eval_base_cases.txt` | `tools-a-v1-base` (`A`) | `293` |
+| `train_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `211` |
 | `eval_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `224` |
 
 *(Agent runtime episodes also receive normal runner-generated context files such as `state.json` and `history.json` in their workspace alongside the benchmark payload.)*
