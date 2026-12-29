@@ -16,7 +16,7 @@ from ldm_rl._util import read_json
 from ldm_rl.profile import PROFILE_DIR
 from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxProvider, SandboxSpec
-from ldm_rl.sandbox.config import load_sandbox_config, map_image
+from ldm_rl.sandbox.config import build_provider, load_sandbox_config, map_image
 from ldm_rl.sandbox.delta import DeltaCliSandbox
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.tts.tool_host import RemoteToolHost
@@ -25,8 +25,37 @@ from ldm_rl.tts.transport import DockerTransport, SidecarTransport
 _DELTA_LAYOUT = {"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False}
 _CONT_TEXT = ("No submission has been accepted. Address any validation errors, "
               "use the available tools as needed, and call submit_candidates with the complete result.")
-_SENSITIVE_ENV_EXACT = frozenset({"BIO_TOOL_GATEWAY_URL", "BIO_TOOL_GATEWAY_TOKEN"})
-_SENSITIVE_ENV_SUFFIXES = ("_TOKEN", "_SECRET", "_API_KEY", "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS")
+_SENSITIVE_ENV_EXACT = frozenset({
+    "BIO_TOOL_GATEWAY_URL",
+    "BIO_TOOL_GATEWAY_TOKEN",
+    "HF_TOKEN",
+    "HUGGING_FACE_HUB_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "DEEPSEEK_API_KEY",
+    "LDM_MODEL_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "OSS_ACCESS_KEY_SECRET",
+    "OSS_SECURITY_TOKEN",
+})
+_SENSITIVE_ENV_SUFFIXES = (
+    "_API_KEY",
+    "_ACCESS_KEY",
+    "_SECRET_KEY",
+    "_SECRET",
+    "_PASSWORD",
+    "_PASSWD",
+    "_CREDENTIAL",
+    "_CREDENTIALS",
+    "_GATEWAY_TOKEN",
+    "_AUTH_TOKEN",
+    "_ACCESS_TOKEN",
+    "_BEARER_TOKEN",
+    "_PRIVATE_KEY",
+)
 _abspath = lambda path: Path(os.path.abspath(os.fspath(path)))
 
 
@@ -43,6 +72,33 @@ def _sanitize_base_env(raw: dict, stripped: set[str] | frozenset[str] = ()) -> d
         for k, v in raw.items()
         if str(k) not in stripped and not _is_sensitive_or_dynamic_key(str(k))
     }
+
+
+def sanitize_campaign_artifacts(run_dir: Path, *, stripped_keys: set[str] | frozenset[str] = ()) -> None:
+    """Scrub sensitive/dynamic env entries from persisted campaign artifacts before upload.
+
+    Fails closed if an existing sandbox_env.json or run.json cannot be parsed as a JSON object.
+    """
+    env_path = run_dir / "sandbox_env.json"
+    if env_path.is_file():
+        persisted = read_json(env_path)
+        if not isinstance(persisted, dict):
+            raise ValueError(f"invalid sandbox_env.json (expected object): {env_path}")
+        clean = _sanitize_base_env(persisted, stripped_keys)
+        if clean != persisted:
+            atomic_json_write(env_path, clean)
+    meta_path = run_dir / "run.json"
+    if meta_path.is_file():
+        meta = read_json(meta_path)
+        if not isinstance(meta, dict):
+            raise ValueError(f"invalid run.json (expected object): {meta_path}")
+        alignment = meta.get("alignment")
+        if isinstance(alignment, dict) and isinstance(alignment.get("guestEnv"), dict):
+            raw_guest = alignment["guestEnv"]
+            clean_guest = _sanitize_base_env(raw_guest, stripped_keys)
+            if clean_guest != raw_guest:
+                meta = {**meta, "alignment": {**alignment, "guestEnv": clean_guest}}
+                atomic_json_write(meta_path, meta)
 
 
 class _ManagedHarnessClient:
@@ -205,7 +261,15 @@ class TeacherPi:
         assert self.sandbox_provider is not None and self.sandbox_profile is not None and self.sandbox_layout is not None and self.sandbox_image is not None
         spec_for = lambda pid: SandboxSpec.from_profile(self.sandbox_profile, self.sandbox_image, min_life_min=(wall + 600) / 60,
                                                         key=f"tts-{self.run_dir.name}-{root.name}-{pid}-{uuid.uuid4().hex[:8]}")
+        provs = load_sandbox_config(self.deploy).get("providers") or {}
+        if self.sandbox_provider_name and isinstance(provs, dict) and self.sandbox_provider_name in provs:
+            pname, dep = self.sandbox_provider_name, self.deploy
+            prov_factory = lambda: build_provider(pname, dep)
+        else:
+            sb_p = self.sandbox_provider
+            prov_factory = lambda: sb_p
         tool_host = RemoteToolHost(self.sandbox_provider, spec_for, self.sandbox_layout, artifact_root=root, mounts={"/workspace/inputs": inputs},
                                    owner=f"tts:{self.run_dir.name}:{root.name}", guest_env=self.alignment.get("guestEnv"), default_exec_timeout_sec=float(wall),
-                                   standby_pool=self.standby_pool, standby_provider_name=self.sandbox_provider_name, expected_opens=len(profiles))
+                                   standby_pool=self.standby_pool, standby_provider_name=self.sandbox_provider_name, expected_opens=len(profiles),
+                                   provider_factory=prov_factory)
         return _ManagedHarnessClient(HarnessClient(command, api_key=api_key, config=config, response_timeout_seconds=wall + 900, tool_handler=tool_host), tool_host)

@@ -74,8 +74,10 @@ class RemoteToolHost:
                  artifact_root: Path, mounts: dict[str, Path], owner: str = "", guest_env: dict[str, str] | None = None,
                  max_rpc_bytes: int = 32 * 1024 * 1024, default_exec_timeout_sec: float = 1800.0,
                  standby_pool: Any = None, standby_provider_name: str | None = None,
-                 expected_opens: int | None = None) -> None:
+                 expected_opens: int | None = None,
+                 provider_factory: Callable[[], SandboxProvider] | None = None) -> None:
         self.provider, self.spec_for, self.layout = provider, spec_for, dict(layout)
+        self._provider_factory = provider_factory or (lambda: self.provider)
         self.artifact_root, self.owner = Path(artifact_root).resolve(), owner
         self.mounts = {str(g): Path(h).resolve() for g, h in mounts.items()}
         self.guest_env = dict(guest_env) if guest_env is not None else None
@@ -102,7 +104,11 @@ class RemoteToolHost:
             error_record = self._redact_error_record(exc.to_dict(), meta.get("sandbox_id"))
             raise
         except Exception as exc:
-            error_record = self._redact_for_sid(str(exc) or type(exc).__name__, meta.get("sandbox_id"))
+            raw_msg = str(exc) or type(exc).__name__
+            redacted = self._redact_for_sid(raw_msg, meta.get("sandbox_id"))
+            error_record = redacted
+            if redacted != raw_msg:
+                raise RuntimeError(redacted) from None
             raise
         finally:
             if request.turn_id:
@@ -202,7 +208,7 @@ class RemoteToolHost:
                             rem_after = 0
                     sid, prov = self.standby_pool.claim(
                         self.standby_provider_name,
-                        lambda: self.provider,
+                        self._provider_factory,
                         spec,
                         remaining_after=rem_after,
                     )
@@ -288,6 +294,11 @@ class RemoteToolHost:
         if not res.timed_out and res.exit_code == SANDBOX_MISMATCH_EXIT:
             self._invalidate_hijacked(request.profile_id, session, "exec", cwd, res.stderr.decode(errors="replace").strip())
         out = res.stdout + res.stderr
+        secrets_fn = getattr(provider, "guest_secret_values", None)
+        secrets = secrets_fn() if callable(secrets_fn) else ()
+        if secrets:
+            for s in sorted({x for x in secrets if isinstance(x, str) and x}, key=len, reverse=True):
+                out = out.replace(s.encode("utf-8"), b"[REDACTED]")
         if truncated := len(out) > self.max_rpc_bytes:
             out = out[-self.max_rpc_bytes:]
         meta["exit_code"], meta["bytes_out"] = res.exit_code, len(out)
@@ -381,7 +392,8 @@ class RemoteToolHost:
             raw_cmd = request.args.get("command")
             tgt = {"command": self._redact_for_sid(raw_cmd, sid) if isinstance(raw_cmd, str) else raw_cmd}
         else:
-            tgt = {"path": request.args.get("workspace") if request.op == "open" else "/workspace" if request.op == "sync" else request.args.get("path")}
+            raw_path = request.args.get("workspace") if request.op == "open" else "/workspace" if request.op == "sync" else request.args.get("path")
+            tgt = {"path": self._redact_for_sid(raw_path, sid) if isinstance(raw_path, str) else raw_path}
         if isinstance(error, str):
             error = self._redact_for_sid(error, sid)
         elif isinstance(error, dict):

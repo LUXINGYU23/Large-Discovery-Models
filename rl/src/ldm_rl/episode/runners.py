@@ -19,7 +19,7 @@ from ldm_rl._util import read_json, write_json
 from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxError, SandboxSpec, SandboxUnknownState
 from ldm_rl.sandbox.config import assert_provider_allows_case, build_provider, load_sandbox_config, map_image, resolve_profile
-from ldm_rl.sandbox.docker import DockerSandbox
+from ldm_rl.sandbox.docker import DockerSandbox, redact_secrets
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
@@ -43,9 +43,18 @@ def _prep(snapshot: Path, case, profile: Path, gateway_host: str, data_root: Pat
     cfg = yaml.safe_load((Path(profile) / "profile.yaml").read_text(encoding="utf-8")) or {}
     return task, cfg, _DEFAULT_SKILLS if cfg.get("skills") is None else tuple(cfg["skills"])
 
+def _redact_for_provider(text: str, prov) -> str:
+    if prov is None:
+        return text
+    fn = getattr(prov, "guest_secret_values", None)
+    secrets = fn() if callable(fn) else ()
+    return redact_secrets(text, secrets) if secrets else text
+
+
 def _checked_exec(p, sid: str, cmd: str, label: str, *, timeout: int = 60):
     if (res := p.exec(sid, cmd, timeout_sec=timeout)).timed_out or res.exit_code != 0:
-        raise SandboxError(f"{label} (exit={res.exit_code}, timed_out={res.timed_out}): {res.stderr.decode(errors='replace').strip()}")
+        detail = _redact_for_provider(res.stderr.decode(errors="replace").strip(), p)
+        raise SandboxError(f"{label} (exit={res.exit_code}, timed_out={res.timed_out}): {detail}")
     return res
 
 class HarborEpisodeRunner:
@@ -187,7 +196,9 @@ class SandboxEpisodeRunner:
             env_file = gf() if callable(gf) else None
             ver = prov.exec(s_id, TaskLayout.agent_command(layout_out, "pi --version", cwd="/workspace", env=env_out, env_file=env_file), timeout_sec=60)
             if ver.timed_out or ver.exit_code != 0 or (actual := ver.stdout.decode(errors="replace").strip()) != expected_pi:
-                raise SandboxError(f"pi version mismatch: expected {expected_pi!r}, got {ver.stdout.decode(errors='replace').strip()!r} (exit={ver.exit_code}, timed_out={ver.timed_out}, stderr={ver.stderr.decode(errors='replace').strip()!r})")
+                v_out = _redact_for_provider(ver.stdout.decode(errors="replace").strip(), prov)
+                v_err = _redact_for_provider(ver.stderr.decode(errors="replace").strip(), prov)
+                raise SandboxError(f"pi version mismatch: expected {expected_pi!r}, got {v_out!r} (exit={ver.exit_code}, timed_out={ver.timed_out}, stderr={v_err!r})")
             return layout_out, env_out, actual
 
         try:
@@ -254,7 +265,8 @@ class SandboxEpisodeRunner:
             get_tree(sb_prov, sid, "/logs/agent", out / "raw/agent")
             exc_type, finished = ("AgentTimeoutError", False) if eres.timed_out else (None, True)
         except (SandboxError, FileNotFoundError, OSError) as exc:
-            exc_type, finished, failure_detail = "SandboxError", False, {"error": f"{type(exc).__name__}: {exc}"}
+            err_text = _redact_for_provider(f"{type(exc).__name__}: {exc}", sb_prov or prov_check)
+            exc_type, finished, failure_detail = "SandboxError", False, {"error": err_text}
         finally:
             if sid is not None and sb_prov is not None:
                 try:

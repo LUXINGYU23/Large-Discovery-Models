@@ -1574,7 +1574,19 @@ def test_warm_scorer_skips_create_for_offline_docker_and_loads_no_env(tmp_path, 
         with pytest.raises(_WarmBootstrapError) as exc_info:
             pool._bootstrap_worker("docker", ("img", 2, "2Gi", 0, None, None), spec)
         assert exc_info.value.fallback_ephemeral is True
+        assert exc_info.value.immediate_fallback is True
         assert "network='none'" in str(exc_info.value)
         assert calls == []
+
+        # Even with seconds > fallback_ephemeral_max_timeout_sec (180 > 120), offline Docker falls back immediately with 0 creates and 0 sleeps.
+        eph_calls = []
+        runner = WarmServiceScorerRunner(pool, {"provider": "docker", "cpu": 2, "memory": "2Gi"}, "docker", deploy)
+        monkeypatch.setattr(runner, "_run_ephemeral", lambda *a, **kw: eph_calls.append(1) or 0)
+        cand = tmp_path / "c.json"
+        cand.write_text("{}\n", encoding="utf-8")
+        out = tmp_path / "o"
+        out.mkdir()
+        rc = runner.run("img", [(cand, "/in/c.json", True), (out, "/out", False)], ["python3", "/g.py", "/in/c.json", "/out/r.json"], 180.0, {})
+        assert rc == 0 and eph_calls == [1] and calls == []
     finally:
         pool.close()

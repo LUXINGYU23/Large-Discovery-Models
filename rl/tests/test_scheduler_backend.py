@@ -704,3 +704,26 @@ def test_campaign_quota_error_pauses_and_cleans_r0_shell(tmp_path, monkeypatch):
     res_s = backend.run(stale_task, ctx)
     assert res_s.state == "done" and res_s.result["status"] == "completed"
     assert seen_stale == [True]
+
+    # H12: terminal completed publish() scrubs legacy sandbox_env.json and run.json BEFORE storage.put_tree().
+    term_dir = tmp_path / "campaigns" / "c1" / "r_term"
+    term_dir.mkdir(parents=True)
+    (term_dir / "checkpoint.json").write_text('{"state":{"next_round":1}}')
+    (term_dir / "sandbox_env.json").write_text('{"PATH":"/usr/bin","BIO_TOOL_GATEWAY_TOKEN":"legacy-tok"}')
+    (term_dir / "run.json").write_text('{"state":"completed","alignment":{"guestEnv":{"PATH":"/usr/bin","BIO_TOOL_GATEWAY_URL":"http://old:1"}}}')
+    seen_uploaded = []
+
+    class _SpyStorage(LocalStorage):
+        def put_tree(self, pfx, local_dir, plain=()):
+            seen_uploaded.append((
+                (local_dir / "sandbox_env.json").read_text(),
+                (local_dir / "run.json").read_text(),
+            ))
+
+    term_ctx = RunContext(tmp_path, _SpyStorage(tmp_path), SimpleNamespace(upsert=lambda *a, **kw: None), {}, "", {"scheduler": {}})
+    term_task = Task("campaign:c1/r_term", "campaign", "r_term", "p", {"case": "case.yaml", "run_dir": str(term_dir), "teacher": "p/m"})
+    res_t = backend.run(term_task, term_ctx)
+    assert res_t.state == "done" and res_t.result["status"] == "completed"
+    assert len(seen_uploaded) == 1
+    assert "legacy-tok" not in seen_uploaded[0][0]
+    assert "BIO_TOOL_GATEWAY_URL" not in seen_uploaded[0][1]

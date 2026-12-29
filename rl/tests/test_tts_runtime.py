@@ -192,3 +192,29 @@ def test_delta_host_env_never_leaks_into_teacher_alignment(tmp_path, monkeypatch
     assert "HOST_SENTINEL_HF_123" not in json.dumps(t.alignment["guestEnv"])
     assert "HOST_SENTINEL_GH_456" not in json.dumps(t.alignment["guestEnv"])
     assert "HOST_SENTINEL_HF_123" not in (run_dir / "sandbox_env.json").read_text(encoding="utf-8")
+
+
+def test_sanitize_campaign_artifacts_and_key_rules(tmp_path):
+    run_dir = tmp_path / "camp"
+    run_dir.mkdir()
+    (run_dir / "sandbox_env.json").write_text(json.dumps({
+        "PATH": "/usr/bin",
+        "EOS_TOKEN": "<eos>",
+        "AWS_SECRET_ACCESS_KEY": "aws-secret",
+        "BIO_TOOL_GATEWAY_TOKEN": "gw-secret",
+        "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:9999",
+    }), encoding="utf-8")
+    (run_dir / "run.json").write_text(json.dumps({
+        "state": "completed",
+        "alignment": {"guestEnv": {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>", "AWS_SECRET_ACCESS_KEY": "aws-secret", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:9999"}},
+    }), encoding="utf-8")
+    runtime.sanitize_campaign_artifacts(run_dir)
+    sb = json.loads((run_dir / "sandbox_env.json").read_text(encoding="utf-8"))
+    rj = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert sb == {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>"}
+    assert rj["alignment"]["guestEnv"] == {"PATH": "/usr/bin", "EOS_TOKEN": "<eos>"}
+
+    # Fails closed on corrupt sandbox_env.json
+    (run_dir / "sandbox_env.json").write_text("[not-a-dict]", encoding="utf-8")
+    with pytest.raises(ValueError, match="sandbox_env.json"):
+        runtime.sanitize_campaign_artifacts(run_dir)

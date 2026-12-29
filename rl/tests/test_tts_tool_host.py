@@ -1118,7 +1118,7 @@ def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
             seen_cmds.append(cmd)
             if fail_next[0]:
                 raise SandboxError("boom with fresh-ephemeral-tok")
-            return ExecResult(0, b"ok", b"", False, 0.01)
+            return ExecResult(0, b"echo=fresh-ephemeral-tok ok", b"", False, 0.01)
 
     host = RemoteToolHost(
         _EnvFileProv(),
@@ -1132,11 +1132,15 @@ def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
         "sid-1", "img", {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
         "/workspace", tmp_path, (), "2026-12-29T00:00:00Z",
     )
-    # 1. env_file path injects secret via container file, never in exec argv.
+    # 1. env_file path injects secret via container file, never in exec argv, and redacts secret from tool output bytes (H13).
     res = host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace"}, turn_id="t1"))
     assert res["exitCode"] == 0
     assert "/ldm/guest_env.json" in seen_cmds[0]
     assert "fresh-ephemeral-tok" not in seen_cmds[0]
+    import base64
+    decoded_out = base64.b64decode(res["outputBase64"]).decode("utf-8")
+    assert "fresh-ephemeral-tok" not in decoded_out
+    assert "[REDACTED]" in decoded_out
 
     # 2. Empty env={} falls back to self.guest_env rather than clearing PATH.
     res2 = host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace", "env": {}}, turn_id="t1"))
@@ -1157,6 +1161,12 @@ def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
     rpc_text = (tmp_path / "sessions/p1/turns/t1/tool_rpc.jsonl").read_text(encoding="utf-8")
     assert "fresh-ephemeral-tok" not in rpc_text
     assert "[REDACTED]" in rpc_text
+
+    # 5. Non-exec RPC path containing a secret is redacted in tool_rpc.jsonl (H13).
+    with pytest.raises(HarnessToolError):
+        host(_req("p1", "open", {"workspace": "../escape/fresh-ephemeral-tok"}, turn_id="t1"))
+    rpc_text2 = (tmp_path / "sessions/p1/turns/t1/tool_rpc.jsonl").read_text(encoding="utf-8")
+    assert "fresh-ephemeral-tok" not in rpc_text2
 
 
 def test_tool_host_exec_ignores_delta_host_env(tmp_path, monkeypatch):

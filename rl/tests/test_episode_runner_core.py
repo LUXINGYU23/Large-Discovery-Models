@@ -824,6 +824,45 @@ def test_sandbox_episode_runner_fails_fast_on_offline_docker(tmp_path, monkeypat
     assert "network='none'" in (ex.failure_detail or {}).get("error", "")
 
 
+def test_sandbox_episode_runner_redacts_secrets_in_exec_json(tmp_path, monkeypatch):
+    monkeypatch.setattr("ldm_rl.episode.runners._prep", lambda *a, **kw: (tmp_path, {}, ()))
+    secret = "ep-super-secret-777"
+
+    class _SecretProv:
+        def guest_secret_values(self):
+            return (secret,)
+        def create(self, spec):
+            raise SandboxError(f"boom containing {secret}")
+
+    monkeypatch.setattr("ldm_rl.episode.runners.build_provider", lambda name, deploy: _SecretProv())
+    snapshot = tmp_path / "snap"
+    snapshot.mkdir()
+    case = {"case_id": "demo", "images": {"agent": "bio-agent:v1"}, "metadata": {"tool_profile": "tools-a-v1-base"}}
+    provider = SimpleNamespace(api="openai-responses", id="fake")
+    model = SimpleNamespace(id="m", thinking="low", context_window=8192, max_output_tokens=1024, reasoning_visibility="plaintext", capabilities={}, pi={})
+    spec = SimpleNamespace(run_id="r", snapshot="demo/r/0", endpoint=SimpleNamespace(api_key="k"), seed=0, group_id="g", position=0)
+    deploy = {
+        "sandbox": {
+            "default_profile": "bio-docker",
+            "providers": {"docker": {"type": "docker", "network": "ldm-bio-net"}},
+            "profiles": {"bio-docker": {"provider": "docker", "cpu": 2, "memory": "4Gi"}},
+            "standby_pool": {"enabled": False},
+        }
+    }
+    ctx = SimpleNamespace(data_root=tmp_path / "data", deploy=deploy, execution=None, standby_pool=None, index=None)
+    (tmp_path / "data").mkdir()
+    out = tmp_path / "ep"
+    (out / "raw").mkdir(parents=True)
+    ex = SandboxEpisodeRunner().run(
+        out=out, snapshot=snapshot, case=case, profile=PROFILE_DIR, spec=spec,
+        provider=provider, model=model, base_url="http://172.18.0.1:8900/r/x", gateway_host="172.18.0.1", ctx=ctx,
+    )
+    assert ex.exception_type == "SandboxError"
+    assert secret not in (ex.failure_detail or {}).get("error", "")
+    assert "[REDACTED]" in (ex.failure_detail or {}).get("error", "")
+    assert secret not in (out / "raw/exec.json").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("primary,legacy,expected", [
     ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, None),
 ])

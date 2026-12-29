@@ -57,9 +57,10 @@ class _PostSendError(OSError):
 class _WarmBootstrapError(RuntimeError):
     """Warm sandbox bootstrap/expose/health failure before any job dispatch."""
 
-    def __init__(self, message: str, *, fallback_ephemeral: bool = True) -> None:
+    def __init__(self, message: str, *, fallback_ephemeral: bool = True, immediate_fallback: bool = False) -> None:
         super().__init__(message)
         self.fallback_ephemeral = bool(fallback_ephemeral)
+        self.immediate_fallback = bool(immediate_fallback)
 
 
 class _NotReceivedRetryError(RuntimeError):
@@ -568,6 +569,7 @@ class WarmScorerPool:
             raise _WarmBootstrapError(
                 "DockerSandbox network='none' cannot expose warm_http scorer daemon; falling back to ephemeral",
                 fallback_ephemeral=True,
+                immediate_fallback=True,
             )
         born_at = self._clock()
         try:
@@ -1087,6 +1089,16 @@ class WarmServiceScorerRunner:
         if exceeds_limit:
             return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
 
+        # Fallback 0 (pre-create guard): offline Docker providers cannot expose daemon ports.
+        try:
+            prov_check = self.pool.make_provider(self.provider_name)
+        except Exception:
+            prov_check = None
+        if prov_check is not None:
+            inner_prov = getattr(prov_check, "provider", prov_check)
+            if isinstance(inner_prov, DockerSandbox) and inner_prov.network == "none":
+                return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
+
         job_id = f"j-{uuid.uuid4().hex}"
         payload = {
             "job_id": job_id,
@@ -1142,7 +1154,7 @@ class WarmServiceScorerRunner:
                     min_remaining_sec=min_remaining_sec,
                 )
             except _WarmBootstrapError as exc:
-                if exc.fallback_ephemeral and float(seconds) <= self.pool.fallback_ephemeral_max_timeout_sec:
+                if exc.immediate_fallback or (exc.fallback_ephemeral and float(seconds) <= self.pool.fallback_ephemeral_max_timeout_sec):
                     logger.warning("warm scorer bootstrap failed before dispatch; falling back to ephemeral: %s", exc)
                     return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
                 if attempt < self.max_retries:
