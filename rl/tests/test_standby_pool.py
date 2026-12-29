@@ -823,3 +823,37 @@ def test_standby_setup_failure_recovers_once_on_fresh_sandbox_for_tool_host(tmp_
     assert backend.sandboxes == {}
     created, killed = _ledger_pairs(ledger)
     assert len(created) == 2 and sorted(created) == sorted(killed)
+
+
+def test_standby_pool_invalidates_stale_entry_on_env_fingerprint_rotation():
+    killed = []
+    created = []
+    current_fp = ["fp-token-a"]
+
+    class _FpProv:
+        def __init__(self, fp):
+            self._fp = fp
+        def guest_env_fingerprint(self):
+            return self._fp
+        def create(self, spec):
+            sid = f"sid-{len(created) + 1}-{self._fp}"
+            created.append(sid)
+            return sid
+        def kill(self, sid):
+            killed.append(sid)
+
+    pool = StandbySandboxPool(target_standby=1, standby_ttl_sec=120.0, reaper_interval_sec=60.0, register_atexit=False)
+    try:
+        spec = SandboxSpec("img:v2", 2, "4Gi", max_life_min=30)
+        pool.set_demand(spec, "docker", 2, provider_factory=lambda: _FpProv(current_fp[0]))
+        _wait_until(lambda: pool.stats()["ready"] == 1)
+        assert created == ["sid-1-fp-token-a"]
+
+        # Rotate token -> fingerprint changes; claim must kill stale standby and create fresh one.
+        current_fp[0] = "fp-token-b"
+        sid, prov = pool.claim("docker", lambda: _FpProv(current_fp[0]), spec, remaining_after=0)
+        assert sid == "sid-2-fp-token-b"
+        assert prov.guest_env_fingerprint() == "fp-token-b"
+        assert "sid-1-fp-token-a" in killed
+    finally:
+        pool.close()

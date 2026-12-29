@@ -384,3 +384,44 @@ def test_parallel_cleanup_kills_all_even_on_error():
         assert sorted(killed) == ["s1", "s3", "s4"]
     finally:
         reset_cleanup()
+
+
+def test_atexit_cleanup_multi_sandbox_no_shutdown_error(tmp_path):
+    out = tmp_path / "atexit.txt"
+    script = (
+        "import sys\n"
+        "from ldm_rl.sandbox.base import register\n"
+        "class P:\n"
+        "    def kill(self, sid):\n"
+        "        with open(sys.argv[1], 'a') as f: f.write(sid + '\\n')\n"
+        "p = P()\n"
+        "for sid in ('a1', 'a2', 'a3'):\n"
+        "    register(p, sid)\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", script, str(out)], capture_output=True, text=True, timeout=15)
+    assert proc.returncode == 0, proc.stderr
+    assert "RuntimeError" not in proc.stderr
+    assert sorted(out.read_text(encoding="utf-8").splitlines()) == ["a1", "a2", "a3"]
+
+
+def test_signal_cleanup_while_lock_held_and_duplicate_sigterm(tmp_path):
+    out = tmp_path / "sig.txt"
+    script = (
+        "import os, signal, sys\n"
+        "from ldm_rl.sandbox.base import _lock, register, unregister\n"
+        "class P:\n"
+        "    def kill(self, sid):\n"
+        "        with open(sys.argv[1], 'a') as f: f.write(sid + '\\n')\n"
+        "        unregister(self, sid)\n"
+        "        if sid == 's1':\n"
+        "            os.kill(os.getpid(), signal.SIGTERM)\n"
+        "p = P()\n"
+        "register(p, 's1')\n"
+        "register(p, 's2')\n"
+        "with _lock:\n"
+        "    os.kill(os.getpid(), signal.SIGTERM)\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", script, str(out)], capture_output=True, text=True, timeout=10)
+    assert proc.returncode in (-signal.SIGTERM, 128 + signal.SIGTERM)
+    lines = out.read_text(encoding="utf-8").splitlines()
+    assert "s1" in lines

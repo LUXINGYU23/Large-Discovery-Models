@@ -5,11 +5,29 @@ import shlex
 from pathlib import PurePosixPath
 
 from .base import SandboxError
+from .docker import validate_env_mapping
 from .transfer import platform_exclude_dirs, put_tree
 
 
 SANDBOX_ID_FILE = "/ldm/.sandbox_id"
 SANDBOX_MISMATCH_EXIT = 89
+_ENV_EXEC_SCRIPT = (
+    "import json,os,pwd,sys\n"
+    "user,cwd,ef,bej,script=sys.argv[1:6]\n"
+    "base_none=(bej=='null')\n"
+    "env=dict(os.environ) if base_none else dict(json.loads(bej))\n"
+    "pw=pwd.getpwnam(user) if user!='root' else None\n"
+    "if pw is not None and base_none:\n"
+    " env['HOME']=pw.pw_dir; env['USER']=user; env['LOGNAME']=user; env['SHELL']=pw.pw_shell or '/bin/bash'\n"
+    "if ef and os.path.isfile(ef):\n"
+    " with open(ef,'r',encoding='utf-8') as f: data=json.load(f)\n"
+    " if isinstance(data,dict):\n"
+    "  for k,v in data.items(): env[str(k)]=str(v)\n"
+    "if pw is not None:\n"
+    " os.initgroups(user,pw.pw_gid); os.setgid(pw.pw_gid); os.setuid(pw.pw_uid)\n"
+    "os.chdir(cwd)\n"
+    "os.execvpe('/bin/bash',['bash','-c',script],env)\n"
+)
 
 
 def _run(p, sid, cmd):
@@ -42,6 +60,16 @@ def apply(p, sid, *, layout, workspace_seed, inputs, extra=None, writable=(), ga
     steps and _run(p, sid, " && ".join(steps))
     writable and _run(p, sid, " && ".join(f"mkdir -p {qx} && chown -R {u} {qx}" for x in writable for qx in (shlex.quote(x),)))
     return layout
-agent_command = lambda layout, script, *, cwd, env: (lambda cmd: f"su -s /bin/bash {shlex.quote(u)} -c {shlex.quote(cmd)}" if (u := layout.get("user", "root")) != "root" else cmd)((f"env -i {' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())} " if env is not None else "") + f"bash -c {shlex.quote('cd ' + shlex.quote(cwd) + ' && { ' + script + chr(10) + '}')}")
+def agent_command(layout, script, *, cwd, env, env_file: str | None = None):
+    user = layout.get("user", "root")
+    if env is not None:
+        env = validate_env_mapping(env, label="agent env")
+    if env_file:
+        base_env_json = "null" if env is None else json.dumps(env, ensure_ascii=False)
+        return shlex.join(["python3", "-c", _ENV_EXEC_SCRIPT, str(user), str(cwd), str(env_file), base_env_json, str(script)])
+    cmd = (f"env -i {' '.join(f'{k}={shlex.quote(v)}' for k, v in env.items())} " if env is not None else "") + f"bash -c {shlex.quote('cd ' + shlex.quote(cwd) + ' && { ' + script + chr(10) + '}')}"
+    return f"su -s /bin/bash {shlex.quote(user)} -c {shlex.quote(cmd)}" if user != "root" else cmd
+
+
 capture_env = lambda p, sid, layout: {k: v for k, v in json.loads(_run(p, sid, agent_command(layout, "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'", cwd="/workspace", env=None)).stdout).items() if k not in {"SHLVL", "PWD", "OLDPWD", "_"}}
 TaskLayout = type("TaskLayout", (), {"apply": staticmethod(apply), "agent_command": staticmethod(agent_command), "guard_command": staticmethod(guard_command), "capture_env": staticmethod(capture_env)})

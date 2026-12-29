@@ -304,7 +304,7 @@ class LocalDockerBackend:
             )
             return TaskResult(task.task_id, "done", {"status": "advanced", "child_snapshot": child_snap})
         raise ValueError(f"unknown task kind: {task.kind}")
-reap_sandboxes = lambda deploy, *, all_hosts=False: reap((cfg := load_sandbox_config(deploy)).get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl", {n: build_provider(n, deploy) for n in cfg.get("providers", {})}, all_hosts=all_hosts)
+reap_sandboxes = lambda deploy, *, all_hosts=False: reap((cfg := load_sandbox_config(deploy)).get("ledger") or Path(deploy["data_root"]) / "sandbox/ledger.jsonl", {n: build_provider(n, deploy, load_env=False) for n in cfg.get("providers", {})}, all_hosts=all_hosts)
 class SandboxBackend(LocalDockerBackend):
     def __init__(self, limits: dict[str, int], execution: Execution, *, deploy: dict | None = None):
         super().__init__(limits)

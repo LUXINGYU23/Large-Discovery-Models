@@ -5,9 +5,9 @@ import time
 
 import pytest
 
-from ldm_rl.sandbox.base import SandboxError, SandboxSpec
-from ldm_rl.sandbox.config import build_provider
-from ldm_rl.sandbox.docker import DockerSandbox
+from ldm_rl.sandbox.base import SandboxCreateError, SandboxError, SandboxSpec, unregister
+from ldm_rl.sandbox.config import assert_provider_allows_case, build_provider
+from ldm_rl.sandbox.docker import GUEST_ENV_FILE, DockerSandbox
 from ldm_rl.sandbox.layout import agent_command, apply
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
@@ -16,30 +16,65 @@ def test_docker_sandbox_env_network_and_validation(monkeypatch):
     seen = []
 
     def fake_run(cmd, capture_output=True, timeout=None, check=False):
-        seen.append(cmd)
+        seen.append((cmd, timeout))
         return subprocess.CompletedProcess(cmd, 0, stdout=b"cid123\n", stderr=b"")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    # Default is strictly offline (--network none) and rejects expose().
-    offline = DockerSandbox(env={"FOO": "bar", "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"})
-    sid = offline.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
-    assert sid == "cid123"
-    cmd = seen[0]
-    net_idx = cmd.index("--network")
-    assert cmd[net_idx + 1] == "none"
-    assert "-e" in cmd
-    env_pairs = {cmd[i + 1] for i, tok in enumerate(cmd) if tok == "-e"}
-    assert env_pairs == {"FOO=bar", "BIO_TOOL_GATEWAY_URL=http://172.17.0.1:9000"}
-    with pytest.raises(SandboxError, match="network='none'"):
-        offline.expose(sid, 8080)
-
-    # Custom internal Docker network passes through cleanly.
+    secret = "tok-super-secret-xyz"
+    # Default is strictly offline (--network none), keeps env out of docker run argv, and rejects expose().
+    offline = DockerSandbox(
+        env={"FOO": "bar", "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000", "BIO_TOOL_GATEWAY_TOKEN": secret},
+        secret_env_keys=("BIO_TOOL_GATEWAY_TOKEN",),
+    )
     custom = DockerSandbox(network="ldm-bio-tools-net")
-    custom.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
-    cmd2 = seen[1]
-    assert cmd2[cmd2.index("--network") + 1] == "ldm-bio-tools-net"
+    try:
+        sid = offline.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+        assert sid == "cid123"
+        run_cmd, _ = seen[0]
+        assert run_cmd[run_cmd.index("--network") + 1] == "none"
+        assert "-e" not in run_cmd
+        assert secret not in " ".join(map(str, run_cmd))
+        assert offline.guest_env_file() == GUEST_ENV_FILE
+        # /ldm/guest_env.json provisioned via mkdir -> cp -> chown/chmod 0600
+        assert any("cp" in c and f"cid123:{GUEST_ENV_FILE}" in c for c, _ in seen[1:])
+        assert any("chmod 0600" in " ".join(map(str, c)) for c, _ in seen[1:])
+        with pytest.raises(SandboxError, match="network='none'"):
+            offline.expose(sid, 8080)
 
-    for bad_env in ({"BAD=KEY": "1"}, {"": "1"}, {"K": "a\x00b"}, ["not-a-dict"]):
+        # Custom internal Docker network passes through cleanly.
+        custom.create(SandboxSpec("bio-agent:v2", 2, "4Gi"))
+        cmd2, _ = next((c, t) for c, t in seen[1:] if c[:2] == ["docker", "run"])
+        assert cmd2[cmd2.index("--network") + 1] == "ldm-bio-tools-net"
+
+        # Timeout on docker run must NOT leak argv/secret.
+        def fake_timeout(cmd, capture_output=True, timeout=None, check=False):
+            raise subprocess.TimeoutExpired(cmd=["docker", "run", secret], timeout=timeout or 1)
+
+        monkeypatch.setattr(subprocess, "run", fake_timeout)
+        with pytest.raises(SandboxCreateError) as exc_info:
+            offline.create(SandboxSpec("bio-agent:v2", 2, "4Gi", ready_timeout_sec=5))
+        assert secret not in str(exc_info.value)
+        assert "timed out" in str(exc_info.value)
+
+        # kill() always passes a timeout.
+        seen.clear()
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        offline.kill(sid)
+        assert seen[0][0][:3] == ["docker", "rm", "-f"]
+        assert seen[0][1] == 30
+    finally:
+        unregister(offline, "cid123")
+        unregister(custom, "cid123")
+
+    for bad_env in (
+        {"BAD=KEY": "1"},
+        {"BAD KEY": "1"},
+        {"BAD\nKEY": "1"},
+        {"1BAD": "1"},
+        {"": "1"},
+        {"K": "a\x00b"},
+        ["not-a-dict"],
+    ):
         with pytest.raises(ValueError):
             DockerSandbox(env=bad_env)
     for bad_net in ("", "--host", "my net", "net\x00a", None):
@@ -47,9 +82,9 @@ def test_docker_sandbox_env_network_and_validation(monkeypatch):
             DockerSandbox(network=bad_net)
 
 
-def test_build_provider_docker_network_and_env_from_file(tmp_path):
+def test_build_provider_docker_network_and_env_from_file(tmp_path, monkeypatch):
     tok_file = tmp_path / "gw.token"
-    tok_file.write_text("ephemeral-secret-token\n", encoding="utf-8")
+    tok_file.write_text("  spaced-secret-token  \r\n", encoding="utf-8")
     deploy = {
         "sandbox": {
             "ledger": str(tmp_path / "ledger.jsonl"),
@@ -58,6 +93,7 @@ def test_build_provider_docker_network_and_env_from_file(tmp_path):
                     "type": "docker",
                     "env": {"BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000"},
                     "env_from_file": {"BIO_TOOL_GATEWAY_TOKEN": str(tok_file)},
+                    "allowed_tool_profiles": ["tools-design-v1"],
                 }
             },
         }
@@ -67,10 +103,32 @@ def test_build_provider_docker_network_and_env_from_file(tmp_path):
     assert wrapped.provider.secret_env_keys == frozenset({"BIO_TOOL_GATEWAY_TOKEN"})
     assert wrapped.provider.env == {
         "BIO_TOOL_GATEWAY_URL": "http://172.17.0.1:9000",
-        "BIO_TOOL_GATEWAY_TOKEN": "ephemeral-secret-token",
+        "BIO_TOOL_GATEWAY_TOKEN": "  spaced-secret-token  ",
     }
+    assert wrapped.provider.allowed_tool_profiles == frozenset({"tools-design-v1"})
+
+    # assert_provider_allows_case blocks base profile and permits tools-design-v1
+    with pytest.raises(ValueError, match="allowed_tool_profiles|design-tool"):
+        assert_provider_allows_case(wrapped, {"metadata": {"tool_profile": "tools-a-v1-base", "task_family": "M"}}, provider_name="local")
+    assert_provider_allows_case(wrapped, {"metadata": {"tool_profile": "tools-design-v1", "task_family": "M"}}, provider_name="local")
+
+    # Deleting token file breaks normal build_provider, but load_env=False and reap_sandboxes succeed.
+    from ldm_rl.sandbox.ledger import append
+    from ldm_rl.scheduler.backend import reap_sandboxes
+    tok_file.unlink()
+    reaped = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda cmd, capture_output=True, timeout=None, check=False: (reaped.append(cmd), subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b""))[1],
+    )
+    append(tmp_path / "ledger.jsonl", "create", "orphan-cid", "local", pid=99999999)
+    assert build_provider("local", deploy, load_env=False).provider.env == {}
+    assert reap_sandboxes(deploy) == ["orphan-cid"]
+    assert any(c[:3] == ["docker", "rm", "-f"] and "orphan-cid" in c for c in reaped)
 
     deploy["sandbox"]["providers"]["local"]["network"] = "ldm-bio-tools-net"
+    tok_file.write_text("ephemeral-secret-token\n", encoding="utf-8")
     wrapped_net = build_provider("local", deploy)
     assert wrapped_net.provider.network == "ldm-bio-tools-net"
 

@@ -12,8 +12,24 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from .base import SandboxProvider, SandboxSpec
+from .docker import redact_secrets
 
 logger = logging.getLogger(__name__)
+
+
+def _provider_fingerprint(provider: SandboxProvider | None) -> str:
+    if provider is None:
+        return ""
+    fn = getattr(provider, "guest_env_fingerprint", None)
+    return str(fn()) if callable(fn) else ""
+
+
+def _redact_for_provider(text: str, provider: SandboxProvider | None) -> str:
+    if provider is None:
+        return text
+    fn = getattr(provider, "guest_secret_values", None)
+    secrets = fn() if callable(fn) else ()
+    return redact_secrets(text, secrets) if secrets else text
 
 StandbyKey = tuple[str, str, int, str, int, int | None, str | None, bool]
 
@@ -39,6 +55,7 @@ class _StandbyEntry:
     born_at: float
     ready_at: float
     max_life_min: int
+    provider_fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -178,6 +195,14 @@ class StandbySandboxPool:
         req_life_sec = float(spec.max_life_min) * 60.0
         hit: _StandbyEntry | None = None
         stale: list[_StandbyEntry] = []
+        probe_prov: SandboxProvider | None = None
+        expected_fp: str | None = None
+
+        with self._lock:
+            has_candidates = bool(self._ready.get(key) or self._inflight.get(key))
+        if has_candidates:
+            probe_prov = provider_factory()
+            expected_fp = _provider_fingerprint(probe_prov)
 
         with self._lock:
             if not self._closed and self.target_standby > 0:
@@ -191,7 +216,7 @@ class StandbySandboxPool:
                 elif key in self._demand:
                     self._demand[key] = max(0, self._demand[key] - 1)
 
-                hit, stale = self._pop_valid_locked(key, req_life_sec)
+                hit, stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
 
                 if hit is None:
                     inflight_compat = self._compat_inflight_locked(key, spec.max_life_min)
@@ -200,7 +225,7 @@ class StandbySandboxPool:
                         self._waiters[key] = waiters + 1
                         try:
                             while not self._closed:
-                                hit, more_stale = self._pop_valid_locked(key, req_life_sec)
+                                hit, more_stale = self._pop_valid_locked(key, req_life_sec, expected_fp=expected_fp)
                                 stale.extend(more_stale)
                                 if hit is not None:
                                     break
@@ -228,7 +253,7 @@ class StandbySandboxPool:
 
         with self._lock:
             self._stats["misses"] += 1
-        prov = provider_factory()
+        prov = probe_prov if probe_prov is not None else provider_factory()
         sid = prov.create(spec)
         return sid, prov
 
@@ -239,6 +264,8 @@ class StandbySandboxPool:
         self,
         key: StandbyKey,
         req_life_sec: float,
+        *,
+        expected_fp: str | None = None,
     ) -> tuple[_StandbyEntry | None, list[_StandbyEntry]]:
         q = self._ready.get(key)
         if not q:
@@ -249,7 +276,8 @@ class StandbySandboxPool:
             entry = q.popleft()
             age = now - entry.ready_at
             remaining_life = (entry.born_at + entry.max_life_min * 60.0) - now
-            if age >= self.standby_ttl_sec or remaining_life < req_life_sec:
+            fp_mismatch = expected_fp is not None and entry.provider_fingerprint != expected_fp
+            if fp_mismatch or age >= self.standby_ttl_sec or remaining_life < req_life_sec:
                 stale.append(entry)
                 continue
             if not q:
@@ -332,7 +360,7 @@ class StandbySandboxPool:
                 sid = prov.create(standby_spec)
                 ready_at = self._clock()
             except Exception as exc:
-                logger.warning("standby prefetch create failed for %s: %s", key[1], exc)
+                logger.warning("standby prefetch create failed for %s: %s", key[1], _redact_for_provider(str(exc), prov))
                 with self._lock:
                     self._remove_inflight_locked(key, tok)
                     self._cond.notify_all()
@@ -350,6 +378,7 @@ class StandbySandboxPool:
                         born_at=born_at,
                         ready_at=ready_at,
                         max_life_min=standby_spec.max_life_min,
+                        provider_fingerprint=_provider_fingerprint(prov),
                     )
                     self._ready.setdefault(key, deque()).append(entry)
                 self._cond.notify_all()

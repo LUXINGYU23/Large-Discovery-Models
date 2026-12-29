@@ -2,6 +2,7 @@
 import atexit
 import math
 import signal
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import make_dataclass
@@ -53,7 +54,7 @@ class SandboxProvider(Protocol):
     def expose(self, sandbox_id: str, port: int) -> str: ...
     def kill(self, sandbox_id: str) -> None: ...
 
-_lock, _live, _installed, _previous = threading.RLock(), {}, False, {}
+_lock, _live, _installed, _previous, _in_signal = threading.RLock(), {}, False, {}, False
 
 def _kill_one(provider: SandboxProvider, sid: str) -> None:
     try:
@@ -62,18 +63,52 @@ def _kill_one(provider: SandboxProvider, sid: str) -> None:
         pass
 
 
-def cleanup() -> None:
-    with _lock:
+def cleanup(*, parallel: bool = True) -> None:
+    acquired = _lock.acquire(timeout=0.5)
+    try:
         entries = list(_live.values())
-    if len(entries) <= 1:
+        if acquired:
+            _live.clear()
+    finally:
+        if acquired:
+            _lock.release()
+    if not entries:
+        return
+    if not parallel or len(entries) <= 1 or sys.is_finalizing():
         for provider, sid in entries:
             _kill_one(provider, sid)
         return
-    with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
-        list(pool.map(lambda pair: _kill_one(pair[0], pair[1]), entries))
+    done: set[int] = set()
+    try:
+        with ThreadPoolExecutor(max_workers=min(8, len(entries))) as pool:
+            futures = {pool.submit(_kill_one, provider, sid): idx for idx, (provider, sid) in enumerate(entries)}
+            for fut, idx in futures.items():
+                try:
+                    fut.result()
+                except Exception:
+                    pass
+                done.add(idx)
+    except RuntimeError:
+        for idx, (provider, sid) in enumerate(entries):
+            if idx not in done:
+                _kill_one(provider, sid)
+
+
+def _atexit_cleanup() -> None:
+    cleanup(parallel=False)
+
 
 def _signal_handler(signum, frame):
-    cleanup()
+    global _in_signal
+    if _in_signal:
+        signal.signal(signum, signal.SIG_DFL)
+        signal.raise_signal(signum)
+        return
+    _in_signal = True
+    try:
+        cleanup(parallel=False)
+    finally:
+        _in_signal = False
     if callable(prev := _previous.get(signum)):
         prev(signum, frame)
     elif prev == signal.SIG_DFL:
@@ -84,7 +119,7 @@ def install_cleanup() -> None:
     global _installed
     with _lock:
         if not _installed:
-            atexit.register(cleanup)
+            atexit.register(_atexit_cleanup)
             _installed = True
         if threading.current_thread() is threading.main_thread():
             for sig in (signal.SIGINT, signal.SIGTERM):
@@ -102,16 +137,17 @@ def unregister(provider: SandboxProvider, sid: str) -> None:
         _live.pop((id(provider), sid), None)
 
 def reset_cleanup() -> None:
-    global _installed
+    global _installed, _in_signal
     with _lock:
         _live.clear()
+        _in_signal = False
         if threading.current_thread() is threading.main_thread():
             for sig, handler in _previous.items():
                 if signal.getsignal(sig) is _signal_handler:
                     signal.signal(sig, handler)
             _previous.clear()
         if _installed:
-            atexit.unregister(cleanup)
+            atexit.unregister(_atexit_cleanup)
             _installed = False
 
 install_cleanup()
