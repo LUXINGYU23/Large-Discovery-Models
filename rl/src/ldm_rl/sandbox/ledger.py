@@ -41,10 +41,17 @@ class LedgerProvider:
         self.provider, self.name, self.ledger, self.owner, self.keys = provider, name, ledger, owner, {}
     __getattr__ = lambda self, name: getattr(self.provider, name)
     def create(self, spec):
+        import inspect
+
         from .docker import DockerSandbox
 
         spec = spec if spec.key else replace(spec, key=uuid4().hex)
         if isinstance(self.provider, DockerSandbox):
+            sig = inspect.signature(self.provider.create)
+            supports_hooks = "_on_pending" in sig.parameters and "_on_reconciled" in sig.parameters
+        else:
+            supports_hooks = False
+        if supports_hooks:
             recorded = [False]
 
             def _on_pending(cname: str) -> None:
