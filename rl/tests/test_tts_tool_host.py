@@ -1146,7 +1146,7 @@ def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
     # 3. Invalid env key is rejected with EINVAL.
     with pytest.raises(HarnessToolError) as bad_exc:
         host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace", "env": {"BAD KEY": "1"}}, turn_id="t1"))
-    assert bad_exc.value.errno_code == "EINVAL"
+    assert bad_exc.value.code == "EINVAL"
 
     # 4. Exceptions containing secrets are redacted in both raised errors and tool_rpc.jsonl.
     fail_next[0] = True
