@@ -1460,3 +1460,90 @@ def test_post_send_drop_retries_only_with_matching_boot_id_and_poll_survives_5_b
         assert job["state"] == "done" and job["exit_code"] == 0
     finally:
         pool3.close()
+
+
+def test_long_timeout_bootstrap_retries_warm_instead_of_ephemeral_fallback(tmp_path, monkeypatch):
+    """P0-1: when seconds > fallback_ephemeral_max_timeout_sec, retry warm bootstrap instead of ephemeral fallback."""
+    from ldm_rl.cases import warm_scorer as ws
+
+    delay_calls = []
+    monkeypatch.setattr(ws, "_bootstrap_retry_delay", lambda attempt: delay_calls.append(attempt) or 0.0)
+
+    cand = tmp_path / "cand.json"
+    cand.write_text('{"x": 1}\n', encoding="utf-8")
+    grader = tmp_path / "grader.py"
+    grader.write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    ledger = tmp_path / "ledger.jsonl"
+    deploy = _deploy_cfg(ledger, max_total=2)
+    profile = deploy["sandbox"]["profiles"]["scorer"]
+    backend = _InProcessDaemonSandbox(tmp_path / "sb_long")
+    pool = WarmScorerPool(deploy, provider_factory=lambda n, d: backend, register_atexit=False)
+    try:
+        runner = WarmServiceScorerRunner(pool, profile, "p", deploy, max_retries=2)
+        ephemeral_calls = []
+        monkeypatch.setattr(runner, "_run_ephemeral", lambda *a, **kw: ephemeral_calls.append(1) or 0)
+
+        # Always fail warm bootstrap -> must retry max_retries times and NEVER fall back to ephemeral when seconds > 120.
+        orig_acquire = pool.acquire_worker
+        acquire_calls = [0]
+
+        def fail_acquire(*a, **kw):
+            acquire_calls[0] += 1
+            raise ws._WarmBootstrapError("empty sandbox_id", fallback_ephemeral=True)
+
+        monkeypatch.setattr(pool, "acquire_worker", fail_acquire)
+        with pytest.raises(ScorerInfraError, match="ephemeral fallback disabled") as exc_info:
+            runner.run(
+                "logical-scorer:v1",
+                [(cand, "/input/candidate.json", True), (out, "/output", False)],
+                [sys.executable, str(grader), "/input/candidate.json", "/output/report.json"],
+                180.0,
+                {},
+            )
+        assert exc_info.value.ambiguous is False
+        assert acquire_calls[0] == 3
+        assert delay_calls == [0, 1]
+        assert ephemeral_calls == []
+
+        # Short timeout (<= 120s) still falls back to ephemeral immediately.
+        acquire_calls[0] = 0
+        delay_calls.clear()
+        rc = runner.run(
+            "logical-scorer:v1",
+            [(cand, "/input/candidate.json", True), (out, "/output", False)],
+            [sys.executable, str(grader), "/input/candidate.json", "/output/report.json"],
+            30.0,
+            {},
+        )
+        assert rc == 0
+        assert acquire_calls[0] == 1
+        assert ephemeral_calls == [1]
+        assert delay_calls == []
+
+        # Succeeding on attempt 2 recovers cleanly on warm without ephemeral fallback.
+        monkeypatch.setattr(
+            pool,
+            "acquire_worker",
+            lambda *a, **kw: (_ for _ in ()).throw(ws._WarmBootstrapError("blip", fallback_ephemeral=True))
+            if (acquire_calls.__setitem__(0, acquire_calls[0] + 1) or acquire_calls[0] == 1)
+            else orig_acquire(*a, **kw),
+        )
+        acquire_calls[0] = 0
+        ephemeral_calls.clear()
+        delay_calls.clear()
+        rc2 = runner.run(
+            "logical-scorer:v1",
+            [(cand, "/input/candidate.json", True), (out, "/output", False)],
+            [sys.executable, str(grader), "/input/candidate.json", "/output/report.json"],
+            180.0,
+            {},
+        )
+        assert rc2 == 0
+        assert acquire_calls[0] == 2
+        assert delay_calls == [0]
+        assert ephemeral_calls == []
+    finally:
+        pool.close()

@@ -301,3 +301,151 @@ def test_restarted_gateway_allows_takeover_of_idle_leased_route(tmp_path):
                     })
                     assert conflict.status == 409
     asyncio.run(run())
+
+
+def test_gateway_quota_and_auth_circuit_breaker(tmp_path):
+    async def run():
+        mode = {'status': 200, 'body': b'ok'}
+
+        async def upstream(request):
+            return web.Response(status=mode['status'], body=mode['body'])
+
+        app = web.Application()
+        app.router.add_post('/path', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none', limits={'circuit_open_sec': 300})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(record='index'))
+                    # Non-quota 403 must NOT open circuit.
+                    mode.update(status=403, body=b'{"error":"forbidden_model"}')
+                    async with client.post(base + '/r/r1/path', data=b'{}') as resp:
+                        assert resp.status == 403
+                        await resp.read()
+                    st = (await (await client.get(base + '/_status')).json())['providers']['p']
+                    assert st['circuit_open'] is False
+
+                    # Quota 403 opens circuit; /_providers/{p}/resume closes it.
+                    mode.update(status=403, body='{"error":{"code":"insufficient_user_quota","message":"用户额度不足"}}'.encode())
+                    async with client.post(base + '/r/r1/path', data=b'{}') as resp:
+                        assert resp.status == 403
+                        await resp.read()
+                    st = (await (await client.get(base + '/_status')).json())['providers']['p']
+                    assert st['circuit_open'] is True and 'insufficient_user_quota' in st['circuit_reason']
+                    assert (await client.post(base + '/_providers/missing/resume')).status == 404
+                    res = await client.post(base + '/_providers/p/resume')
+                    assert res.status == 200
+                    assert (await res.json())['status']['circuit_open'] is False
+
+                    # 401 opens circuit; after resume, 200 succeeds and keeps circuit closed.
+                    mode.update(status=401, body=b'unauthorized')
+                    async with client.post(base + '/r/r1/path', data=b'{}') as resp:
+                        assert resp.status == 401
+                        await resp.read()
+                    assert (await (await client.get(base + '/_status')).json())['providers']['p']['circuit_open'] is True
+                    assert (await client.post(base + '/_providers/p/resume')).status == 200
+                    mode.update(status=200, body=b'ok')
+                    async with client.post(base + '/r/r1/path', data=b'{}') as resp:
+                        assert resp.status == 200
+                        await resp.read()
+                    assert (await (await client.get(base + '/_status')).json())['providers']['p']['circuit_open'] is False
+
+                    # 402 opens circuit.
+                    mode.update(status=402, body=b'payment required')
+                    async with client.post(base + '/r/r1/path', data=b'{}') as resp:
+                        assert resp.status == 402
+                        await resp.read()
+                    assert (await (await client.get(base + '/_status')).json())['providers']['p']['circuit_open'] is True
+    asyncio.run(run())
+
+
+def test_gateway_circuit_breaker_holds_queued_requests(tmp_path):
+    async def run():
+        entered_first = asyncio.Event()
+        release_first = asyncio.Event()
+        hits = []
+
+        async def upstream(request):
+            hits.append(len(hits) + 1)
+            if len(hits) == 1:
+                entered_first.set()
+                await release_first.wait()
+                return web.Response(status=402, body=b'payment required')
+            return web.Response(status=200, body=b'ok')
+
+        app = web.Application()
+        app.router.add_post('/path', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none', limits={'max_inflight': 1, 'circuit_open_sec': 60})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(record='index'))
+                    t1 = asyncio.create_task(client.post(base + '/r/r1/path', data=b'{}'))
+                    await entered_first.wait()
+                    t2 = asyncio.create_task(client.post(base + '/r/r1/path', data=b'{}'))
+                    # Wait until t2 is queued behind max_inflight=1.
+                    for _ in range(50):
+                        st = (await (await client.get(base + '/_status')).json())['providers']['p']
+                        if st['queued'] == 1:
+                            break
+                        await asyncio.sleep(0.01)
+                    assert st['queued'] == 1
+                    release_first.set()
+                    async with await t1 as r1:
+                        assert r1.status == 402
+                        await r1.read()
+                    # t2 must stay held by circuit breaker and NOT reach upstream yet.
+                    await asyncio.sleep(0.15)
+                    assert len(hits) == 1 and not t2.done()
+                    res = await client.post(base + '/_providers/p/resume')
+                    assert res.status == 200
+                    async with await t2 as r2:
+                        assert r2.status == 200
+                        assert await r2.read() == b'ok'
+                    assert len(hits) == 2
+    asyncio.run(run())
+
+
+def test_gateway_inflight_200_cannot_close_newer_circuit(tmp_path):
+    async def run():
+        first_started = asyncio.Event()
+        second_done = asyncio.Event()
+        release_first = asyncio.Event()
+        calls = 0
+
+        async def upstream(request):
+            nonlocal calls
+            calls += 1
+            n = calls
+            if n == 1:
+                first_started.set()
+                await release_first.wait()
+                return web.Response(status=200, body=b'old-ok')
+            if n == 2:
+                second_done.set()
+                return web.Response(status=402, body=b'payment required')
+            return web.Response(status=200, body=b'ok')
+
+        app = web.Application()
+        app.router.add_post('/path', upstream)
+        async with TestServer(app) as up:
+            p = provider(up.make_url('/'), None, scheme='none', limits={'max_inflight': 2, 'circuit_open_sec': 60})
+            async with TestServer(create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway')) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    await register(client, base, spec(record='index'))
+                    t1 = asyncio.create_task(client.post(base + '/r/r1/path', data=b'{}'))
+                    await first_started.wait()
+                    async with client.post(base + '/r/r1/path', data=b'{}') as r2:
+                        assert r2.status == 402
+                        await r2.read()
+                    await second_done.wait()
+                    release_first.set()
+                    async with await t1 as r1:
+                        assert r1.status == 200
+                        await r1.read()
+                    st = (await (await client.get(base + '/_status')).json())['providers']['p']
+                    assert st['circuit_open'] is True
+    asyncio.run(run())

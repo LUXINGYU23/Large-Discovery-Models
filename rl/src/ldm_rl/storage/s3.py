@@ -117,10 +117,10 @@ class S3Storage:
         with zstandard.ZstdCompressor().stream_writer(buf, closefd=False) as comp, tarfile.open(fileobj=comp, mode="w|") as arch:
             for path in sorted(local_dir.rglob("*")):
                 arch.add(path, arcname=path.relative_to(local_dir).as_posix(), recursive=False)
+        self.write_bytes(f"{prefix.rstrip('/')}/_tree.tar.zst", buf.getvalue())
         for name in plain:
             if (path := local_dir.joinpath(*key_path(name).parts)).is_file():
                 self.write_bytes(f"{prefix.rstrip('/')}/{name}", path.read_bytes())
-        self.write_bytes(f"{prefix.rstrip('/')}/_tree.tar.zst", buf.getvalue())
 
     def get_tree(self, prefix, local_dir):
         clean = str(key_path(prefix)).strip("/")

@@ -108,3 +108,26 @@ def test_prefix_isolation(storage):
         assert storage.read_bytes(root + "/subject-sibling/x") == b"outside"
     finally:
         storage.delete_tree(root)
+
+
+def test_s3_put_tree_uploads_archive_before_plain(tmp_path):
+    pytest.importorskip("zstandard")
+    written: list[str] = []
+
+    class FakeClient:
+        def put_object(self, *, Bucket, Key, Body):
+            written.append(Key)
+
+    src = tmp_path / "camp"
+    (src / "sub").mkdir(parents=True)
+    (src / "checkpoint.json").write_text('{"next_round": 2}')
+    (src / "run.json").write_text('{"state": "running"}')
+    (src / "sub" / "data.bin").write_bytes(b"payload")
+
+    store = S3Storage("https://unused.invalid", "bucket", prefix="pfx", client=FakeClient())
+    store.put_tree("campaigns/c1/r1", src, plain=("run.json", "checkpoint.json"))
+    assert written == [
+        "pfx/campaigns/c1/r1/_tree.tar.zst",
+        "pfx/campaigns/c1/r1/run.json",
+        "pfx/campaigns/c1/r1/checkpoint.json",
+    ]

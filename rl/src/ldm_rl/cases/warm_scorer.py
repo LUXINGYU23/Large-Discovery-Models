@@ -41,6 +41,10 @@ _DAEMON_SCRIPT_PATH = Path(scorer_daemon.__file__).resolve()
 _DB36_GRADE_SCRIPT_PATH = Path(__file__).resolve().parents[3] / "docker" / "db36" / "ldm_grade.py"
 
 
+def _bootstrap_retry_delay(attempt: int) -> float:
+    return min(30.0, 5.0 * (2 ** attempt))
+
+
 class _PreSendError(OSError):
     """Transport failure confirmed before any request bytes were sent."""
 
@@ -271,6 +275,7 @@ class WarmScorerPool:
         daemon_port: int | None = None,
         max_body_bytes: int | None = None,
         bootstrap_timeout_sec: float | None = None,
+        fallback_ephemeral_max_timeout_sec: float | None = None,
         poll_wait_sec: float | None = None,
         reaper_interval_sec: float | None = None,
         provider_factory: Callable[[str, dict[str, Any]], SandboxProvider] | None = None,
@@ -307,6 +312,14 @@ class WarmScorerPool:
         self.bootstrap_timeout_sec = max(
             0.5,
             float(cfg["bootstrap_timeout_sec"] if bootstrap_timeout_sec is None else bootstrap_timeout_sec),
+        )
+        self.fallback_ephemeral_max_timeout_sec = max(
+            0.0,
+            float(
+                cfg["fallback_ephemeral_max_timeout_sec"]
+                if fallback_ephemeral_max_timeout_sec is None
+                else fallback_ephemeral_max_timeout_sec
+            ),
         )
         self.poll_wait_sec = max(
             0.05, min(15.0, float(cfg["poll_wait_sec"] if poll_wait_sec is None else poll_wait_sec))
@@ -1122,9 +1135,27 @@ class WarmServiceScorerRunner:
                     min_remaining_sec=min_remaining_sec,
                 )
             except _WarmBootstrapError as exc:
-                if exc.fallback_ephemeral:
+                if exc.fallback_ephemeral and float(seconds) <= self.pool.fallback_ephemeral_max_timeout_sec:
                     logger.warning("warm scorer bootstrap failed before dispatch; falling back to ephemeral: %s", exc)
                     return self._run_ephemeral(image, mounts, command, seconds, env, resources=resources)
+                if attempt < self.max_retries:
+                    delay = _bootstrap_retry_delay(attempt)
+                    logger.warning(
+                        "warm scorer bootstrap failed (ephemeral fallback disabled for timeout=%ss > %ss or disallowed); retrying in %.1fs (%d/%d): %s",
+                        seconds,
+                        self.pool.fallback_ephemeral_max_timeout_sec,
+                        delay,
+                        attempt + 1,
+                        self.max_retries,
+                        exc,
+                    )
+                    time.sleep(delay)
+                    continue
+                if exc.fallback_ephemeral:
+                    raise ScorerInfraError(
+                        f"warm scorer bootstrap failed (ephemeral fallback disabled for timeout={seconds}s > {self.pool.fallback_ephemeral_max_timeout_sec}s): {exc}",
+                        ambiguous=False,
+                    ) from exc
                 raise ScorerInfraError(str(exc), ambiguous=False) from exc
 
             destroy_worker = False

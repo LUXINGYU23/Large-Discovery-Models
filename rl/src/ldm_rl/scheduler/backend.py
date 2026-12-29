@@ -1,13 +1,14 @@
 """Execution interface, local implementation and backend factory."""
 
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import field, make_dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol
 
-from ldm_rl._util import read_json, read_jsonl
+from ldm_rl._util import has_paid_or_committed_work, is_quota_or_auth_error, read_json, read_jsonl
 from ldm_rl.index import Index, Task
 from ldm_rl.providers.config import ProviderConfig
 from ldm_rl.sandbox.config import Execution, build_provider, load_sandbox_config
@@ -123,14 +124,20 @@ class LocalDockerBackend:
                 ctx.index.upsert("campaigns", [{k: vals[k] for k in columns("campaigns") if k in vals}])
             if meta.exists() and read_json(meta).get("state") == "stopped_main_no_brief":
                 return publish() or TaskResult(task.task_id, "done", {"status": "stopped_main_no_brief", "failure": None})
-            if ckpt.exists() and (d := read_json(ckpt)).get("next_round", d.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
-                return (meta.exists() and publish()) or TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+            if meta.exists() and read_json(meta).get("state") == "completed" and ckpt.exists() and (d := read_json(ckpt)).get("next_round", d.get("state", {}).get("next_round", 0)) >= case.campaign["rounds"]:
+                return publish() or TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+            resume_run = ckpt.exists()
+            if not resume_run and (run_dir / "campaign.json").exists():
+                if has_paid_or_committed_work(run_dir) and meta.exists():
+                    resume_run = True
+                else:
+                    (run_dir / "campaign.json").unlink(missing_ok=True)
             token = EpisodeCancelToken()
             with self.lock:
                 self._cancel_tokens[task.task_id] = token
             reset = _CANCEL_TOKEN.set(token)
             try:
-                res = run_tts_campaign(case, p["teacher"], run_dir, ctx, seed=p.get("seed", 0), resume=ckpt.exists())
+                res = run_tts_campaign(case, p["teacher"], run_dir, ctx, seed=p.get("seed", 0), resume=resume_run)
             except EpisodeBusyError:
                 return TaskResult(task.task_id, "done", {"status": "pending", "failure": "campaign_busy"})
             except MainNoBrief:
@@ -140,6 +147,11 @@ class LocalDockerBackend:
                     self._clear(self.campaign_infra_failures, task.task_id)
                     return TaskResult(task.task_id, "failed", {"error": str(exc)})
                 return self._infra_retry(self.campaign_infra_failures, task.task_id, ctx.deploy["scheduler"].get("campaign_infra_retries", 3), "paused_evaluation", exc)
+            except Exception as exc:
+                if is_quota_or_auth_error(exc):
+                    backoff = float(ctx.deploy["scheduler"].get("quota_retry_backoff_sec", 300.0))
+                    return TaskResult(task.task_id, "done", {"status": "pending", "failure": "paused_quota", "not_before": time.time() + backoff})
+                raise
             finally:
                 _CANCEL_TOKEN.reset(reset)
                 with self.lock:

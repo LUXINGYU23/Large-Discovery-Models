@@ -839,3 +839,396 @@ def test_gateway_secret_probe_detects_recorded_value(tmp_path):
         gateway.terminate()
         gateway.join(timeout=30)
     assert gateway.exitcode == 0 and probe[2] == 1
+
+
+def test_evaluator_idempotent_replay_and_partial_compaction(tmp_path):
+    from ldm_tts.contracts.evaluation import EvaluationPaused
+
+    from ldm_rl.cases.scorer import ScorerInfraError
+    from ldm_rl.tts.campaign import _Evaluator
+
+    def _setup(name: str, eval_fn, *, idempotent_replay: bool, max_workers: int = 2):
+        run_dir = tmp_path / name
+        (run_dir / "receipts").mkdir(parents=True)
+        (run_dir / "budget.json").write_text(json.dumps({"metadata": {"engine_active_selection": {"round_idx": 0}}}))
+        adapter = SimpleNamespace(
+            case=SimpleNamespace(public={"metric_keys": ["objective"]}),
+            evaluate=eval_fn,
+        )
+        return run_dir, _Evaluator(adapter, run_dir, max_workers=max_workers, idempotent_replay=idempotent_replay)
+
+    def _cand(cid: str):
+        return SimpleNamespace(candidate_id=cid, canonical_key=f"k-{cid}")
+
+    # 1. idempotent_replay=True reclaims saved unknown and marks live ambiguous as retryable (ambiguous=False).
+    calls = []
+
+    def eval_reclaim(cand):
+        calls.append(cand.candidate_id)
+        if cand.candidate_id == "c1":
+            return (
+                {"status": "succeeded", "reason": None, "metrics": {"objective": 1.5}},
+                {"status": "succeeded", "metrics": {"objective": 1.5}},
+            )
+        from ldm_rl.cases.scorer import notify_scorer_dispatch
+        notify_scorer_dispatch({"sandbox_id": "sb-amb", "job_id": "j-amb"})
+        raise ScorerInfraError("lost SSE", ambiguous=True, sandbox_id="sb-amb", job_id="j-amb")
+
+    rd1, ev1 = _setup("reclaim", eval_reclaim, idempotent_replay=True)
+    r1 = rd1 / "receipts" / "r1.jsonl"
+    r1.write_text(json.dumps({"candidate_id": "k-c1", "status": "unknown", "in_flight": True}) + "\n")
+    with pytest.raises(EvaluationPaused) as exc_info:
+        ev1._evaluate_batch([_cand("c1"), _cand("c2")])
+    assert getattr(exc_info.value, "ambiguous", False) is False
+    assert sorted(calls) == ["c1", "c2"]
+    rows = [json.loads(ln) for ln in r1.read_text().splitlines() if ln.strip()]
+    # Partial batch compaction preserved succeeded sibling c1 and dropped stale unknown/in_flight/infra_error.
+    assert rows == [{"candidate_id": "k-c1", "status": "succeeded", "metrics": {"objective": 1.5}}]
+
+    # 2. idempotent_replay=False preserves unknown receipts across partial compaction and keeps ambiguous=True.
+    seen_dispatches = []
+
+    def eval_strict(cand):
+        if cand.candidate_id == "c1":
+            from ldm_rl.cases.scorer import notify_scorer_dispatch
+            notify_scorer_dispatch({"sandbox_id": "sb-1", "job_id": "j-1"})
+            return (
+                {"status": "succeeded", "reason": None, "metrics": {"objective": 2.0}},
+                {"status": "succeeded", "metrics": {"objective": 2.0}},
+            )
+        raise AssertionError("c2 with saved unknown must not be re-evaluated in strict mode")
+
+    rd2, ev2 = _setup("strict", eval_strict, idempotent_replay=False)
+    orig_append = ev2._append_receipt
+
+    def track_append(p, row):
+        if row.get("in_flight"):
+            seen_dispatches.append(row)
+        orig_append(p, row)
+
+    ev2._append_receipt = track_append
+    r2 = rd2 / "receipts" / "r1.jsonl"
+    r2.write_text(json.dumps({"candidate_id": "k-c2", "status": "unknown", "error": "prior"}) + "\n")
+    with pytest.raises(EvaluationPaused) as exc_strict:
+        ev2._evaluate_batch([_cand("c1"), _cand("c2")])
+    assert getattr(exc_strict.value, "ambiguous", False) is True
+    assert len(seen_dispatches) == 1
+    assert {"owner_host", "owner_pid", "started_at"}.issubset(seen_dispatches[0])
+    rows2 = [json.loads(ln) for ln in r2.read_text().splitlines() if ln.strip()]
+    assert {r["candidate_id"]: r["status"] for r in rows2} == {"k-c1": "succeeded", "k-c2": "unknown"}
+
+
+def test_run_tts_campaign_r0_guard_replay_isolation_and_commit_refresh(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from ldm_rl.tts import campaign as cm
+
+    put_calls = []
+    storage = SimpleNamespace(
+        put_tree=lambda prefix, d, plain=(): put_calls.append(prefix),
+        exists=lambda *a: False,
+        get_tree=lambda *a: None,
+    )
+    index = SimpleNamespace(upsert=lambda *a, **kw: None)
+    case_stub = SimpleNamespace(
+        case_id="c1",
+        version="1",
+        backend="discovery_bench",
+        scorer={},
+        campaign={"rounds": 2, "leaves": 1},
+        candidate={"submit_max": 2},
+        bo={"selector": {"k": 1, "pool_size": 4}},
+        images={"task_image": "t"},
+    )
+    model_stub = SimpleNamespace(id="m", max_output_tokens=1024, reasoning_visibility="full", thinking="low", context_window=32768)
+    prov_stub = SimpleNamespace(id="p", api="openai-responses", base_url="http://127.0.0.1:9999/v1")
+    monkeypatch.setattr(cm, "resolve", lambda provs, ref: (prov_stub, model_stub))
+    monkeypatch.setattr(cm, "_code_commit", lambda: "new-commit-sha")
+    monkeypatch.setattr(cm, "_gateway", lambda *a, **kw: {"base_url": "http://127.0.0.1:8900/r/x"})
+    monkeypatch.setattr(cm, "load_profile", lambda: {"version": "v1"})
+    monkeypatch.setattr(cm, "build_scorer_runner", lambda *a, **kw: object())
+    monkeypatch.setattr(cm, "CaseAdapter", lambda *a, **kw: SimpleNamespace(task_spec=lambda **kw: {}, domain=None, encoder=None))
+    monkeypatch.setattr(cm, "TeacherTreeExpander", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        cm,
+        "TeacherPi",
+        lambda *a, **kw: nullcontext(SimpleNamespace(guest=None, sidecar_resources={}, alignment={}, remote_environment=None)),
+    )
+
+    # 1. Failed R0 with no checkpoint.json unlinks campaign.json and skips OSS put_tree.
+    run1 = tmp_path / "data" / "campaigns" / "c1" / "r0fail"
+    run1.mkdir(parents=True)
+    (run1 / "campaign.json").write_text('{"task": "c1"}')
+
+    def fail_r0(req, recipe):
+        assert recipe.evaluator.idempotent_replay is True
+        raise RuntimeError("boom at r0")
+
+    monkeypatch.setattr(cm, "run_campaign", fail_r0)
+    ctx = SimpleNamespace(
+        data_root=tmp_path / "data",
+        deploy={"scheduler": {"slots": {"scorer": 2}}, "tts": {"sidecar": {"transport": "process"}, "tool_backend": "gondolin"}},
+        providers={},
+        gateway_url="http://127.0.0.1:8900",
+        storage=storage,
+        index=index,
+    )
+    with pytest.raises(RuntimeError, match="boom at r0"):
+        cm.run_tts_campaign(case_stub, "p/m", run1, ctx, resume=False)
+    assert not (run1 / "campaign.json").exists()
+    assert put_calls == []
+
+    # 2. Resume updates code_commit + preserves commit_history, and isolates replay_exchanges errors.
+    run2 = tmp_path / "data" / "campaigns" / "c1" / "res"
+    run2.mkdir(parents=True)
+    (run2 / "run.json").write_text(json.dumps({"case_id": "c1", "code_commit": "old-commit-sha", "state": "running"}))
+    (run2 / "checkpoint.json").write_text(json.dumps({"state": {"next_round": 2}}))
+    monkeypatch.setattr(cm, "replay_exchanges", lambda *a, **kw: (_ for _ in ()).throw(ValueError("corrupt sse")))
+    monkeypatch.setattr(cm, "run_campaign", lambda req, recipe: SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=2))))
+    cm.run_tts_campaign(case_stub, "p/m", run2, ctx, resume=True)
+    meta = json.loads((run2 / "run.json").read_text())
+    assert meta["code_commit"] == "new-commit-sha"
+    assert meta["commit_history"] == ["old-commit-sha"]
+    assert meta["state"] == "completed"
+    assert put_calls == ["campaigns/c1/res"]
+
+
+def test_astra_r2_regressions(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from ldm_tts.contracts.evaluation import EvaluationPaused
+    from ldm_tts.harness import HarnessError
+
+    from ldm_rl.tts import campaign as cm
+    from ldm_rl.tts.expander import TeacherTreeExpander
+
+    # HIGH #1: Expander propagates quota HarnessError AND detects non-raising quota 403 leaf errors.
+    def _make_expander(name: str, client_fn):
+        rdir = tmp_path / name
+        rdir.mkdir(parents=True)
+        root = rdir / "harness" / "branches" / "round_0001"
+        root.mkdir(parents=True)
+        adapter = SimpleNamespace(
+            case=SimpleNamespace(direction="minimize", metric="objective", campaign={"rounds": 1},
+                               candidate={"submit_max": 1, "suffixes": [".json"], "max_bytes": 1000},
+                               public={"metric_keys": ["objective"]}),
+            admit=lambda files, history: [],
+            fit_gp=lambda h: None,
+            gp_snapshot=lambda: {},
+        )
+        runtime = SimpleNamespace(
+            run_dir=rdir,
+            profiles=lambda: (),
+            client=lambda *a, **kw: nullcontext(SimpleNamespace(config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=10)), run_turn=client_fn)),
+        )
+        exp = TeacherTreeExpander(runtime, adapter)
+        exp._snapshot = lambda t, h: {"instruction": "task", "remaining_evaluations": 1, "inputs": rdir}
+        commits = []
+        exp.coordinator = SimpleNamespace(
+            profiles=(),
+            prepare=lambda *a: {
+                "root": root,
+                "plan": {"assignments": [{"profile_id": "research_01", "parent_id": "main_0001"}]},
+                "sources": {"research_01": SimpleNamespace(history_cursor=0)},
+            },
+            commit=lambda *a: commits.append(1),
+        )
+        return exp, root, commits
+
+    exp1, root1, commits1 = _make_expander("exp_err", lambda *a, **kw: (_ for _ in ()).throw(HarnessError("provider response failed: 401 unauthorized")))
+    with pytest.raises(HarnessError, match="401 unauthorized"):
+        exp1.expand(SimpleNamespace(round_idx=0, observations=()))
+    assert not (root1 / "leaves.json").exists() and commits1 == []
+
+    def write_quota_403(*a, **kw):
+        tdir = tmp_path / "exp_403" / "harness" / "branches" / "round_0001" / "sessions" / "research_01" / "turns" / "round_0001_research_01"
+        tdir.mkdir(parents=True)
+        (tdir / "resp.bin").write_text('{"error":{"code":"insufficient_user_quota"}}')
+        (tdir / "provider_index.jsonl").write_text(json.dumps({"type": "provider_exchange", "response": {"status": 403, "artifact": "resp.bin"}}) + "\n")
+
+    exp2, root2, commits2 = _make_expander("exp_403", write_quota_403)
+    with pytest.raises(RuntimeError, match="quota/auth"):
+        exp2.expand(SimpleNamespace(round_idx=0, observations=()))
+    assert not (root2 / "leaves.json").exists() and commits2 == []
+
+    # HIGH #3: Compaction OSS upload failure must NOT mask EvaluationPaused in _evaluate_batch.
+    rd3 = tmp_path / "comp_fail"
+    (rd3 / "receipts").mkdir(parents=True)
+    (rd3 / "budget.json").write_text(json.dumps({"metadata": {"engine_active_selection": {"round_idx": 0}}}))
+    adapter3 = SimpleNamespace(
+        case=SimpleNamespace(public={"metric_keys": ["objective"]}),
+        evaluate=lambda c: (
+            ({"status": "succeeded", "reason": None, "metrics": {"objective": 1.0}}, {"status": "succeeded", "metrics": {"objective": 1.0}})
+            if c.candidate_id == "A" else (_ for _ in ()).throw(EvaluationPaused("pause on B"))
+        ),
+    )
+    ev3 = cm._Evaluator(adapter3, rd3, max_workers=2, idempotent_replay=True)
+    ev3._compact_receipts = lambda *a, **kw: (_ for _ in ()).throw(OSError("oss down"))
+    with pytest.raises(EvaluationPaused, match="pause on B"):
+        ev3._evaluate_batch([SimpleNamespace(candidate_id="A", canonical_key="kA"), SimpleNamespace(candidate_id="B", canonical_key="kB")])
+    assert any(json.loads(ln)["candidate_id"] == "kA" for ln in (rd3 / "receipts" / "r1.jsonl").read_text().splitlines() if ln.strip())
+
+    # HIGH #4: _compact_receipts preserves prior candidate A even when kept_keys only names {B, C}.
+    rd4 = tmp_path / "comp_keep"
+    (rd4 / "receipts").mkdir(parents=True)
+    r4 = rd4 / "receipts" / "r1.jsonl"
+    r4.write_text("\n".join([
+        json.dumps({"candidate_id": "kA", "status": "succeeded", "metrics": {"objective": 1.0}}),
+        json.dumps({"candidate_id": "kB", "status": "unknown", "in_flight": True}),
+        json.dumps({"candidate_id": "kB", "status": "succeeded", "metrics": {"objective": 2.0}}),
+        json.dumps({"candidate_id": "kC", "status": "infra_error", "error": "blip"}),
+    ]) + "\n")
+    ev4 = cm._Evaluator(adapter3, rd4, max_workers=2, idempotent_replay=True)
+    ev4._compact_receipts(r4, {"kB", "kC"})
+    kept = {json.loads(ln)["candidate_id"]: json.loads(ln)["status"] for ln in r4.read_text().splitlines() if ln.strip()}
+    assert kept == {"kA": "succeeded", "kB": "succeeded"}
+
+    # Common setup for HIGH #5, #6, #7
+    case_stub = SimpleNamespace(
+        case_id="c1", version="1", backend="discovery_bench", scorer={},
+        campaign={"rounds": 1, "leaves": 1}, candidate={"submit_max": 2},
+        bo={"selector": {"k": 1, "pool_size": 4}}, images={"task_image": "t"},
+    )
+    model_stub = SimpleNamespace(id="m", max_output_tokens=1024, reasoning_visibility="full", thinking="low", context_window=32768)
+    prov_stub = SimpleNamespace(id="p", api="openai-responses", base_url="http://127.0.0.1:9999/v1")
+    monkeypatch.setattr(cm, "resolve", lambda provs, ref: (prov_stub, model_stub))
+    monkeypatch.setattr(cm, "_code_commit", lambda: "c-sha")
+    monkeypatch.setattr(cm, "_gateway", lambda *a, **kw: {"base_url": "http://127.0.0.1:8900/r/x"})
+    monkeypatch.setattr(cm, "load_profile", lambda: {"version": "v1"})
+    monkeypatch.setattr(cm, "build_scorer_runner", lambda *a, **kw: object())
+    monkeypatch.setattr(cm, "CaseAdapter", lambda *a, **kw: SimpleNamespace(task_spec=lambda **kw: {}, domain=None, encoder=None))
+    monkeypatch.setattr(cm, "TeacherTreeExpander", lambda *a, **kw: None)
+    monkeypatch.setattr(cm, "TeacherPi", lambda *a, **kw: nullcontext(SimpleNamespace(guest=None, sidecar_resources={}, alignment={}, remote_environment=None)))
+    index = SimpleNamespace(upsert=lambda *a, **kw: None)
+
+    # HIGH #5: Failed R0 with a paid 200 OK gateway call MUST upload to OSS and preserve campaign.json.
+    puts5 = []
+    ctx5 = SimpleNamespace(
+        data_root=tmp_path / "d5",
+        deploy={"scheduler": {"slots": {"scorer": 1}}, "tts": {"sidecar": {"transport": "process"}, "tool_backend": "gondolin"}},
+        providers={}, gateway_url="http://127.0.0.1:8900", index=index,
+        storage=SimpleNamespace(put_tree=lambda p, d, plain=(): puts5.append(p), exists=lambda *a: False, get_tree=lambda *a: None),
+    )
+    run5 = ctx5.data_root / "campaigns" / "c1" / "r0paid"
+    (run5 / "gateway").mkdir(parents=True)
+    (run5 / "campaign.json").write_text('{"task": "c1"}')
+    (run5 / "gateway" / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "client_request_id": "req-1"}) + "\n")
+    monkeypatch.setattr(cm, "run_campaign", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("quota after paid turn")))
+    with pytest.raises(RuntimeError, match="quota after paid turn"):
+        cm.run_tts_campaign(case_stub, "p/m", run5, ctx5, resume=False)
+    assert (run5 / "campaign.json").exists()
+    assert puts5 == ["campaigns/c1/r0paid"]
+
+    # HIGH #6: Normal completion MUST propagate final sync/put_tree failure instead of reporting success.
+    ctx6 = SimpleNamespace(
+        data_root=tmp_path / "d6",
+        deploy={"scheduler": {"slots": {"scorer": 1}}, "tts": {"sidecar": {"transport": "process"}, "tool_backend": "gondolin"}},
+        providers={}, gateway_url="http://127.0.0.1:8900", index=index,
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: (_ for _ in ()).throw(OSError("final upload failed")), exists=lambda *a: False, get_tree=lambda *a: None),
+    )
+    run6 = ctx6.data_root / "campaigns" / "c1" / "pubfail"
+    run6.mkdir(parents=True)
+    monkeypatch.setattr(cm, "run_campaign", lambda *a, **kw: SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1))))
+    with pytest.raises(OSError, match="final upload failed"):
+        cm.run_tts_campaign(case_stub, "p/m", run6, ctx6, resume=False)
+
+    # HIGH #7: Resume replay failure preserves prior non-zero tokens and records pending request IDs in replay_errors.
+    puts7 = []
+    ctx7 = SimpleNamespace(
+        data_root=tmp_path / "d7",
+        deploy={"scheduler": {"slots": {"scorer": 1}}, "tts": {"sidecar": {"transport": "process"}, "tool_backend": "gondolin"}},
+        providers={}, gateway_url="http://127.0.0.1:8900", index=index,
+        storage=SimpleNamespace(put_tree=lambda p, d, plain=(): puts7.append(p), exists=lambda *a: False, get_tree=lambda *a: None),
+    )
+    run7 = ctx7.data_root / "campaigns" / "c1" / "repfail"
+    (run7 / "gateway").mkdir(parents=True)
+    (run7 / "harness" / "t1").mkdir(parents=True)
+    (run7 / "run.json").write_text(json.dumps({"case_id": "c1", "code_commit": "c-sha", "input_tokens": 500, "output_tokens": 120, "state": "running"}))
+    (run7 / "checkpoint.json").write_text(json.dumps({"state": {"next_round": 1}}))
+    (run7 / "gateway" / "index.jsonl").write_text(json.dumps({"seq": 1, "status": 200, "client_request_id": "req-pending"}) + "\n")
+    (run7 / "harness" / "t1" / "provider_index.jsonl").write_text(json.dumps({"type": "provider_exchange", "requestId": "req-pending", "response": {"artifact": "r.bin"}}) + "\n")
+    monkeypatch.setattr(cm, "replay_exchanges", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("node died")))
+    monkeypatch.setattr(cm, "run_campaign", lambda *a, **kw: SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1))))
+    cm.run_tts_campaign(case_stub, "p/m", run7, ctx7, resume=True)
+    meta7 = json.loads((run7 / "run.json").read_text())
+    assert meta7["input_tokens"] == 500 and meta7["output_tokens"] == 120
+    assert meta7["replay_errors"] == ["req-pending"]
+    assert puts7 == ["campaigns/c1/repfail"]
+
+
+def test_astra_r2_closure_regressions(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    from ldm_tts.contracts.evaluation import EvaluationPaused
+
+    from ldm_rl.cases.scorer import ScorerInfraError
+    from ldm_rl.tts import campaign as cm
+    from ldm_rl.tts import expander as ex_mod
+    from ldm_rl.tts.coordinator import MainNoBrief
+
+    # R2 HIGH #1: Recovered leaf with status="ok" and empty proposals (duplicates) ignores stale 402.
+    rdir = tmp_path / "exp_ok_dup"
+    root = rdir / "harness" / "branches" / "round_0001"
+    tdir = root / "sessions" / "research_01" / "turns" / "round_0001_research_01"
+    tdir.mkdir(parents=True)
+    (tdir / "provider_index.jsonl").write_text(json.dumps({"type": "provider_exchange", "response": {"status": 402, "artifact": "r.bin"}}) + "\n")
+    adapter = SimpleNamespace(
+        case=SimpleNamespace(direction="minimize", metric="objective", campaign={"rounds": 1},
+                           candidate={"submit_max": 1, "suffixes": [".json"], "max_bytes": 1000},
+                           public={"metric_keys": ["objective"]}),
+        admit=lambda files, history: [], fit_gp=lambda h: None, gp_snapshot=lambda: {},
+    )
+    runtime = SimpleNamespace(run_dir=rdir, profiles=lambda: (), client=lambda *a, **kw: nullcontext(SimpleNamespace(config=SimpleNamespace(limits=SimpleNamespace(wall_time_seconds=10)), run_turn=lambda *a, **kw: None)))
+    exp = ex_mod.TeacherTreeExpander(runtime, adapter)
+    exp._snapshot = lambda t, h: {"instruction": "task", "remaining_evaluations": 1, "inputs": rdir}
+    commits = []
+    exp.coordinator = SimpleNamespace(profiles=(), prepare=lambda *a: {"root": root, "plan": {"assignments": [{"profile_id": "research_01", "parent_id": "main_0001"}]}, "sources": {"research_01": SimpleNamespace(history_cursor=0)}}, commit=lambda *a: commits.append(1))
+    monkeypatch.setattr(ex_mod, "classify_leaf", lambda *a: SimpleNamespace(status="ok", failure=None, resumed=True, submission=[]))
+    res = exp.expand(SimpleNamespace(round_idx=0, observations=()))
+    assert res.proposals == () and (root / "leaves.json").exists() and commits == [1]
+
+    # R2 HIGH #2: OSS upload error persisting infra_error marker inside except ScorerInfraError must NOT mask EvaluationPaused.
+    rd2 = tmp_path / "infra_append_fail"
+    (rd2 / "receipts").mkdir(parents=True)
+    (rd2 / "budget.json").write_text(json.dumps({"metadata": {"engine_active_selection": {"round_idx": 0}}}))
+    ev2 = cm._Evaluator(
+        SimpleNamespace(
+            case=SimpleNamespace(public={"metric_keys": ["objective"]}),
+            evaluate=lambda c: (_ for _ in ()).throw(ScorerInfraError("lost", ambiguous=True)),
+        ),
+        rd2, max_workers=2, idempotent_replay=True,
+    )
+    ev2._append_receipt = lambda *a, **kw: (_ for _ in ()).throw(OSError("oss write failed"))
+    with pytest.raises(EvaluationPaused, match="reclaimable scorer failure"):
+        ev2._evaluate_batch([SimpleNamespace(candidate_id="A", canonical_key="kA"), SimpleNamespace(candidate_id="B", canonical_key="kB")])
+
+    # R2 HIGH #3 & #4: Paid R0 quota error and MainNoBrief MUST propagate final sync/put_tree failures.
+    case_stub = SimpleNamespace(case_id="c1", version="1", backend="discovery_bench", scorer={}, campaign={"rounds": 1, "leaves": 1}, candidate={"submit_max": 2}, bo={"selector": {"k": 1, "pool_size": 4}}, images={"task_image": "t"})
+    model_stub = SimpleNamespace(id="m", max_output_tokens=1024, reasoning_visibility="full", thinking="low", context_window=32768)
+    prov_stub = SimpleNamespace(id="p", api="openai-responses", base_url="http://127.0.0.1:9999/v1")
+    monkeypatch.setattr(cm, "resolve", lambda provs, ref: (prov_stub, model_stub))
+    monkeypatch.setattr(cm, "_code_commit", lambda: "c-sha")
+    monkeypatch.setattr(cm, "_gateway", lambda *a, **kw: {"base_url": "http://127.0.0.1:8900/r/x"})
+    monkeypatch.setattr(cm, "load_profile", lambda: {"version": "v1"})
+    monkeypatch.setattr(cm, "build_scorer_runner", lambda *a, **kw: object())
+    monkeypatch.setattr(cm, "CaseAdapter", lambda *a, **kw: SimpleNamespace(task_spec=lambda **kw: {}, domain=None, encoder=None))
+    monkeypatch.setattr(cm, "TeacherTreeExpander", lambda *a, **kw: None)
+    monkeypatch.setattr(cm, "TeacherPi", lambda *a, **kw: nullcontext(SimpleNamespace(guest=None, sidecar_resources={}, alignment={}, remote_environment=None)))
+    ctx_fail = SimpleNamespace(
+        data_root=tmp_path / "df",
+        deploy={"scheduler": {"slots": {"scorer": 1}}, "tts": {"sidecar": {"transport": "process"}, "tool_backend": "gondolin"}},
+        providers={}, gateway_url="http://127.0.0.1:8900", index=SimpleNamespace(upsert=lambda *a, **kw: None),
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: (_ for _ in ()).throw(OSError("oss final down")), exists=lambda *a: False, get_tree=lambda *a: None),
+    )
+    run_q = ctx_fail.data_root / "campaigns" / "c1" / "qpaid"
+    (run_q / "gateway").mkdir(parents=True)
+    (run_q / "gateway" / "index.jsonl").write_text('{"seq":1,"status":200}\n')
+    monkeypatch.setattr(cm, "run_campaign", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("provider response failed: insufficient_quota")))
+    with pytest.raises(OSError, match="oss final down"):
+        cm.run_tts_campaign(case_stub, "p/m", run_q, ctx_fail, resume=False)
+
+    run_m = ctx_fail.data_root / "campaigns" / "c1" / "mnb"
+    run_m.mkdir(parents=True)
+    monkeypatch.setattr(cm, "run_campaign", lambda *a, **kw: (_ for _ in ()).throw(MainNoBrief(0)))
+    with pytest.raises(OSError, match="oss final down"):
+        cm.run_tts_campaign(case_stub, "p/m", run_m, ctx_fail, resume=False)

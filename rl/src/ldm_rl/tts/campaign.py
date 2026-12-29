@@ -1,5 +1,6 @@
 """Run a teacher campaign with the shared LDM engine."""
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -17,7 +18,15 @@ from ldm_tts.contracts import EvaluationResult
 from ldm_tts.contracts.evaluation import EvaluationPaused
 from ldm_tts.engine.run_store import atomic_json_write
 
-from ldm_rl._util import code_commit, gateway_json, read_json, read_jsonl, replay_exchanges
+from ldm_rl._util import (
+    code_commit,
+    gateway_json,
+    has_paid_or_committed_work,
+    is_quota_or_auth_error,
+    read_json,
+    read_jsonl,
+    replay_exchanges,
+)
 from ldm_rl.cases.adapter import CaseAdapter
 from ldm_rl.cases.scorer import ScorerInfraError, build_scorer_runner, scorer_dispatch_hook
 from ldm_rl.episode.run_episode import _CANCEL_TOKEN, EpisodeBusyError, EpisodeCancelledError
@@ -30,8 +39,22 @@ from ldm_rl.tts.expander import TeacherTreeExpander
 from ldm_rl.tts.runtime import TeacherPi
 from ldm_rl.tts.transport import DockerTransport, ProcessTransport
 
+logger = logging.getLogger(__name__)
 _code_commit, _now = code_commit, lambda: datetime.now(UTC).isoformat()
 _gateway = lambda url, method, path, body=None: gateway_json(method, url.rstrip("/") + path, body, timeout=60)
+
+
+def _resolve_idempotent_replay(case, deploy) -> bool:
+    scorer_cfg = getattr(case, "scorer", None) or {}
+    if scorer_cfg.get("idempotent_replay") is not None:
+        return bool(scorer_cfg["idempotent_replay"])
+    pool_cfg = ((deploy or {}).get("sandbox") or {}).get("scorer_pool") or {}
+    if pool_cfg.get("idempotent_replay") is not None:
+        return bool(pool_cfg["idempotent_replay"])
+    sched_cfg = (deploy or {}).get("scheduler") or {}
+    if sched_cfg.get("idempotent_scorer_replay") is not None:
+        return bool(sched_cfg["idempotent_scorer_replay"])
+    return getattr(case, "backend", None) == "discovery_bench"
 
 
 class _Selector:
@@ -42,9 +65,9 @@ class _Selector:
     select = lambda self, *a, **kw: self.adapter.selector.select(*a, **kw)
 
 class _Evaluator:
-    def __init__(self, adapter, run_dir, *, max_workers: int = 1, storage=None, storage_prefix: str | None = None):
+    def __init__(self, adapter, run_dir, *, max_workers: int = 1, storage=None, storage_prefix: str | None = None, idempotent_replay: bool = False):
         self.adapter, self.run_dir, self.max_workers, self._lock = adapter, Path(run_dir), max(1, int(max_workers)), threading.Lock()
-        self.storage, self.storage_prefix = storage, storage_prefix
+        self.storage, self.storage_prefix, self.idempotent_replay = storage, storage_prefix, bool(idempotent_replay)
         if self.max_workers > 1:
             self.evaluate_batch = self._evaluate_batch
     _round_index = lambda self: int(read_json(self.run_dir / "budget.json")["metadata"]["engine_active_selection"]["round_idx"])
@@ -78,22 +101,27 @@ class _Evaluator:
                 os.fsync(out.fileno())
             if (key := self._receipt_key(path)) is not None:
                 self._put_receipt_with_retry(key, path.read_bytes())
-    def _compact_receipts(self, path: Path, kept_keys: set[str]) -> None:
+    def _compact_receipts(self, path: Path, kept_keys: set[str] | None = None) -> None:
         with self._lock:
             if not path.is_file():
                 return
+            raw_rows = read_jsonl(path)
             latest: dict[str, dict] = {}
-            for r in read_jsonl(path):
+            for r in raw_rows:
                 cid = r.get("candidate_id")
-                if not cid or (kept_keys and cid not in kept_keys):
-                    continue
-                if r.get("status") in ("unknown", "infra_error"):
+                if not cid:
                     continue
                 latest[cid] = r
-            if not latest:
+            preserved = [
+                r for r in latest.values()
+                if r.get("status") not in ("unknown", "infra_error")
+                or (r.get("status") == "unknown" and not self.idempotent_replay)
+            ]
+            if not preserved:
                 return
-            ordered = [latest[cid] for cid in latest]
-            payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in ordered).encode("utf-8")
+            if len(preserved) == len(raw_rows) and not any(r.get("in_flight") for r in raw_rows):
+                return
+            payload = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in preserved).encode("utf-8")
             tmp = path.with_suffix(".jsonl.tmp")
             with tmp.open("wb") as out:
                 out.write(payload)
@@ -112,11 +140,22 @@ class _Evaluator:
                     saved = r
         if saved is not None and saved.get("status") == "infra_error":
             saved = None
-        if saved is not None:
-            if saved.get("status") == "unknown":
+        if saved is not None and saved.get("status") == "unknown":
+            if self.idempotent_replay:
+                self._append_receipt(
+                    path,
+                    {
+                        "candidate_id": candidate.canonical_key,
+                        "status": "infra_error",
+                        "superseded_reason": "idempotent_unknown_reclaimed",
+                    },
+                )
+                saved = None
+            else:
                 err = EvaluationPaused(f"ambiguous saved scorer receipt for {candidate.canonical_key} (do not replay automatically)")
                 err.ambiguous = True
                 raise err
+        if saved is not None:
             if isinstance(saved.get("public_receipt"), dict):
                 public = saved["public_receipt"]
             else:
@@ -131,7 +170,14 @@ class _Evaluator:
             dispatched = [False]
             def _on_dispatch(info: dict) -> None:
                 dispatched[0] = True
-                marker = {"candidate_id": candidate.canonical_key, "status": "unknown", "in_flight": True}
+                marker = {
+                    "candidate_id": candidate.canonical_key,
+                    "status": "unknown",
+                    "in_flight": True,
+                    "owner_host": os.environ.get("OPENSANDBOX_ID") or os.uname().nodename,
+                    "owner_pid": os.getpid(),
+                    "started_at": time.time(),
+                }
                 if isinstance(info, dict):
                     for k in ("sandbox_id", "job_id"):
                         if info.get(k) is not None:
@@ -141,17 +187,37 @@ class _Evaluator:
                 with scorer_dispatch_hook(_on_dispatch):
                     public, private = self.adapter.evaluate(candidate)
             except ScorerInfraError as exc:
+                def _safe_append(row: dict) -> None:
+                    try:
+                        self._append_receipt(path, row)
+                    except Exception as rec_exc:  # noqa: BLE001
+                        logger.warning("failed persisting scorer infra receipt for %s: %s", candidate.canonical_key, rec_exc)
+
                 if getattr(exc, "ambiguous", False):
+                    if self.idempotent_replay:
+                        row = {
+                            "candidate_id": candidate.canonical_key,
+                            "status": "infra_error",
+                            "error": str(exc),
+                            "superseded_reason": "idempotent_ambiguous_reclaimed",
+                        }
+                        for k in ("sandbox_id", "job_id"):
+                            if getattr(exc, k, None) is not None:
+                                row[k] = getattr(exc, k)
+                        _safe_append(row)
+                        err = EvaluationPaused(f"reclaimable scorer failure for {candidate.canonical_key}: {exc}")
+                        err.ambiguous = False
+                        raise err from exc
                     row = {"candidate_id": candidate.canonical_key, "status": "unknown", "error": str(exc)}
                     for k in ("sandbox_id", "job_id"):
                         if getattr(exc, k, None) is not None:
                             row[k] = getattr(exc, k)
-                    self._append_receipt(path, row)
+                    _safe_append(row)
                     err = EvaluationPaused(f"ambiguous scorer failure for {candidate.canonical_key}: {exc}")
                     err.ambiguous = True
                     raise err from exc
                 if dispatched[0]:
-                    self._append_receipt(path, {"candidate_id": candidate.canonical_key, "status": "infra_error", "error": str(exc)})
+                    _safe_append({"candidate_id": candidate.canonical_key, "status": "infra_error", "error": str(exc)})
                 raise EvaluationPaused(str(exc)) from exc
             self._append_receipt(path, {"candidate_id": candidate.canonical_key, **private})
         return EvaluationResult(candidate.candidate_id, "timed_out" if public["reason"] == "timeout" else public["status"],
@@ -161,30 +227,35 @@ class _Evaluator:
         if not items:
             return []
         r_idx = self._round_index()
-        if len(items) <= 1 or self.max_workers <= 1:
-            results = [self._evaluate_one(c, r_idx) for c in items]
-            self._compact_receipts(self.run_dir / "receipts" / f"r{r_idx + 1}.jsonl", {c.canonical_key for c in items})
+        receipt_path = self.run_dir / "receipts" / f"r{r_idx + 1}.jsonl"
+        kept_keys = {c.canonical_key for c in items}
+        try:
+            if len(items) <= 1 or self.max_workers <= 1:
+                return [self._evaluate_one(c, r_idx) for c in items]
+            results, paused, fatal = [None] * len(items), None, None
+            with ThreadPoolExecutor(max_workers=min(self.max_workers, len(items))) as pool:
+                for i, cand, fut in [(i, c, pool.submit(self._evaluate_one, c, r_idx)) for i, c in enumerate(items)]:
+                    try:
+                        results[i] = fut.result()
+                    except EvaluationPaused as exc:
+                        if paused is None or (getattr(exc, "ambiguous", False) and not getattr(paused, "ambiguous", False)):
+                            paused = exc
+                    except TimeoutError as exc:
+                        results[i] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
+                    except Exception as exc:
+                        results[i] = EvaluationResult(cand.candidate_id, "failed", error=str(exc))
+                    except BaseException as exc:
+                        fatal = fatal or exc
+            if fatal is not None:
+                raise fatal
+            if paused is not None:
+                raise paused
             return results
-        results, paused, fatal = [None] * len(items), None, None
-        with ThreadPoolExecutor(max_workers=min(self.max_workers, len(items))) as pool:
-            for i, cand, fut in [(i, c, pool.submit(self._evaluate_one, c, r_idx)) for i, c in enumerate(items)]:
-                try:
-                    results[i] = fut.result()
-                except EvaluationPaused as exc:
-                    if paused is None or (getattr(exc, "ambiguous", False) and not getattr(paused, "ambiguous", False)):
-                        paused = exc
-                except TimeoutError as exc:
-                    results[i] = EvaluationResult(cand.candidate_id, "timed_out", error=str(exc))
-                except Exception as exc:
-                    results[i] = EvaluationResult(cand.candidate_id, "failed", error=str(exc))
-                except BaseException as exc:
-                    fatal = fatal or exc
-        if fatal is not None:
-            raise fatal
-        if paused is not None:
-            raise paused
-        self._compact_receipts(self.run_dir / "receipts" / f"r{r_idx + 1}.jsonl", {c.canonical_key for c in items})
-        return results
+        finally:
+            try:
+                self._compact_receipts(receipt_path, kept_keys)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("receipt compaction failed for %s: %s", receipt_path, exc)
 
 _BatchEvaluator = _Evaluator
 
@@ -263,7 +334,13 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
     adapter, meta_path = CaseAdapter(case, scorer=scorer), run_dir / "run.json"
     if resume:
         metadata = {k: v for k, v in read_json(meta_path).items() if k not in ("stop_reason", "stop_round")}
-        metadata.update(tool_backend=tool_backend, sidecar=sidecar_id, sidecar_image=image_id)
+        prev_commit = metadata.get("code_commit")
+        if prev_commit and prev_commit != commit:
+            hist = list(metadata.get("commit_history") or [])
+            if prev_commit not in hist:
+                hist.append(prev_commit)
+            metadata["commit_history"] = hist
+        metadata.update(tool_backend=tool_backend, sidecar=sidecar_id, sidecar_image=image_id, code_commit=commit)
     else:
         metadata = {
             "case_id": case.case_id, "case_version": case.version, "profile_version": profile["version"], "selector": case.bo["selector"],
@@ -290,16 +367,31 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
                    for si in (run_dir / "harness").rglob("provider_index.jsonl") for e in read_jsonl(si)
                    if e.get("type") == "provider_exchange" and (rid := e.get("requestId")) not in usage_cache and rid in by_id
                    and by_id[rid].get("status") is not None and 200 <= by_id[rid]["status"] < 300]
-        for rid, nr in replay_exchanges(run_dir, pending, api=provider.api, model_id=model.id, context_window=model.context_window).items():
-            if not nr.get("replay_error") and isinstance(nr.get("message"), dict):
-                usage_cache[rid] = nr["message"].get("usage") or {}
-                replay_errors.discard(rid)
-            else:
-                replay_errors.add(rid)
+        replay_ok = True
+        try:
+            for rid, nr in replay_exchanges(run_dir, pending, api=provider.api, model_id=model.id, context_window=model.context_window).items():
+                if not nr.get("replay_error") and isinstance(nr.get("message"), dict):
+                    usage_cache[rid] = nr["message"].get("usage") or {}
+                    replay_errors.discard(rid)
+                else:
+                    replay_errors.add(rid)
+        except Exception as exc:  # noqa: BLE001
+            replay_ok = False
+            replay_errors.update(item["seq"] for item in pending)
+            logger.warning("replay_exchanges failed during sync for %s; preserving existing usage_cache: %s", run_dir, exc)
         in_tok = sum(u.get("input", 0) + u.get("cacheRead", 0) + u.get("cacheWrite", 0) for u in usage_cache.values())
-        metadata.update(state=st, next_round=read_json(ckpt)["state"]["next_round"] if ckpt.exists() else 0,
-                        calls=len(gw_rows), input_tokens=in_tok, output_tokens=sum(u.get("output", 0) for u in usage_cache.values()),
-                        replay_errors=sorted(replay_errors))
+        out_tok = sum(u.get("output", 0) for u in usage_cache.values())
+        updates = {
+            "state": st,
+            "next_round": read_json(ckpt)["state"]["next_round"] if ckpt.exists() else 0,
+            "calls": len(gw_rows),
+            "replay_errors": sorted(replay_errors),
+        }
+        if replay_ok or "input_tokens" not in metadata:
+            updates["input_tokens"] = in_tok
+        if replay_ok or "output_tokens" not in metadata:
+            updates["output_tokens"] = out_tok
+        metadata.update(**updates)
         atomic_json_write(meta_path, metadata)
         ctx.storage.put_tree(prefix, run_dir, plain=("run.json", "checkpoint.json"))
         fields = ("case_id", "provider", "api", "model", "reasoning_visibility", "rounds", "next_round", "state", "calls", "input_tokens", "output_tokens", "profile_version", "code_commit")
@@ -316,6 +408,8 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
                 sync()
             return path
         rt.checkpoint = save
+    caught_exc: BaseException | None = None
+    require_final_sync = False
     try:
         with TeacherPi(case, profile, endpoint, run_dir, provider=provider, model=model, seed=seed, sidecar_image=sidecar,
                        guest_dir=tts.get("guest_dir"), guest_cache=tts.get("guest_cache"), task_id=tts.get("guest_task_id", "discovery_suite"),
@@ -333,25 +427,53 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
                 workers = min(workers, max(1, int(warm_pool.max_total_sandboxes)))
             recipe = CampaignRecipe(task_spec=adapter.task_spec(bo_pool_size=case.bo["selector"]["pool_size"], seed=seed),
                                     expander=TeacherTreeExpander(runtime, adapter), candidate_domain=adapter.domain,
-                                    evaluator=_Evaluator(adapter, run_dir, max_workers=workers, storage=ctx.storage, storage_prefix=prefix), selector=_Selector(adapter), surrogate_encoder=adapter.encoder)
+                                    evaluator=_Evaluator(adapter, run_dir, max_workers=workers, storage=ctx.storage, storage_prefix=prefix,
+                                                         idempotent_replay=_resolve_idempotent_replay(case, ctx.deploy)),
+                                    selector=_Selector(adapter), surrogate_encoder=adapter.encoder)
             budget = CampaignBudget(rounds=rounds, reservoir_size=4 * n, batch_size=k, target_observations=rounds * k, max_empty_reservoir_rounds=rounds)
             try:
                 result = run_campaign(CampaignRequest(run_dir=run_dir, budget=budget, resume=resume, runtime_hook=hook), recipe)
             except MainNoBrief as exc:
                 metadata.update(stop_reason="main_no_brief", stop_round=exc.round_index)
                 state = "stopped_main_no_brief"
+                require_final_sync = True
+                caught_exc = exc
                 raise
-            except EvaluationPaused:
+            except EvaluationPaused as exc:
                 state = "paused_evaluation"
+                caught_exc = exc
+                raise
+            except BaseException as exc:
+                caught_exc = exc
                 raise
             state = "completed" if result.engine.state.next_round >= rounds else "stopped"
             if token is not None and token.cancelled:
                 raise EpisodeCancelledError(f"campaign lease lost before completion: {run_dir}")
+            require_final_sync = True
             return result
+    except BaseException as exc:
+        if caught_exc is None:
+            caught_exc = exc
+        raise
     finally:
         try:
             _close_route(force=bool(token is not None and token.cancelled))
         finally:
             if token is None or not token.cancelled:
                 metadata["ended_at"] = _now()
-                sync(state, pull_gateway=True)
+                paid_or_committed = has_paid_or_committed_work(run_dir)
+                if state == "failed" and last_round <= 0 and not paid_or_committed:
+                    logger.warning("skipping OSS upload for uncommitted failed R0 campaign at %s", run_dir)
+                    (run_dir / "campaign.json").unlink(missing_ok=True)
+                    metadata.update(state=state, next_round=0)
+                    try:
+                        atomic_json_write(meta_path, metadata)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("failed writing local metadata for failed R0 campaign %s: %s", run_dir, exc)
+                elif require_final_sync or (caught_exc is not None and is_quota_or_auth_error(caught_exc) and paid_or_committed):
+                    sync(state, pull_gateway=True)
+                else:
+                    try:
+                        sync(state, pull_gateway=True)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning("final campaign sync failed for %s: %s", run_dir, exc)

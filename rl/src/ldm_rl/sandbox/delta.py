@@ -65,9 +65,17 @@ class DeltaCliSandbox:
             raise SandboxError(f"cannot start sandbox CLI: {exc}") from exc
         except (ValueError, UnicodeDecodeError) as exc:
             raise SandboxError(f"sandbox CLI returned invalid JSON (exit {p.returncode})") from exc
-    def _call_retry(self, args, *, timeout=120, attempts=4, retry_on=_TRANSIENT, cancel=None):
+    def _call_retry(self, args, *, timeout=120, attempts=4, retry_on=_TRANSIENT, retry_timeout=False, cancel=None):
         for i in range(attempts):
-            rc, res = self._call(args, timeout=timeout, cancel=cancel)
+            try:
+                rc, res = self._call(args, timeout=timeout, cancel=cancel)
+            except SandboxUnknownState as exc:
+                if not retry_timeout or "local CLI wait timed out" not in str(exc) or i == attempts - 1:
+                    raise
+                delay = _BACKOFF(i)
+                if cancel.wait(delay) if cancel is not None else (time.sleep(delay) and False):
+                    return None, {}
+                continue
             if rc is None or i == attempts - 1 or not retry_on(rc, res):
                 return rc, res
             delay = _BACKOFF(i)
@@ -88,7 +96,13 @@ class DeltaCliSandbox:
         idem_key = spec.key or uuid.uuid4().hex
         for i in range(6):
             args = [*base_args, "--idempotency-key", idem_key]
-            rc, res = self._call(args, timeout=spec.ready_timeout_sec + 60)
+            try:
+                rc, res = self._call(args, timeout=spec.ready_timeout_sec + 60)
+            except SandboxUnknownState as exc:
+                if "local CLI wait timed out" not in str(exc) or i == 5:
+                    raise SandboxCreateError(str(exc), retryable=True) from exc
+                time.sleep(_CREATE_BACKOFF(i))
+                continue
             if rc == 0 and res.get("ok"):
                 if sid := (res.get("data") or {}).get("sandbox_id"):
                     return register(self, sid) or sid
@@ -104,7 +118,10 @@ class DeltaCliSandbox:
             ) and not any(t in txt for t in _NON_RETRYABLE_TOKENS)
             if not retryable or i == 5:
                 raise SandboxCreateError(str(err), retryable=retryable)
-            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt:
+            empty_terminal = "EMPTY SANDBOX_ID" in txt and not any(
+                f"STATUS={s}" in txt for s in ("CREATING", "PENDING", "QUEUED", "INITIALIZING")
+            )
+            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt or empty_terminal:
                 idem_key = uuid.uuid4().hex
             time.sleep(_CREATE_BACKOFF(i))
     def _stream(self, sid, path, summary, timed_out, tmp, name):
@@ -140,11 +157,11 @@ class DeltaCliSandbox:
         with tempfile.TemporaryDirectory() as tmp:
             return ExecResult(None if timed_out else summary["rc"], self._stream(sandbox_id, path, summary, timed_out, tmp, "out"), self._stream(sandbox_id, path, summary, timed_out, tmp, "err"), timed_out, time.monotonic() - t0)
     def read(self, sandbox_id, path, target):
-        rc, res = self._call_retry(["read", sandbox_id, "--path", path, "--output", target := Path(target)], retry_on=lambda r, d: r == 12 or _TRANSIENT(r, d))
+        rc, res = self._call_retry(["read", sandbox_id, "--path", path, "--output", target := Path(target)], retry_on=lambda r, d: r == 12 or _TRANSIENT(r, d), retry_timeout=True)
         if rc == 12:
             raise SandboxTransferError(str(res.get("error")))
         if (data := self._check(rc, res)).get("size") == 0 and not data.get("digest_verified"):
-            src, sres = self._call_retry(["stat", sandbox_id, "--path", path])
+            src, sres = self._call_retry(["stat", sandbox_id, "--path", path], retry_timeout=True)
             if "sandbox_not_found" in ((serr := sres.get("error") or {}).get("type"), serr.get("code"), (serr.get("details") or {}).get("error_code")):
                 raise SandboxGone(str(serr))
             if src == 5 and serr.get("type") == "not_found":
@@ -165,8 +182,8 @@ class DeltaCliSandbox:
                     raise
                 time.sleep(_BACKOFF(i))
         unregister(self, sandbox_id)
-    working_dir = lambda self, sandbox_id: self._check(*self._call_retry(["working-directory", sandbox_id]))["path"]
-    write = lambda self, sandbox_id, path, source: self._check(*self._call_retry(["write", sandbox_id, "--path", path, "--source", source]))
+    working_dir = lambda self, sandbox_id: self._check(*self._call_retry(["working-directory", sandbox_id], retry_timeout=True))["path"]
+    write = lambda self, sandbox_id, path, source: self._check(*self._call_retry(["write", sandbox_id, "--path", path, "--source", source], retry_timeout=True))
     upload = lambda self, sandbox_id, source_dir, target_dir: put_tree(self, sandbox_id, source_dir, target_dir)
     pull = lambda self, sandbox_id, source, target: get_tree(self, sandbox_id, source, target)
     def expose(self, sandbox_id, port):
@@ -176,4 +193,4 @@ class DeltaCliSandbox:
             msg = str((res.get("error") or {}).get("message") or "").lower()
             return "frpc" in msg or "download failed" in msg
 
-        return self._check(*self._call_retry(["expose", sandbox_id, "--port", port], retry_on=_retry_expose))["public_url"]
+        return self._check(*self._call_retry(["expose", sandbox_id, "--port", port], retry_on=_retry_expose, retry_timeout=True))["public_url"]

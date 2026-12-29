@@ -12,7 +12,7 @@ from ldm_tts.harness import (
 )
 from ldm_tts.harness.research_store import ResearchMeasurement
 
-from ldm_rl._util import read_json, write_visible_dir
+from ldm_rl._util import is_quota_or_auth_error, read_json, read_jsonl, write_visible_dir
 from ldm_rl.profile import render_first_message
 from ldm_rl.tts.coordinator import TeacherCoordinator
 from ldm_rl.tts.instructions import BRANCH_REQUIREMENTS, BRANCH_ROLES
@@ -62,6 +62,8 @@ class TeacherTreeExpander:
                 with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract, fork_sources=prepared["sources"]) as client:
                     client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"), recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
             except HarnessError as exc:
+                if is_quota_or_auth_error(exc):
+                    raise
                 error = str(exc)
         leaves, panel_leaves, proposals, proposal_keys = [], [], [], {}
         for i, (turn, asgn) in enumerate(zip(turns, assignments, strict=True)):
@@ -83,6 +85,29 @@ class TeacherTreeExpander:
                 if dec["reason"] is None:
                     proposals.append(RawProposal(payload, "tts_leaf", {"leaf_id": leaf["leaf_id"], "ordinal": item["ordinal"], "profile_id": prof}))
             panel_leaves.append({"profile_id": prof, "role": BRANCH_ROLES[i][0], "parent_node": asgn["parent_id"], "status": leaf["status"], "failure": leaf["failure"], "candidates": cands})
+        if saved is None and not proposals:
+            for turn, leaf in zip(turns, leaves, strict=True):
+                if leaf["status"] == "ok":
+                    continue
+                turn_root = root / "sessions" / turn.profile_id / "turns" / turn.turn_id
+                pidx = turn_root / "provider_index.jsonl"
+                if not pidx.is_file():
+                    continue
+                for ev in read_jsonl(pidx):
+                    if ev.get("type") != "provider_exchange":
+                        continue
+                    resp = ev.get("response") or {}
+                    st = resp.get("status")
+                    if st in (401, 402):
+                        raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status={st} unauthorized/payment_required")
+                    if st == 403:
+                        art = resp.get("artifact")
+                        snippet = ""
+                        if isinstance(art, str) and (ap := turn_root / art).is_file():
+                            with ap.open("rb") as fh:
+                                snippet = fh.read(4096).decode("utf-8", errors="ignore")
+                        if is_quota_or_auth_error(f"403 {snippet}"):
+                            raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status=403 {snippet[:200]}")
         if saved is None:
             atomic_json_write(leaves_path, {"round": t, "main_node_id": f"main_{t + 1:04d}", "history_cursor": len(history), "leaves": leaves})
         self.coordinator.commit(prepared, panel_leaves, proposal_keys)

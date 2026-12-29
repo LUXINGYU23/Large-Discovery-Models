@@ -193,3 +193,55 @@ def test_scheduler_status_prefers_local_gateway_url(tmp_path, monkeypatch):
     sched = rt.scheduler(ctx, SqliteQueue(tmp_path / "queue.sqlite"))
     assert sched.gateway_status() == {"providers": {}}
     assert seen_urls == ["http://127.0.0.1:8900/k/secret-tok/_status"]
+
+
+def test_provider_free_blocks_open_circuit_and_run_respects_not_before(tmp_path, monkeypatch):
+    import time
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    backend = SimpleNamespace(slots=lambda: {"episode": 1, "campaign": 1, "close": 0})
+    providers = {name: SimpleNamespace(limits={"max_inflight": 4}) for name in ("ok", "open_flag", "open_until")}
+    ctx = SimpleNamespace(data_root=tmp_path, deploy={"scheduler": {"duty_cycle": 1, "retry_backoff_sec": 0, "lease_sec": 30, "heartbeat_sec": 5}}, providers=providers)
+    status = {"providers": {"open_flag": {"circuit_open": True}, "open_until": {"circuit_open_until": time.time() + 60}}}
+    scheduler = Scheduler(queue, backend, ctx, lambda: status)
+    assert scheduler.provider_free() == {"ok": 4, "open_flag": 0, "open_until": 0}
+
+    # Verify Scheduler.run() honors result["not_before"] when releasing a pending task.
+    queue.put([Task("campaign:c1/r1", "campaign", "r1", "ok", {})])
+    future_nb = time.time() + 300.0
+    released = []
+    orig_release = queue.release
+
+    def capture_release(tid, owner, nb):
+        released.append((tid, nb))
+        return orig_release(tid, owner, nb)
+
+    monkeypatch.setattr(queue, "release", capture_release)
+    attempts = [0]
+
+    class _Backend:
+        def slots(self):
+            return {"episode": 0, "campaign": 1, "close": 0}
+
+        def run(self, task, ctx):
+            attempts[0] += 1
+            if attempts[0] == 1:
+                return TaskResult(task.task_id, "done", {"status": "pending", "failure": "paused_quota", "not_before": future_nb})
+            return TaskResult(task.task_id, "done", {"status": "completed", "failure": None})
+
+    sched2 = Scheduler(queue, _Backend(), ctx, lambda: {"providers": {"ok": {}}})
+    # Force non-blocking wait on release by stopping after first release via direct check.
+    orig_list = queue.list
+
+    def stop_after_release(run_id, *a, **kw):
+        res = orig_list(run_id, *a, **kw)
+        if released:
+            return [SimpleNamespace(state="done", kind=t.kind, attempt=t.attempt, result=t.result) for t in res]
+        return res
+
+    monkeypatch.setattr(queue, "list", stop_after_release)
+    sched2.run("r1")
+    assert len(released) == 1
+    assert released[0][1] >= future_nb

@@ -278,6 +278,7 @@ def test_create_retries_failed_operation_with_fresh_idempotency_key(monkeypatch)
     replies = iter([
         (1, {"ok": False, "error": {"type": "api", "message": "Failed to create the sandbox. Please retry; contact support if the problem persists.", "details": {"operation_status": "failed"}}}),
         (0, {"ok": True, "data": {"sandbox_id": "", "status": "creating"}}),
+        (0, {"ok": True, "data": {"sandbox_id": "", "status": ""}}),
         (0, {"ok": True, "data": {"sandbox_id": "s-ok"}}),
     ])
 
@@ -288,8 +289,69 @@ def test_create_retries_failed_operation_with_fresh_idempotency_key(monkeypatch)
 
     monkeypatch.setattr(provider, "_call", fake_call)
     assert provider.create(SandboxSpec("img", 2, "4Gi", key="fixed-key")) == "s-ok"
-    assert len(sleeps) == 2
+    assert len(sleeps) == 3
     assert seen_keys[0] == "fixed-key"
     assert seen_keys[1] != "fixed-key"
+    # status=creating keeps idem_key to avoid double allocation; terminal empty status rotates it.
     assert seen_keys[2] == seen_keys[1]
+    assert seen_keys[3] != seen_keys[2]
     unregister(provider, "s-ok")
+
+
+def test_create_timeout_and_idempotent_retry_timeout(monkeypatch, tmp_path):
+    from ldm_rl.sandbox.base import unregister
+
+    provider = DeltaCliSandbox()
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", lambda _: None)
+
+    # create() retries both local CLI wait timeout and pre-connect dial tcp WITHOUT rotating idem_key.
+    seen_keys = []
+    create_seq = iter([
+        SandboxUnknownState("local CLI wait timed out"),
+        (6, {"ok": False, "error": {"type": "network", "message": "dial tcp: lookup api: i/o timeout"}}),
+        (0, {"ok": True, "data": {"sandbox_id": "s-tm"}}),
+    ])
+
+    def fake_create_call(args, **kw):
+        seen_keys.append(args[args.index("--idempotency-key") + 1])
+        item = next(create_seq)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(provider, "_call", fake_create_call)
+    assert provider.create(SandboxSpec("img", 2, "4Gi", key="sticky-key")) == "s-tm"
+    assert seen_keys == ["sticky-key", "sticky-key", "sticky-key"]
+    unregister(provider, "s-tm")
+
+    # Idempotent ops retry local CLI wait timed out; exec() does NOT.
+    ops_calls = []
+    seq = iter([
+        SandboxUnknownState("local CLI wait timed out"),
+        (0, {"ok": True, "data": {"path": "/workspace"}}),
+        SandboxUnknownState("local CLI wait timed out"),
+        (0, {"ok": True, "data": {}}),
+        SandboxUnknownState("local CLI wait timed out"),
+        (0, {"ok": True, "data": {"public_url": "http://pub"}}),
+        SandboxUnknownState("local CLI wait timed out"),
+    ])
+
+    def fake_op_call(args, **kw):
+        ops_calls.append(args[0])
+        item = next(seq)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    monkeypatch.setattr(provider, "_call", fake_op_call)
+    assert provider.working_dir("s-tm") == "/workspace"
+    provider.write("s-tm", "/a", tmp_path / "a")
+    assert provider.expose("s-tm", 18080) == "http://pub"
+    with pytest.raises(SandboxUnknownState, match="local CLI wait timed out"):
+        provider.exec("s-tm", "echo hi", timeout_sec=10)
+    assert ops_calls == [
+        "working-directory", "working-directory",
+        "write", "write",
+        "expose", "expose",
+        "run",
+    ]

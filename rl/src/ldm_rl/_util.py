@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -129,5 +130,60 @@ def publish_snapshot(snapshot_dir: Path, storage, index, snapshot_id: str) -> No
     storage.put_tree(f"snapshots/{snapshot_id}", snapshot_dir, plain=tuple(p.relative_to(snapshot_dir).as_posix() for p in snapshot_dir.rglob("*") if p.is_file()))
     index.upsert("snapshots", [{"snapshot_id": snapshot_id, **{k: meta[k] for k in fields if k in meta}}])
 
-__all__ = ["append_no_proxy", "atomic_write", "classify_call", "code_commit", "gateway_json", "incumbent_of",
-           "open_storage", "publish_snapshot", "read_json", "read_jsonl", "replay_exchanges", "strict_json_loads", "write_json", "write_visible_dir"]
+_QUOTA_AUTH_TOKENS = (
+    "insufficient_user_quota",
+    "insufficient_quota",
+    "quota_exceeded",
+    "用户额度不足",
+    "authentication_error",
+    "authenticationerror",
+    "invalid_api_key",
+    "invalid api key",
+    "payment required",
+    "account_deactivated",
+    "billing_hard_limit_reached",
+)
+
+
+def is_quota_or_auth_error(exc_or_msg) -> bool:
+    msg = str(exc_or_msg).lower()
+    if any(tok in msg for tok in _QUOTA_AUTH_TOKENS):
+        return True
+    if re.search(r"\b401\b", msg) and any(t in msg for t in ("unauthorized", "unauthenticated", "api", "provider", "auth", "token", "key", "http")):
+        return True
+    if re.search(r"\b402\b", msg) and any(t in msg for t in ("payment", "quota", "billing", "credit", "api", "provider", "http", "insufficient")):
+        return True
+    if re.search(r"\b403\b", msg) and any(t in msg for t in ("quota", "billing", "credit", "额度", "insufficient", "balance")):
+        return True
+    return False
+
+
+def has_paid_or_committed_work(run_dir: Path) -> bool:
+    rd = Path(run_dir)
+    if (rd / "checkpoint.json").is_file():
+        return True
+    branches_dir = rd / "harness" / "branches"
+    if branches_dir.is_dir() and any(p.is_dir() and p.name.startswith("round_") for p in branches_dir.iterdir()):
+        return True
+    harness_dir = rd / "harness"
+    if harness_dir.is_dir() and any(harness_dir.rglob("turn_committed.json")):
+        return True
+    gw_index = rd / "gateway" / "index.jsonl"
+    if gw_index.is_file():
+        for row in read_jsonl(gw_index):
+            st = row.get("status")
+            if isinstance(st, int) and not isinstance(st, bool) and 200 <= st < 300:
+                return True
+    if harness_dir.is_dir():
+        for pi_idx in harness_dir.rglob("provider_index.jsonl"):
+            for ev in read_jsonl(pi_idx):
+                if ev.get("type") != "provider_exchange":
+                    continue
+                st = (ev.get("response") or {}).get("status")
+                if isinstance(st, int) and not isinstance(st, bool) and 200 <= st < 300:
+                    return True
+    return False
+
+
+__all__ = ["append_no_proxy", "atomic_write", "classify_call", "code_commit", "gateway_json", "has_paid_or_committed_work", "incumbent_of",
+           "is_quota_or_auth_error", "open_storage", "publish_snapshot", "read_json", "read_jsonl", "replay_exchanges", "strict_json_loads", "write_json", "write_visible_dir"]

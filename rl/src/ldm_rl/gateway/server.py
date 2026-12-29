@@ -19,6 +19,18 @@ from ldm_rl._util import read_jsonl
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"}
 STRIP = {"host", "content-length", "content-encoding", "authorization", "x-api-key", "x-goog-api-key", "api-key", "x-ldm-request-id"}
 BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60, 120)
+_QUOTA_403_TOKENS = ("insufficient_user_quota", "insufficient_quota", "quota_exceeded", "用户额度不足", "billing", "credit")
+def _quota_or_auth_reason(status, body_head: bytes):
+    if status == 401:
+        return "http_401_unauthorized"
+    if status == 402:
+        return "http_402_payment_required"
+    if status == 403:
+        text = body_head.decode("utf-8", errors="ignore").lower()
+        for tok in _QUOTA_403_TOKENS:
+            if tok in text:
+                return f"http_403_{tok}"
+    return None
 now = lambda: datetime.now(UTC).isoformat()
 headers_without = lambda headers, excluded=(): CIMultiDict((k, v) for k, v in headers.items() if k.lower() not in (HOP | set(excluded) | {x.strip().lower() for x in headers.get("Connection", "").split(",")}))
 def append(path, row):
@@ -40,6 +52,7 @@ class Limiter:
     def __init__(self, limits):
         self.maximum, self.rpm, self.tpm = limits.get("max_inflight"), limits.get("rpm"), limits.get("tpm")
         self.requests, self.tokens, self.updated, self.cooldown, self.inflight, self.waiters, self.changed = float(self.rpm or 0), float(self.tpm or 0), time.monotonic(), 0.0, 0, deque(), asyncio.Event()
+        self.circuit_open_until, self.circuit_opened_at, self.circuit_reason, self.circuit_open_sec = 0.0, 0.0, None, float(limits.get("circuit_open_sec", 300.0))
     def refill(self):
         dt, self.updated = time.monotonic() - self.updated, time.monotonic()
         self.requests, self.tokens = (min(self.rpm, self.requests + dt * self.rpm / 60) if self.rpm else self.requests), (min(self.tpm, self.tokens + dt * self.tpm / 60) if self.tpm else self.tokens)
@@ -52,7 +65,14 @@ class Limiter:
                 if request.transport is None or request.transport.is_closing():
                     raise ConnectionError("client disconnected while queued")
                 charge = min(cost, self.tpm) if self.tpm else 0
-                delay = max(0.0, self.cooldown - time.monotonic(), (1 - self.requests) * 60 / self.rpm if self.rpm and self.requests < 1 else 0.0, (charge - self.tokens) * 60 / self.tpm if self.tpm and self.tokens < charge else 0.0)
+                mono = time.monotonic()
+                delay = max(
+                    0.0,
+                    self.cooldown - mono,
+                    self.circuit_open_until - mono,
+                    (1 - self.requests) * 60 / self.rpm if self.rpm and self.requests < 1 else 0.0,
+                    (charge - self.tokens) * 60 / self.tpm if self.tpm and self.tokens < charge else 0.0,
+                )
                 if self.waiters[0] is ticket and not delay and (not self.maximum or self.inflight < self.maximum):
                     self.waiters.popleft()
                     # Oversized requests wait for a full bucket, then incur their full token debt.
@@ -68,7 +88,36 @@ class Limiter:
             ticket in self.waiters and (self.waiters.remove(ticket), self.changed.set())
     release = lambda self: (setattr(self, "inflight", self.inflight - 1), self.changed.set())[1]
     cool = lambda self, s: (setattr(self, "cooldown", max(self.cooldown, time.monotonic() + s)), self.changed.set())[1]
-    status = lambda self: (self.refill(), {"inflight": self.inflight, "queued": len(self.waiters), "cooldown_until": time.time() + rem if (rem := self.cooldown - time.monotonic()) > 0 else None, "max_inflight": self.maximum, "rpm_left": self.requests if self.rpm else None, "tpm_left": self.tokens if self.tpm else None})[1]
+    def open_circuit(self, duration_sec, reason):
+        mono = time.monotonic()
+        self.circuit_opened_at = mono
+        self.circuit_open_until = max(self.circuit_open_until, mono + max(0.0, float(duration_sec)))
+        self.circuit_reason = reason
+        self.changed.set()
+    def close_circuit(self, *, if_opened_before=None):
+        if if_opened_before is not None and self.circuit_opened_at > if_opened_before:
+            return
+        if self.circuit_open_until or self.circuit_reason is not None:
+            self.circuit_open_until, self.circuit_reason = 0.0, None
+            self.changed.set()
+    def status(self):
+        self.refill()
+        mono = time.monotonic()
+        rem = self.cooldown - mono
+        crem = self.circuit_open_until - mono
+        if crem <= 0 and self.circuit_reason is not None:
+            self.circuit_open_until, self.circuit_reason = 0.0, None
+        return {
+            "inflight": self.inflight,
+            "queued": len(self.waiters),
+            "cooldown_until": time.time() + rem if rem > 0 else None,
+            "circuit_open": crem > 0,
+            "circuit_open_until": time.time() + crem if crem > 0 else None,
+            "circuit_reason": self.circuit_reason if crem > 0 else None,
+            "max_inflight": self.maximum,
+            "rpm_left": self.requests if self.rpm else None,
+            "tpm_left": self.tokens if self.tpm else None,
+        }
 class Route:
     def __init__(self, spec, directory, *, restored=False):
         self.spec, self.directory = spec, directory
@@ -164,6 +213,12 @@ class Gateway:
         return web.json_response({k: route.stats()[k] for k in ("calls", "attempts", "queue_wait_sec")})
     async def status(self, request):
         return web.json_response({"providers": {k: v.status() for k, v in self.limiters.items()}})
+    async def resume_provider(self, request):
+        name = request.match_info["provider"]
+        if (limiter := self.limiters.get(name)) is None:
+            raise web.HTTPNotFound(text=f"Unknown provider: {name}")
+        limiter.close_circuit()
+        return web.json_response({"provider": name, "status": limiter.status()})
     async def metrics(self, request):
         lbl = lambda ls, ex=None: "{" + ",".join(f"{k}={json.dumps(str(v))}" for k, v in {**dict(zip(("provider", "model", "run_id", "kind"), ls)), **(ex or {})}.items()) + "}"
         groups = sorted({self.labels(r) for r in self.routes.values()} | {k[1] for k in self.counters} | {k[1] for k in self.histograms})
@@ -244,16 +299,23 @@ class Gateway:
                             if route.revoked:
                                 break
                             ffile = (route.directory / f"{seq}.response.bin").open("wb") if spec["record"] == "full" else None
+                            err_head = bytearray() if status in (401, 402, 403) else None
                             if chunk := await up.content.readany():
                                 first, ttfb = now(), time.monotonic() - sent_mono
                             response = web.StreamResponse(status=status, headers=headers_without(up.headers))
                             await response.prepare(request)
                             while chunk:
+                                if err_head is not None and len(err_head) < 4096:
+                                    err_head.extend(chunk[:4096 - len(err_head)])
                                 ffile and ffile.write(chunk)
                                 bytes_out += len(chunk)
                                 await response.write(chunk)
                                 chunk = await up.content.readany()
                             await response.write_eof()
+                            if 200 <= status < 300:
+                                limiter.close_circuit(if_opened_before=sent_mono)
+                            elif err_head is not None and (reason := _quota_or_auth_reason(status, bytes(err_head))):
+                                limiter.open_circuit(limiter.circuit_open_sec, reason)
                 except (TimeoutError, ClientError, ConnectionError, OSError) as exc:
                     error, retrying = type(exc).__name__, response is None and attempt <= max_retries and not route.revoked
                     response is not None and request.transport is not None and request.transport.close()
@@ -302,6 +364,6 @@ def create_app(providers, data_root, state_dir, url, storage=None, *, access_tok
     app["gateway"], p = gw, ("/k/{access_token}" if token else "")
     app.on_startup.append(gw.start)
     app.on_cleanup.append(gw.cleanup)
-    for m, path, fn in (("POST", "/_routes", gw.register), ("GET", "/_routes/{route}", gw.get_route), ("DELETE", "/_routes/{route}", gw.delete), ("GET", "/_status", gw.status), ("GET", "/metrics", gw.metrics), ("*", "/r/{route}/{tail:.*}", gw.forward)):
+    for m, path, fn in (("POST", "/_routes", gw.register), ("GET", "/_routes/{route}", gw.get_route), ("DELETE", "/_routes/{route}", gw.delete), ("GET", "/_status", gw.status), ("POST", "/_providers/{provider}/resume", gw.resume_provider), ("GET", "/metrics", gw.metrics), ("*", "/r/{route}/{tail:.*}", gw.forward)):
         app.router.add_route(m, p + path, fn)
     return app

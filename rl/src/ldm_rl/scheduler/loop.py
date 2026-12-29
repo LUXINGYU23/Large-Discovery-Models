@@ -29,11 +29,17 @@ class Scheduler:
     def provider_free(self):
         if (status := self._gateway_providers()) is None:
             return dict.fromkeys(self.ctx.providers, 0)
-        inflight, free = self.queue.inflight(), {}
+        inflight, free, now_wall = self.queue.inflight(), {}, time.time()
         for name, prov in self.ctx.providers.items():
             cap = math.floor(c / self.config["duty_cycle"]) if (c := prov.limits.get("max_inflight")) is not None else 2**31
             st = status.get(name, {})
-            free[name] = 0 if st.get("queued", 0) or (st.get("cooldown_until") or 0) > time.time() else max(0, cap - inflight.get(name, 0))
+            blocked = bool(
+                st.get("queued", 0)
+                or (st.get("cooldown_until") or 0) > now_wall
+                or st.get("circuit_open")
+                or (st.get("circuit_open_until") or 0) > now_wall
+            )
+            free[name] = 0 if blocked else max(0, cap - inflight.get(name, 0))
         return free
     def retry_completed(self, run_id):
         retries, status, fetched = [], None, False
@@ -78,7 +84,10 @@ class Scheduler:
                             continue
                         if result.state == "done" and result.result.get("status") == "pending":
                             delay = max(float(self.config["retry_backoff_sec"]), 0.05 if task.kind == "episode" else 0.0)
-                            self.queue.release(task.task_id, task.lease_owner, time.time() + delay)
+                            not_before = time.time() + delay
+                            if isinstance(nb := result.result.get("not_before"), (int, float)):
+                                not_before = max(not_before, float(nb))
+                            self.queue.release(task.task_id, task.lease_owner, not_before)
                         else:
                             self.queue.finish(task.task_id, task.lease_owner, result.state, result.result)
                     except ValueError as exc:

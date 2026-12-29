@@ -629,3 +629,78 @@ def test_campaign_pause_retry_limit_is_per_task(tmp_path, monkeypatch):
     result = backend.run(first, ctx)
     assert result.state == "failed" and result.result == {"error": "still paused"}
     assert backend.run(second, ctx).state == "done"
+
+
+def test_campaign_quota_error_pauses_and_cleans_r0_shell(tmp_path, monkeypatch):
+    from ldm_rl.scheduler import RunContext
+    from ldm_rl.storage import LocalStorage
+
+    monkeypatch.setattr("ldm_rl.cases.config.load_case", lambda *a, **kw: SimpleNamespace(campaign={"rounds": 1}, case_id="c1"))
+    run_dir = tmp_path / "campaigns" / "c1" / "r1"
+    run_dir.mkdir(parents=True)
+    # Stale uncommitted R0 shell (campaign.json without checkpoint.json or round_* dirs)
+    (run_dir / "campaign.json").write_text('{"task":"c1"}')
+    seen_exists = []
+
+    def fake_campaign(case, teacher, rdir, ctx, *, seed, resume):
+        seen_exists.append(((rdir / "campaign.json").exists(), resume))
+        raise RuntimeError('OpenAI API error (403): {"message":"用户额度不足, 剩余额度: $-0.13"}')
+
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", fake_campaign)
+    ctx = RunContext(tmp_path, LocalStorage(tmp_path), None, {}, "", {"scheduler": {"quota_retry_backoff_sec": 300}})
+    backend = LocalDockerBackend({"campaign": 1})
+    task = Task("campaign:c1/r1", "campaign", "r1", "p", {"case": "case.yaml", "run_dir": str(run_dir), "teacher": "p/m"})
+    res = backend.run(task, ctx)
+    assert seen_exists == [(False, False)]
+    assert res.state == "done"
+    assert res.result["status"] == "pending"
+    assert res.result["failure"] == "paused_quota"
+    assert isinstance(res.result["not_before"], float)
+    assert backend.campaign_infra_failures == {}
+
+    # Non-quota errors still propagate.
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("unexpected crash")))
+    with pytest.raises(RuntimeError, match="unexpected crash"):
+        backend.run(task, ctx)
+
+    # HIGH #2: Harness-style 401 unauthorized and insufficient_quota both pause as paused_quota.
+    for msg in ("provider response failed: 401 unauthorized", "provider response failed: insufficient_quota: Check billing."):
+        monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", lambda *a, _m=msg, **kw: (_ for _ in ()).throw(RuntimeError(_m)))
+        res_q = backend.run(task, ctx)
+        assert res_q.state == "done" and res_q.result["status"] == "pending" and res_q.result["failure"] == "paused_quota"
+
+    # HIGH #5: Paid R0 session (200 in gateway/index.jsonl, no checkpoint.json) resumes instead of unlinking campaign.json.
+    paid_dir = tmp_path / "campaigns" / "c1" / "r_paid"
+    (paid_dir / "gateway").mkdir(parents=True)
+    (paid_dir / "campaign.json").write_text('{"task":"c1"}')
+    (paid_dir / "run.json").write_text('{"state":"failed"}')
+    (paid_dir / "gateway" / "index.jsonl").write_text('{"seq":1,"status":200}\n')
+    seen_paid = []
+
+    def fake_paid(case, teacher, rdir, ctx, *, seed, resume):
+        seen_paid.append(((rdir / "campaign.json").exists(), resume))
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1)))
+
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", fake_paid)
+    paid_task = Task("campaign:c1/r_paid", "campaign", "r_paid", "p", {"case": "case.yaml", "run_dir": str(paid_dir), "teacher": "p/m"})
+    res_p = backend.run(paid_task, ctx)
+    assert res_p.state == "done" and res_p.result["status"] == "completed"
+    assert seen_paid == [(True, True)]
+
+    # R2 HIGH #4: Last-round checkpoint with run.json state="running" must NOT short-circuit to completed.
+    stale_dir = tmp_path / "campaigns" / "c1" / "r_stale"
+    stale_dir.mkdir(parents=True)
+    (stale_dir / "campaign.json").write_text('{"task":"c1"}')
+    (stale_dir / "checkpoint.json").write_text('{"state":{"next_round":1}}')
+    (stale_dir / "run.json").write_text('{"state":"running"}')
+    seen_stale = []
+
+    def fake_stale(case, teacher, rdir, ctx, *, seed, resume):
+        seen_stale.append(resume)
+        return SimpleNamespace(engine=SimpleNamespace(state=SimpleNamespace(next_round=1)))
+
+    monkeypatch.setattr("ldm_rl.tts.campaign.run_tts_campaign", fake_stale)
+    stale_task = Task("campaign:c1/r_stale", "campaign", "r_stale", "p", {"case": "case.yaml", "run_dir": str(stale_dir), "teacher": "p/m"})
+    res_s = backend.run(stale_task, ctx)
+    assert res_s.state == "done" and res_s.result["status"] == "completed"
+    assert seen_stale == [True]

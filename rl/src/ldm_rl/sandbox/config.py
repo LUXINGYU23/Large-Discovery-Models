@@ -30,6 +30,7 @@ def load_scorer_pool_config(deploy: dict | None) -> dict:
         "daemon_port": int(raw.get("daemon_port", 18080)),
         "max_body_bytes": max(1024, int(raw.get("max_body_bytes", 16 * 1024 * 1024))),
         "bootstrap_timeout_sec": max(1.0, float(raw.get("bootstrap_timeout_sec", 30.0))),
+        "fallback_ephemeral_max_timeout_sec": max(0.0, float(raw.get("fallback_ephemeral_max_timeout_sec", 120.0))),
         "poll_wait_sec": max(0.1, min(15.0, float(raw.get("poll_wait_sec", 15.0)))),
         "reaper_interval_sec": max(0.05, float(raw.get("reaper_interval_sec", 5.0))),
     }
