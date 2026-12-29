@@ -33,7 +33,7 @@ from ldm_rl.episode.run_episode import _CANCEL_TOKEN, EpisodeBusyError, EpisodeC
 from ldm_rl.gateway.client import resolve_local_gateway_url
 from ldm_rl.profile import load_profile
 from ldm_rl.providers.config import resolve
-from ldm_rl.sandbox.config import build_provider, load_sandbox_config, resolve_profile
+from ldm_rl.sandbox.config import assert_provider_allows_case, build_provider, load_sandbox_config, resolve_profile
 from ldm_rl.tts.coordinator import MainNoBrief
 from ldm_rl.tts.expander import TeacherTreeExpander
 from ldm_rl.tts.runtime import TeacherPi
@@ -295,6 +295,7 @@ def run_tts_campaign(case, teacher_ref, run_dir: Path, ctx, *, seed=0, resume=Fa
             raise ValueError("sandbox profile is required when tool_backend is 'remote'")
         sb_profile = resolve_profile(sb_profile_name, ctx.deploy)
         sb_provider_name, sb_provider = sb_profile["provider"], build_provider(sb_profile["provider"], ctx.deploy)
+        assert_provider_allows_case(sb_provider, case, provider_name=sb_provider_name)
     route, lease_token = f"campaign-{case.case_id}-{run_dir.name}", uuid.uuid4().hex
     lease_sec = (ctx.deploy.get("scheduler") or {}).get("lease_sec")
     spec = {"route": route, "provider": provider.id, "model": model.id, "record_prefix": f"{prefix}/gateway", "record": "index",

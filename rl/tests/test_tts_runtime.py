@@ -101,6 +101,10 @@ def test_ensure_sandbox_env_strips_secrets_and_refreshes_provider_env(tmp_path, 
         def __init__(self, url, tok):
             self.env = {"BIO_TOOL_GATEWAY_URL": url, "BIO_TOOL_GATEWAY_TOKEN": tok}
             self.secret_env_keys = frozenset({"BIO_TOOL_GATEWAY_TOKEN"})
+        def guest_env_overrides(self):
+            return dict(self.env)
+        def guest_secret_env_keys(self):
+            return self.secret_env_keys
         def create(self, spec):
             return "sid-probe"
         def kill(self, sid):
@@ -127,14 +131,16 @@ def test_ensure_sandbox_env_strips_secrets_and_refreshes_provider_env(tmp_path, 
     assert persisted == {"PATH": "/usr/local/bin:/usr/bin"}
     assert "BIO_TOOL_GATEWAY_TOKEN" not in persisted
     assert "BIO_TOOL_GATEWAY_URL" not in persisted
-    assert env1 == {"PATH": "/usr/local/bin:/usr/bin", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:11111"}
-    assert "BIO_TOOL_GATEWAY_TOKEN" not in env1
+    # Dynamic gateway URL/token MUST stay out of alignment.guestEnv so Pi Harness initializationSha256 is stable.
+    assert env1 == {"PATH": "/usr/local/bin:/usr/bin"}
+    assert t1.alignment["guestEnv"] == env1
 
     # Resume with legacy token+stale URL on disk and a new live gateway URL/token.
     (run_dir / "sandbox_env.json").write_text(json.dumps({
         "PATH": "/usr/local/bin:/usr/bin",
         "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:11111",
         "BIO_TOOL_GATEWAY_TOKEN": "stale-legacy-secret",
+        "MY_EXTRA_API_KEY": "dropped-even-when-unset",
     }), encoding="utf-8")
     t2 = runtime.TeacherPi(
         case, profile, endpoint, run_dir, provider=SimpleNamespace(api="openai-responses"), model=model,
@@ -142,6 +148,47 @@ def test_ensure_sandbox_env_strips_secrets_and_refreshes_provider_env(tmp_path, 
         sandbox_provider=_FakeProv("http://172.18.0.1:22222", "secret-round-2"),
         sandbox_profile=sb_profile, sandbox_provider_name="docker", sandbox_profile_name="docker-perm",
     )
+    # Pre-__enter__ alignment must already be scrubbed.
+    assert "stale-legacy-secret" not in json.dumps(t2.alignment["guestEnv"])
     env2 = t2._ensure_sandbox_env()
-    assert env2 == {"PATH": "/usr/local/bin:/usr/bin", "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:22222"}
-    assert "BIO_TOOL_GATEWAY_TOKEN" not in env2
+    assert env2 == {"PATH": "/usr/local/bin:/usr/bin"}
+    assert t2.alignment["guestEnv"] == t1.alignment["guestEnv"]
+    # Legacy sandbox_env.json must be rewritten cleanly on disk.
+    rewritten = json.loads((run_dir / "sandbox_env.json").read_text(encoding="utf-8"))
+    assert rewritten == {"PATH": "/usr/local/bin:/usr/bin"}
+
+
+def test_delta_host_env_never_leaks_into_teacher_alignment(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.delta import DeltaCliSandbox
+    from ldm_rl.sandbox.layout import TaskLayout
+    from ldm_rl.sandbox.ledger import LedgerProvider
+
+    monkeypatch.setenv("HF_TOKEN", "HOST_SENTINEL_HF_123")
+    monkeypatch.setenv("GITHUB_TOKEN", "HOST_SENTINEL_GH_456")
+    delta_wrapped = LedgerProvider(DeltaCliSandbox(cli_bin="delta-cli"), "cloud", tmp_path / "ledger.jsonl")
+    run_dir = tmp_path / "run_delta"
+    run_dir.mkdir()
+    monkeypatch.setattr(TaskLayout, "apply", staticmethod(lambda *a, **kw: {"user": "ldmagent", "readonly": "permissions", "egress": "open"}))
+    monkeypatch.setattr(TaskLayout, "capture_env", staticmethod(lambda *a, **kw: {"PATH": "/usr/bin"}))
+    monkeypatch.setattr(delta_wrapped.provider, "create", lambda spec: "sid-d")
+    monkeypatch.setattr(delta_wrapped.provider, "kill", lambda sid: None)
+
+    profile = load_profile()
+    profile.pop("model", None)
+    case = SimpleNamespace(case_id="m0003", campaign={"leaves": 2}, images={"agent": "bio-agent:v1"})
+    endpoint = SimpleNamespace(base_url="http://127.0.0.1:9999/r/r0", model="fake")
+    model = ModelSpec("fake", 131072, 32768, "high", "plaintext", {}, {})
+    transport = SimpleNamespace(kind="process", resources=lambda: runtime.PROFILE_DIR, base_url=lambda u: u, close=lambda: None)
+
+    t = runtime.TeacherPi(
+        case, profile, endpoint, run_dir, provider=SimpleNamespace(api="openai-responses"), model=model,
+        transport=transport, tool_backend="remote",
+        sandbox_provider=delta_wrapped,
+        sandbox_profile={"provider": "cloud", "cpu": 2, "memory": "4Gi"},
+        sandbox_provider_name="cloud", sandbox_profile_name="cloud-perm",
+    )
+    env = t._ensure_sandbox_env()
+    assert env == {"PATH": "/usr/bin"}
+    assert "HOST_SENTINEL_HF_123" not in json.dumps(t.alignment["guestEnv"])
+    assert "HOST_SENTINEL_GH_456" not in json.dumps(t.alignment["guestEnv"])
+    assert "HOST_SENTINEL_HF_123" not in (run_dir / "sandbox_env.json").read_text(encoding="utf-8")

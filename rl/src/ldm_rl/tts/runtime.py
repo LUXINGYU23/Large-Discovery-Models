@@ -25,7 +25,24 @@ from ldm_rl.tts.transport import DockerTransport, SidecarTransport
 _DELTA_LAYOUT = {"user": "ldmagent", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False}
 _CONT_TEXT = ("No submission has been accepted. Address any validation errors, "
               "use the available tools as needed, and call submit_candidates with the complete result.")
+_SENSITIVE_ENV_EXACT = frozenset({"BIO_TOOL_GATEWAY_URL", "BIO_TOOL_GATEWAY_TOKEN"})
+_SENSITIVE_ENV_SUFFIXES = ("_TOKEN", "_SECRET", "_API_KEY", "_PASSWORD", "_PASSWD", "_CREDENTIAL", "_CREDENTIALS")
 _abspath = lambda path: Path(os.path.abspath(os.fspath(path)))
+
+
+def _is_sensitive_or_dynamic_key(key: str) -> bool:
+    upper = key.upper()
+    return upper in _SENSITIVE_ENV_EXACT or upper.endswith(_SENSITIVE_ENV_SUFFIXES)
+
+
+def _sanitize_base_env(raw: dict, stripped: set[str] | frozenset[str] = ()) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in raw.items()
+        if str(k) not in stripped and not _is_sensitive_or_dynamic_key(str(k))
+    }
 
 
 class _ManagedHarnessClient:
@@ -94,7 +111,7 @@ class TeacherPi:
             self.sandbox_layout = {**(dict(_DELTA_LAYOUT) if is_delta else {}), **dict(sb_cfg.get("layout") or {}), **dict(self.sandbox_profile.get("layout") or {})}
             self.sandbox_image = map_image(case.images["agent"], self.sandbox_provider_name, self.deploy) if self.sandbox_provider_name else case.images["agent"]
             self.remote_environment = {"provider": self.sandbox_provider_name, "profile": self.sandbox_profile_name, "image": self.sandbox_image, "layout": dict(self.sandbox_layout)}
-            guest_env = read_json(ep) if (ep := self.run_dir / "sandbox_env.json").is_file() else {}
+            guest_env = _sanitize_base_env(read_json(ep)) if (ep := self.run_dir / "sandbox_env.json").is_file() else {}
         self.alignment = {
             "builtinTools": ["read", "bash", "edit", "write"], "agentsGuestPath": "/workspace/AGENTS.md",
             "appendSystemPrompt": (res_src / self.profile["runtime_md"]).read_text().rstrip("\n"), "promptCwd": "/workspace",
@@ -108,9 +125,11 @@ class TeacherPi:
     cleanup = lambda self: self.transport.cleanup() if isinstance(self.transport, DockerTransport) else None
 
     def _provider_env_info(self) -> tuple[dict[str, str], frozenset[str]]:
-        raw_env = getattr(self.sandbox_provider, "env", None)
+        overrides_fn = getattr(self.sandbox_provider, "guest_env_overrides", None)
+        raw_env = overrides_fn() if callable(overrides_fn) else None
         prov_env = {str(k): str(v) for k, v in raw_env.items()} if isinstance(raw_env, dict) else {}
-        raw_secrets = getattr(self.sandbox_provider, "secret_env_keys", ())
+        secrets_fn = getattr(self.sandbox_provider, "guest_secret_env_keys", None)
+        raw_secrets = secrets_fn() if callable(secrets_fn) else ()
         secret_keys = frozenset(str(k) for k in raw_secrets) if raw_secrets else frozenset()
         return prov_env, secret_keys
 
@@ -120,7 +139,9 @@ class TeacherPi:
         stripped_keys = set(prov_env) | set(secret_keys)
         if (env_path := self.run_dir / "sandbox_env.json").is_file():
             persisted_env = read_json(env_path)
-            base_env = {k: v for k, v in persisted_env.items() if k not in stripped_keys}
+            base_env = _sanitize_base_env(persisted_env, stripped_keys)
+            if base_env != persisted_env:
+                atomic_json_write(env_path, base_env)
         else:
             spec = SandboxSpec.from_profile(self.sandbox_profile, self.sandbox_image, min_life_min=15, key=f"tts-probe-{self.run_dir.name}-{uuid.uuid4().hex[:8]}")
             sid = self.sandbox_provider.create(spec)
@@ -131,11 +152,12 @@ class TeacherPi:
                 self.remote_environment = {"provider": self.sandbox_provider_name, "profile": self.sandbox_profile_name, "image": self.sandbox_image, "layout": dict(applied)}
             finally:
                 self.sandbox_provider.kill(sid)
-            base_env = {k: v for k, v in raw_guest_env.items() if k not in stripped_keys}
+            base_env = _sanitize_base_env(raw_guest_env, stripped_keys)
             atomic_json_write(env_path, base_env)
-        alignment_env = {**base_env, **{k: v for k, v in prov_env.items() if k not in secret_keys}}
-        self.alignment["guestEnv"] = alignment_env
-        return alignment_env
+        # Keep dynamic gateway URLs/tokens out of alignment["guestEnv"] so Pi Harness
+        # initializationSha256 remains stable across resume/port rotation.
+        self.alignment["guestEnv"] = dict(base_env)
+        return dict(base_env)
 
     def __enter__(self):
         self.run_dir.mkdir(parents=True, exist_ok=True)

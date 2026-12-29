@@ -413,7 +413,7 @@ def build_scorer_runner(
             runner = WarmServiceScorerRunner(pool, profile, provider_name, deploy)
         else:
             runner = SandboxScorerRunner(
-                build_provider(provider_name, deploy),
+                build_provider(provider_name, deploy, load_env=False),
                 profile,
                 provider_name,
                 deploy,

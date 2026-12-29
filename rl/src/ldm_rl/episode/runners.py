@@ -18,7 +18,8 @@ import yaml
 from ldm_rl._util import read_json, write_json
 from ldm_rl.providers.config import pi_models_entry
 from ldm_rl.sandbox.base import SandboxError, SandboxSpec, SandboxUnknownState
-from ldm_rl.sandbox.config import build_provider, load_sandbox_config, map_image, resolve_profile
+from ldm_rl.sandbox.config import assert_provider_allows_case, build_provider, load_sandbox_config, map_image, resolve_profile
+from ldm_rl.sandbox.docker import DockerSandbox
 from ldm_rl.sandbox.layout import TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, put_tree
 
@@ -143,6 +144,9 @@ class SandboxEpisodeRunner:
         pool = getattr(ctx, "standby_pool", None)
         prov_name = sb_prof["provider"]
         sb_prov = None if pool is not None else build_provider(prov_name, ctx.deploy)
+        prov_check = sb_prov if sb_prov is not None else build_provider(prov_name, ctx.deploy)
+        assert_provider_allows_case(prov_check, case, provider_name=prov_name)
+        inner_prov = getattr(prov_check, "provider", prov_check)
         mapped_img = map_image(case["images"]["agent"] if isinstance(case, Mapping) else case.images["agent"], prov_name, ctx.deploy)
         layout = {**dict(sb_cfg.get("layout") or {}), **dict(sb_prof.get("layout") or {})}
         wall_limit, expected_pi, nudge_max = int((cfg.get("limits") or {}).get("wall_time_sec", 1800)), str(cfg.get("pi_version", "0.85.1")), str((cfg.get("nudge") or {}).get("max", 2))
@@ -179,12 +183,20 @@ class SandboxEpisodeRunner:
             if bin_dir:
                 base_env["PATH"] = f"{bin_dir}:{base_env.get('PATH', '/usr/local/bin:/usr/bin:/bin')}"
             env_out = {**base_env, "LDM_MODEL_KEY": spec.endpoint.api_key, "LDM_NUDGE_MAX": nudge_max, "PI_CODING_AGENT_DIR": "/tmp/harbor-pi-agent"}
-            ver = prov.exec(s_id, TaskLayout.agent_command(layout_out, "pi --version", cwd="/workspace", env=env_out), timeout_sec=60)
+            gf = getattr(prov, "guest_env_file", None)
+            env_file = gf() if callable(gf) else None
+            ver = prov.exec(s_id, TaskLayout.agent_command(layout_out, "pi --version", cwd="/workspace", env=env_out, env_file=env_file), timeout_sec=60)
             if ver.timed_out or ver.exit_code != 0 or (actual := ver.stdout.decode(errors="replace").strip()) != expected_pi:
                 raise SandboxError(f"pi version mismatch: expected {expected_pi!r}, got {ver.stdout.decode(errors='replace').strip()!r} (exit={ver.exit_code}, timed_out={ver.timed_out}, stderr={ver.stderr.decode(errors='replace').strip()!r})")
             return layout_out, env_out, actual
 
         try:
+            if isinstance(inner_prov, DockerSandbox) and inner_prov.network == "none":
+                raise SandboxError(
+                    "SandboxEpisodeRunner requires container-to-gateway connectivity, but DockerSandbox "
+                    "network='none'; create an --internal Docker network (no public egress) and bind "
+                    "gateway.listen/url to its gateway IP"
+                )
             if pool is not None:
                 rem_after = 0
                 if getattr(ctx, "index", None) is not None and getattr(spec, "run_id", None):
@@ -227,8 +239,10 @@ class SandboxEpisodeRunner:
                 sid = sb_prov.create(fresh_spec)
                 applied_layout, env, pi_ver = _prepare_sandbox(sb_prov, sid)
             pi_cmd = "unset SHLVL && mkdir -p /logs/agent/pi/sessions && " + pi_print_command(model.id, model.thinking, skills, "/logs/agent/pi/sessions", "/logs/agent/pi.txt")
+            gf = getattr(sb_prov, "guest_env_file", None)
+            env_file = gf() if callable(gf) else None
             try:
-                eres = sb_prov.exec(sid, f"{TaskLayout.agent_command(applied_layout, pi_cmd, cwd='/workspace', env=env)} < /ldm/run/instruction", timeout_sec=wall_limit)
+                eres = sb_prov.exec(sid, f"{TaskLayout.agent_command(applied_layout, pi_cmd, cwd='/workspace', env=env, env_file=env_file)} < /ldm/run/instruction", timeout_sec=wall_limit)
                 if not eres.timed_out and eres.exit_code is None:
                     raise SandboxUnknownState("sandbox execution returned exit_code=None without timeout")
             except SandboxUnknownState:

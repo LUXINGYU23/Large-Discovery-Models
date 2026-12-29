@@ -22,6 +22,7 @@ from typing import Any
 from ldm_tts.harness.protocol import HarnessToolError, HarnessToolRequest
 
 from ldm_rl.sandbox.base import SandboxError, SandboxProvider, SandboxSpec
+from ldm_rl.sandbox.docker import redact_secrets, validate_env_mapping
 from ldm_rl.sandbox.layout import SANDBOX_MISMATCH_EXIT, TaskLayout
 from ldm_rl.sandbox.transfer import get_tree, platform_exclude_dirs
 
@@ -98,14 +99,23 @@ class RemoteToolHost:
             _req(handler is not None, "EINVAL", request.op, "", f"unsupported tool op: {request.op}")
             return handler(request, meta)
         except HarnessToolError as exc:
-            error_record = exc.to_dict()
+            error_record = self._redact_error_record(exc.to_dict(), meta.get("sandbox_id"))
             raise
         except Exception as exc:
-            error_record = str(exc) or type(exc).__name__
+            error_record = self._redact_for_sid(str(exc) or type(exc).__name__, meta.get("sandbox_id"))
             raise
         finally:
             if request.turn_id:
                 self._append_rpc_log(request, started, meta, error_record)
+
+    def _redact_for_sid(self, text: str, sid: str | None) -> str:
+        prov = self._provider_for(sid) if sid else self.provider
+        secrets_fn = getattr(prov, "guest_secret_values", None)
+        secrets = secrets_fn() if callable(secrets_fn) else ()
+        return redact_secrets(text, secrets) if secrets else text
+
+    def _redact_error_record(self, rec: dict[str, Any], sid: str | None) -> dict[str, Any]:
+        return {k: self._redact_for_sid(v, sid) if isinstance(v, str) else v for k, v in rec.items()}
     def _provider_for(self, sid: str) -> SandboxProvider:
         with self._lock:
             return self._sid_providers.get(sid, self.provider)
@@ -233,7 +243,7 @@ class RemoteToolHost:
                         self._sid_providers.pop(sid, None)
                 if isinstance(exc, HarnessToolError):
                     raise
-                raise HarnessToolError("EIO", "open", "/workspace", str(exc)) from exc
+                raise HarnessToolError("EIO", "open", "/workspace", self._redact_for_sid(str(exc), sid)) from exc
             return {"sandbox_id": sid, "image": spec.image, "layout": applied, "opened_at": session.opened_at, "reseeded": reseeded}
     def _op_exec(self, request: HarnessToolRequest, meta: dict[str, Any]) -> dict[str, Any]:
         args = request.args
@@ -246,17 +256,35 @@ class RemoteToolHost:
         session = self._require_session(request.profile_id, "exec", cwd)
         meta["sandbox_id"], meta["bytes_in"] = session.sandbox_id, len(command.encode("utf-8"))
         provider = self._provider_for(session.sandbox_id)
-        base_env = args.get("env") if args.get("env") is not None else self.guest_env
-        prov_env = getattr(provider, "env", None)
-        if base_env is not None and isinstance(prov_env, dict) and prov_env:
-            eff_env = {**base_env, **prov_env}
+        raw_arg_env = args.get("env")
+        if raw_arg_env is not None:
+            try:
+                raw_arg_env = validate_env_mapping(raw_arg_env, label="exec env")
+            except ValueError as exc:
+                raise HarnessToolError("EINVAL", "exec", cwd, str(exc)) from exc
+        base_env = raw_arg_env or self.guest_env
+        env_file_fn = getattr(provider, "guest_env_file", None)
+        env_file = env_file_fn() if callable(env_file_fn) else None
+        if env_file:
+            cmd = TaskLayout.guard_command(
+                session.sandbox_id,
+                TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=base_env, env_file=env_file),
+            )
         else:
-            eff_env = base_env
-        cmd = TaskLayout.guard_command(session.sandbox_id, TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=eff_env))
+            overrides_fn = getattr(provider, "guest_env_overrides", None)
+            prov_env = overrides_fn() if callable(overrides_fn) else None
+            if base_env is not None and isinstance(prov_env, dict) and prov_env:
+                eff_env = {**base_env, **prov_env}
+            else:
+                eff_env = base_env
+            cmd = TaskLayout.guard_command(
+                session.sandbox_id,
+                TaskLayout.agent_command(session.layout, f"unset SHLVL && ( {shlex.join([*shell, command])} ) 2>&1", cwd=cwd, env=eff_env),
+            )
         try:
             res = provider.exec(session.sandbox_id, cmd, timeout_sec=timeout, cancel=request.cancelled)
         except (SandboxError, OSError) as exc:
-            raise HarnessToolError("EIO", "exec", cwd, str(exc)) from exc
+            raise HarnessToolError("EIO", "exec", cwd, self._redact_for_sid(str(exc), session.sandbox_id)) from exc
         if not res.timed_out and res.exit_code == SANDBOX_MISMATCH_EXIT:
             self._invalidate_hijacked(request.profile_id, session, "exec", cwd, res.stderr.decode(errors="replace").strip())
         out = res.stdout + res.stderr
@@ -348,7 +376,16 @@ class RemoteToolHost:
     def _append_rpc_log(self, request: HarnessToolRequest, started: float, meta: dict[str, Any], error: dict[str, Any] | str | None) -> None:
         assert request.turn_id is not None
         tr = self.artifact_root / "sessions" / request.profile_id / "turns" / request.turn_id
-        tgt = {"command": request.args.get("command")} if request.op == "exec" else {"path": request.args.get("workspace") if request.op == "open" else "/workspace" if request.op == "sync" else request.args.get("path")}
+        sid = meta.get("sandbox_id")
+        if request.op == "exec":
+            raw_cmd = request.args.get("command")
+            tgt = {"command": self._redact_for_sid(raw_cmd, sid) if isinstance(raw_cmd, str) else raw_cmd}
+        else:
+            tgt = {"path": request.args.get("workspace") if request.op == "open" else "/workspace" if request.op == "sync" else request.args.get("path")}
+        if isinstance(error, str):
+            error = self._redact_for_sid(error, sid)
+        elif isinstance(error, dict):
+            error = self._redact_error_record(error, sid)
         line = json.dumps({"t": _now(), "op": request.op, **tgt, **meta, "duration_sec": round(time.monotonic() - started, 6), "error": error}, ensure_ascii=False) + "\n"
         with self._log_lock:
             try:

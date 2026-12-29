@@ -1547,3 +1547,34 @@ def test_long_timeout_bootstrap_retries_warm_instead_of_ephemeral_fallback(tmp_p
         assert ephemeral_calls == []
     finally:
         pool.close()
+
+
+def test_warm_scorer_skips_create_for_offline_docker_and_loads_no_env(tmp_path, monkeypatch):
+    from ldm_rl.cases.warm_scorer import _WarmBootstrapError
+    from ldm_rl.sandbox.docker import DockerSandbox
+
+    calls = []
+    monkeypatch.setattr(DockerSandbox, "create", lambda self, spec: (calls.append(spec), "never")[1])
+    missing_tok = tmp_path / "missing.token"
+    deploy = {
+        "sandbox": {
+            "scorer_profile": "docker-scorer",
+            "providers": {
+                "docker": {
+                    "type": "docker",
+                    "env_from_file": {"BIO_TOOL_GATEWAY_TOKEN": str(missing_tok)},
+                }
+            },
+            "profiles": {"docker-scorer": {"provider": "docker", "cpu": 2, "memory": "2Gi"}},
+        }
+    }
+    pool = WarmScorerPool(deploy, register_atexit=False)
+    try:
+        spec = SandboxSpec("img", 2, "2Gi", key="k1")
+        with pytest.raises(_WarmBootstrapError) as exc_info:
+            pool._bootstrap_worker("docker", ("img", 2, "2Gi", 0, None, None), spec)
+        assert exc_info.value.fallback_ephemeral is True
+        assert "network='none'" in str(exc_info.value)
+        assert calls == []
+    finally:
+        pool.close()

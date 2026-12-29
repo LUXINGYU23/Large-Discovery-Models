@@ -1100,45 +1100,88 @@ def test_batch_evaluator_compacts_inflight_and_infra_error_receipts(tmp_path):
     assert storage.blobs["campaigns/d609/r1/receipts/r1.jsonl"] == r1.read_bytes()
 
 
-def test_tool_host_exec_overlays_live_provider_env(tmp_path):
-    from ldm_rl.sandbox.base import ExecResult
+def test_tool_host_exec_env_file_isolation_and_redaction(tmp_path):
+    from ldm_rl.sandbox.base import ExecResult, SandboxError
     from ldm_rl.tts.tool_host import RemoteToolHost, _ProfileSandbox
 
     seen_cmds = []
+    fail_next = [False]
 
-    class _EnvProv:
-        env = {
-            "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:54661",
-            "BIO_TOOL_GATEWAY_TOKEN": "fresh-ephemeral-tok",
-        }
+    class _EnvFileProv:
+        def guest_env_file(self):
+            return "/ldm/guest_env.json"
+
+        def guest_secret_values(self):
+            return ("fresh-ephemeral-tok",)
 
         def exec(self, sid, cmd, *, timeout_sec, cancel=None):
             seen_cmds.append(cmd)
+            if fail_next[0]:
+                raise SandboxError("boom with fresh-ephemeral-tok")
             return ExecResult(0, b"ok", b"", False, 0.01)
 
     host = RemoteToolHost(
-        _EnvProv(),
+        _EnvFileProv(),
         lambda pid: None,
         {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
         artifact_root=tmp_path,
         mounts={},
-        guest_env={
-            "PATH": "/usr/bin",
-            "BIO_TOOL_GATEWAY_URL": "http://172.18.0.1:60583",
-            "BIO_TOOL_GATEWAY_TOKEN": "stale-tok",
-        },
+        guest_env={"PATH": "/usr/bin"},
     )
     host._sessions["p1"] = _ProfileSandbox(
         "sid-1", "img", {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
         "/workspace", tmp_path, (), "2026-12-29T00:00:00Z",
     )
-    req = _req("p1", "exec", {"command": "echo hi", "cwd": "/workspace"}, turn_id="t1")
-    res = host(req)
+    # 1. env_file path injects secret via container file, never in exec argv.
+    res = host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace"}, turn_id="t1"))
     assert res["exitCode"] == 0
-    assert len(seen_cmds) == 1
-    assert "BIO_TOOL_GATEWAY_URL=http://172.18.0.1:54661" in seen_cmds[0]
-    assert "BIO_TOOL_GATEWAY_TOKEN=fresh-ephemeral-tok" in seen_cmds[0]
-    assert "60583" not in seen_cmds[0]
-    assert "stale-tok" not in seen_cmds[0]
+    assert "/ldm/guest_env.json" in seen_cmds[0]
+    assert "fresh-ephemeral-tok" not in seen_cmds[0]
+
+    # 2. Empty env={} falls back to self.guest_env rather than clearing PATH.
+    res2 = host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace", "env": {}}, turn_id="t1"))
+    assert res2["exitCode"] == 0
+    assert "/usr/bin" in seen_cmds[1]
+
+    # 3. Invalid env key is rejected with EINVAL.
+    with pytest.raises(HarnessToolError) as bad_exc:
+        host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace", "env": {"BAD KEY": "1"}}, turn_id="t1"))
+    assert bad_exc.value.errno_code == "EINVAL"
+
+    # 4. Exceptions containing secrets are redacted in both raised errors and tool_rpc.jsonl.
+    fail_next[0] = True
+    with pytest.raises(HarnessToolError) as err_exc:
+        host(_req("p1", "exec", {"command": "echo hi", "cwd": "/workspace"}, turn_id="t1"))
+    assert "fresh-ephemeral-tok" not in str(err_exc.value)
+    assert "[REDACTED]" in str(err_exc.value)
     rpc_text = (tmp_path / "sessions/p1/turns/t1/tool_rpc.jsonl").read_text(encoding="utf-8")
     assert "fresh-ephemeral-tok" not in rpc_text
+    assert "[REDACTED]" in rpc_text
+
+
+def test_tool_host_exec_ignores_delta_host_env(tmp_path, monkeypatch):
+    from ldm_rl.sandbox.base import ExecResult
+    from ldm_rl.sandbox.delta import DeltaCliSandbox
+    from ldm_rl.sandbox.ledger import LedgerProvider
+    from ldm_rl.tts.tool_host import RemoteToolHost, _ProfileSandbox
+
+    monkeypatch.setenv("HF_TOKEN", "HOST_DELTA_SENTINEL_999")
+    delta_wrapped = LedgerProvider(DeltaCliSandbox(cli_bin="delta-cli"), "cloud", tmp_path / "ledger.jsonl")
+    seen_cmds = []
+    monkeypatch.setattr(delta_wrapped.provider, "exec", lambda sid, cmd, timeout_sec, cancel=None: (seen_cmds.append(cmd), ExecResult(0, b"ok", b"", False, 0.01))[1])
+
+    host = RemoteToolHost(
+        delta_wrapped,
+        lambda pid: None,
+        {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        artifact_root=tmp_path,
+        mounts={},
+        guest_env={"PATH": "/usr/bin"},
+    )
+    host._sessions["p1"] = _ProfileSandbox(
+        "sid-d", "img", {"user": "ldmagent", "readonly": "permissions", "egress": "open"},
+        "/workspace", tmp_path, (), "2026-12-29T00:00:00Z",
+    )
+    res = host(_req("p1", "exec", {"command": "echo ok", "cwd": "/workspace"}, turn_id="t2"))
+    assert res["exitCode"] == 0
+    assert "HOST_DELTA_SENTINEL_999" not in seen_cmds[0]

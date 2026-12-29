@@ -33,6 +33,7 @@ from ldm_rl.cases.scorer import (
 from ldm_rl.sandbox import scorer_daemon
 from ldm_rl.sandbox.base import SandboxCreateError, SandboxProvider, SandboxSpec
 from ldm_rl.sandbox.config import build_provider, load_scorer_pool_config, map_image
+from ldm_rl.sandbox.docker import DockerSandbox
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +328,7 @@ class WarmScorerPool:
         self.reaper_interval_sec = max(
             0.02, float(cfg["reaper_interval_sec"] if reaper_interval_sec is None else reaper_interval_sec)
         )
-        self._provider_factory = provider_factory or build_provider
+        self._provider_factory = provider_factory or (lambda name, cfg: build_provider(name, cfg, load_env=False))
         self._client_factory = client_factory
         self._clock = clock
 
@@ -562,6 +563,12 @@ class WarmScorerPool:
         spec: SandboxSpec,
     ) -> _WarmWorker:
         provider = self.make_provider(provider_name)
+        inner = getattr(provider, "provider", provider)
+        if isinstance(inner, DockerSandbox) and inner.network == "none":
+            raise _WarmBootstrapError(
+                "DockerSandbox network='none' cannot expose warm_http scorer daemon; falling back to ephemeral",
+                fallback_ephemeral=True,
+            )
         born_at = self._clock()
         try:
             sid = provider.create(spec)
