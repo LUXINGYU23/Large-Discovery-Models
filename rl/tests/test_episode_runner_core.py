@@ -949,7 +949,7 @@ def test_h03_redaction_failure_leaves_out_raw_agent_absent(tmp_path, monkeypatch
     snapshot = _make_snapshot(tmp_path)
     provider, model = _make_model_and_provider()
     case = _make_case()
-    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "permissions", "egress": "open", "hide_platform_dirs": False})
+    ctx = _make_ctx(tmp_path, provider, layout={"user": "root", "readonly": "bind_mount", "egress": "open", "hide_platform_dirs": False})
     spec = EpisodeSpec("run1", "dev_d085/smoke/r0", ModelEndpoint("test", "fake-model", "http://gw:8900", "tok-key"), 1, "g", 0)
     out = episode_dir(tmp_path, spec)
     out.mkdir(parents=True)
