@@ -2057,7 +2057,7 @@ def import_bio_harbor_task(
 ) -> Path:
     """Import one Bio-Harbor task atomically into an LDM-RL ``discovery_bench`` case directory."""
     suite_root = Path(suite_dir).expanduser().resolve()
-    _verify_suite_sha256sums(suite_root, require_checksums=require_checksums)
+    _verify_suite_sha256sums(suite_root, required=require_checksums)
     out_root = Path(out_dir).expanduser().resolve()
     with _lock_out_dir(out_root):
         stage_dir, case_dir = _prepare_and_stage_task(
