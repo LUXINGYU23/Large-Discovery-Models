@@ -1996,9 +1996,11 @@ def test_h1_scorer_specs_dir_resolution_and_mode_0644(tmp_path: Path) -> None:
         )
     shutil.rmtree(sym_spec.parent)
 
-    # H05: tampered spec content fails SHA256 check against MANIFEST.json.
+    # H05: tampered spec content (same byte length) fails SHA256 check against MANIFEST.json.
     orig_a_bytes = a_op_spec.read_bytes()
-    a_op_spec.write_text(orig_a_bytes.decode("utf-8") + "\n", encoding="utf-8")
+    tampered_a_bytes = orig_a_bytes.replace(b"A0950", b"A0959", 1)
+    assert len(tampered_a_bytes) == len(orig_a_bytes) and tampered_a_bytes != orig_a_bytes
+    a_op_spec.write_bytes(tampered_a_bytes)
     with pytest.raises(ValueError, match="SHA256 mismatch"):
         _resolve_scorer_spec_path(
             suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
