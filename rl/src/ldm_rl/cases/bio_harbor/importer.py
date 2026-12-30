@@ -408,32 +408,37 @@ def _resolve_scorer_spec_path(
                         f"expected {task_id!r}, got {entry_tid!r}"
                     )
                 entry_digest = entry.get("task_digest")
-                norm_expected = str(expected_task_digest).strip().lower() if expected_task_digest else ""
-                if norm_expected:
-                    pol_raw = suite_manifest.get("public_policy_version") if isinstance(suite_manifest, dict) else None
-                    pol_ver = _normalize_optional_int(pol_raw, field="suite.public_policy_version")
-                    if pol_ver is None:
-                        cand_doc = _load_json(cand)
-                        if isinstance(cand_doc, dict):
-                            pol_ver = _normalize_optional_int(
-                                cand_doc.get("public_policy_version"),
-                                field="task_spec.public_policy_version",
-                            )
-                    if entry_digest is not None and not isinstance(entry_digest, str):
-                        raise ValueError(
-                            f"scorer_specs MANIFEST.json invalid task_digest for {task_id!r}: {entry_digest!r}"
+                if entry_digest is not None and not isinstance(entry_digest, str):
+                    raise ValueError(
+                        f"scorer_specs MANIFEST.json invalid task_digest for {task_id!r}: {entry_digest!r}"
+                    )
+                norm_expected = str(expected_task_digest).strip().lower() if isinstance(expected_task_digest, str) else ""
+                norm_entry = entry_digest.strip().lower() if isinstance(entry_digest, str) else ""
+                pol_raw = suite_manifest.get("public_policy_version") if isinstance(suite_manifest, dict) else None
+                pol_ver = _normalize_optional_int(pol_raw, field="suite.public_policy_version")
+                if pol_ver is None:
+                    cand_doc = _load_json(cand)
+                    if isinstance(cand_doc, dict):
+                        pol_ver = _normalize_optional_int(
+                            cand_doc.get("public_policy_version"),
+                            field="task_spec.public_policy_version",
                         )
-                    norm_entry = entry_digest.strip().lower() if isinstance(entry_digest, str) else ""
-                    if pol_ver is not None and pol_ver >= 6 and not norm_entry:
+                if pol_ver is not None and pol_ver >= 6:
+                    if not norm_expected:
+                        raise ValueError(
+                            f"catalog.jsonl missing required task_digest for {task_id!r} "
+                            f"(public_policy_version={pol_ver})"
+                        )
+                    if not norm_entry:
                         raise ValueError(
                             f"scorer_specs MANIFEST.json missing required task_digest for {task_id!r} "
                             f"(public_policy_version={pol_ver})"
                         )
-                    if norm_entry and norm_entry != norm_expected:
-                        raise ValueError(
-                            f"scorer_specs MANIFEST.json task_digest mismatch for {task_id!r}: "
-                            f"catalog={expected_task_digest!r}, scorer_specs={entry_digest!r}"
-                        )
+                if norm_expected and norm_entry and norm_entry != norm_expected:
+                    raise ValueError(
+                        f"scorer_specs MANIFEST.json task_digest mismatch for {task_id!r}: "
+                        f"catalog={expected_task_digest!r}, scorer_specs={entry_digest!r}"
+                    )
                 return cand
     raise FileNotFoundError(
         f"missing operator scorer_spec.json for {task_id!r} under {specs_root}"

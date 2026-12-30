@@ -72,7 +72,7 @@ def _redact_file_streaming(
     carry = b""
     try:
         with item.open("rb") as src:
-            fd, tmp_path = tempfile.mkstemp(prefix=f".{item.name}.redact.", dir=item.parent)
+            fd, tmp_path = tempfile.mkstemp(prefix=".redact-", suffix=".tmp", dir=item.parent)
             try:
                 with os.fdopen(fd, "wb") as dst:
                     while True:

@@ -27,6 +27,7 @@ Install host Python & Pi normalizer dependencies from the repository root (keep 
 ```bash
 export LDM_RL_REPO="$(pwd)"
 (cd rl && uv sync) # or install rl + ldm_tts into your Python 3.12 venv
+source "$LDM_RL_REPO/rl/.venv/bin/activate" # or prefix python3 commands below with: uv run --project "$LDM_RL_REPO/rl"
 (cd rl/tools/pi_normalize && npm ci)
 ```
 

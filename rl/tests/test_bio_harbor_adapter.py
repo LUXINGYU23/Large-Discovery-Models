@@ -2644,9 +2644,36 @@ def test_h02_single_task_import_task_digest_binding(tmp_path: Path) -> None:
             scorer_specs_dir=specs_dir,
         )
 
-    # 4. Matching task_digest succeeds.
+    # 4. Missing or blank catalog.jsonl task_digest fails closed under public_policy_version >= 6
+    #    in BOTH single-task and suite imports.
+    orig_cat_text = (suite_dir / "catalog.jsonl").read_text(encoding="utf-8")
     spec_doc["entries"][0]["task_digest"] = digest_a
     manifest_path.write_text(json.dumps(spec_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    for bad_cat in (
+        {"task_id": "A0965", "target_group_id": "g_h02", "split": "train"},
+        {"task_id": "A0965", "target_group_id": "g_h02", "split": "train", "task_digest": "   "},
+    ):
+        (suite_dir / "catalog.jsonl").write_text(json.dumps(bad_cat) + "\n", encoding="utf-8")
+        with pytest.raises(ValueError, match="catalog.jsonl missing required task_digest"):
+            import_bio_harbor_task(
+                suite_dir,
+                "A0965",
+                tmp_path / "out_bad_cat_single",
+                assets_root=assets_root,
+                models_root=models_root,
+                scorer_specs_dir=specs_dir,
+            )
+        with pytest.raises(ValueError, match="catalog.jsonl missing required task_digest"):
+            import_bio_harbor_suite(
+                suite_dir,
+                tmp_path / "out_bad_cat_suite",
+                assets_root=assets_root,
+                models_root=models_root,
+                scorer_specs_dir=specs_dir,
+            )
+    (suite_dir / "catalog.jsonl").write_text(orig_cat_text, encoding="utf-8")
+
+    # 5. Matching task_digest succeeds.
     case_dir = import_bio_harbor_task(
         suite_dir,
         "A0965",

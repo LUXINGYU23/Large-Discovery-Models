@@ -49,7 +49,10 @@ def ready(port):
 
 
 def ready_gateway(deploy):
-    status_url = resolve_local_gateway_url(deploy).rstrip("/") + "/_status"
+    raw_base = resolve_local_gateway_url(deploy).rstrip("/")
+    status_url = raw_base + "/_status"
+    parsed = urlsplit(raw_base)
+    display_url = f"{parsed.scheme}://{parsed.netloc}/_status"
     opener = build_opener(ProxyHandler({}))
     for _ in range(200):
         try:
@@ -58,7 +61,7 @@ def ready_gateway(deploy):
                     return
         except OSError:
             time.sleep(0.1)
-    raise RuntimeError(f"gateway did not become ready at {status_url}")
+    raise RuntimeError(f"gateway did not become ready at {display_url}")
 
 
 def has_call(value, name):

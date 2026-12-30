@@ -252,23 +252,33 @@ class SandboxEpisodeRunner:
             pi_cmd = "unset SHLVL && mkdir -p /logs/agent/pi/sessions && " + pi_print_command(model.id, model.thinking, skills, "/logs/agent/pi/sessions", "/logs/agent/pi.txt")
             gf = getattr(sb_prov, "guest_env_file", None)
             env_file = gf() if callable(gf) else None
+            def _fetch_and_redact_agent_logs() -> None:
+                stage_dir = Path(tempfile.mkdtemp(prefix=".ldm-agent-stage-", dir=str(out.parent)))
+                try:
+                    get_tree(sb_prov, sid, "/logs/agent", stage_dir)
+                    sfn = getattr(sb_prov, "guest_secret_values", None)
+                    if callable(sfn) and (secs := sfn()):
+                        redact_tree_files(stage_dir, secs)
+                    dest = out / "raw/agent"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    if dest.exists():
+                        shutil.rmtree(dest)
+                    shutil.move(str(stage_dir), str(dest))
+                finally:
+                    if stage_dir.exists():
+                        shutil.rmtree(stage_dir, ignore_errors=True)
+
             try:
                 eres = sb_prov.exec(sid, f"{TaskLayout.agent_command(applied_layout, pi_cmd, cwd='/workspace', env=env, env_file=env_file)} < /ldm/run/instruction", timeout_sec=wall_limit)
                 if not eres.timed_out and eres.exit_code is None:
                     raise SandboxUnknownState("sandbox execution returned exit_code=None without timeout")
             except SandboxUnknownState:
                 try:
-                    get_tree(sb_prov, sid, "/logs/agent", out / "raw/agent")
-                    sfn = getattr(sb_prov, "guest_secret_values", None)
-                    if callable(sfn) and (secs := sfn()):
-                        redact_tree_files(out / "raw/agent", secs)
+                    _fetch_and_redact_agent_logs()
                 except Exception:
                     pass
                 raise
-            get_tree(sb_prov, sid, "/logs/agent", out / "raw/agent")
-            sfn = getattr(sb_prov, "guest_secret_values", None)
-            if callable(sfn) and (secs := sfn()):
-                redact_tree_files(out / "raw/agent", secs)
+            _fetch_and_redact_agent_logs()
             exc_type, finished = ("AgentTimeoutError", False) if eres.timed_out else (None, True)
         except (SandboxError, FileNotFoundError, OSError) as exc:
             err_text = _redact_for_provider(f"{type(exc).__name__}: {exc}", sb_prov or prov_check)

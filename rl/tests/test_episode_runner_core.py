@@ -929,6 +929,65 @@ def test_redact_tree_files_streams_large_file_and_propagates_oserror(tmp_path, m
         redact_tree_files(logs, (secret,))
 
 
+def test_h03_redaction_failure_leaves_out_raw_agent_absent(tmp_path, monkeypatch):
+    """If redaction fails during sandbox log fetch, unredacted files must never enter out/raw/agent."""
+    import ldm_rl.episode.runners as runners_mod
+    from ldm_rl.sandbox.base import ExecResult
+
+    secret = "sk-very-secret-token-xyz"
+    out_dir = tmp_path / "ep"
+    out_dir.mkdir()
+    (out_dir / "raw").mkdir()
+
+    class _FakeProv:
+        def create(self, spec):
+            return "sb-1"
+
+        def exec(self, sid, cmd, timeout_sec=60):
+            return ExecResult(exit_code=0, stdout=b"0.85.1\n", stderr=b"", timed_out=False)
+
+        def guest_secret_values(self):
+            return (secret,)
+
+        def kill(self, sid):
+            return None
+
+    def _fake_get_tree(prov, sid, remote_dir, local_dir):
+        local_dir.mkdir(parents=True, exist_ok=True)
+        (local_dir / "session.log").write_text(f"token={secret}\n", encoding="utf-8")
+
+    def _boom_redact(root, secs):
+        raise OSError("ENAMETOOLONG simulated")
+
+    monkeypatch.setattr(runners_mod, "get_tree", _fake_get_tree)
+    monkeypatch.setattr(runners_mod, "redact_tree_files", _boom_redact)
+    monkeypatch.setattr(runners_mod, "put_tree", lambda *a, **kw: None)
+    monkeypatch.setattr(runners_mod, "build_provider", lambda *a, **kw: _FakeProv())
+    monkeypatch.setattr(runners_mod, "assert_provider_allows_case", lambda *a, **kw: None)
+    monkeypatch.setattr(runners_mod, "resolve_profile", lambda cfg, prof: ("fake_prov", {"user": "root", "readonly": "permissions", "egress": "open"}, "img:v1"))
+    monkeypatch.setattr(runners_mod, "load_sandbox_config", lambda dep: {"runtime": {"pi": {"mode": "image", "expected_version": "0.85.1"}}})
+    monkeypatch.setattr(runners_mod, "map_image", lambda cfg, img: img)
+
+    runner = runners_mod.SandboxEpisodeRunner()
+    ctx = SimpleNamespace(
+        deploy={"sandbox": {"profiles": {"p": {"provider": "fake_prov"}}}},
+        standby_pool=None,
+        index=None,
+    )
+    case = SimpleNamespace(case_id="c1", backend="discovery_bench", images={"agent": "img:v1"})
+    spec = SimpleNamespace(
+        run_id="r1",
+        snapshot="c1/r1/r0",
+        wall_sec=60,
+        sandbox_profile="p",
+        endpoint=SimpleNamespace(model="m", gateway_url="http://127.0.0.1:9", api_key="k"),
+    )
+    ex = runner.run(out=out_dir, spec=spec, ctx=ctx, case=case, profile=tmp_path, layout=None, env={})
+    assert ex.exc_type == "SandboxError"
+    assert not (out_dir / "raw/agent").exists()
+    assert not list(tmp_path.glob(".ldm-agent-stage-*"))
+
+
 @pytest.mark.parametrize("primary,legacy,expected", [
     ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, None),
 ])
