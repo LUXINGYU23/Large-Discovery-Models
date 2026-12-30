@@ -408,8 +408,28 @@ def _resolve_scorer_spec_path(
                         f"expected {task_id!r}, got {entry_tid!r}"
                     )
                 entry_digest = entry.get("task_digest")
-                if expected_task_digest and entry_digest:
-                    if str(entry_digest).strip().lower() != str(expected_task_digest).strip().lower():
+                norm_expected = str(expected_task_digest).strip().lower() if expected_task_digest else ""
+                if norm_expected:
+                    pol_raw = suite_manifest.get("public_policy_version") if isinstance(suite_manifest, dict) else None
+                    pol_ver = _normalize_optional_int(pol_raw, field="suite.public_policy_version")
+                    if pol_ver is None:
+                        cand_doc = _load_json(cand)
+                        if isinstance(cand_doc, dict):
+                            pol_ver = _normalize_optional_int(
+                                cand_doc.get("public_policy_version"),
+                                field="task_spec.public_policy_version",
+                            )
+                    if entry_digest is not None and not isinstance(entry_digest, str):
+                        raise ValueError(
+                            f"scorer_specs MANIFEST.json invalid task_digest for {task_id!r}: {entry_digest!r}"
+                        )
+                    norm_entry = entry_digest.strip().lower() if isinstance(entry_digest, str) else ""
+                    if pol_ver is not None and pol_ver >= 6 and not norm_entry:
+                        raise ValueError(
+                            f"scorer_specs MANIFEST.json missing required task_digest for {task_id!r} "
+                            f"(public_policy_version={pol_ver})"
+                        )
+                    if norm_entry and norm_entry != norm_expected:
                         raise ValueError(
                             f"scorer_specs MANIFEST.json task_digest mismatch for {task_id!r}: "
                             f"catalog={expected_task_digest!r}, scorer_specs={entry_digest!r}"
@@ -1510,6 +1530,8 @@ def _prepare_and_stage_task(
     payload_dir = task_dir / "environment" / "payload"
     if manifest is None:
         manifest = _load_manifest(suite_root)
+    if catalog_row is None:
+        catalog_row = _load_catalog(suite_root).get(safe_task_id) or {}
     if specs_dir_path is not None and verified_manifest_entries is None:
         verified_manifest_entries = _validate_scorer_specs_manifest(specs_dir_path, suite_manifest=manifest)
     task_spec_src = _resolve_scorer_spec_path(
@@ -1534,8 +1556,6 @@ def _prepare_and_stage_task(
     public_spec_path = payload_dir / "public_spec.json"
     _assert_no_symlink_chain(public_spec_path, suite_root, label="Harbor public_spec.json")
     public_spec = _load_json(public_spec_path) if public_spec_path.is_file() else {}
-    if catalog_row is None:
-        catalog_row = _load_catalog(suite_root).get(safe_task_id) or {}
 
     resolved_task_id = safe_task_id
     if not skip_split_check:

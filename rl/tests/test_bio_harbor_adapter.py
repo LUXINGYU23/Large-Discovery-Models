@@ -2567,3 +2567,92 @@ def test_m05_check_bio_harbor_env_fail_closed(tmp_path: Path, capsys) -> None:
     rc_missing_entry = mod.main(["--profile", "base", "--runtime-manifest", str(rm_path)])
     assert rc_missing_entry == 1
     assert "missing expected image entry in runtime manifest: bio-verifier-absolut:v1" in capsys.readouterr().out
+
+
+def test_h02_single_task_import_task_digest_binding(tmp_path: Path) -> None:
+    """H02: default single-task import loads catalog.jsonl before resolving scorer_spec and enforces task_digest."""
+    import shutil
+
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    suite_dir = tmp_path / "suite"
+    specs_dir = tmp_path / "scorer_specs"
+    _write_v8_task(
+        suite_dir,
+        task_id="A0965",
+        family="A",
+        target_group_id="g_h02",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+        task_spec_extra={"public_policy_version": 6},
+    )
+    orig_spec = suite_dir / "tasks" / "A0965" / "tests" / "verifier_env" / "task_spec.json"
+    op_spec = specs_dir / "absolut" / "A0965" / "scorer_spec.json"
+    op_spec.parent.mkdir(parents=True)
+    op_spec.write_text(orig_spec.read_text(encoding="utf-8"), encoding="utf-8")
+    shutil.rmtree(suite_dir / "tasks" / "A0965" / "tests")
+
+    digest_a = "a" * 64
+    digest_b = "b" * 64
+    (suite_dir / "catalog.jsonl").write_text(
+        json.dumps({"task_id": "A0965", "target_group_id": "g_h02", "split": "train", "task_digest": digest_a}) + "\n",
+        encoding="utf-8",
+    )
+    manifest_path = _write_scorer_specs_manifest(specs_dir, release="v8.1.0", public_policy_version=6)
+
+    # 1. Missing task_digest in scorer_specs MANIFEST.json fails closed under public_policy_version >= 6
+    #    even when suite MANIFEST.json is absent (policy detected from task_spec.json).
+    with pytest.raises(ValueError, match="missing required task_digest"):
+        import_bio_harbor_task(
+            suite_dir,
+            "A0965",
+            tmp_path / "out_missing_ts",
+            assets_root=assets_root,
+            models_root=models_root,
+            scorer_specs_dir=specs_dir,
+        )
+
+    # 2. Missing task_digest also fails closed when suite MANIFEST.json declares public_policy_version >= 6.
+    (suite_dir / "MANIFEST.json").write_text(
+        json.dumps({"release": "v8.1.0", "public_policy_version": 6}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="missing required task_digest"):
+        import_bio_harbor_task(
+            suite_dir,
+            "A0965",
+            tmp_path / "out_missing_manifest",
+            assets_root=assets_root,
+            models_root=models_root,
+            scorer_specs_dir=specs_dir,
+        )
+
+    # 3. Mismatched task_digest in scorer_specs MANIFEST.json fails closed on default single-task import.
+    spec_doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    spec_doc["entries"][0]["task_digest"] = digest_b
+    manifest_path.write_text(json.dumps(spec_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="task_digest mismatch"):
+        import_bio_harbor_task(
+            suite_dir,
+            "A0965",
+            tmp_path / "out_mismatch",
+            assets_root=assets_root,
+            models_root=models_root,
+            scorer_specs_dir=specs_dir,
+        )
+
+    # 4. Matching task_digest succeeds.
+    spec_doc["entries"][0]["task_digest"] = digest_a
+    manifest_path.write_text(json.dumps(spec_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    case_dir = import_bio_harbor_task(
+        suite_dir,
+        "A0965",
+        tmp_path / "out_ok",
+        assets_root=assets_root,
+        models_root=models_root,
+        scorer_specs_dir=specs_dir,
+    )
+    assert (case_dir / "verifier" / "task_spec.json").is_file()

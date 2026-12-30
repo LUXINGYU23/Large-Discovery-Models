@@ -535,27 +535,31 @@ def test_case_adapter_discovery_bench_end_to_end(tmp_path, monkeypatch):
 
     scorer.mode = "succeeded"
     scorer.metric_val = float("nan")
-    pub, _ = adapter.evaluate(cand_a)
-    assert pub == {"status": "failed", "reason": "scorer_failed", "metrics": {}}
+    with pytest.raises(ScorerInfraError, match="non-finite objective") as exc_nan:
+        adapter.evaluate(cand_a)
+    assert exc_nan.value.ambiguous is False
 
     scorer.metric_val = True
-    pub, _ = adapter.evaluate(cand_a)
-    assert pub == {"status": "failed", "reason": "scorer_failed", "metrics": {}}
+    with pytest.raises(ScorerInfraError, match="boolean objective") as exc_bool:
+        adapter.evaluate(cand_a)
+    assert exc_bool.value.ambiguous is False
 
     scorer.metric_val = 5.0
     scorer.rc = 1
-    pub, priv = adapter.evaluate(cand_a)
-    assert pub == {"status": "failed", "reason": "scorer_failed", "metrics": {}}
-    assert priv["scorer_exit_code"] == 1
+    with pytest.raises(ScorerInfraError, match="scorer exited 1 after reporting succeeded") as exc_rc:
+        adapter.evaluate(cand_a)
+    assert exc_rc.value.ambiguous is False
 
     scorer.mode = "no_report"
-    pub, priv = adapter.evaluate(cand_a)
-    assert pub["reason"] == "scorer_failed" and "scorer exited 2" in priv["error"]
+    with pytest.raises(ScorerInfraError, match="scorer exited 2 without writing report.json") as exc_nr:
+        adapter.evaluate(cand_a)
+    assert exc_nr.value.ambiguous is False
 
     scorer.mode = "timeout"
     scorer.rc = 0
-    pub, _ = adapter.evaluate(cand_a)
-    assert pub == {"status": "failed", "reason": "timeout", "metrics": {}}
+    with pytest.raises(ScorerInfraError, match="scorer timed out") as exc_to:
+        adapter.evaluate(cand_a)
+    assert exc_to.value.ambiguous is True
 
     scorer.mode = "infra"
     with pytest.raises(ScorerInfraError):

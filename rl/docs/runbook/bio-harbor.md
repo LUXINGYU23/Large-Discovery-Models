@@ -22,12 +22,12 @@ This runbook takes a fresh operator from **zero to full 1,008-task Bio-Harbor ro
   - `bio-assets/absolut` caches: **multi-GB** depending on antigens (large antigen `1N8Z_C` is `2.3 GB` and peaks at `5.06 GiB` RSS — give Absolut! verifier containers `>= 8 GiB` RAM).
 - **Large downloads**: Never route multi-GB weights, wheels, APT, or Docker layers through a metered proxy; use direct or domestic mirrors (`HF_ENDPOINT`, `DEBIAN_MIRROR`, `NPM_REGISTRY`).
 
-Install host Python & Pi normalizer dependencies from `rl/` (keep `LDM_RL_REPO` set so later commands can return cleanly):
+Install host Python & Pi normalizer dependencies from the repository root (keep `LDM_RL_REPO` set so later commands can return cleanly):
 
 ```bash
 export LDM_RL_REPO="$(pwd)"
-uv sync # or install rl + ldm_tts into your Python 3.12 venv
-(cd tools/pi_normalize && npm ci)
+(cd rl && uv sync) # or install rl + ldm_tts into your Python 3.12 venv
+(cd rl/tools/pi_normalize && npm ci)
 ```
 
 ---
@@ -199,7 +199,7 @@ nohup python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/tool_gateway.py" \
 
 ```bash
 BIO_TOOL_GATEWAY_TOKEN="$(cat /dev/shm/bio-tool-gw-token)" \
-python3 rl/scripts/check_bio_harbor_env.py \
+python3 "$LDM_RL_REPO/rl/scripts/check_bio_harbor_env.py" \
   --profile all \
   --deploy /path/to/deploy.bio_harbor.design.yaml \
   --assets-root "$BIO_ASSETS_ROOT" \

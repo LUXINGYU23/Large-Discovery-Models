@@ -6,6 +6,7 @@ import argparse
 import json
 import multiprocessing
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -21,6 +22,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import yaml
 
 from ldm_rl.cases.config import load_case
+from ldm_rl.gateway import resolve_local_gateway_url
 from ldm_rl.normalize import request_view
 from ldm_rl.providers import load_deploy, load_providers, resolve
 from ldm_rl.providers.config import _read_yaml
@@ -44,6 +46,19 @@ def ready(port):
         except OSError:
             time.sleep(0.1)
     raise RuntimeError(f"server on port {port} did not start")
+
+
+def ready_gateway(deploy):
+    status_url = resolve_local_gateway_url(deploy).rstrip("/") + "/_status"
+    opener = build_opener(ProxyHandler({}))
+    for _ in range(200):
+        try:
+            with opener.open(status_url, timeout=0.5) as resp:
+                if resp.status == 200:
+                    return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"gateway did not become ready at {status_url}")
 
 
 def has_call(value, name):
@@ -171,9 +186,13 @@ def probe(gateway_url, provider, model, run_id, api, real):
                 return response.status, dict(response.headers), response.read()
         except HTTPError as error:
             return error.code, dict(error.headers), error.read()
-    status, _, _ = send(gateway_url + "/_routes", spec)
+    status, _, reg_raw = send(gateway_url + "/_routes", spec)
     if status != 201:
         raise RuntimeError(f"probe route registration failed: {status}")
+    reg_body = json.loads(reg_raw)
+    admin_parts = urlsplit(gateway_url)
+    route_parts = urlsplit(reg_body["base_url"])
+    route_base_url = urlunsplit((admin_parts.scheme, admin_parts.netloc, route_parts.path.rstrip("/"), "", ""))
     observed = []
     try:
         for kind in ("truncate", "overflow"):
@@ -196,7 +215,7 @@ def probe(gateway_url, provider, model, run_id, api, real):
                 path = "models/" + quote(model, safe="") + ":streamGenerateContent?alt=sse"
                 body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
                         "generationConfig": {"maxOutputTokens": 16}}
-            status, headers, raw = send(gateway_url + "/r/" + route + "/" + path, body)
+            status, headers, raw = send(route_base_url + "/" + path, body)
             content_type = headers.get("Content-Type", "")
             events = []
             if "json" in content_type and "event-stream" not in content_type:
@@ -268,17 +287,23 @@ def main():
     config_path = work / "providers.yaml"
     config_path.write_text(yaml.safe_dump(raw_providers, sort_keys=False))
     gateway_port = free_port()
+    token_path = work / "gateway-token"
+    token_fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(token_fd, "w", encoding="utf-8") as token_file:
+        token_file.write(secrets.token_hex(24) + "\n")
     original_url = urlsplit(deploy["gateway"]["url"])
     host = original_url.hostname
     deploy["providers"] = str(config_path)
     deploy["gateway"] = {"listen": f"0.0.0.0:{gateway_port}",
                          "url": urlunsplit((original_url.scheme, f"{host}:{gateway_port}", "", "", "")),
-                         "state_dir": str(work / "gateway")}
+                         "local_url": f"http://127.0.0.1:{gateway_port}",
+                         "state_dir": str(work / "gateway"),
+                         "access_token_file": str(token_path)}
     deploy_path = work / "deploy.yaml"
     deploy_path.write_text(yaml.safe_dump(deploy, sort_keys=False))
     gateway = subprocess.Popen([sys.executable, "-m", "ldm_rl.gateway", "--deploy", str(deploy_path)])
     try:
-        ready(gateway_port)
+        ready_gateway(deploy)
         ctx, _ = open_deployment(deploy_path)
         case = load_case(case_path, m=4)
         run_dir = root / "campaigns" / case.case_id / run_id
@@ -311,7 +336,7 @@ def main():
         for record in records:
             episode_rows.extend(lines(root / record["calls"]))
         rows = tts_rows + episode_rows
-        probes = probe(ctx.gateway_url, provider.id, model.id, run_id, provider.api, not args.replay)
+        probes = probe(resolve_local_gateway_url(deploy, fallback=ctx.gateway_url), provider.id, model.id, run_id, provider.api, not args.replay)
         if probes[0]["status"] != 200 or probes[1]["status"] != 400:
             raise RuntimeError(f"unexpected probe results: {probes}")
         gateway_rows = lines(work / "probes/index.jsonl") + lines(run_dir / "gateway/index.jsonl")

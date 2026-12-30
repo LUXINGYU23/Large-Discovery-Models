@@ -363,7 +363,8 @@ def _sync_group(args, close_result=None):
         if isinstance(task_row, dict):
             ep = ((task_row.get("payload") or {}).get("spec") or {}).get("endpoint")
             if isinstance(ep, dict):
-                assert_no_gateway_credential(ep.get("url"), label=f"{folder / 'group.json'}:endpoint.url")
+                for field in ("gateway_url", "url"):
+                    assert_no_gateway_credential(ep.get(field), label=f"{folder / 'group.json'}:endpoint.{field}")
     args.ctx.storage.put_tree(folder.relative_to(args.data_root).as_posix(), folder, plain=("group.json", "close.json", "rewards.jsonl"))
     row = {"run_id": args.run_id, "snapshot_id": args.snapshot, "group_id": args.group_id, "case_id": args.snapshot.split("/")[0], "m": cfg["m"], "failure_reward": cfg["failure_reward"]}
     if close_result is not None:
@@ -396,7 +397,8 @@ def rebuild_tasks(ctx, queue, run_id):
         for r in plan["tasks"]:
             ep = ((r.get("payload") or {}).get("spec") or {}).get("endpoint") if isinstance(r, dict) else None
             if isinstance(ep, dict):
-                assert_no_gateway_credential(ep.get("url"), label=f"{k}:endpoint.url")
+                for field in ("gateway_url", "url"):
+                    assert_no_gateway_credential(ep.get(field), label=f"{k}:endpoint.{field}")
         tasks.extend(Task(**r) for r in plan["tasks"])
         p, base = plan["close_payload"], k.removesuffix("group.json")
         req = {_stored(x) for x in p.get("reward_types", [])}
@@ -462,7 +464,9 @@ def main(argv=None):
             for rp in rps:
                 folder, rec, spec = rp.parent, _read(rp), _read(rp.parent / "spec.json")
                 if isinstance(spec.get("endpoint"), dict):
-                    assert_no_gateway_credential(spec["endpoint"].get("url"), label=f"{rp.parent / 'spec.json'}:endpoint.url")
+                    ep = spec["endpoint"]
+                    for field in ("gateway_url", "url"):
+                        assert_no_gateway_credential(ep.get(field), label=f"{rp.parent / 'spec.json'}:endpoint.{field}")
                 prov, model = resolve(args.ctx.providers, f"{spec['endpoint']['provider']}/{spec['endpoint']['model']}")
                 entries, rows, outcomes = _call_rows(folder / "raw/proxy", rec["episode_id"], spec.get("rollout_id"), prov, model, args.data_root)
                 if "replay_error" in outcomes.values():

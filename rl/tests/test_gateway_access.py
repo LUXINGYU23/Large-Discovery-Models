@@ -256,6 +256,77 @@ def test_credential_bearing_legacy_group_plan_rejected(tmp_path):
                    failure_reward=0.0, reward_types=[], n_mc=1, scorer_parallel=1)
 
 
+def test_legacy_gateway_url_rejected_in_cli_and_rebuild(tmp_path, monkeypatch):
+    """H01: All four post-r2 guards must reject endpoint.gateway_url with /k/<token> before persistence."""
+    from dataclasses import asdict
+
+    from ldm_rl import cli
+    from ldm_rl.index import SqliteIndex, SqliteQueue, Task
+    from ldm_rl.index.rebuild import rebuild_queue
+    from ldm_rl.scheduler import runtime
+    from ldm_rl.storage import LocalStorage
+
+    bad_url = 'http://gateway/k/secret'
+    bad_task = Task(
+        'episode:r/case/r1/g0/p0-a0',
+        'episode',
+        'r',
+        'p',
+        {'spec': {'seed': 0, 'endpoint': {'provider': 'p', 'model': 'm', 'gateway_url': bad_url}}},
+    )
+    bad_plan = {'m': 1, 'failure_reward': 0.0, 'tasks': [asdict(bad_task)], 'close_payload': {}}
+
+    # 1. cli._sync_group()
+    gdir = tmp_path / 'groups/r/case/r1/g0'
+    gdir.mkdir(parents=True)
+    (gdir / 'group.json').write_text(json.dumps(bad_plan), encoding='utf-8')
+    persisted = []
+    ctx_sync = SimpleNamespace(
+        data_root=tmp_path,
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: persisted.append('put_tree')),
+        index=SimpleNamespace(upsert=lambda *a, **kw: persisted.append('upsert')),
+    )
+    args_sync = SimpleNamespace(ctx=ctx_sync, data_root=tmp_path, run_id='r', snapshot='case/r1', group_id='g0')
+    with pytest.raises(ValueError, match='credential-bearing'):
+        cli._sync_group(args_sync)
+    assert persisted == []
+
+    # 2. cli.rebuild_tasks()
+    idx = SqliteIndex(tmp_path / 'index/db.sqlite')
+    queue = SqliteQueue(idx)
+    storage = LocalStorage(tmp_path)
+    queue.put([Task('keep-me', 'episode', 'r', 'p', {})])
+    ctx_rt = SimpleNamespace(data_root=tmp_path, storage=storage, index=idx)
+    with pytest.raises(ValueError, match='credential-bearing'):
+        cli.rebuild_tasks(ctx_rt, queue, 'r')
+    assert [t.task_id for t in queue.list('r')] == ['keep-me']
+
+    # 3. index.rebuild.rebuild_queue()
+    with pytest.raises(ValueError, match='credential-bearing'):
+        rebuild_queue(storage, queue, 'r', [bad_task])
+    assert [t.task_id for t in queue.list('r')] == ['keep-me']
+
+    # 4. cli rebuild-calls
+    ep_dir = tmp_path / 'episodes/r/case/r1/g0/p0-a0'
+    ep_dir.mkdir(parents=True)
+    (ep_dir / 'record.json').write_text(json.dumps({'episode_id': 'ep-bad', 'usage': {}}), encoding='utf-8')
+    (ep_dir / 'spec.json').write_text(
+        json.dumps({'endpoint': {'provider': 'p', 'model': 'm', 'gateway_url': bad_url}}),
+        encoding='utf-8',
+    )
+    republished = []
+    ctx_rc = SimpleNamespace(
+        data_root=tmp_path,
+        providers={},
+        storage=SimpleNamespace(put_tree=lambda *a, **kw: republished.append('put_tree')),
+    )
+    monkeypatch.setattr(runtime, 'open_deployment', lambda path: (ctx_rc, queue))
+    with pytest.raises(ValueError, match='credential-bearing'):
+        cli.main(['rebuild-calls', '--deploy', str(tmp_path / 'deploy.yaml'), str(tmp_path / 'episodes')])
+    assert not (ep_dir / 'calls.jsonl').exists()
+    assert republished == []
+
+
 def test_publish_after_binding(tmp_path, monkeypatch):
     async def run():
         token = tmp_path / 'token'

@@ -52,7 +52,8 @@ def rebuild_queue(storage, queue, run_id, tasks):
         payload, result = task.payload, None
         ep = ((payload.get("spec") or {}).get("endpoint")) if isinstance(payload, dict) else None
         if isinstance(ep, dict):
-            assert_no_gateway_credential(ep.get("url"), label=f"{task.task_id}:endpoint.url")
+            for field in ("gateway_url", "url"):
+                assert_no_gateway_credential(ep.get(field), label=f"{task.task_id}:endpoint.{field}")
         if task.kind == "episode":
             if (rec := _json(storage, f"episodes/{task.task_id.removeprefix('episode:')}/record.json")) is not None:
                 result = {"status": rec.get("status"), "failure": rec.get("failure")}

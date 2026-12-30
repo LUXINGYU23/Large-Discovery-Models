@@ -16,7 +16,10 @@ database: {url: "sqlite:///{data_root}/index/ldmrl.sqlite"}
 gateway:
   listen: "0.0.0.0:8900"
   url: "http://container-reachable-host:8900"
+  # local_url: "http://127.0.0.1:8900"
   state_dir: "{data_root}/gateway"
+  # Required unless starting the gateway with --allow-unauthenticated (create with mode 0600):
+  access_token_file: /path/to/gateway-token
 scheduler:
   slots: {episode: 16, campaign: 2, scorer: 4}
   # Execution backend (defaults to local_docker when omitted).
@@ -47,7 +50,9 @@ verify:
 #     cloud: {type: delta_cli, cli_bin: delta-cli, bypass_proxy: false, no_proxy: []}
 #     docker:
 #       type: docker
-#       network: none                  # use --internal network or bridge for SandboxEpisodeRunner / warm_http
+#       # Defaults to "none" (strictly offline). Existing deployments using SandboxEpisodeRunner
+#       # or warm_http that must reach the model gateway should set an isolated --internal network or "bridge":
+#       network: none
 #       caps: [SYS_ADMIN]
 #       # env: {VAR: value}            # POSIX identifier keys only
 #       # env_from_file: {TOK: /dev/shm/tok}

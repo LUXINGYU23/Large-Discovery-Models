@@ -39,6 +39,7 @@ for _ in {1..100}; do [[ -s "$root/port" ]] && break; sleep .1; done
 port=$(cat "$root/port")
 host=$(docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}')
 gateway_port=$(python -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1]); s.close()')
+(umask 077 && python -c 'import secrets; print(secrets.token_hex(24))' > "$root/gateway-token")
 cat > "$root/providers.yaml" <<YAML
 providers:
   fake:
@@ -64,7 +65,7 @@ data_root: $root/data
 providers: $root/providers.yaml
 storage: {backend: local}
 database: {url: "sqlite:///$root/data/index/ldmrl.sqlite"}
-gateway: {listen: "0.0.0.0:$gateway_port", url: "http://$host:$gateway_port", state_dir: "$root/data/gateway"}
+gateway: {listen: "0.0.0.0:$gateway_port", url: "http://$host:$gateway_port", local_url: "http://127.0.0.1:$gateway_port", state_dir: "$root/data/gateway", access_token_file: "$root/gateway-token"}
 scheduler:
   slots: {episode: 2, campaign: 1, scorer: 2}
   duty_cycle: 1.0
@@ -76,12 +77,21 @@ tts: {sidecar_image: "$sidecar", guest_dir: "$guest_dir", guest_cache: "$guest_c
 YAML
 python -m ldm_rl.gateway --deploy "$root/deploy.yaml" > "$root/gateway.log" 2>&1 &
 gateway_pid=$!
-python - "$gateway_port" <<'PYWAIT'
-import socket, sys, time
+python - "$root/deploy.yaml" <<'PYWAIT'
+import sys, time
+from pathlib import Path
+from urllib.request import ProxyHandler, build_opener
+from ldm_rl.gateway import resolve_local_gateway_url
+from ldm_rl.providers import load_deploy
+
+deploy = load_deploy(Path(sys.argv[1]))
+status_url = resolve_local_gateway_url(deploy).rstrip('/') + '/_status'
+opener = build_opener(ProxyHandler({}))
 for _ in range(100):
     try:
-        with socket.create_connection(('127.0.0.1', int(sys.argv[1])), timeout=.2):
-            break
+        with opener.open(status_url, timeout=.5) as resp:
+            if resp.status == 200:
+                break
     except OSError:
         time.sleep(.1)
 else:

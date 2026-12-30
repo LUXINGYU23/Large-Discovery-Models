@@ -454,3 +454,50 @@ def test_cleanup_retains_failed_entry_and_agent_command_isolates_python():
     assert cmd.startswith("{ cd / && ")
     assert "-I -S -c" in cmd
     assert "-u PYTHONPATH" in cmd
+
+
+def test_ledger_reconcile_persists_create_before_reconciled(tmp_path, monkeypatch):
+    """H04: crashing between _on_reconciled ledger appends must leave new_sid tracked for reap()."""
+    from ldm_rl.sandbox import ledger as ledger_mod
+    from ldm_rl.sandbox.base import unregister
+    from ldm_rl.sandbox.docker import DockerSandbox
+    from ldm_rl.sandbox.ledger import LedgerProvider
+
+    class _FakeDocker(DockerSandbox):
+        def create(self, spec, *, _on_pending=None, _on_reconciled=None):
+            if callable(_on_pending):
+                _on_pending("ldmsb-pending-1")
+            if callable(_on_reconciled):
+                _on_reconciled("ldmsb-pending-1", "cid-live-1")
+            return "cid-live-1"
+
+        def kill(self, sid):
+            killed.append(sid)
+
+    killed = []
+    # Normal path: create event must precede reconciled event.
+    ledger_ok = tmp_path / "ok.jsonl"
+    lp_ok = LedgerProvider(_FakeDocker(), "docker", ledger_ok)
+    sid = lp_ok.create(SandboxSpec("img:v1", 1, "1Gi"))
+    unregister(lp_ok, sid)
+    events = [json.loads(ln)["event"] for ln in ledger_ok.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    assert events == ["pending", "create", "reconciled"]
+
+    # Crash simulation: fail on the second append inside _on_reconciled (the "reconciled" write).
+    ledger_crash = tmp_path / "crash.jsonl"
+    orig_append = ledger_mod.append
+
+    def crash_on_reconciled(ledger, event, sandbox_id, provider, **kw):
+        if event == "reconciled":
+            raise RuntimeError("simulated crash after create append")
+        return orig_append(ledger, event, sandbox_id, provider, pid=99999999, **kw)
+
+    monkeypatch.setattr(ledger_mod, "append", crash_on_reconciled)
+    lp_crash = LedgerProvider(_FakeDocker(), "docker", ledger_crash)
+    with pytest.raises(RuntimeError, match="simulated crash after create append"):
+        lp_crash.create(SandboxSpec("img:v1", 1, "1Gi"))
+
+    monkeypatch.setattr(ledger_mod, "append", orig_append)
+    reaped = reap(ledger_crash, {"docker": SimpleNamespace(kill=killed.append)})
+    assert "cid-live-1" in reaped
+    assert "cid-live-1" in killed

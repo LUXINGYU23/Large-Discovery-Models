@@ -877,6 +877,58 @@ def test_redact_tree_files_scrubs_agent_logs(tmp_path):
     assert "[REDACTED]" in text
 
 
+def test_redact_tree_files_streams_large_file_and_propagates_oserror(tmp_path, monkeypatch):
+    import stat
+    from pathlib import Path
+
+    from ldm_rl.sandbox.docker import redact_tree_files
+
+    logs = tmp_path / "raw/agent"
+    logs.mkdir(parents=True)
+    secret = "tok-stream-boundary-secret-999"
+    secret_bytes = secret.encode("utf-8")
+
+    # 17 MiB file with secrets spanning the 4 MiB boundary and near EOF.
+    chunk = 4 * 1024 * 1024
+    big = logs / "big.log"
+    prefix_len = chunk - 7  # splits secret across the first 4 MiB chunk boundary
+    tail_len = 17 * 1024 * 1024 - prefix_len - len(secret_bytes) - len(secret_bytes) - 1024
+    with big.open("wb") as f:
+        f.write(b"A" * prefix_len)
+        f.write(secret_bytes)
+        f.write(b"B" * tail_len)
+        f.write(secret_bytes)
+        f.write(b"C" * 1024)
+    big.chmod(0o640)
+
+    clean = logs / "clean.log"
+    clean.write_bytes(b"nothing secret here\n")
+    clean_inode = clean.stat().st_ino
+
+    redact_tree_files(logs, (secret,))
+
+    assert big.stat().st_mode & 0o777 == 0o640
+    assert stat.S_IMODE(big.stat().st_mode) == 0o640
+    data = big.read_bytes()
+    assert secret_bytes not in data
+    assert data.count(b"[REDACTED]") == 2
+    assert clean.stat().st_ino == clean_inode
+    assert clean.read_bytes() == b"nothing secret here\n"
+    assert not list(logs.glob(".*.redact.*"))
+
+    # OSError during redaction must propagate fail-closed (never silently ignored).
+    orig_open = Path.open
+
+    def fail_open(self, *args, **kwargs):
+        if self == clean:
+            raise PermissionError("simulated unreadable file")
+        return orig_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", fail_open)
+    with pytest.raises(PermissionError, match="simulated unreadable file"):
+        redact_tree_files(logs, (secret,))
+
+
 @pytest.mark.parametrize("primary,legacy,expected", [
     ("snapshot", "legacy", "snapshot"), (None, "legacy", "legacy"), (None, None, None),
 ])

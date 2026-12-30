@@ -63,8 +63,10 @@ class LedgerProvider:
                     self.keys.pop(old_id, None)
                     recorded[0] = False
                 else:
-                    append(self.ledger, "reconciled", old_id, self.name, key=spec.key, owner=self.owner)
+                    # Persist live container ID before retiring pending name so a crash never orphans a live container.
                     append(self.ledger, "create", new_sid, self.name, key=spec.key, owner=self.owner)
+                    if old_id != new_sid:
+                        append(self.ledger, "reconciled", old_id, self.name, key=spec.key, owner=self.owner)
                     self.keys[new_sid] = spec.key
                     recorded[0] = True
 

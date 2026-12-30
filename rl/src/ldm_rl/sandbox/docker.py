@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -53,27 +54,99 @@ def redact_bytes(data: bytes, secrets: Iterable[str]) -> bytes:
     return out
 
 
-def redact_tree_files(root: Path, secrets: Iterable[str], *, max_file_bytes: int = 16 * 1024 * 1024) -> None:
-    """Scrub secret byte sequences from regular files under root (skipping symlinks and huge blobs)."""
+def _raise_os_error(exc: OSError) -> None:
+    raise exc
+
+
+def _redact_file_streaming(
+    item: Path,
+    st: os.stat_result,
+    pattern: re.Pattern[bytes],
+    *,
+    read_size: int,
+    overlap: int,
+) -> bool:
+    """Stream-redact a single regular file using bounded memory; atomically replace only if modified."""
+    tmp_path: str | None = None
+    modified = False
+    carry = b""
+    try:
+        with item.open("rb") as src:
+            fd, tmp_path = tempfile.mkstemp(prefix=f".{item.name}.redact.", dir=item.parent)
+            try:
+                with os.fdopen(fd, "wb") as dst:
+                    while True:
+                        chunk = src.read(read_size)
+                        if not chunk:
+                            if carry:
+                                clean, count = pattern.subn(b"[REDACTED]", carry)
+                                if count:
+                                    modified = True
+                                dst.write(clean)
+                            break
+                        buf = carry + chunk
+                        cutoff = len(buf) - overlap
+                        if cutoff <= 0:
+                            carry = buf
+                            continue
+                        pos = 0
+                        for match in pattern.finditer(buf):
+                            if match.start() >= cutoff:
+                                break
+                            if match.start() > pos:
+                                dst.write(buf[pos:match.start()])
+                            dst.write(b"[REDACTED]")
+                            pos = match.end()
+                            modified = True
+                        if pos < cutoff:
+                            dst.write(buf[pos:cutoff])
+                            carry = buf[cutoff:]
+                        else:
+                            carry = buf[pos:]
+                    dst.flush()
+            except BaseException:
+                if tmp_path is not None:
+                    try:
+                        os.unlink(tmp_path)
+                    except OSError:
+                        pass
+                raise
+        if modified:
+            os.chmod(tmp_path, stat.S_IMODE(st.st_mode))
+            os.replace(tmp_path, item)
+            return True
+        os.unlink(tmp_path)
+        return False
+    except BaseException:
+        if tmp_path is not None and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def redact_tree_files(root: Path, secrets: Iterable[str], *, chunk_bytes: int = 4 * 1024 * 1024) -> None:
+    """Scrub secret byte sequences from regular files under root using bounded-memory streaming.
+
+    Propagates OSError fail-closed so unredacted artifacts are never published silently.
+    """
     targets = sorted({s.encode("utf-8") for s in secrets if isinstance(s, str) and s}, key=len, reverse=True)
     if not targets or not root.exists():
         return
-    for item in root.rglob("*"):
-        if item.is_symlink() or not item.is_file():
-            continue
-        try:
-            st = item.stat()
-            if st.st_size == 0 or st.st_size > max_file_bytes:
+    if chunk_bytes <= 0:
+        raise ValueError(f"chunk_bytes must be positive, got {chunk_bytes!r}")
+    overlap = max(len(t) for t in targets) - 1
+    read_size = max(chunk_bytes, overlap + 1)
+    pattern = re.compile(b"|".join(re.escape(t) for t in targets))
+    for dirpath, _dirnames, filenames in os.walk(root, onerror=_raise_os_error):
+        parent = Path(dirpath)
+        for name in filenames:
+            item = parent / name
+            lst = item.lstat()
+            if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode) or lst.st_size == 0:
                 continue
-            raw = item.read_bytes()
-            clean = raw
-            for secret in targets:
-                if secret in clean:
-                    clean = clean.replace(secret, b"[REDACTED]")
-            if clean != raw:
-                item.write_bytes(clean)
-        except OSError:
-            continue
+            _redact_file_streaming(item, lst, pattern, read_size=read_size, overlap=overlap)
 
 
 def _validate_network(network) -> str:
