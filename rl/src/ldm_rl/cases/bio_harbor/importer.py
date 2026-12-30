@@ -361,6 +361,7 @@ def _resolve_scorer_spec_path(
     *,
     suite_manifest: dict[str, Any] | None = None,
     verified_manifest_entries: dict[str, dict[str, Any]] | None = None,
+    expected_task_digest: str | None = None,
 ) -> Path:
     """Resolve task_spec.json from trusted-operator --scorer-specs-dir or legacy local Harbor tree."""
     if scorer_specs_dir is None:
@@ -406,6 +407,13 @@ def _resolve_scorer_spec_path(
                         f"scorer_specs MANIFEST.json task_id mismatch for {rel_norm!r}: "
                         f"expected {task_id!r}, got {entry_tid!r}"
                     )
+                entry_digest = entry.get("task_digest")
+                if expected_task_digest and entry_digest:
+                    if str(entry_digest).strip().lower() != str(expected_task_digest).strip().lower():
+                        raise ValueError(
+                            f"scorer_specs MANIFEST.json task_digest mismatch for {task_id!r}: "
+                            f"catalog={expected_task_digest!r}, scorer_specs={entry_digest!r}"
+                        )
                 return cand
     raise FileNotFoundError(
         f"missing operator scorer_spec.json for {task_id!r} under {specs_root}"
@@ -1511,6 +1519,9 @@ def _prepare_and_stage_task(
         specs_dir_path,
         suite_manifest=manifest,
         verified_manifest_entries=verified_manifest_entries,
+        expected_task_digest=(str(catalog_row.get("task_digest") or "").strip() or None)
+        if isinstance(catalog_row, dict)
+        else None,
     )
 
     _assert_no_symlink_chain(instruction_src, suite_root, label="Harbor instruction.md")
@@ -2042,8 +2053,11 @@ def import_bio_harbor_task(
     include_non_production: bool = False,
     skip_split_check: bool = False,
     scorer_specs_dir: str | Path | None = None,
+    require_checksums: bool = False,
 ) -> Path:
     """Import one Bio-Harbor task atomically into an LDM-RL ``discovery_bench`` case directory."""
+    suite_root = Path(suite_dir).expanduser().resolve()
+    _verify_suite_sha256sums(suite_root, require_checksums=require_checksums)
     out_root = Path(out_dir).expanduser().resolve()
     with _lock_out_dir(out_root):
         stage_dir, case_dir = _prepare_and_stage_task(
@@ -2316,6 +2330,7 @@ def import_bio_harbor_suite(
             specs_dir_path,
             suite_manifest=manifest,
             verified_manifest_entries=verified_spec_entries,
+            expected_task_digest=str(crow.get("task_digest") or "").strip() or None,
         )
         task_spec = _load_json(task_spec_path)
         _validate_declared_task_id(task_spec, tid)

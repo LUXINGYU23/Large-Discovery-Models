@@ -127,10 +127,11 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                     )
                 report_path = out_dir / "report.json"
                 infra_codes = {int(code) for code in (case.scorer.get("infra_exit_codes") or ())}
-                # Abnormal runtime/container exits (Docker CLI error, OOM/SIGKILL, segfault, SIGTERM)
-                # must never settle as a terminal candidate failure (0.0 reward).
-                abnormal_codes = {125, 126, 127, 137, 139, 143, -9, -11, -15}
-                if (infra_codes and rc in infra_codes) or (isinstance(rc, int) and rc in abnormal_codes):
+                # Fail-closed against all abnormal runtime/container/signal exits (negative signals
+                # such as -6/-9/-11/-15, Docker CLI codes 125-127, and signal exits >= 128 such as
+                # 134/137/139/143) so they never settle as a terminal candidate failure (0.0 reward).
+                is_abnormal_rc = isinstance(rc, int) and (rc < 0 or rc >= 125)
+                if (infra_codes and rc in infra_codes) or is_abnormal_rc:
                     detail = f"scorer exited with infra/abnormal code {rc}"
                     if report_path.is_file():
                         try:
@@ -139,7 +140,7 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                                 detail = f"{detail}: {err_doc['error']}"
                         except Exception:  # noqa: BLE001
                             pass
-                    raise ScorerInfraError(detail, ambiguous=(rc in (137, 143, -9, -15)))
+                    raise ScorerInfraError(detail, ambiguous=(isinstance(rc, int) and (rc < 0 or rc >= 128)))
                 scorer_started = False
                 if not report_path.is_file():
                     raise ScorerInfraError(

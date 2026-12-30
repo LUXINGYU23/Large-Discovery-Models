@@ -44,11 +44,15 @@ def rebuild_index(storage, index, run_id):
 
 def rebuild_queue(storage, queue, run_id, tasks):
     """Restore planned tasks against their completion artifacts."""
+    from ldm_rl.gateway import assert_no_gateway_credential
     rebuilt = []
     for task in tasks:
         if task.run_id != run_id:
             continue
         payload, result = task.payload, None
+        ep = ((payload.get("spec") or {}).get("endpoint")) if isinstance(payload, dict) else None
+        if isinstance(ep, dict):
+            assert_no_gateway_credential(ep.get("url"), label=f"{task.task_id}:endpoint.url")
         if task.kind == "episode":
             if (rec := _json(storage, f"episodes/{task.task_id.removeprefix('episode:')}/record.json")) is not None:
                 result = {"status": rec.get("status"), "failure": rec.get("failure")}

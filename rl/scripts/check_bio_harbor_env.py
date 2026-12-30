@@ -60,6 +60,8 @@ def _verify_json_manifest(path: Path, root: Path, *, mode: str) -> tuple[bool, s
                 continue
             rel = entry.get("relpath")
             exp_size = entry.get("bytes")
+            if exp_size is None:
+                exp_size = entry.get("size_bytes")
             exp_sha = entry.get("sha256")
             if not rel:
                 bad.append(f"{k}:missing_relpath")

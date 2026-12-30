@@ -22,9 +22,10 @@ This runbook takes a fresh operator from **zero to full 1,008-task Bio-Harbor ro
   - `bio-assets/absolut` caches: **multi-GB** depending on antigens (large antigen `1N8Z_C` is `2.3 GB` and peaks at `5.06 GiB` RSS — give Absolut! verifier containers `>= 8 GiB` RAM).
 - **Large downloads**: Never route multi-GB weights, wheels, APT, or Docker layers through a metered proxy; use direct or domestic mirrors (`HF_ENDPOINT`, `DEBIAN_MIRROR`, `NPM_REGISTRY`).
 
-Install host Python & Pi normalizer dependencies from `rl/`:
+Install host Python & Pi normalizer dependencies from `rl/` (keep `LDM_RL_REPO` set so later commands can return cleanly):
 
 ```bash
+export LDM_RL_REPO="$(pwd)"
 uv sync # or install rl + ldm_tts into your Python 3.12 venv
 (cd tools/pi_normalize && npm ci)
 ```
@@ -112,9 +113,11 @@ python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
 
 ## 3. Build Derived `ldmrl-bio-agent` Images
 
-Build both derived Agent images (injecting Pi `0.85.1`; verifies zero `/opt/bench`, `/opt/absolut`, `/assets`, `/models` exist inside):
+Build both derived Agent images from `$LDM_RL_REPO` (injecting Pi `0.85.1`; verifies zero `/opt/bench`, `/opt/absolut`, `/assets`, `/models` exist inside):
 
 ```bash
+cd "$LDM_RL_REPO"
+
 # Base profile (tools-a-v1-base / Family A)
 rl/scripts/build_bio_harbor_agent_image.sh
 
@@ -159,7 +162,7 @@ The importer generates **4 clean primary manifests** strictly from the current i
 
 - **Deterministic path rewrite**: When materializing `public/task.md`, `ldm_rl.cases.bio_harbor.importer` rewrites Harbor input references `/workspace/inputs/<file>` to LDM-RL's `/workspace/inputs/public/<file>` for every declared file in `public_files` (leaving already-rewritten `/workspace/inputs/public/<file>` unchanged and preserving the audited upstream text verbatim).
 - **Suite builder CLI flag**: Upstream `build_suite.py` accepts `--tool-profile` (not `--tool-profile-override`).
-- **`scoring_digest` inputs**: Upstream `compute_scoring_digest()` hashes scoring- and execution-relevant task artifacts (verifier scripts, environment/container config, and structure/asset payload files such as `target.cif` / `antigen.pdb` / `receptor.pdb` / `receptor.pdbqt`). It intentionally excludes purely Agent-visible wrapper files (`instruction.md`, `environment/payload/TOOLS.md`, `environment/payload/public_spec.json`, `environment/payload/check_submission.py`) and strips only `resource_digests.template_sha256` and `resource_digests.asset_yaml_sha256` from `tests/verifier_env/task_spec.json`.
+- **`scoring_digest` inputs**: Upstream `compute_scoring_digest()` hashes scoring- and execution-relevant task artifacts (verifier scripts, `solution/**`, environment/container config, and structure/asset payload files such as `target.cif` / `antigen.pdb` / `receptor.pdb` / `receptor.pdbqt`). It intentionally excludes purely Agent-visible wrapper files (`instruction.md`, `environment/payload/TOOLS.md`, `environment/payload/public_spec.json`, `environment/payload/check_submission.py`) and strips only `resource_digests.template_sha256` and `resource_digests.asset_yaml_sha256` from `tests/verifier_env/task_spec.json`.
 
 ---
 

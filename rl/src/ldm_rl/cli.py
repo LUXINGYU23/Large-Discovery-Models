@@ -356,9 +356,15 @@ def reward(args, case, adapter):
         getattr(args, "ctx", None) and _sync_group(args)
     return [asdict(item) for item in rewards]
 def _sync_group(args, close_result=None):
+    from ldm_rl.gateway import assert_no_gateway_credential
     from ldm_rl.index.schema import columns
-    args.ctx.storage.put_tree((folder := _gdir(args)).relative_to(args.data_root).as_posix(), folder, plain=("group.json", "close.json", "rewards.jsonl"))
-    cfg = _read(folder / "group.json")
+    cfg = _read((folder := _gdir(args)) / "group.json")
+    for task_row in cfg.get("tasks") or ():
+        if isinstance(task_row, dict):
+            ep = ((task_row.get("payload") or {}).get("spec") or {}).get("endpoint")
+            if isinstance(ep, dict):
+                assert_no_gateway_credential(ep.get("url"), label=f"{folder / 'group.json'}:endpoint.url")
+    args.ctx.storage.put_tree(folder.relative_to(args.data_root).as_posix(), folder, plain=("group.json", "close.json", "rewards.jsonl"))
     row = {"run_id": args.run_id, "snapshot_id": args.snapshot, "group_id": args.group_id, "case_id": args.snapshot.split("/")[0], "m": cfg["m"], "failure_reward": cfg["failure_reward"]}
     if close_result is not None:
         from ldm_rl.index.rebuild import group_close_fields
@@ -381,11 +387,16 @@ def next_snapshot(args, case, adapter):
     make_snapshot(adapter, _read(src / "visible/history.json")["observations"] + new_rec, state["round"] + 1, state["rounds_total"], args.data_root / "snapshots" / snap_id, private_receipts=_lines(src / "private/receipts.jsonl") + new_rec, parent_snapshot_id=args.from_snapshot, ctx=args.ctx)
     return {"snapshot_id": snap_id, "meta": _read(args.data_root / "snapshots" / snap_id / "meta.json")}
 def rebuild_tasks(ctx, queue, run_id):
+    from ldm_rl.gateway import assert_no_gateway_credential
     from ldm_rl.index import Task, rebuild_queue
     tasks, done_closes = [Task(**json.loads(ctx.storage.read_bytes(k))) for k in ctx.storage.list("campaigns/") if len(p := Path(k).parts) == 4 and p[2] == run_id and p[3] == "task.json"], []
     for k in ctx.storage.list(pre := f"groups/{run_id}/"):
         if not k.startswith(pre) or not k.endswith("/group.json") or "tasks" not in (plan := json.loads(ctx.storage.read_bytes(k))):
             continue
+        for r in plan["tasks"]:
+            ep = ((r.get("payload") or {}).get("spec") or {}).get("endpoint") if isinstance(r, dict) else None
+            if isinstance(ep, dict):
+                assert_no_gateway_credential(ep.get("url"), label=f"{k}:endpoint.url")
         tasks.extend(Task(**r) for r in plan["tasks"])
         p, base = plan["close_payload"], k.removesuffix("group.json")
         req = {_stored(x) for x in p.get("reward_types", [])}
@@ -446,9 +457,12 @@ def main(argv=None):
         elif args.command in ("export-tree", "export-snapshots"):
             res = export_tts_tree(args.run_dir, args.output, data_root=args.data_root, ctx=args.ctx) if args.command == "export-tree" else export_snapshots(args.run_dir, args.output, ctx=args.ctx)
         elif args.command == "rebuild-calls":
+            from ldm_rl.gateway import assert_no_gateway_credential
             rps = [p for p in args.episodes_root.resolve().rglob("record.json") if not any(".interrupted-" in part for part in p.parts)]
             for rp in rps:
                 folder, rec, spec = rp.parent, _read(rp), _read(rp.parent / "spec.json")
+                if isinstance(spec.get("endpoint"), dict):
+                    assert_no_gateway_credential(spec["endpoint"].get("url"), label=f"{rp.parent / 'spec.json'}:endpoint.url")
                 prov, model = resolve(args.ctx.providers, f"{spec['endpoint']['provider']}/{spec['endpoint']['model']}")
                 entries, rows, outcomes = _call_rows(folder / "raw/proxy", rec["episode_id"], spec.get("rollout_id"), prov, model, args.data_root)
                 if "replay_error" in outcomes.values():

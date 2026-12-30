@@ -105,6 +105,8 @@ def test_infra_error_keeps_group_pending_and_never_settles_zero(tmp_path):
     }
     for kwargs in (
         {"rc": 143, "report": {"status": "failed", "error": "sigterm"}},
+        {"rc": 134, "report": {"status": "failed", "error": "sigabrt"}},
+        {"rc": -6, "report": {"status": "failed", "error": "sigabrt-neg"}},
         {"exc": FileNotFoundError("docker missing")},
         {"exc": PermissionError("denied")},
         {"rc": 0, "report": {"status": "succeeded", "metrics": {"objective": 10**400}}},
