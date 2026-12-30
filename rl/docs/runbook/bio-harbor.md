@@ -148,14 +148,14 @@ python3 -m ldm_rl.cases.bio_harbor.importer \
   --write-manifests
 ```
 
-The importer generates **4 clean primary manifests** strictly from the current invocation and automatically excluding the `17` diagnostic quarantined tasks (`991` primary total; each line is already an absolute path to `case.yaml`):
+The importer generates **4 clean primary manifests** strictly from the current invocation and automatically excluding the `17` diagnostic quarantined tasks (`991` primary total; each line is already an absolute path to `case.yaml`). In `v8.1.0`, all `1,008` active A/M/V tasks are assigned `split: train` for RL training (evaluation uses a separate independent benchmark):
 
 | Manifest | Profile | Count |
 |---|---|---:|
-| `train_base_cases.txt` | `tools-a-v1-base` (`A`) | `263` |
-| `eval_base_cases.txt` | `tools-a-v1-base` (`A`) | `293` |
-| `train_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `211` |
-| `eval_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `224` |
+| `train_base_cases.txt` | `tools-a-v1-base` (`A`) | `556` |
+| `eval_base_cases.txt` | `tools-a-v1-base` (`A`) | `0` |
+| `train_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `435` |
+| `eval_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `0` |
 
 *(Agent runtime episodes also receive normal runner-generated context files such as `state.json` and `history.json` in their workspace alongside the benchmark payload.)*
 
