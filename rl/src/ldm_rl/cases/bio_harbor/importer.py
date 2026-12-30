@@ -1230,6 +1230,9 @@ def _validate_entries_split_consistency(
             scorer_specs_dir,
             suite_manifest=s_manifest,
             verified_manifest_entries=cached_spec_entries,
+            expected_task_digest=(str(crow.get("task_digest") or "").strip() or None)
+            if isinstance(crow, dict)
+            else None,
         )
         task_spec = _load_json(task_spec_path)
         _validate_declared_task_id(task_spec, tid)
