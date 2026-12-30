@@ -121,7 +121,7 @@ class DeltaCliSandbox:
             empty_terminal = "EMPTY SANDBOX_ID" in txt and not any(
                 f"STATUS={s}" in txt for s in ("CREATING", "PENDING", "QUEUED", "INITIALIZING")
             )
-            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt or empty_terminal:
+            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt or empty_terminal or ("EMPTY SANDBOX_ID" in txt and i >= 2):
                 idem_key = uuid.uuid4().hex
             time.sleep(_CREATE_BACKOFF(i))
     def _stream(self, sid, path, summary, timed_out, tmp, name):
@@ -188,9 +188,13 @@ class DeltaCliSandbox:
     pull = lambda self, sandbox_id, source, target: get_tree(self, sandbox_id, source, target)
     def expose(self, sandbox_id, port):
         def _retry_expose(rc, res):
+            err = res.get("error") or {}
+            msg = str(err.get("message") or "").lower()
+            etype = str(err.get("type") or "").lower()
+            if rc == 5 or "not_found" in etype or "not_found" in msg:
+                return False
             if _TRANSIENT(rc, res):
                 return True
-            msg = str((res.get("error") or {}).get("message") or "").lower()
-            return "frpc" in msg or "download failed" in msg
+            return any(tok in msg for tok in ("frp", "tunnel", "download failed", "connection refused", "bad gateway"))
 
         return self._check(*self._call_retry(["expose", sandbox_id, "--port", port], retry_on=_retry_expose, retry_timeout=True))["public_url"]

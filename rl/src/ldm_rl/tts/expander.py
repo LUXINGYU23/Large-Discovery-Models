@@ -1,4 +1,7 @@
 """Expand one teacher research round and persist the leaf provenance."""
+import shutil
+import time
+
 from ldm_tts.contracts import RawProposal
 from ldm_tts.engine.expansion import ExpansionResult
 from ldm_tts.engine.run_store import atomic_json_write
@@ -21,7 +24,13 @@ from ldm_rl.tts.leaf import classify_leaf, render_leaf_message
 _RULES = ("latest_main", "measured_gain", "least_expanded", "temporal_coverage")
 
 
+class TransientExpansionError(RuntimeError):
+    """Raised when all leaves fail with infra_failure after an in-round retry."""
+
+
 class TeacherTreeExpander:
+    _EMPTY_POOL_RETRY_DELAY_SEC = 5.0
+
     def __init__(self, runtime, adapter):
         self.runtime, self.adapter, self.coordinator = runtime, adapter, TeacherCoordinator(runtime)
     def _history(self, observations):
@@ -55,59 +64,84 @@ class TeacherTreeExpander:
                              message=render_leaf_message(first, role=BRANCH_ROLES[i][0], current_instruction=BRANCH_ROLES[i][1], parent_id=a["parent_id"],
                                                          node_selection_rule=_RULES[i], history_from_seq=cur, history_to_seq=len(history), new_observations=history[cur:], requirements=BRANCH_REQUIREMENTS))
                  for i, a in enumerate(assignments)]
-        leaves_path, error = root / "leaves.json", None
+        leaves_path = root / "leaves.json"
         saved = read_json(leaves_path)["leaves"] if leaves_path.exists() else None
-        if saved is None:
-            try:
-                with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract, fork_sources=prepared["sources"]) as client:
-                    client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"), recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
-            except HarnessError as exc:
-                if is_quota_or_auth_error(exc):
-                    raise
-                error = str(exc)
+        max_attempts = 1 if saved is not None else 2
         leaves, panel_leaves, proposals, proposal_keys = [], [], [], {}
-        for i, (turn, asgn) in enumerate(zip(turns, assignments, strict=True)):
-            prof, turn_root = turn.profile_id, root / "sessions" / turn.profile_id / "turns" / turn.turn_id
+        for attempt in range(max_attempts):
+            error = None
             if saved is None:
-                res = classify_leaf(root, prof, turn.turn_id, error)
-                files = [turn_root / x["file"] for x in res.submission]
-                adm = [{"ordinal": x["ordinal"], **d} for x, d in zip(res.submission, self.adapter.admit(files, history), strict=True)]
-                leaf = {"leaf_id": f"leaf_{t + 1:04d}_{prof}", "profile_id": prof, "turn_id": turn.turn_id, "leaf_index": i, "role": BRANCH_ROLES[i][0],
-                        "parent_node_id": asgn["parent_id"], "node_selection_rule": _RULES[i], "status": res.status, "failure": res.failure, "resumed": res.resumed, "submission": res.submission, "admission": adm}
-            else:
-                leaf, adm, files = saved[i], saved[i]["admission"], [turn_root / x["file"] for x in saved[i]["submission"]]
-            leaves.append(leaf)
-            proposal_keys[prof] = tuple(x["canonical_id"] for x in adm if x["reason"] is None)
-            cands = []
-            for item, dec, path in zip(leaf["submission"], adm, files, strict=True):
-                payload = path.read_text(encoding="utf-8") if dec["reason"] is None else None
-                cands.append({"ordinal": item["ordinal"], "relative_path": item["relative_path"], "canonical_id": dec["canonical_id"], "reason": dec["reason"], "payload": payload})
-                if dec["reason"] is None:
-                    proposals.append(RawProposal(payload, "tts_leaf", {"leaf_id": leaf["leaf_id"], "ordinal": item["ordinal"], "profile_id": prof}))
-            panel_leaves.append({"profile_id": prof, "role": BRANCH_ROLES[i][0], "parent_node": asgn["parent_id"], "status": leaf["status"], "failure": leaf["failure"], "candidates": cands})
-        if saved is None and not proposals:
-            for turn, leaf in zip(turns, leaves, strict=True):
-                if leaf["status"] == "ok":
-                    continue
-                turn_root = root / "sessions" / turn.profile_id / "turns" / turn.turn_id
-                pidx = turn_root / "provider_index.jsonl"
-                if not pidx.is_file():
-                    continue
-                for ev in read_jsonl(pidx):
-                    if ev.get("type") != "provider_exchange":
+                try:
+                    with self.runtime.client(root, state["inputs"], self.coordinator.profiles, contract, fork_sources=prepared["sources"]) as client:
+                        client.run_turn(tuple(turns), submission_validator=lambda _: HarnessSubmissionValidation("accept"), recovery_timeout_seconds=2 * client.config.limits.wall_time_seconds)
+                except HarnessError as exc:
+                    if is_quota_or_auth_error(exc):
+                        raise
+                    error = str(exc)
+            leaves, panel_leaves, proposals, proposal_keys = [], [], [], {}
+            for i, (turn, asgn) in enumerate(zip(turns, assignments, strict=True)):
+                prof, turn_root = turn.profile_id, root / "sessions" / turn.profile_id / "turns" / turn.turn_id
+                if saved is None:
+                    res = classify_leaf(root, prof, turn.turn_id, error)
+                    files = [turn_root / x["file"] for x in res.submission]
+                    adm = [{"ordinal": x["ordinal"], **d} for x, d in zip(res.submission, self.adapter.admit(files, history), strict=True)]
+                    leaf = {"leaf_id": f"leaf_{t + 1:04d}_{prof}", "profile_id": prof, "turn_id": turn.turn_id, "leaf_index": i, "role": BRANCH_ROLES[i][0],
+                            "parent_node_id": asgn["parent_id"], "node_selection_rule": _RULES[i], "status": res.status, "failure": res.failure, "resumed": res.resumed, "submission": res.submission, "admission": adm}
+                else:
+                    leaf, adm, files = saved[i], saved[i]["admission"], [turn_root / x["file"] for x in saved[i]["submission"]]
+                leaves.append(leaf)
+                proposal_keys[prof] = tuple(x["canonical_id"] for x in adm if x["reason"] is None)
+                cands = []
+                for item, dec, path in zip(leaf["submission"], adm, files, strict=True):
+                    payload = path.read_text(encoding="utf-8") if dec["reason"] is None else None
+                    cands.append({"ordinal": item["ordinal"], "relative_path": item["relative_path"], "canonical_id": dec["canonical_id"], "reason": dec["reason"], "payload": payload})
+                    if dec["reason"] is None:
+                        proposals.append(RawProposal(payload, "tts_leaf", {"leaf_id": leaf["leaf_id"], "ordinal": item["ordinal"], "profile_id": prof}))
+                panel_leaves.append({"profile_id": prof, "role": BRANCH_ROLES[i][0], "parent_node": asgn["parent_id"], "status": leaf["status"], "failure": leaf["failure"], "candidates": cands})
+            if saved is not None:
+                break
+            if not proposals:
+                for turn, leaf in zip(turns, leaves, strict=True):
+                    if leaf["status"] == "ok":
                         continue
-                    resp = ev.get("response") or {}
-                    st = resp.get("status")
-                    if st in (401, 402):
-                        raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status={st} unauthorized/payment_required")
-                    if st == 403:
-                        art = resp.get("artifact")
-                        snippet = ""
-                        if isinstance(art, str) and (ap := turn_root / art).is_file():
-                            with ap.open("rb") as fh:
-                                snippet = fh.read(4096).decode("utf-8", errors="ignore")
-                        if is_quota_or_auth_error(f"403 {snippet}"):
-                            raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status=403 {snippet[:200]}")
+                    turn_root = root / "sessions" / turn.profile_id / "turns" / turn.turn_id
+                    pidx = turn_root / "provider_index.jsonl"
+                    if not pidx.is_file():
+                        continue
+                    for ev in read_jsonl(pidx):
+                        if ev.get("type") != "provider_exchange":
+                            continue
+                        resp = ev.get("response") or {}
+                        st = resp.get("status")
+                        if st in (401, 402):
+                            raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status={st} unauthorized/payment_required")
+                        if st == 403:
+                            art = resp.get("artifact")
+                            snippet = ""
+                            if isinstance(art, str) and (ap := turn_root / art).is_file():
+                                with ap.open("rb") as fh:
+                                    snippet = fh.read(4096).decode("utf-8", errors="ignore")
+                            if is_quota_or_auth_error(f"403 {snippet}"):
+                                raise RuntimeError(f"provider quota/auth error prevented leaf expansion in round {t + 1}: status=403 {snippet[:200]}")
+            if proposals:
+                break
+            if attempt == 0 and any(leaf["status"] != "ok" for leaf in leaves):
+                atomic_json_write(root / "retry_0_leaves.json", {"round": t, "leaves": leaves})
+                shutil.rmtree(root / "sessions", ignore_errors=True)
+                shutil.rmtree(root / "turns", ignore_errors=True)
+                (root / "manifest.json").unlink(missing_ok=True)
+                if self._EMPTY_POOL_RETRY_DELAY_SEC > 0:
+                    time.sleep(self._EMPTY_POOL_RETRY_DELAY_SEC)
+                continue
+            if leaves and all(leaf["status"] == "infra_failure" for leaf in leaves):
+                shutil.rmtree(root / "sessions", ignore_errors=True)
+                shutil.rmtree(root / "turns", ignore_errors=True)
+                (root / "manifest.json").unlink(missing_ok=True)
+                raise TransientExpansionError(
+                    f"all {len(leaves)} leaves failed with infra_failure across 2 attempts in round {t + 1}: "
+                    f"{[leaf['failure'] for leaf in leaves]}"
+                )
+            break
         if saved is None:
             atomic_json_write(leaves_path, {"round": t, "main_node_id": f"main_{t + 1:04d}", "history_cursor": len(history), "leaves": leaves})
         self.coordinator.commit(prepared, panel_leaves, proposal_keys)

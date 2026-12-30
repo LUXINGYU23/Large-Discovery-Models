@@ -739,6 +739,19 @@ export class PersistentProfileSession {
 			}
 		};
 		let timer: NodeJS.Timeout | undefined;
+		let softTimer: NodeJS.Timeout | undefined;
+		if (limits.wallTimeSeconds >= 60 && typeof (session as { steer?: unknown }).steer === "function") {
+			const remainingSeconds = Math.max(1, Math.round(limits.wallTimeSeconds * 0.2));
+			const warning = "TIME LIMIT WARNING: You have used 80% of your wall-time budget (~"
+				+ remainingSeconds
+				+ "s remaining). Stop starting new sweeps or long solver runs now. Immediately validate your best candidates saved so far and call "
+				+ this.config.submissionContract.toolName
+				+ " before the hard timeout.";
+			softTimer = setTimeout(() => {
+				if (expired || this.submissions.submission) return;
+				void Promise.resolve((session as { steer: (text: string) => unknown }).steer(warning)).catch(() => undefined);
+			}, Math.round(limits.wallTimeSeconds * 0.8 * 1000));
+		}
 		const timeout = new Promise<never>((_resolve, reject) => {
 			timer = setTimeout(() => {
 				expired = true;
@@ -758,6 +771,7 @@ export class PersistentProfileSession {
 			}
 			throw error;
 		} finally {
+			if (softTimer) clearTimeout(softTimer);
 			if (timer) clearTimeout(timer);
 		}
 	}

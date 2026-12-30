@@ -79,6 +79,53 @@ test("aligned continuation text is used for truncated and ordinary responses", a
 	}
 });
 
+test("soft deadline steers once at 80% wall time with submission tool name and cancels on early finish", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const steers: string[] = [];
+	let finishPrompt!: () => void;
+	const slowContext = {
+		config: { submissionContract: { toolName: "submit_candidates" } },
+		history: { assertReady: () => {}, continueTurn: async () => {}, fail: async () => {} },
+		session: {
+			messages: [{ role: "assistant", stopReason: "stop" }],
+			steer: async (text: string) => { steers.push(text); },
+			abort: async () => {},
+			abortCompaction: () => {},
+			prompt: () => new Promise<void>((resolve) => { finishPrompt = resolve; }),
+		},
+		submissions: { submission: false },
+	};
+	const prototype = PersistentProfileSession.prototype as unknown as { promptWithTimeout(message: string, limits: { wallTimeSeconds: number }): Promise<void> };
+	const runPromise = prototype.promptWithTimeout.call(slowContext, "start", { wallTimeSeconds: 100 });
+	t.mock.timers.tick(79_000);
+	await setImmediate();
+	assert.equal(steers.length, 0);
+	t.mock.timers.tick(1_500);
+	await setImmediate();
+	assert.equal(steers.length, 1);
+	assert.match(steers[0] ?? "", /TIME LIMIT WARNING/);
+	assert.match(steers[0] ?? "", /submit_candidates/);
+	slowContext.submissions.submission = true;
+	finishPrompt();
+	await runPromise;
+
+	const earlySteers: string[] = [];
+	const fastContext = {
+		config: { submissionContract: { toolName: "submit_candidates" } },
+		history: { assertReady: () => {}, continueTurn: async () => {} },
+		session: {
+			messages: [{ role: "assistant", stopReason: "stop" }],
+			steer: async (text: string) => { earlySteers.push(text); },
+			prompt: async () => { fastContext.submissions.submission = true; },
+		},
+		submissions: { submission: false },
+	};
+	await prototype.promptWithTimeout.call(fastContext, "start", { wallTimeSeconds: 100 });
+	t.mock.timers.tick(90_000);
+	await setImmediate();
+	assert.equal(earlySteers.length, 0);
+});
+
 test("aligned agents file is written into the fork workspace", async () => {
 	const root = await mkdtemp(join(tmpdir(), "ldm-aligned-agents-"));
 	try {

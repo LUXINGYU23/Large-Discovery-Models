@@ -355,3 +355,45 @@ def test_create_timeout_and_idempotent_retry_timeout(monkeypatch, tmp_path):
         "expose", "expose",
         "run",
     ]
+
+
+def test_stuck_creating_empty_id_rotates_key_and_expose_retry_policy(monkeypatch):
+    from ldm_rl.sandbox.base import SandboxCreateError, unregister
+
+    provider = DeltaCliSandbox()
+    sleeps = []
+    seen_keys = []
+    monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", sleeps.append)
+
+    # Persistent empty sandbox_id with status=creating keeps key for i=0,1 then rotates at i>=2.
+    def fake_stuck(args, **kw):
+        seen_keys.append(args[args.index("--idempotency-key") + 1])
+        return (0, {"ok": True, "data": {"sandbox_id": "", "status": "creating"}})
+
+    monkeypatch.setattr(provider, "_call", fake_stuck)
+    with pytest.raises(SandboxCreateError, match="empty sandbox_id"):
+        provider.create(SandboxSpec("img", 2, "4Gi", key="sticky-stuck"))
+    assert len(seen_keys) == 6
+    assert seen_keys[0] == seen_keys[1] == seen_keys[2] == "sticky-stuck"
+    assert seen_keys[3] != "sticky-stuck"
+    assert seen_keys[4] != seen_keys[3]
+    assert seen_keys[5] != seen_keys[4]
+
+    # expose() retries FRP/tunnel/connection refused/bad gateway, but NOT rc=5 not_found.
+    expose_errs = iter([
+        (1, {"ok": False, "error": {"type": "api", "message": "frp tunnel init failed"}}),
+        (1, {"ok": False, "error": {"type": "api", "message": "dial: connection refused"}}),
+        (1, {"ok": False, "error": {"type": "api", "message": "502 bad gateway"}}),
+        (0, {"ok": True, "data": {"public_url": "https://ok.example"}}),
+    ])
+    calls = []
+    monkeypatch.setattr(provider, "_call", lambda args, **kw: (calls.append(args[0]), next(expose_errs))[1])
+    assert provider.expose("s-1", 18080) == "https://ok.example"
+    assert len(calls) == 4
+
+    calls.clear()
+    monkeypatch.setattr(provider, "_call", lambda args, **kw: (calls.append(args[0]), (5, {"ok": False, "error": {"type": "not_found", "message": "sandbox not found"}}))[1])
+    with pytest.raises(SandboxError):
+        provider.expose("s-gone", 18080)
+    assert len(calls) == 1
+    unregister(provider, "s-1")

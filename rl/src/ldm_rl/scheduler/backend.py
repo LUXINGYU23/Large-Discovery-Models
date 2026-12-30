@@ -115,6 +115,7 @@ class LocalDockerBackend:
             from ldm_rl.index.schema import columns
             from ldm_rl.tts.campaign import run_tts_campaign
             from ldm_rl.tts.coordinator import MainNoBrief
+            from ldm_rl.tts.expander import TransientExpansionError
             run_dir = Path(p["run_dir"])
             meta, ckpt, prefix = run_dir / "run.json", run_dir / "checkpoint.json", run_dir.relative_to(ctx.data_root).as_posix()
             _pull_if_missing(ctx.storage, prefix, run_dir, "run.json")
@@ -150,6 +151,8 @@ class LocalDockerBackend:
                     self._clear(self.campaign_infra_failures, task.task_id)
                     return TaskResult(task.task_id, "failed", {"error": str(exc)})
                 return self._infra_retry(self.campaign_infra_failures, task.task_id, ctx.deploy["scheduler"].get("campaign_infra_retries", 3), "paused_evaluation", exc)
+            except TransientExpansionError as exc:
+                return self._infra_retry(self.campaign_infra_failures, task.task_id, ctx.deploy["scheduler"].get("campaign_infra_retries", 3), "transient_expansion", exc)
             except Exception as exc:
                 if is_quota_or_auth_error(exc):
                     backoff = float(ctx.deploy["scheduler"].get("quota_retry_backoff_sec", 300.0))
