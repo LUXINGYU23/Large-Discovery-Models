@@ -55,20 +55,29 @@ def _verify_json_manifest(path: Path, root: Path, *, mode: str) -> tuple[bool, s
             return False, f"{path}: missing models mapping"
         bad = []
         for k, entry in models.items():
+            if not isinstance(entry, dict):
+                bad.append(f"{k}:invalid_entry")
+                continue
             rel = entry.get("relpath")
             exp_size = entry.get("bytes")
             exp_sha = entry.get("sha256")
             if not rel:
                 bad.append(f"{k}:missing_relpath")
                 continue
+            if isinstance(exp_size, bool) or not isinstance(exp_size, int) or exp_size < 0:
+                bad.append(f"{k}:missing_or_invalid_bytes")
+                continue
+            if not isinstance(exp_sha, str) or len(exp_sha) != 64 or any(c not in "0123456789abcdef" for c in exp_sha.lower()):
+                bad.append(f"{k}:missing_or_invalid_sha256")
+                continue
             fp = root / rel
             if not fp.is_file():
                 bad.append(f"{k}:missing({fp})")
                 continue
-            if isinstance(exp_size, int) and fp.stat().st_size != exp_size:
+            if fp.stat().st_size != exp_size:
                 bad.append(f"{k}:size_mismatch")
                 continue
-            if isinstance(exp_sha, str) and len(exp_sha) == 64 and _sha256_file(fp) != exp_sha:
+            if _sha256_file(fp) != exp_sha.lower():
                 bad.append(f"{k}:sha256_mismatch")
         return (not bad, "all design model SHA256 verified" if not bad else f"mismatches={bad}")
     # ESMFold2 snapshot_manifest.json
@@ -84,20 +93,25 @@ def _verify_json_manifest(path: Path, root: Path, *, mode: str) -> tuple[bool, s
     checked = 0
     bad = []
     for rel, meta in items:
-        if not rel:
+        if not rel or not isinstance(meta, dict):
+            bad.append(f"invalid_entry:{rel!r}")
+            continue
+        exp_size = meta.get("bytes") if meta.get("bytes") is not None else meta.get("size")
+        exp_sha = meta.get("sha256")
+        if isinstance(exp_size, bool) or not isinstance(exp_size, int) or exp_size < 0:
+            bad.append(f"missing_or_invalid_bytes:{rel}")
+            continue
+        if not isinstance(exp_sha, str) or len(exp_sha) != 64 or any(c not in "0123456789abcdef" for c in exp_sha.lower()):
+            bad.append(f"missing_or_invalid_sha256:{rel}")
             continue
         fp = root / str(rel)
         if not fp.is_file():
             bad.append(f"missing:{rel}")
             continue
-        exp_size = meta.get("bytes") if isinstance(meta, dict) else None
-        if exp_size is None and isinstance(meta, dict):
-            exp_size = meta.get("size")
-        exp_sha = meta.get("sha256") if isinstance(meta, dict) else None
-        if isinstance(exp_size, int) and fp.stat().st_size != exp_size:
+        if fp.stat().st_size != exp_size:
             bad.append(f"size:{rel}")
             continue
-        if isinstance(exp_sha, str) and len(exp_sha) == 64 and _sha256_file(fp) != exp_sha:
+        if _sha256_file(fp) != exp_sha.lower():
             bad.append(f"sha256:{rel}")
             continue
         checked += 1
@@ -107,11 +121,12 @@ def _verify_json_manifest(path: Path, root: Path, *, mode: str) -> tuple[bool, s
 def _check_uid65534_readable(path: Path) -> tuple[bool, str]:
     try:
         st = path.stat()
+        mode = st.st_mode & 0o777
         if path.is_dir():
-            ok = bool(st.st_mode & 0o005)
-            return ok, f"dir mode={oct(st.st_mode & 0o777)}"
-        ok = bool(st.st_mode & 0o004)
-        return ok, f"file mode={oct(st.st_mode & 0o777)}"
+            ok = (mode & 0o005) == 0o005
+            return ok, f"dir mode={oct(mode)} (requires 0o005 for UID 65534 read+traverse)"
+        ok = bool(mode & 0o004)
+        return ok, f"file mode={oct(mode)}"
     except OSError as exc:
         return False, str(exc)
 
@@ -156,22 +171,38 @@ def main(argv: list[str] | None = None) -> int:
         derived_imgs.append(("ldmrl-bio-agent:v2", True))
 
     expected_src_ids: dict[str, str] = {}
-    if args.runtime_manifest and args.runtime_manifest.is_file():
-        rm = json.loads(args.runtime_manifest.read_text(encoding="utf-8"))
-        raw_imgs = rm.get("docker_images")
-        img_entries = raw_imgs.values() if isinstance(raw_imgs, dict) else (raw_imgs or [])
-        for entry in img_entries:
-            if not isinstance(entry, dict):
-                continue
-            ref_name = entry.get("name") or entry.get("image")
-            img_id = entry.get("image_id")
-            if ref_name and img_id:
-                expected_src_ids[str(ref_name)] = str(img_id)
+    runtime_manifest_ok = True
+    if args.runtime_manifest is not None:
+        if not args.runtime_manifest.is_file():
+            runtime_manifest_ok = False
+            _check("runtime_manifest", False, f"missing supplied runtime manifest: {args.runtime_manifest}", results)
+        else:
+            try:
+                rm = json.loads(args.runtime_manifest.read_text(encoding="utf-8"))
+                raw_imgs = rm.get("docker_images") if isinstance(rm, dict) else None
+                img_entries = raw_imgs.values() if isinstance(raw_imgs, dict) else (raw_imgs if isinstance(raw_imgs, list) else [])
+                for entry in img_entries:
+                    if not isinstance(entry, dict):
+                        continue
+                    ref_name = entry.get("name") or entry.get("image")
+                    img_id = entry.get("image_id")
+                    if ref_name and img_id:
+                        expected_src_ids[str(ref_name)] = str(img_id)
+                if not expected_src_ids:
+                    runtime_manifest_ok = False
+                    _check("runtime_manifest", False, f"no docker_images entries in {args.runtime_manifest}", results)
+                else:
+                    _check("runtime_manifest", True, f"loaded {len(expected_src_ids)} image digests", results)
+            except Exception as exc:  # noqa: BLE001
+                runtime_manifest_ok = False
+                _check("runtime_manifest", False, f"invalid runtime manifest {args.runtime_manifest}: {exc}", results)
 
     for ref in source_imgs:
         img_id = _docker_image_id(ref)
         if not img_id:
             _check(f"image:{ref}", False, "missing locally", results)
+        elif args.runtime_manifest is not None and runtime_manifest_ok and ref not in expected_src_ids:
+            _check(f"image:{ref}", False, f"missing expected image entry in runtime manifest: {ref}", results)
         elif ref in expected_src_ids and img_id != expected_src_ids[ref]:
             _check(f"image:{ref}", False, f"id mismatch: got {img_id}, expected {expected_src_ids[ref]}", results)
         else:
@@ -220,8 +251,8 @@ def main(argv: list[str] | None = None) -> int:
         esm_dir = args.models_root / "esmfold2"
         des_dir = args.models_root / "design"
         if args.skip_sha256:
-            _check("models:esmfold2", (esm_dir / "snapshot_manifest.json").is_file(), f"manifest present at {esm_dir}", results)
-            _check("models:design", (des_dir / "design_models.json").is_file(), f"manifest present at {des_dir}", results)
+            _check("models:esmfold2", (esm_dir / "snapshot_manifest.json").is_file(), f"manifest present at {esm_dir} (sha256 skipped)", results)
+            _check("models:design", (des_dir / "design_models.json").is_file(), f"manifest present at {des_dir} (sha256 skipped)", results)
         else:
             ok_e, msg_e = _verify_json_manifest(esm_dir / "snapshot_manifest.json", esm_dir, mode="esmfold2")
             _check("models:esmfold2", ok_e, msg_e, results)
@@ -270,7 +301,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"effective profile {prof_name!r} not in sandbox.profiles={sorted(profs)}")
             prov_name = profs[prof_name]["provider"]
             build_provider(prov_name, dep, load_env=False)
-            _check("deploy_routing", True, f"profile={prof_name} -> provider={prov_name}", results)
+            _check(
+                "deploy_routing",
+                True,
+                f"profile={prof_name} -> provider={prov_name} (config only; load_env=False, credentials/env not loaded)",
+                results,
+            )
         except Exception as exc:  # noqa: BLE001
             _check("deploy_routing", False, str(exc), results)
 

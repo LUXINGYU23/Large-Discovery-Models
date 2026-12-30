@@ -379,7 +379,7 @@ def test_open_deployment_dynamic_gateway_and_proxy(tmp_path, monkeypatch):
     monkeypatch.setenv("NO_PROXY", "existing")
     monkeypatch.setenv("no_proxy", "existing")
     ctx, _ = runtime.open_deployment(path)
-    assert ctx.gateway_url == "http://sandbox-gateway:9000/k/abc%20token"
+    assert ctx.gateway_url == "http://sandbox-gateway:9000"
     import os
     assert os.environ["NO_PROXY"] == os.environ["no_proxy"] == "existing,sandbox-gateway,local-gateway"
 

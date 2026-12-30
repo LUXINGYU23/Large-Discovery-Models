@@ -78,6 +78,7 @@ def _resolve_static_ro_mounts(case):
 
 def db_evaluate(case, scorer, candidate, *, domain=None):
     """Evaluate a Discovery-Bench candidate through a ScorerRunner without leaking private details."""
+    scorer_started = False
     try:
         if isinstance(candidate, CandidateRejection):
             receipt = {"status": "invalid", "metrics": {}, "error": candidate.reason}
@@ -101,6 +102,7 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 env = {key: threads for key in _THREAD_ENV_KEYS}
                 mounts = [(cand_path, "/input/candidate.json", True), (out_dir, "/output", False)]
                 mounts.extend(_resolve_static_ro_mounts(case))
+                scorer_started = True
                 if isinstance(scorer, LocalDockerScorer) or getattr(scorer, "supports_resources", False):
                     resources = {
                         key: case.scorer[key]
@@ -127,7 +129,7 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                 infra_codes = {int(code) for code in (case.scorer.get("infra_exit_codes") or ())}
                 # Abnormal runtime/container exits (Docker CLI error, OOM/SIGKILL, segfault, SIGTERM)
                 # must never settle as a terminal candidate failure (0.0 reward).
-                abnormal_codes = {125, 126, 127, 137, 139, -9, -11, -15}
+                abnormal_codes = {125, 126, 127, 137, 139, 143, -9, -11, -15}
                 if (infra_codes and rc in infra_codes) or (isinstance(rc, int) and rc in abnormal_codes):
                     detail = f"scorer exited with infra/abnormal code {rc}"
                     if report_path.is_file():
@@ -137,7 +139,8 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                                 detail = f"{detail}: {err_doc['error']}"
                         except Exception:  # noqa: BLE001
                             pass
-                    raise ScorerInfraError(detail, ambiguous=(rc in (137, -9, -15)))
+                    raise ScorerInfraError(detail, ambiguous=(rc in (137, 143, -9, -15)))
+                scorer_started = False
                 if not report_path.is_file():
                     raise ScorerInfraError(
                         f"scorer exited {rc} without writing report.json",
@@ -190,7 +193,7 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
                         )
                     try:
                         value = float(raw_value)
-                    except (TypeError, ValueError) as exc:
+                    except (TypeError, ValueError, OverflowError) as exc:
                         raise ScorerInfraError(
                             f"non-numeric objective {case.metric!r} in succeeded scorer report: {raw_value!r}",
                             ambiguous=False,
@@ -218,16 +221,21 @@ def db_evaluate(case, scorer, candidate, *, domain=None):
         raise
     except TimeoutError as exc:
         raise ScorerInfraError(f"scorer timed out: {exc}", ambiguous=True) from exc
-    except Exception as exc:  # noqa: BLE001 - scorer errors remain private
-        reason = "scorer_failed"
-        receipt = {"status": "failed", "metrics": {}, "error": f"{type(exc).__name__}: {exc}"}
+    except Exception as exc:
+        raise ScorerInfraError(
+            f"unexpected scorer infrastructure error ({type(exc).__name__}): {exc}",
+            ambiguous=scorer_started,
+        ) from exc
     receipt["scorer"] = scorer.descriptor(case.images["scorer"])
     public_metrics = {}
     if receipt.get("status") == "succeeded":
         raw_metrics = receipt.get("metrics") or {}
         for key in case.public["metric_keys"]:
             if key in raw_metrics and not isinstance(raw_metrics[key], bool):
-                val = float(raw_metrics[key])
+                try:
+                    val = float(raw_metrics[key])
+                except (TypeError, ValueError, OverflowError):
+                    continue
                 if math.isfinite(val):
                     public_metrics[key] = val
     public = {"status": receipt["status"], "reason": reason, "metrics": public_metrics}

@@ -18,7 +18,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 import yaml
 
 from ldm_rl._util import read_json, read_jsonl, write_json
-from ldm_rl.gateway.client import resolve_local_gateway_url
+from ldm_rl.gateway.client import assert_no_gateway_credential, resolve_local_gateway_url
 from ldm_rl.index.schema import columns
 from ldm_rl.normalize import classify_call, normalize_responses, request_view
 from ldm_rl.providers.config import resolve
@@ -155,6 +155,7 @@ def _run_episode_locked(spec, case, profile, ctx) -> EpisodeRecord:
     if (rec_path := out / "record.json").is_file():
         raw = {k: v for k, v in read_json(rec_path).items() if k not in {"request_overrides", "seed", "thread_env", "failure_detail"}}
         result, saved = EpisodeRecord(**{**raw, "calls": Path(raw["calls"])}), read_json(out / "spec.json")
+        assert_no_gateway_credential(saved["endpoint"]["gateway_url"], label="existing spec.json endpoint.gateway_url")
         return _publish(ctx, out, EpisodeSpec(**{**saved, "endpoint": ModelEndpoint(**saved["endpoint"])}), result) or result
     runner, interrupted = build_episode_runner(getattr(getattr(ctx, "execution", None), "episode", "harbor")), sorted(p.name for p in out.parent.glob(out.name + ".interrupted-*") if p.is_dir())
     if out.exists():
@@ -167,6 +168,7 @@ def _run_episode_locked(spec, case, profile, ctx) -> EpisodeRecord:
         if spec.rollout_id is not None and spec.rollout_id != ident:
             raise ValueError("session ID must match rollout_id")
         spec = replace(spec, rollout_id=ident, endpoint=replace(spec.endpoint, api_key=ident))
+    assert_no_gateway_credential(spec.endpoint.gateway_url, label="episode spec.endpoint.gateway_url")
     write_json(out / "spec.json", asdict(spec))
     gw_url = resolve_local_gateway_url(ctx.deploy, fallback=getattr(ctx, "gateway_url", None) or spec.endpoint.gateway_url)
     snapshot = data_root / "snapshots" / spec.snapshot

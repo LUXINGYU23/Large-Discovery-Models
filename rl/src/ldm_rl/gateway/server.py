@@ -122,8 +122,8 @@ class Limiter:
             "tpm_left": self.tokens if self.tpm else None,
         }
 class Route:
-    def __init__(self, spec, directory, *, restored=False, route_token=None):
-        self.spec, self.directory, self.route_token = spec, directory, route_token
+    def __init__(self, spec, directory, *, restored=False, route_token=None, route_gen=None):
+        self.spec, self.directory, self.route_token, self.route_gen = spec, directory, route_token, route_gen
         directory.mkdir(parents=True, exist_ok=True)
         seqs = [int(p.name.split(".", 1)[0]) for p in directory.iterdir() if p.name.split(".", 1)[0].isdigit()] + [r["seq"] for r in read_jsonl(directory / "index.jsonl")]
         self.next_seq, self.calls, self.attempts, self.inflight, self.queued, self.active = max(max(seqs, default=0) + 1, spec["start_seq"]), 0, 0, 0, 0, 0
@@ -137,19 +137,35 @@ class Gateway:
         self.state.mkdir(parents=True, exist_ok=True)
         self._route_secrets_path = self.state / "route_secrets.json"
         self._route_secrets = self._load_route_secrets() if access_token else {}
+        self._next_gen = 1
         for ev in read_jsonl(self.state / "routes.jsonl"):
+            ev_gen = ev.get("route_gen")
+            if isinstance(ev_gen, int) and not isinstance(ev_gen, bool) and ev_gen >= self._next_gen:
+                self._next_gen = ev_gen + 1
             if ev["event"] == "open":
                 rname = ev["spec"]["route"]
-                self.routes[rname] = Route(ev["spec"], self.root / ev["spec"]["record_prefix"], restored=True, route_token=self._route_secrets.get(rname))
+                self.routes[rname] = Route(
+                    ev["spec"],
+                    self.root / ev["spec"]["record_prefix"],
+                    restored=True,
+                    route_token=self._route_secrets.get(rname),
+                    route_gen=ev_gen,
+                )
             elif ev["event"] == "close":
-                self.routes.pop(ev["route"], None)
-                self._route_secrets.pop(ev["route"], None)
+                rname = ev["route"]
+                cur = self.routes.get(rname)
+                if cur is not None and (ev_gen is None or cur.route_gen is None or cur.route_gen == ev_gen):
+                    self.routes.pop(rname, None)
         if access_token:
             stale = set(self._route_secrets) - set(self.routes)
             if stale:
                 for k in stale:
                     self._route_secrets.pop(k, None)
                 self._save_route_secrets()
+    def _alloc_gen(self) -> int:
+        gen = self._next_gen
+        self._next_gen += 1
+        return gen
     def _load_route_secrets(self) -> dict[str, str]:
         if not self._route_secrets_path.is_file():
             return {}
@@ -211,14 +227,15 @@ class Gateway:
                 if old_kind not in ("episode", "campaign") or _is_busy(old):
                     raise web.HTTPConflict()
                 old.closing = old.revoked = True
-                append(self.state / "routes.jsonl", {"event": "close", "route": route})
+                append(self.state / "routes.jsonl", {"event": "close", "route": route, "route_gen": old.route_gen})
                 del self.routes[route]
                 rtok = self._mint_route_token() if self.access_token else None
-                self.routes[route], code = Route(spec, self.root / prefix, route_token=rtok), 201
+                new_gen = self._alloc_gen()
+                self.routes[route], code = Route(spec, self.root / prefix, route_token=rtok, route_gen=new_gen), 201
                 if rtok:
                     self._route_secrets[route] = rtok
                     self._save_route_secrets()
-                append(self.state / "routes.jsonl", {"event": "open", "spec": spec})
+                append(self.state / "routes.jsonl", {"event": "open", "spec": spec, "route_gen": new_gen})
         else:
             tags = spec.get("tags") or {}
             if (kind := tags.get("kind")) in ("episode", "campaign") and (tid := tags.get("task_id")):
@@ -229,7 +246,7 @@ class Gateway:
                         if _is_busy(old):
                             raise web.HTTPConflict(text="Task route already active")
                         old.closing = old.revoked = True
-                        append(self.state / "routes.jsonl", {"event": "close", "route": old_name})
+                        append(self.state / "routes.jsonl", {"event": "close", "route": old_name, "route_gen": old.route_gen})
                         del self.routes[old_name]
                         if self._route_secrets.pop(old_name, None) is not None:
                             self._save_route_secrets()
@@ -238,11 +255,12 @@ class Gateway:
                 n = next(i for i in range(1, 10**6) if not (target.parent / f"{target.name}.interrupted-{i}").exists())
                 target.rename(target.parent / f"{target.name}.interrupted-{n}")
             rtok = self._mint_route_token() if self.access_token else None
-            self.routes[route], code = Route(spec, target, route_token=rtok), 201
+            new_gen = self._alloc_gen()
+            self.routes[route], code = Route(spec, target, route_token=rtok, route_gen=new_gen), 201
             if rtok:
                 self._route_secrets[route] = rtok
                 self._save_route_secrets()
-            append(self.state / "routes.jsonl", {"event": "open", "spec": spec})
+            append(self.state / "routes.jsonl", {"event": "open", "spec": spec, "route_gen": new_gen})
         return web.json_response({"route": route, "base_url": self.route_base_url(route, self.routes[route])}, status=code)
     async def get_route(self, request):
         if (route := self.routes.get(request.match_info["route"])) is None:
@@ -258,14 +276,14 @@ class Gateway:
         route.closing = True
         if request.query.get("force") == "1":
             route.revoked = True
-            append(self.state / "routes.jsonl", {"event": "close", "route": name})
+            append(self.state / "routes.jsonl", {"event": "close", "route": name, "route_gen": route.route_gen})
             self.routes.pop(name, None)
             if self._route_secrets.pop(name, None) is not None:
                 self._save_route_secrets()
             return web.json_response({k: route.stats()[k] for k in ("calls", "attempts", "queue_wait_sec")})
         await route.done.wait()
         self.storage is not None and await asyncio.to_thread(self.storage.put_tree, route.spec["record_prefix"], route.directory)
-        append(self.state / "routes.jsonl", {"event": "close", "route": name})
+        append(self.state / "routes.jsonl", {"event": "close", "route": name, "route_gen": route.route_gen})
         self.routes.pop(name, None)
         if self._route_secrets.pop(name, None) is not None:
             self._save_route_secrets()

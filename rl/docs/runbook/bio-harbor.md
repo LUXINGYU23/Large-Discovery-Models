@@ -70,7 +70,9 @@ sha256sum -c SHA256SUMS
 
 ## 2. Bootstrap Images, Assets, Scorer Specs & Public Models
 
-Run the authenticated standalone bootstrap script (validates exact 5-image set + `MANIFEST.json` + `SHA256SUMS` fail-closed, unpacks `struct/` and `absolut_ext_defs/` into **separate** namespaces, unpacks operator-only `scorer_specs/v8.1.0/` with `0644`/`0755` permissions for UID `65534` readability, downloads pinned `ESMFold2` and `design` weights verified against bundled SHA-256 manifests, and downloads the sanitized `v8.1.0` suite at the **same** `--hf-revision`):
+First, pre-stage the approved design model checkpoints (`rfd3.ckpt`, `proteinmpnn`, `solublempnn`) under `${BIO_MODELS_ROOT}/design/` from the public upstream sources (`files.ipd.uw.edu`, `dauparas/ProteinMPNN`) — `bootstrap_runtime.py --with-design-models` **verifies** existing staged checkpoints against `design_models.json` rather than downloading them from scratch.
+
+Run the authenticated standalone bootstrap script (validates exact 5-image set + `MANIFEST.json` + `SHA256SUMS` fail-closed, unpacks `struct/` and `absolut_ext_defs/` into **separate** namespaces, unpacks operator-only `scorer_specs/v8.1.0/` with `0644`/`0755` permissions for UID `65534` readability, downloads pinned `ESMFold2` weights and verifies both `ESMFold2` and pre-staged `design` weights against bundled SHA-256 manifests, and downloads the sanitized `v8.1.0` suite at the **same** `--hf-revision`):
 
 ```bash
 python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/bootstrap_runtime.py" \
@@ -100,9 +102,9 @@ python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
 python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
   --all-builtin --out "$BIO_ASSETS_ROOT" --workers 4
 
-# Batch external EXT_* (464 targets computed locally offline from absolut_ext_defs/)
+# Batch external EXT_* (464 targets computed locally offline from absolut_ext_defs/; --compute-local is required for offline mode)
 python3 "$BIO_RUNTIME_CACHE/runtime/v8.1.0/tools/fetch_absolut_assets.py" \
-  --all-ext --defs-dir "$BIO_ASSETS_ROOT/absolut_ext_defs" \
+  --all-ext --compute-local --defs-dir "$BIO_ASSETS_ROOT/absolut_ext_defs" \
   --out "$BIO_ASSETS_ROOT" --workers 4
 ```
 
@@ -152,6 +154,12 @@ The importer generates **4 clean primary manifests** strictly from the current i
 | `eval_design_cases.txt` | `tools-design-v1` (`M`/`V`) | `224` |
 
 *(Agent runtime episodes also receive normal runner-generated context files such as `state.json` and `history.json` in their workspace alongside the benchmark payload.)*
+
+### Instruction Rewrite & `scoring_digest` Notes
+
+- **Deterministic path rewrite**: When materializing `public/task.md`, `ldm_rl.cases.bio_harbor.importer` rewrites Harbor input references `/workspace/inputs/<file>` to LDM-RL's `/workspace/inputs/public/<file>` for every declared file in `public_files` (leaving already-rewritten `/workspace/inputs/public/<file>` unchanged and preserving the audited upstream text verbatim).
+- **Suite builder CLI flag**: Upstream `build_suite.py` accepts `--tool-profile` (not `--tool-profile-override`).
+- **`scoring_digest` inputs**: Upstream `compute_scoring_digest()` hashes scoring- and execution-relevant task artifacts (verifier scripts, environment/container config, and structure/asset payload files such as `target.cif` / `antigen.pdb` / `receptor.pdb` / `receptor.pdbqt`). It intentionally excludes purely Agent-visible wrapper files (`instruction.md`, `environment/payload/TOOLS.md`, `environment/payload/public_spec.json`, `environment/payload/check_submission.py`) and strips only `resource_digests.template_sha256` and `resource_digests.asset_yaml_sha256` from `tests/verifier_env/task_spec.json`.
 
 ---
 

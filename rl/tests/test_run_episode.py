@@ -222,21 +222,23 @@ def test_dynamic_gateway_url_overrides_stale_spec_and_preserves_session(tmp_path
         return SimpleNamespace(returncode=0, stderr="")
 
     monkeypatch.setattr(run_module.subprocess, "run", execute)
+    token_file = tmp_path / "gw_token"
+    token_file.write_text("tok\n")
     profile = tmp_path / "profile"
     profile.mkdir()
-    (profile / "profile.yaml").write_text('version: "v1.2"\n')
+    (profile.joinpath("profile.yaml")).write_text('version: "v1.2"\n')
     ctx = SimpleNamespace(
         data_root=tmp_path,
         providers={"student": provider},
-        gateway_url="http://live-gw:9999/k/tok",
-        deploy={},
+        gateway_url="http://live-gw:9999",
+        deploy={"gateway": {"url": "http://live-gw:9999", "access_token_file": str(token_file)}},
         storage=SimpleNamespace(put_tree=lambda *a, **kw: None),
         index=SimpleNamespace(upsert=lambda *a: None),
     )
     spec = EpisodeSpec(
         "run",
         "case/source/r0",
-        ModelEndpoint("student", "m", "http://stale-gw:1111/k/old", "rollout-42", str(capture.parent)),
+        ModelEndpoint("student", "m", "http://stale-gw:1111", "rollout-42", str(capture.parent)),
         42,
         "g",
         0,
@@ -254,8 +256,16 @@ def test_dynamic_gateway_url_overrides_stale_spec_and_preserves_session(tmp_path
     }
     assert record.execution == {"runner": "harbor", "environment": None}
     out = episode_dir(tmp_path, spec)
+    assert "/k/" not in (out / "spec.json").read_text()
     exec_data = json.loads((out / "raw/exec.json").read_text())
     assert exec_data["runner"] == "harbor" and exec_data["finished"] is True and exec_data["pi_version"] == "0.85.1"
+
+    # Legacy credential-bearing spec.json must fail closed on resume (H01).
+    legacy_spec = json.loads((out / "spec.json").read_text())
+    legacy_spec["endpoint"]["gateway_url"] = "http://live-gw:9999/k/leaked-admin"
+    (out / "spec.json").write_text(json.dumps(legacy_spec))
+    with pytest.raises(ValueError, match="credential-bearing"):
+        run_module.run_episode(spec, SimpleNamespace(version="1", case_id="case"), profile, ctx)
 
 
 def test_record_resume_preserves_execution_and_loads_legacy(tmp_path):

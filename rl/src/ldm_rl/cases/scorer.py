@@ -179,14 +179,26 @@ class LocalDockerScorer:
         for source, target, readonly in mounts:
             args.extend(["-v", f"{source}:{target}:" + ("ro" if readonly else "rw")])
         notify_scorer_dispatch({"container": name})
-        proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
+        try:
+            proc = subprocess.Popen([*args, image, *command], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise ScorerInfraError(
+                f"failed to launch docker scorer: {type(exc).__name__}: {exc}",
+                ambiguous=False,
+            ) from exc
         try:
             return proc.wait(timeout=seconds)
         except subprocess.TimeoutExpired as exc:
             subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
             proc.wait()
             raise TimeoutError("scorer timed out") from exc
+        except OSError as exc:
+            subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
+            raise ScorerInfraError(
+                f"docker scorer wait failed: {type(exc).__name__}: {exc}",
+                ambiguous=True,
+            ) from exc
 
 
 _MEM_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*(ki|k|mi|m|gi|g|ti|t)?\s*$", re.I)

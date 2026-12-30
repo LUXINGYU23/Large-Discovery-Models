@@ -53,6 +53,8 @@ class _StubScorer:
     [
         ({"rc": 2}, False),
         ({"rc": 137}, True),
+        ({"rc": 143}, True),
+        ({"rc": 143, "report": {"status": "failed", "error": "sigterm"}}, True),
         ({"rc": -9}, True),
         ({"rc": -15}, True),
         ({"rc": 125}, False),
@@ -64,9 +66,12 @@ class _StubScorer:
         ({"rc": 0, "report": {"status": "succeeded", "metrics": {}}}, False),
         ({"rc": 0, "report": {"status": "succeeded", "metrics": {"objective": True}}}, False),
         ({"rc": 0, "report": {"status": "succeeded", "metrics": {"objective": float("nan")}}}, False),
+        ({"rc": 0, "report": {"status": "succeeded", "metrics": {"objective": 10**400}}}, False),
         ({"rc": 1, "report": {"status": "succeeded", "metrics": {"objective": 1.2}}}, False),
         ({"rc": 0, "report": {"status": "infra_error", "error": "missing asset"}}, False),
         ({"exc": TimeoutError("timed out")}, True),
+        ({"exc": FileNotFoundError("docker not found")}, True),
+        ({"exc": PermissionError("permission denied")}, True),
     ],
 )
 def test_abnormal_or_malformed_scorer_raises_infra_error(kwargs, expected_ambiguous):
@@ -75,6 +80,55 @@ def test_abnormal_or_malformed_scorer_raises_infra_error(kwargs, expected_ambigu
     with pytest.raises(ScorerInfraError) as exc_info:
         db_evaluate(case, scorer, {"cdrh3": "ACDEFGHIKL"})
     assert exc_info.value.ambiguous is expected_ambiguous
+
+
+def test_infra_error_keeps_group_pending_and_never_settles_zero(tmp_path):
+    """H02: infra failures through close_group + reward_measured must stay pending, never 0.0."""
+    from ldm_rl.reward.measured import close_group, reward_measured
+
+    case = _fake_case()
+    eps = [{
+        "episode_id": "episodes/r/s/g/p0-a0",
+        "rollout_id": "r0",
+        "status": "ok",
+        "admission": [{"canonical_id": "c1", "reason": None}],
+    }]
+    snap = {
+        "data_root": tmp_path,
+        "run_id": "r",
+        "snapshot_id": "s",
+        "group_id": "g",
+        "selector_config": {"k": 1},
+        "failure_reward": 0.0,
+        "y_std": 1.0,
+        "scorer": {"image": "bio-verifier-absolut:v1"},
+    }
+    for kwargs in (
+        {"rc": 143, "report": {"status": "failed", "error": "sigterm"}},
+        {"exc": FileNotFoundError("docker missing")},
+        {"exc": PermissionError("denied")},
+        {"rc": 0, "report": {"status": "succeeded", "metrics": {"objective": 10**400}}},
+    ):
+        scorer = _StubScorer(**kwargs)
+        with pytest.raises(ScorerInfraError):
+            close_group(
+                snap,
+                eps,
+                select=lambda ids: list(ids),
+                evaluate=lambda cid: {"status": db_evaluate(case, scorer, {"cdrh3": "ACDEFGHIKL"})[0]["status"]},
+                k=1,
+                remaining=1,
+                defer_dispatch_mark=True,
+            )
+        from ldm_rl.reward.measured import GroupClose
+        close_path = tmp_path / "groups" / "r" / "s" / "g" / "close.json"
+        loaded = GroupClose(**json.loads(close_path.read_text(encoding="utf-8")))
+        assert loaded.status == "pending"
+        rewards = reward_measured(eps, loaded, utility="improvement_over_incumbent", incumbent=0.0)
+        assert len(rewards) == 1
+        assert rewards[0].status == "pending"
+        assert rewards[0].value is None
+        close_path.unlink()
 
 
 def test_valid_invalid_and_succeeded_outcomes_preserved():

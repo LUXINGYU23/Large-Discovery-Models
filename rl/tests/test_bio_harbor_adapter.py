@@ -1868,6 +1868,38 @@ def test_design_profile_and_sequence_only_validation(tmp_path):
         import_bio_harbor_task(s4, "M0930", tmp_path / "o4e", assets_root=assets_root, models_root=models_root)
 
 
+def _write_scorer_specs_manifest(
+    specs_dir: Path,
+    *,
+    release: str = "v8.1.0",
+    public_policy_version: int | None = 6,
+) -> Path:
+    import hashlib
+
+    entries = []
+    for p in sorted(specs_dir.rglob("*")):
+        if not p.is_file() or p == specs_dir / "MANIFEST.json":
+            continue
+        data = p.read_bytes()
+        rel = p.relative_to(specs_dir).as_posix()
+        entries.append({
+            "path": rel,
+            "sha256": hashlib.sha256(data).hexdigest(),
+            "size": len(data),
+        })
+    doc: dict[str, Any] = {
+        "schema_version": 1,
+        "release": release,
+        "counts": {"total": len(entries)},
+        "entries": entries,
+    }
+    if public_policy_version is not None:
+        doc["public_policy_version"] = public_policy_version
+    mp = specs_dir / "MANIFEST.json"
+    mp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return mp
+
+
 def test_h1_scorer_specs_dir_resolution_and_mode_0644(tmp_path: Path) -> None:
     import shutil
     import stat
@@ -1912,13 +1944,41 @@ def test_h1_scorer_specs_dir_resolution_and_mode_0644(tmp_path: Path) -> None:
     m_op_spec.write_text(m_orig_spec.read_text(encoding="utf-8"), encoding="utf-8")
     shutil.rmtree(suite_root / "minibinder" / "tasks" / "M0950" / "tests")
 
-    # Direct resolver supports both scorer_spec.json and task_spec.json operator layouts.
+    # H05: missing MANIFEST.json in scorer_specs_dir fails closed.
+    with pytest.raises(FileNotFoundError, match="MANIFEST.json"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
+        )
+
+    _write_scorer_specs_manifest(specs_dir, release="v8.1.0", public_policy_version=6)
+
+    # H05: release mismatch against suite MANIFEST.json fails closed.
+    with pytest.raises(ValueError, match="release mismatch"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0950",
+            suite_root / "absolut",
+            "A0950",
+            specs_dir,
+            suite_manifest={"release": "v9.9.9"},
+        )
+
+    # Direct resolver supports both scorer_spec.json and task_spec.json operator layouts when manifested.
     assert _resolve_scorer_spec_path(
-        suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
+        suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", str(specs_dir)
     ) == a_op_spec.resolve()
     assert _resolve_scorer_spec_path(
         suite_root / "minibinder" / "tasks" / "M0950", suite_root / "minibinder", "M0950", specs_dir
     ) == m_op_spec.resolve()
+
+    # H05: unmanifested extra spec file fails closed.
+    stray = specs_dir / "absolut" / "A0957" / "scorer_spec.json"
+    stray.parent.mkdir(parents=True)
+    stray.write_text(a_op_spec.read_text(encoding="utf-8"), encoding="utf-8")
+    with pytest.raises(ValueError, match="coverage mismatch"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
+        )
+    shutil.rmtree(stray.parent)
 
     # Missing operator spec and symlinked operator spec fail closed.
     with pytest.raises(FileNotFoundError, match="A0959"):
@@ -1935,6 +1995,27 @@ def test_h1_scorer_specs_dir_resolution_and_mode_0644(tmp_path: Path) -> None:
             suite_root / "absolut" / "tasks" / "A0958", suite_root / "absolut", "A0958", specs_dir
         )
     shutil.rmtree(sym_spec.parent)
+
+    # H05: tampered spec content fails SHA256 check against MANIFEST.json.
+    orig_a_bytes = a_op_spec.read_bytes()
+    a_op_spec.write_text(orig_a_bytes.decode("utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA256 mismatch"):
+        _resolve_scorer_spec_path(
+            suite_root / "absolut" / "tasks" / "A0950", suite_root / "absolut", "A0950", specs_dir
+        )
+    a_op_spec.write_bytes(orig_a_bytes)
+
+    # M03: single-task import accepts str scorer_specs_dir and passes it into split validation.
+    single_out = tmp_path / "single_sanitized_out"
+    single_case = import_bio_harbor_task(
+        suite_root / "absolut",
+        "A0950",
+        single_out,
+        assets_root=assets_root,
+        models_root=models_root,
+        scorer_specs_dir=str(specs_dir),
+    )
+    assert stat.S_IMODE((single_case / "verifier" / "task_spec.json").stat().st_mode) == 0o644
 
     # _prepare_and_stage_task resolves from scorer_specs_dir and writes verifier/task_spec.json mode 0644 (UID 65534 readable).
     stage_dir, _ = _prepare_and_stage_task(
@@ -2031,8 +2112,27 @@ def test_h8a_sha256sums_target_only_cif_and_policy_v6(tmp_path: Path) -> None:
             require_checksums=True,
         )
 
-    # Helper to construct a v6 tools-design-v1 task with customizable target.cif and public_spec
-    def _make_design_task(root: Path, tid: str, *, cif_text: str, mode: str = "target_only_cif", policy_version: int = 6, cif_sha: str | None = None, target_chains: list[str] | None = None) -> None:
+    # 2b. H04: truncated README-only SHA256SUMS rejected
+    s_trunc = tmp_path / "s_sums_trunc"
+    _write_v8_task(s_trunc, task_id="M0979", family="M", target_group_id="gh8_t", split="train", asset_relpath="struct/demo_h8")
+    readme_p = s_trunc / "README.md"
+    readme_p.write_text("hello\n", encoding="utf-8")
+    readme_sha = hashlib.sha256(readme_p.read_bytes()).hexdigest()
+    (s_trunc / "SHA256SUMS").write_text(f"{readme_sha}  README.md\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="incomplete SHA256SUMS coverage"):
+        import_bio_harbor_suite(s_trunc, tmp_path / "o_trunc", assets_root=assets_root, models_root=models_root, require_checksums=True)
+
+    # 2c. H04: duplicate SHA256SUMS entry rejected
+    s_dup = tmp_path / "s_sums_dup"
+    _write_v8_task(s_dup, task_id="M0980", family="M", target_group_id="gh8_d", split="train", asset_relpath="struct/demo_h8")
+    sums_dup = _write_sha256sums(s_dup)
+    first_line = sums_dup.read_text(encoding="utf-8").splitlines()[0]
+    sums_dup.write_text(sums_dup.read_text(encoding="utf-8") + first_line + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate SHA256SUMS entry"):
+        import_bio_harbor_suite(s_dup, tmp_path / "o_dup", assets_root=assets_root, models_root=models_root, require_checksums=True)
+
+    # Helper to construct a v6 tools-design-v1 task using the genuine producer public_spec schema (H03)
+    def _make_design_task(root: Path, tid: str, *, cif_text: str, mode: str = "target_only_cif", policy_version: int = 6, cif_sha: str | None = None, target_chains: list[str] | None = None, include_sha: bool = True, include_chains: bool = True) -> None:
         _write_v8_task(root, task_id=tid, family="M", target_group_id=f"g_{tid}", split="train", asset_relpath="struct/demo_h8")
         tdir = root / "tasks" / tid
         (tdir / "environment" / "payload" / "target.cif").write_text(cif_text, encoding="utf-8")
@@ -2042,10 +2142,17 @@ def test_h8a_sha256sums_target_only_cif_and_policy_v6(tmp_path: Path) -> None:
         ps["public_policy_version"] = policy_version
         ps["tool_profile"] = "tools-design-v1"
         ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
-        if cif_sha is not None:
-            ps["target_cif_sha256"] = cif_sha
-        if target_chains is not None:
-            ps["target_chains"] = target_chains
+        if include_sha:
+            ps["target_only_cif_sha256"] = cif_sha if cif_sha is not None else hashlib.sha256(cif_text.encode("utf-8")).hexdigest()
+        else:
+            ps.pop("target_only_cif_sha256", None)
+        if include_chains:
+            ps["reference_structure"] = {
+                "pdb_id": "1abc",
+                "chains": target_chains if target_chains is not None else ["A"],
+            }
+        else:
+            ps.pop("reference_structure", None)
         ps_p.write_text(json.dumps(ps), encoding="utf-8")
         ts_p = tdir / "tests" / "verifier_env" / "task_spec.json"
         ts = json.loads(ts_p.read_text(encoding="utf-8"))
@@ -2063,17 +2170,43 @@ def test_h8a_sha256sums_target_only_cif_and_policy_v6(tmp_path: Path) -> None:
     ok_case = import_bio_harbor_task(s_good, "M0972", tmp_path / "o_cif_good", assets_root=assets_root, models_root=models_root)
     assert (ok_case / "public" / "target.cif").is_file()
 
+    # 3b. H03: missing target_only_cif_sha256 or reference_structure.chains rejected under v6
+    s_nosha = tmp_path / "s_cif_nosha"
+    _make_design_task(s_nosha, "M0986", cif_text=good_cif, include_sha=False, target_chains=["A"])
+    with pytest.raises(ValueError, match="target_only_cif_sha256"):
+        import_bio_harbor_task(s_nosha, "M0986", tmp_path / "o_cif_nosha", assets_root=assets_root, models_root=models_root)
+    s_noch = tmp_path / "s_cif_noch"
+    _make_design_task(s_noch, "M0987", cif_text=good_cif, cif_sha=good_sha, include_chains=False)
+    with pytest.raises(ValueError, match="reference_structure.chains"):
+        import_bio_harbor_task(s_noch, "M0987", tmp_path / "o_cif_noch", assets_root=assets_root, models_root=models_root)
+
     # 4. Extra binder chain rejected
     s_extra = tmp_path / "s_cif_extra"
     _make_design_task(s_extra, "M0973", cif_text=_minimal_target_cif("complex", ("A", "B")), target_chains=["A"])
     with pytest.raises(ValueError, match="chain mismatch"):
         import_bio_harbor_task(s_extra, "M0973", tmp_path / "o_cif_extra", assets_root=assets_root, models_root=models_root)
 
-    # 5. target_cif_sha256 mismatch rejected
+    # 5. target_only_cif_sha256 mismatch rejected
     s_sha = tmp_path / "s_cif_sha"
     _make_design_task(s_sha, "M0974", cif_text=good_cif, cif_sha="0" * 64, target_chains=["A"])
     with pytest.raises(ValueError, match="SHA256 mismatch"):
         import_bio_harbor_task(s_sha, "M0974", tmp_path / "o_cif_sha", assets_root=assets_root, models_root=models_root)
+
+    # 5b. H03: HETATM, disallowed mmCIF category, and non-canonical residue rejected
+    s_het = tmp_path / "s_cif_het"
+    _make_design_task(s_het, "M0988", cif_text=good_cif.replace("ATOM ", "HETATM "), target_chains=["A"])
+    with pytest.raises(ValueError, match="HETATM"):
+        import_bio_harbor_task(s_het, "M0988", tmp_path / "o_cif_het", assets_root=assets_root, models_root=models_root)
+    s_cat = tmp_path / "s_cif_cat"
+    cat_cif = good_cif.replace("data_target\n", "data_target\n_entity_poly.type polypeptide\n")
+    _make_design_task(s_cat, "M0989", cif_text=cat_cif, target_chains=["A"])
+    with pytest.raises(ValueError, match="disallowed metadata categories"):
+        import_bio_harbor_task(s_cat, "M0989", tmp_path / "o_cif_cat", assets_root=assets_root, models_root=models_root)
+    s_unk = tmp_path / "s_cif_unk"
+    unk_cif = good_cif.replace(" ALA ", " UNK ")
+    _make_design_task(s_unk, "M0990", cif_text=unk_cif, target_chains=["A"])
+    with pytest.raises(ValueError, match="non-canonical amino acids"):
+        import_bio_harbor_task(s_unk, "M0990", tmp_path / "o_cif_unk", assets_root=assets_root, models_root=models_root)
 
     # 6. Forbidden metadata tags rejected
     for idx, tag in enumerate(
@@ -2129,12 +2262,15 @@ def test_m4_profile_by_split_manifests_and_strict_current_only(tmp_path: Path) -
             if ag.exists():
                 ag.unlink()
         if profile == "tools-design-v1":
+            import hashlib
             (tdir / "environment" / "payload" / "target.cif").write_text(cif_text, encoding="utf-8")
             ps_p = tdir / "environment" / "payload" / "public_spec.json"
             ps = json.loads(ps_p.read_text(encoding="utf-8"))
             ps["public_files"] = sorted(set(ps.get("public_files", [])) | {"public_spec.json", "check_submission.py", "target.cif"})
             ps["public_structure_mode"] = mode
             ps["tool_profile"] = profile
+            ps["target_only_cif_sha256"] = hashlib.sha256(cif_text.encode("utf-8")).hexdigest()
+            ps["reference_structure"] = {"pdb_id": "1abc", "chains": ["A"]}
             ps_p.write_text(json.dumps(ps), encoding="utf-8")
 
     _add_task("absolut", "A0961", "A", "g_a_tr", "train", "tools-a-v1-base", "sequence_only")
@@ -2186,7 +2322,7 @@ def test_m4_profile_by_split_manifests_and_strict_current_only(tmp_path: Path) -
     for key in ("train_base", "eval_base", "train_design", "eval_design"):
         assert manifest["manifests"][key].endswith(f"{key}_cases.txt")
 
-    # Filtered import (split='train') sets strict_current_only=False so existing eval cases remain listed.
+    # M04: Filtered import (split='train') generates manifests ONLY from current import set by default.
     import_bio_harbor_suite(
         suite_root,
         out_dir,
@@ -2194,6 +2330,21 @@ def test_m4_profile_by_split_manifests_and_strict_current_only(tmp_path: Path) -
         models_root=models_root,
         split="train",
         write_manifests=True,
+    )
+    assert _read_names("train_base_cases.txt") == ["A0961"]
+    assert _read_names("train_design_cases.txt") == ["M0961"]
+    assert _read_names("eval_base_cases.txt") == []
+    assert _read_names("eval_design_cases.txt") == []
+
+    # Explicit opt-in merge_existing_manifests=True retains previously imported eval cases.
+    import_bio_harbor_suite(
+        suite_root,
+        out_dir,
+        assets_root=assets_root,
+        models_root=models_root,
+        split="train",
+        write_manifests=True,
+        merge_existing_manifests=True,
     )
     assert _read_names("eval_base_cases.txt") == ["A0962"]
     assert _read_names("eval_design_cases.txt") == ["V0961"]
@@ -2240,7 +2391,7 @@ def test_m5_tools_design_v1_requires_gateway_url_and_token() -> None:
 def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
     import hashlib
     import shutil
-    from ldm_rl.cases.bio_harbor.importer import _prepare_and_stage_task
+    from ldm_rl.cases.bio_harbor.importer import TOOLS_DESIGN_V1_CLI_SECTION, _prepare_and_stage_task
 
     assets_root = tmp_path / "assets"
     models_root = tmp_path / "models"
@@ -2271,7 +2422,7 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
     )
     inst_base = suite_base / "tasks" / "A0970" / "instruction.md"
     inst_base.write_text("# Task\nUse bio-tool health.\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="must not disclose 'bio-tool'"):
+    with pytest.raises(ValueError, match="forbidden v6 disclosure term 'bio-tool'"):
         _prepare_and_stage_task(
             suite_base,
             "A0970",
@@ -2281,7 +2432,7 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
             skip_split_check=True,
         )
 
-    # Design profile under v6 allows neutral 'bio-tool' CLI text but rejects internal terms.
+    # Design profile under v6 allows ONLY the exact audited TOOLS_DESIGN_V1_CLI_SECTION once (M02).
     suite_design = tmp_path / "suite_design"
     cif_text = _minimal_target_cif("disc")
     cif_sha = hashlib.sha256(cif_text.encode("utf-8")).hexdigest()
@@ -2305,10 +2456,10 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
             "public_policy_version": 6,
             "public_structure_mode": "target_only_cif",
             "public_files": ["check_submission.py", "public_spec.json", "target.cif", "target.fasta"],
+            "target_only_cif_sha256": cif_sha,
             "reference_structure": {
-                "file": "target.cif",
+                "pdb_id": "1abc",
                 "chains": ["A"],
-                "target_cif_sha256": cif_sha,
             },
         },
     )
@@ -2319,7 +2470,7 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
         ">target\nAAAA\n", encoding="utf-8"
     )
     inst_design = suite_design / "tasks" / "M0970" / "instruction.md"
-    inst_design.write_text("# Task\nUse bio-tool health.\n", encoding="utf-8")
+    inst_design.write_text("# Task\nDesign a binder.\n\n" + TOOLS_DESIGN_V1_CLI_SECTION, encoding="utf-8")
     stage_dir, _ = _prepare_and_stage_task(
         suite_design,
         "M0970",
@@ -2330,7 +2481,36 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
     )
     shutil.rmtree(stage_dir, ignore_errors=True)
 
-    for term in ("tools-design-v1", "bio-agent:v2", "no-network", "allowlist", "anarci", "hmmer", "ESMFold2", "ipSAE", "verifier"):
+    # Duplicate audited CLI section rejected (M02).
+    inst_design.write_text(
+        "# Task\n" + TOOLS_DESIGN_V1_CLI_SECTION + "\n" + TOOLS_DESIGN_V1_CLI_SECTION,
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate audited bio-tool CLI section"):
+        _prepare_and_stage_task(
+            suite_design,
+            "M0970",
+            out_dir,
+            assets_root=assets_root,
+            models_root=models_root,
+            skip_split_check=True,
+        )
+
+    # Arbitrary bio-tool prose outside exact section and upstream denylist phrases rejected (M02).
+    for term in (
+        "bio-tool",
+        "model weights",
+        "/opt/bench/",
+        "binding energy",
+        "tools-design-v1",
+        "bio-agent:v2",
+        "no-network",
+        "allowlist",
+        "anarci",
+        "hmmer",
+        "ESMFold2",
+        "ipSAE",
+    ):
         inst_design.write_text(f"# Task\nLeak: {term}\n", encoding="utf-8")
         with pytest.raises(ValueError, match="forbidden v6 disclosure term"):
             _prepare_and_stage_task(
@@ -2341,3 +2521,47 @@ def test_h4_materialized_task_md_v6_disclosure_guard(tmp_path: Path) -> None:
                 models_root=models_root,
                 skip_split_check=True,
             )
+
+
+def test_m05_check_bio_harbor_env_fail_closed(tmp_path: Path, capsys) -> None:
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parents[1] / "scripts" / "check_bio_harbor_env.py"
+    spec = importlib.util.spec_from_file_location("check_bio_harbor_env", script_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Directory mode 0o744 lacks execute/traverse bit (0o005) -> must fail.
+    d_bad = tmp_path / "d_bad"
+    d_bad.mkdir()
+    d_bad.chmod(0o744)
+    ok_bad, _ = mod._check_uid65534_readable(d_bad)
+    assert not ok_bad
+    d_bad.chmod(0o755)
+    ok_good, _ = mod._check_uid65534_readable(d_bad)
+    assert ok_good
+
+    # Model manifest omitting sha256 or bytes must fail closed.
+    weights = d_bad / "model.bin"
+    weights.write_bytes(b"abc")
+    dm = d_bad / "design_models.json"
+    dm.write_text(json.dumps({"models": {"rfd3": {"relpath": "model.bin"}}}), encoding="utf-8")
+    ok_m, msg_m = mod._verify_json_manifest(dm, d_bad, mode="design")
+    assert not ok_m and "bytes" in msg_m
+
+    # Explicit missing --runtime-manifest must fail preflight.
+    mod._docker_image_id = lambda ref: None if ref.startswith("ldmrl-") else ("sha256:" + "a" * 64)
+    rc = mod.main(["--profile", "base", "--runtime-manifest", str(tmp_path / "missing_manifest.json")])
+    assert rc == 1
+    assert "[FAIL] runtime_manifest:" in capsys.readouterr().out
+
+    # Present --runtime-manifest missing an expected source image must fail preflight.
+    rm_path = tmp_path / "MANIFEST.json"
+    rm_path.write_text(
+        json.dumps({"docker_images": [{"name": "bio-agent:v1", "image_id": "sha256:" + "a" * 64}]}),
+        encoding="utf-8",
+    )
+    rc_missing_entry = mod.main(["--profile", "base", "--runtime-manifest", str(rm_path)])
+    assert rc_missing_entry == 1
+    assert "missing expected image entry in runtime manifest: bio-verifier-absolut:v1" in capsys.readouterr().out

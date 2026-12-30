@@ -142,26 +142,118 @@ def test_resolvers_and_empty_token(tmp_path):
     deploy = {'gateway': {'url': 'http://fallback/', 'url_file': str(file),
                           'local_url': 'http://localhost:123/', 'access_token_file': str(token)}}
     assert read_access_token(deploy) == 'access-token'
-    assert resolve_gateway_url(deploy) == 'http://fallback/k/access-token'
+    # Public gateway URL must NEVER embed administrative credentials (H01).
+    assert resolve_gateway_url(deploy) == 'http://fallback'
     assert resolve_local_gateway_url(deploy) == 'http://localhost:123/k/access-token'
     def write():
         time.sleep(.1)
         file.write_text('\nhttp://published/\n')
     thread = threading.Thread(target=write)
     thread.start()
-    assert resolve_gateway_url(deploy, wait_sec=2) == 'http://published/k/access-token'
+    assert resolve_gateway_url(deploy, wait_sec=2) == 'http://published'
     thread.join()
     del deploy['gateway']['local_url']
     assert resolve_local_gateway_url(deploy) == 'http://published/k/access-token'
     assert resolve_local_gateway_url({}, fallback='http://ctx-gw/k/tok') == 'http://ctx-gw/k/tok'
+    assert resolve_local_gateway_url(deploy, fallback='http://ctx-gw') == 'http://ctx-gw/k/access-token'
     deploy['gateway']['local_url'] = 'http://localhost:123/'
-    assert resolve_local_gateway_url(deploy, fallback='http://ctx-gw/k/tok') == 'http://localhost:123/k/access-token'
+    assert resolve_local_gateway_url(deploy, fallback='http://ctx-gw') == 'http://localhost:123/k/access-token'
     del deploy['gateway']['local_url']
+    # Legacy credential-bearing published URLs are rejected fail-closed.
+    file.write_text('http://published/k/leaked\n')
+    with pytest.raises(ValueError, match='credential-bearing'):
+        resolve_gateway_url(deploy)
+    file.write_text('http://published/\n')
     token.write_text('  \n')
     with pytest.raises(ValueError, match='empty'):
         create_app({}, tmp_path, tmp_path / 'state', 'http://gateway', access_token_file=token)
     with pytest.raises(ValueError, match='empty'):
-        resolve_gateway_url(deploy)
+        resolve_local_gateway_url(deploy)
+
+
+def test_restart_replay_open_close_open_preserves_route_token(tmp_path):
+    """M01: open -> close -> open -> restart must keep the reopened route's token active."""
+    async def run():
+        async def upstream(request):
+            return web.Response(body=b'reopened-ok')
+        upstream_app = web.Application()
+        upstream_app.router.add_route('*', '/{tail:.*}', upstream)
+        token_file = tmp_path / 'token'
+        token_file.write_text('admin-secret\n')
+        async with TestServer(upstream_app) as up:
+            p = provider(up.make_url('/v1'))
+            def make_app():
+                return create_app({'p': p}, tmp_path, tmp_path / 'state', 'http://gateway/',
+                                  access_token_file=token_file)
+            async with TestServer(make_app()) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                auth = base + '/k/admin-secret'
+                async with ClientSession() as client:
+                    # First open
+                    async with client.post(auth + '/_routes', json=route()) as resp:
+                        assert resp.status == 201
+                        tok1 = (await resp.json())['base_url'].split('/k/', 1)[1].split('/r/', 1)[0]
+                    # Close
+                    async with client.delete(auth + '/_routes/r1') as resp:
+                        assert resp.status == 200
+                    # Reopen same route name
+                    async with client.post(auth + '/_routes', json=route()) as resp:
+                        assert resp.status == 201
+                        tok2 = (await resp.json())['base_url'].split('/k/', 1)[1].split('/r/', 1)[0]
+                    assert tok2 != tok1
+            # Restart gateway and replay routes.jsonl (open -> close -> open)
+            async with TestServer(make_app()) as gw:
+                base = str(gw.make_url('/')).rstrip('/')
+                async with ClientSession() as client:
+                    async with client.post(f'{base}/k/{tok2}/r/r1/ping', data=b'{}') as resp:
+                        assert resp.status == 200
+                        assert await resp.read() == b'reopened-ok'
+                    async with client.post(f'{base}/k/{tok1}/r/r1/ping', data=b'{}') as resp:
+                        assert resp.status == 404
+    asyncio.run(run())
+
+
+def test_credential_bearing_legacy_group_plan_rejected(tmp_path):
+    """H01: save_group must reject legacy /k/<token> URLs in existing or new group.json."""
+    from ldm_rl.index import SqliteIndex, SqliteQueue
+    from ldm_rl.scheduler.planning import save_group
+
+    idx = SqliteIndex(f'sqlite:///{tmp_path}/db.sqlite')
+    queue = SqliteQueue(idx)
+    p = SimpleNamespace(id='p', auth_scheme='bearer', models={'m': SimpleNamespace(id='m')})
+    storage = SimpleNamespace(exists=lambda *_: False, get_tree=lambda *_: None, put_tree=lambda *a, **kw: None)
+    ctx_bad = SimpleNamespace(data_root=tmp_path, providers={'p': p}, gateway_url='http://gw:9000/k/admin', storage=storage)
+    with pytest.raises(ValueError, match='credential-bearing'):
+        save_group(ctx_bad, queue, case_path=tmp_path / 'case.yaml', case=None, run_id='r', snapshot='s',
+                   group_id='g1', model_ref='p/m', m=1, seed=0, profile=tmp_path / 'prof',
+                   failure_reward=0.0, reward_types=[], n_mc=1, scorer_parallel=1)
+
+    # Pre-seed legacy group.json with /k/<token> and verify fail-closed rejection on load.
+    gdir = tmp_path / 'groups' / 'r' / 's' / 'g2'
+    gdir.mkdir(parents=True)
+    legacy_plan = {
+        'm': 1,
+        'failure_reward': 0.0,
+        'tasks': [{
+            'task_id': 'episode:r/s/g2/p0-a0',
+            'kind': 'episode',
+            'run_id': 'r',
+            'provider': 'p',
+            'payload': {
+                'spec': {'seed': 0, 'endpoint': {'provider': 'p', 'model': 'm', 'gateway_url': 'http://gw:9000/k/old-admin'}},
+                'case': str(tmp_path / 'case.yaml'),
+                'profile': str(tmp_path / 'prof'),
+                'm': 1,
+            },
+        }],
+        'close_payload': {},
+    }
+    (gdir / 'group.json').write_text(json.dumps(legacy_plan), encoding='utf-8')
+    ctx_clean = SimpleNamespace(data_root=tmp_path, providers={'p': p}, gateway_url='http://gw:9000', storage=storage)
+    with pytest.raises(ValueError, match='credential-bearing'):
+        save_group(ctx_clean, queue, case_path=tmp_path / 'case.yaml', case=None, run_id='r', snapshot='s',
+                   group_id='g2', model_ref='p/m', m=1, seed=0, profile=tmp_path / 'prof',
+                   failure_reward=0.0, reward_types=[], n_mc=1, scorer_parallel=1)
 
 
 def test_publish_after_binding(tmp_path, monkeypatch):

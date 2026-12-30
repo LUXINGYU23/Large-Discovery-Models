@@ -98,17 +98,119 @@ _NEUTRAL_METADATA_KEYS = (
 )
 
 
-def _verify_suite_sha256sums(sub_root: Path, *, required: bool = False) -> bool:
-    """Verify SHA256SUMS inside a distributed suite root if present (or required)."""
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_MMCIF_AA3 = frozenset({
+    "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS", "ILE",
+    "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP", "TYR", "VAL",
+})
+_MMCIF_ALLOWED_CATS = frozenset({"_entry", "_cell", "_symmetry", "_atom_site"})
+
+# Exact audited v6 CLI addendum permitted once in tools-design-v1 M/V instruction.md.
+TOOLS_DESIGN_V1_CLI_SECTION = (
+    "## Available CLI Tools\n"
+    "\n"
+    "Optional command-line design helpers are available via `bio-tool`:\n"
+    "\n"
+    "- Check service readiness:\n"
+    "  ```bash\n"
+    "  bio-tool health\n"
+    "  ```\n"
+    "- Run a design helper (`rfd3`, `proteinmpnn`, or `solublempnn`) with a JSON object request:\n"
+    "  ```bash\n"
+    "  bio-tool call rfd3 --input <request.json> --output <response.json>\n"
+    "  bio-tool call proteinmpnn --input <request.json> --output <response.json>\n"
+    "  bio-tool call solublempnn --input <request.json> --output <response.json>\n"
+    "  ```\n"
+    "  Pass `--input -` to read JSON from stdin and omit `--output` to print JSON to stdout.\n"
+    "\n"
+    "### JSON Envelope\n"
+    "\n"
+    "Each `bio-tool call` sends one UTF-8 JSON object and returns one UTF-8 JSON object:\n"
+    "\n"
+    '- Success (HTTP 200): `{"req_id": "...", "tool": "<name>", "status": "ok", "timing_sec": 0.0, "result": {...}}`\n'
+    '- Error (non-2xx): `{"req_id": "...", "tool": "<name>", "error": "..."}`\n'
+)
+
+# Mirrors upstream bio_bench/verify_suite.py PARTIAL_BLACKBOX_FORBIDDEN_PHRASES.
+PARTIAL_BLACKBOX_FORBIDDEN_PHRASES: tuple[str, ...] = (
+    # Scorer / model / metric / config leaks
+    "absolut!",
+    "lattice binding energy",
+    "binding energy",
+    "ipsae",
+    "esmfold2",
+    "biohub/esmfold2",
+    "1 seed",
+    "1 sample",
+    "no templates",
+    "target-only msa",
+    "folded without msa",
+    "folding template",
+    "sequence folding",
+    "vhh_check",
+    "novelty.enabled",
+    "/opt/bench/",
+    "/opt/absolut",
+    "ldm_grade.py",
+    "grade_struct.py",
+    "stateless verifier",
+    "verifier-side",
+    "anarci",
+    "hmmer",
+    # Scoring-source / evaluation-source leaks
+    "computational evaluat",
+    "offline evaluation",
+    "offline scoring",
+    "simulated scoring",
+    "blind evaluation",
+    "wet-lab",
+    "wet lab",
+    "experimental assay",
+    "real experiment",
+    "in silico",
+    "evaluation_notice",
+    "verifier oracle",
+    "private target msa",
+    "model weights",
+    # Network / dynamic-tool / external-budget leaks
+    "no-network",
+    "offline sandbox",
+    "sandbox network policy",
+    "allowlist",
+    "no internet",
+    "tools.md",
+    "bio-tool",
+    "bio-agent:v",
+    "tools-a-v1",
+    "tools-base-v2",
+    "tools-design-v1",
+    "timeout_sec",
+    "memory_mb",
+    "storage_mb",
+    "execution_budget",
+)
+
+
+def _sha256_file(path: Path) -> str:
     import hashlib
 
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _verify_suite_sha256sums(sub_root: Path, *, required: bool = False) -> bool:
+    """Verify complete, unique 1:1 SHA256SUMS coverage inside a distributed suite root."""
     sums_path = sub_root / "SHA256SUMS"
     if not sums_path.exists() and not sums_path.is_symlink():
         if required:
             raise FileNotFoundError(f"missing required suite SHA256SUMS: {sums_path}")
         return False
     _assert_no_symlink_chain(sums_path, sub_root, label="suite SHA256SUMS")
-    checked = 0
+    root_resolved = sub_root.resolve()
+    seen_paths: set[str] = set()
     for lineno, raw in enumerate(sums_path.read_text(encoding="utf-8").splitlines(), 1):
         line = raw.strip()
         if not line:
@@ -118,28 +220,147 @@ def _verify_suite_sha256sums(sub_root: Path, *, required: bool = False) -> bool:
             raise ValueError(f"{sums_path}:{lineno}: malformed SHA256SUMS line")
         expected_sha, rel_str = m.group(1), m.group(2)
         target = _resolve_contained_relpath(sub_root, rel_str, label=f"SHA256SUMS entry {rel_str!r}")
+        rel_norm = target.relative_to(root_resolved).as_posix()
+        if rel_norm == "SHA256SUMS":
+            raise ValueError(f"{sums_path}:{lineno}: SHA256SUMS must not list itself")
+        if rel_norm in seen_paths:
+            raise ValueError(f"{sums_path}:{lineno}: duplicate SHA256SUMS entry for {rel_norm!r}")
+        seen_paths.add(rel_norm)
         if not target.is_file():
             raise FileNotFoundError(f"{sums_path}:{lineno}: missing file {rel_str!r}")
-        h = hashlib.sha256()
-        with target.open("rb") as fh:
-            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                h.update(chunk)
-        if h.hexdigest() != expected_sha:
+        actual_sha = _sha256_file(target)
+        if actual_sha != expected_sha:
             raise ValueError(
                 f"{sums_path}:{lineno}: SHA256 mismatch for {rel_str!r}: "
-                f"expected {expected_sha}, got {h.hexdigest()}"
+                f"expected {expected_sha}, got {actual_sha}"
             )
-        checked += 1
-    if checked == 0:
+    if not seen_paths:
         raise ValueError(f"{sums_path}: empty SHA256SUMS")
+
+    disk_files: set[str] = set()
+    for item in root_resolved.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(f"symlink forbidden inside checksummed suite root: {item}")
+        if item.is_file():
+            rel = item.relative_to(root_resolved).as_posix()
+            if rel != "SHA256SUMS":
+                disk_files.add(rel)
+    if seen_paths != disk_files:
+        missing_from_sums = sorted(disk_files - seen_paths)
+        extra_in_sums = sorted(seen_paths - disk_files)
+        raise ValueError(
+            f"{sums_path}: incomplete SHA256SUMS coverage: "
+            f"missing={missing_from_sums[:10]} (total {len(missing_from_sums)}), "
+            f"extra={extra_in_sums[:10]} (total {len(extra_in_sums)})"
+        )
     return True
+
+
+def _validate_scorer_specs_manifest(
+    specs_root: Path,
+    *,
+    suite_manifest: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Require and validate scorer_specs/MANIFEST.json (full 1:1 coverage, SHA256, release binding)."""
+    manifest_path = specs_root / "MANIFEST.json"
+    _assert_no_symlink_chain(manifest_path, specs_root, label="scorer_specs MANIFEST.json")
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"missing required scorer_specs MANIFEST.json: {manifest_path}")
+    doc = _load_json(manifest_path)
+    if not isinstance(doc, dict):
+        raise ValueError(f"{manifest_path}: MANIFEST.json must be a JSON object")
+
+    raw_files = doc.get("entries") if "entries" in doc else doc.get("files")
+    if isinstance(raw_files, dict):
+        entries = [{"path": k, **(v if isinstance(v, dict) else {"sha256": v})} for k, v in raw_files.items()]
+    elif isinstance(raw_files, list):
+        entries = raw_files
+    else:
+        raise ValueError(f"{manifest_path}: 'entries'/'files' must be a list or object")
+    if not entries:
+        raise ValueError(f"{manifest_path}: 'entries'/'files' must not be empty")
+
+    # Release and policy binding against suite MANIFEST.json when both declare them.
+    if isinstance(suite_manifest, dict) and suite_manifest:
+        spec_rel = doc.get("release")
+        suite_rel = _first_non_empty(
+            suite_manifest.get("release"),
+            suite_manifest.get("suite_release"),
+            suite_manifest.get("dataset_release"),
+        )
+        if spec_rel is not None and suite_rel is not None and str(spec_rel).strip() != str(suite_rel).strip():
+            raise ValueError(
+                f"scorer_specs release mismatch: scorer_specs MANIFEST.json declares {spec_rel!r} "
+                f"but suite MANIFEST.json declares {suite_rel!r}"
+            )
+        spec_pol = _normalize_optional_int(doc.get("public_policy_version"), field="scorer_specs.public_policy_version")
+        suite_pol = _normalize_optional_int(suite_manifest.get("public_policy_version"), field="suite.public_policy_version")
+        if spec_pol is not None and suite_pol is not None and spec_pol != suite_pol:
+            raise ValueError(
+                f"scorer_specs public_policy_version mismatch: scorer_specs={spec_pol} vs suite={suite_pol}"
+            )
+
+    root_resolved = specs_root.resolve()
+    by_rel: dict[str, dict[str, Any]] = {}
+    for idx, rec in enumerate(entries):
+        if not isinstance(rec, dict):
+            raise ValueError(f"{manifest_path}: invalid entry at index {idx}")
+        raw_rel = rec.get("path")
+        if not isinstance(raw_rel, str) or not raw_rel.strip():
+            raise ValueError(f"{manifest_path}: missing path at index {idx}")
+        fpath = _resolve_contained_relpath(root_resolved, raw_rel, label=f"scorer_specs entry {raw_rel!r}")
+        rel_norm = fpath.relative_to(root_resolved).as_posix()
+        if rel_norm == "MANIFEST.json":
+            raise ValueError(f"{manifest_path}: MANIFEST.json must not list itself")
+        if rel_norm in by_rel:
+            raise ValueError(f"{manifest_path}: duplicate entry path {rel_norm!r}")
+        exp_sha = rec.get("sha256")
+        if not isinstance(exp_sha, str) or not _SHA256_RE.fullmatch(exp_sha.lower()):
+            raise ValueError(f"{manifest_path}: invalid sha256 for {rel_norm!r}")
+        if not fpath.is_file():
+            raise FileNotFoundError(f"{manifest_path}: missing file {rel_norm!r}")
+        raw_size = rec.get("bytes") if rec.get("bytes") is not None else rec.get("size")
+        if raw_size is not None:
+            exp_size = _normalize_optional_int(raw_size, field=f"scorer_specs[{rel_norm}].size")
+            if exp_size is None or exp_size < 0 or fpath.stat().st_size != exp_size:
+                raise ValueError(
+                    f"{manifest_path}: size mismatch for {rel_norm!r}: "
+                    f"expected {raw_size!r}, got {fpath.stat().st_size}"
+                )
+        actual_sha = _sha256_file(fpath)
+        if actual_sha != exp_sha.lower():
+            raise ValueError(
+                f"{manifest_path}: SHA256 mismatch for {rel_norm!r}: "
+                f"expected {exp_sha}, got {actual_sha}"
+            )
+        by_rel[rel_norm] = rec
+
+    disk_files: set[str] = set()
+    for item in root_resolved.rglob("*"):
+        if item.is_symlink():
+            raise ValueError(f"symlink forbidden inside scorer_specs directory: {item}")
+        if item.is_file():
+            rel = item.relative_to(root_resolved).as_posix()
+            if rel != "MANIFEST.json":
+                disk_files.add(rel)
+    if set(by_rel.keys()) != disk_files:
+        extra = sorted(disk_files - set(by_rel.keys()))
+        missing = sorted(set(by_rel.keys()) - disk_files)
+        raise ValueError(
+            f"{manifest_path}: scorer_specs file coverage mismatch: "
+            f"extra={extra[:10]} (total {len(extra)}), missing={missing[:10]} (total {len(missing)})"
+        )
+    return by_rel
 
 
 def _resolve_scorer_spec_path(
     task_dir: Path,
     suite_root: Path,
     task_id: str,
-    scorer_specs_dir: Path | None,
+    scorer_specs_dir: str | Path | None,
+    *,
+    suite_manifest: dict[str, Any] | None = None,
+    verified_manifest_entries: dict[str, dict[str, Any]] | None = None,
 ) -> Path:
     """Resolve task_spec.json from trusted-operator --scorer-specs-dir or legacy local Harbor tree."""
     if scorer_specs_dir is None:
@@ -148,7 +369,12 @@ def _resolve_scorer_spec_path(
         if not p.is_file():
             raise FileNotFoundError(f"missing Harbor task_spec.json: {p}")
         return p
-    specs_root = scorer_specs_dir.expanduser().resolve()
+    specs_root = Path(scorer_specs_dir).expanduser().resolve()
+    manifest_entries = (
+        verified_manifest_entries
+        if verified_manifest_entries is not None
+        else _validate_scorer_specs_manifest(specs_root, suite_manifest=suite_manifest)
+    )
     fam_code = task_id[:1].upper()
     fam_subdir = {"A": "absolut", "M": "minibinder", "V": "vhh"}.get(fam_code, fam_code.lower())
     candidates = [
@@ -161,97 +387,275 @@ def _resolve_scorer_spec_path(
         if cand.exists() or cand.is_symlink():
             _assert_no_symlink_chain(cand, specs_root, label="operator scorer_spec.json")
             if cand.is_file():
+                rel_norm = cand.resolve().relative_to(specs_root).as_posix()
+                entry = manifest_entries.get(rel_norm)
+                if entry is None:
+                    raise ValueError(
+                        f"unmanifested operator scorer_spec.json for {task_id!r}: {rel_norm!r}"
+                    )
+                exp_sha = str(entry["sha256"]).lower()
+                actual_sha = _sha256_file(cand)
+                if actual_sha != exp_sha:
+                    raise ValueError(
+                        f"operator scorer_spec.json SHA256 mismatch for {task_id!r}: "
+                        f"expected {exp_sha}, got {actual_sha}"
+                    )
+                entry_tid = entry.get("task_id")
+                if entry_tid is not None and str(entry_tid) != task_id:
+                    raise ValueError(
+                        f"scorer_specs MANIFEST.json task_id mismatch for {rel_norm!r}: "
+                        f"expected {task_id!r}, got {entry_tid!r}"
+                    )
                 return cand
     raise FileNotFoundError(
         f"missing operator scorer_spec.json for {task_id!r} under {specs_root}"
     )
 
 
-def _validate_target_only_cif(cif_path: Path, public_spec: dict[str, Any], *, task_id: str) -> None:
-    """Validate target.cif digest and structural sanitization parity (H8a)."""
-    import hashlib
-    import shlex
+def _tokenize_mmcif(text: str) -> list[tuple[str, str]]:
+    """Tokenize an mmCIF string into ``(kind, value)`` pairs (``word``, ``quoted``, ``semi``)."""
+    tokens: list[tuple[str, str]] = []
+    n = len(text)
+    i = 0
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch == "#":
+            nl = text.find("\n", i)
+            i = n if nl == -1 else nl + 1
+            continue
+        if ch == ";" and (i == 0 or text[i - 1] == "\n"):
+            pos = i + 1
+            end = -1
+            while pos < n:
+                nl = text.find("\n", pos)
+                if nl == -1:
+                    break
+                if nl + 1 < n and text[nl + 1] == ";":
+                    end = nl + 1
+                    break
+                pos = nl + 1
+            if end == -1:
+                raise ValueError("Unterminated multiline semicolon text block in mmCIF")
+            tokens.append(("semi", text[i + 1:end]))
+            i = end + 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            j = i + 1
+            while j < n:
+                if text[j] == quote and (j + 1 == n or text[j + 1] in " \t\r\n"):
+                    break
+                j += 1
+            if j >= n:
+                raise ValueError(f"Unterminated {quote}-quoted string in mmCIF")
+            tokens.append(("quoted", text[i + 1:j]))
+            i = j + 1
+            continue
+        j = i
+        while j < n and text[j] not in " \t\r\n":
+            j += 1
+        tokens.append(("word", text[i:j]))
+        i = j
+    return tokens
 
+
+def _validate_target_only_cif(
+    cif_path: Path,
+    public_spec: dict[str, Any],
+    *,
+    task_id: str,
+    policy_version: int | None = None,
+) -> None:
+    """Validate target.cif digest and producer-equivalent mmCIF sanitization purity (H03/H8a)."""
     raw = cif_path.read_bytes()
-    actual_sha = hashlib.sha256(raw).hexdigest()
-    expected_sha = public_spec.get("target_cif_sha256")
-    if expected_sha is None and isinstance(public_spec.get("public_file_sha256"), dict):
-        expected_sha = public_spec["public_file_sha256"].get("target.cif")
+    actual_sha = _sha256_file(cif_path)
+    require_v6 = policy_version is not None and policy_version >= 6
+
+    expected_sha = public_spec.get("target_only_cif_sha256")
+    if require_v6:
+        if not isinstance(expected_sha, str) or not _SHA256_RE.fullmatch(expected_sha.strip().lower()):
+            raise ValueError(
+                f"task {task_id!r}: public_structure_mode='target_only_cif' under public_policy_version={policy_version} "
+                "requires valid 64-hex public_spec.target_only_cif_sha256"
+            )
     if expected_sha is not None and str(expected_sha).strip().lower() != actual_sha:
         raise ValueError(
-            f"task {task_id!r}: target.cif SHA256 mismatch: expected {expected_sha}, got {actual_sha}"
+            f"task {task_id!r}: target.cif SHA256 mismatch against target_only_cif_sha256: "
+            f"expected {expected_sha}, got {actual_sha}"
+        )
+
+    ref_struct = public_spec.get("reference_structure")
+    raw_chains = ref_struct.get("chains") if isinstance(ref_struct, dict) else None
+    exp_chains = (
+        [str(c).strip() for c in raw_chains if str(c).strip()]
+        if isinstance(raw_chains, list)
+        else []
+    )
+    if require_v6 and not exp_chains:
+        raise ValueError(
+            f"task {task_id!r}: public_structure_mode='target_only_cif' under public_policy_version={policy_version} "
+            "requires non-empty public_spec.reference_structure.chains"
         )
 
     text = raw.decode("utf-8", errors="strict")
-    lines = text.splitlines()
-    data_blocks = [ln.strip() for ln in lines if ln.strip().startswith("data_")]
-    if len(data_blocks) != 1:
-        raise ValueError(f"task {task_id!r}: target.cif must contain exactly 1 data_ block, got {len(data_blocks)}")
-
-    # Parse _atom_site loop headers and rows for model/chain purity checks.
-    auth_chains: set[str] = set()
-    label_chains: set[str] = set()
-    models: set[str] = set()
-    atom_rows = 0
-    i = 0
-    while i < len(lines):
-        if lines[i].strip() == "loop_":
-            i += 1
-            headers: list[str] = []
-            while i < len(lines) and lines[i].strip().startswith("_"):
-                headers.append(lines[i].strip())
-                i += 1
-            if headers and all(h.startswith("_atom_site.") for h in headers):
-                idx_auth = headers.index("_atom_site.auth_asym_id") if "_atom_site.auth_asym_id" in headers else None
-                idx_label = headers.index("_atom_site.label_asym_id") if "_atom_site.label_asym_id" in headers else None
-                idx_model = headers.index("_atom_site.pdbx_PDB_model_num") if "_atom_site.pdbx_PDB_model_num" in headers else None
-                ncols = len(headers)
-                while i < len(lines):
-                    s = lines[i].strip()
-                    if not s or s.startswith("#"):
-                        i += 1
-                        continue
-                    if s == "loop_" or s.startswith("_") or s.startswith("data_"):
-                        break
-                    toks = shlex.split(s, posix=True)
-                    if len(toks) != ncols:
-                        raise ValueError(f"task {task_id!r}: malformed _atom_site row in target.cif")
-                    if idx_auth is not None:
-                        auth_chains.add(toks[idx_auth])
-                    if idx_label is not None:
-                        label_chains.add(toks[idx_label])
-                    if idx_model is not None:
-                        models.add(toks[idx_model])
-                    atom_rows += 1
-                    i += 1
-                continue
-        else:
-            i += 1
-
-    if atom_rows == 0:
-        raise ValueError(f"task {task_id!r}: target.cif has zero _atom_site rows")
-    if len(models) > 1:
-        raise ValueError(f"task {task_id!r}: target.cif contains multiple models: {sorted(models)}")
-
-    declared = public_spec.get("target_chains") or public_spec.get("target_chain")
-    if declared is not None:
-        exp_chains = (
-            {str(c).strip() for c in declared if str(c).strip()}
-            if isinstance(declared, (list, tuple))
-            else {str(declared).strip()} if str(declared).strip() else set()
-        )
-        if exp_chains:
-            observed = auth_chains or label_chains
-            if observed != exp_chains and label_chains != exp_chains:
-                raise ValueError(
-                    f"task {task_id!r}: target.cif chain mismatch: expected {sorted(exp_chains)}, "
-                    f"got auth={sorted(auth_chains)} label={sorted(label_chains)}"
-                )
+    if "HETATM" in text:
+        raise ValueError(f"task {task_id!r}: target.cif contains forbidden HETATM records")
 
     lower_text = text.lower()
     for forbidden_tag in ("_entity_poly.pdbx_seq_one_letter_code_can", "_struct_ref_seq.", "pdbx_binder", "baseline_sequence"):
         if forbidden_tag in lower_text:
             raise ValueError(f"task {task_id!r}: target.cif contains prohibited metadata tag {forbidden_tag!r}")
+
+    tokens = _tokenize_mmcif(text)
+    if not tokens:
+        raise ValueError(f"task {task_id!r}: target.cif is empty")
+
+    data_blocks = 0
+    categories: set[str] = set()
+    atom_loop_cols: list[str] | None = None
+    atom_loop_rows: list[list[str]] = []
+
+    idx = 0
+    n_tok = len(tokens)
+    while idx < n_tok:
+        kind, val = tokens[idx]
+        if kind == "word" and val.lower().startswith("data_"):
+            data_blocks += 1
+            idx += 1
+            continue
+        if kind == "word" and val.lower().startswith(("save_", "stop_", "global_")):
+            raise ValueError(f"task {task_id!r}: disallowed mmCIF control token {val!r} in target.cif")
+        if kind == "word" and val.lower() == "loop_":
+            idx += 1
+            headers: list[str] = []
+            while idx < n_tok and tokens[idx][0] == "word" and tokens[idx][1].startswith("_"):
+                tag = tokens[idx][1]
+                if "." not in tag:
+                    raise ValueError(f"task {task_id!r}: malformed mmCIF loop tag {tag!r} in target.cif")
+                categories.add(tag.split(".", 1)[0])
+                headers.append(tag)
+                idx += 1
+            if not headers:
+                raise ValueError(f"task {task_id!r}: empty mmCIF loop_ header in target.cif")
+            ncols = len(headers)
+            values: list[str] = []
+            while idx < n_tok:
+                tk, tv = tokens[idx]
+                if tk == "word" and (
+                    tv.startswith("_")
+                    or tv.lower() == "loop_"
+                    or tv.lower().startswith(("data_", "save_", "stop_", "global_"))
+                ):
+                    break
+                values.append(tv)
+                idx += 1
+            if len(values) % ncols != 0:
+                raise ValueError(
+                    f"task {task_id!r}: malformed mmCIF loop row count in target.cif: "
+                    f"{len(values)} values not divisible by {ncols} columns"
+                )
+            if any(h.split(".", 1)[0] == "_atom_site" for h in headers):
+                if atom_loop_cols is not None:
+                    raise ValueError(f"task {task_id!r}: multiple _atom_site loops forbidden in target.cif")
+                atom_loop_cols = headers
+                for start in range(0, len(values), ncols):
+                    atom_loop_rows.append(values[start:start + ncols])
+            continue
+        if kind == "word" and val.startswith("_"):
+            if "." not in val:
+                raise ValueError(f"task {task_id!r}: malformed mmCIF tag {val!r} in target.cif")
+            categories.add(val.split(".", 1)[0])
+            if idx + 1 >= n_tok:
+                raise ValueError(f"task {task_id!r}: missing value for mmCIF tag {val!r} in target.cif")
+            idx += 2
+            continue
+        raise ValueError(f"task {task_id!r}: unexpected mmCIF token {val!r} in target.cif")
+
+    if data_blocks != 1:
+        raise ValueError(f"task {task_id!r}: target.cif must contain exactly 1 data_ block, got {data_blocks}")
+
+    disallowed_cats = sorted(categories - _MMCIF_ALLOWED_CATS)
+    if disallowed_cats:
+        raise ValueError(
+            f"task {task_id!r}: target.cif contains disallowed metadata categories: {disallowed_cats}"
+        )
+
+    if atom_loop_cols is None or "_atom_site.group_PDB" not in atom_loop_cols:
+        raise ValueError(f"task {task_id!r}: target.cif missing _atom_site.group_PDB")
+    if not atom_loop_rows:
+        raise ValueError(f"task {task_id!r}: target.cif has zero _atom_site rows")
+
+    col_idx = {name: pos for pos, name in enumerate(atom_loop_cols)}
+    grp_i = col_idx["_atom_site.group_PDB"]
+    chain_i = col_idx.get("_atom_site.auth_asym_id")
+    if chain_i is None:
+        chain_i = col_idx.get("_atom_site.label_asym_id")
+    comp_i = col_idx.get("_atom_site.auth_comp_id")
+    if comp_i is None:
+        comp_i = col_idx.get("_atom_site.label_comp_id")
+    seq_i = col_idx.get("_atom_site.auth_seq_id")
+    if seq_i is None:
+        seq_i = col_idx.get("_atom_site.label_seq_id")
+    ins_i = col_idx.get("_atom_site.pdbx_PDB_ins_code")
+    model_i = col_idx.get("_atom_site.pdbx_PDB_model_num")
+    if chain_i is None or comp_i is None or seq_i is None:
+        raise ValueError(
+            f"task {task_id!r}: target.cif missing required _atom_site columns (asym_id/comp_id/seq_id)"
+        )
+
+    models: set[str] = set()
+    ordered_chains: list[str] = []
+    seen_chains: set[str] = set()
+    non_aa: set[str] = set()
+    residues: set[tuple[str, str, str]] = set()
+    prev_chain: str | None = None
+
+    for row in atom_loop_rows:
+        grp = row[grp_i].upper()
+        if grp != "ATOM":
+            raise ValueError(
+                f"task {task_id!r}: target.cif _atom_site.group_PDB={grp!r} != 'ATOM'"
+            )
+        if model_i is not None:
+            models.add(row[model_i])
+        cname = row[chain_i]
+        if cname != prev_chain:
+            if cname in seen_chains:
+                raise ValueError(
+                    f"task {task_id!r}: interleaved duplicate chain segment {cname!r} in target.cif"
+                )
+            seen_chains.add(cname)
+            ordered_chains.append(cname)
+            prev_chain = cname
+        rname = row[comp_i].upper()
+        if rname not in _MMCIF_AA3:
+            non_aa.add(rname)
+        seq_raw = row[seq_i]
+        ins_raw = row[ins_i] if ins_i is not None else ""
+        if ins_raw in ("?", "."):
+            ins_raw = ""
+        try:
+            int(seq_raw)
+        except ValueError as exc:
+            raise ValueError(
+                f"task {task_id!r}: non-integer residue seqid {seq_raw!r} on chain {cname!r} in target.cif"
+            ) from exc
+        residues.add((cname, seq_raw, ins_raw))
+
+    if len(models) > 1:
+        raise ValueError(f"task {task_id!r}: target.cif contains multiple models: {sorted(models)}")
+    if non_aa:
+        raise ValueError(f"task {task_id!r}: target.cif contains non-canonical amino acids: {sorted(non_aa)}")
+    if not residues:
+        raise ValueError(f"task {task_id!r}: target.cif contains zero residues")
+    if exp_chains and ordered_chains != exp_chains:
+        raise ValueError(
+            f"task {task_id!r}: target.cif chain mismatch: "
+            f"expected {exp_chains}, got {ordered_chains}"
+        )
 
 
 _FORWARDED_CONSTRAINT_KEYS = (
@@ -764,6 +1168,8 @@ def _validate_entries_split_consistency(
     *,
     out_dir: str | Path | None = None,
     scorer_specs_dir: str | Path | None = None,
+    suite_manifests: dict[Path, dict[str, Any]] | None = None,
+    verified_manifest_entries: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Enforce RFC §2.1: a target_group_id must never appear in both train and eval splits."""
     out_root = Path(out_dir).expanduser().resolve() if out_dir is not None else None
@@ -773,11 +1179,25 @@ def _validate_entries_split_consistency(
         if out_root is not None
         else {}
     )
+    cached_spec_entries = verified_manifest_entries
     for suite_root, raw_tid, cat_row in entries:
         tid = _validate_task_id(raw_tid)
         task_dir = suite_root / "tasks" / tid
         _assert_no_symlink_chain(task_dir, suite_root, label="Harbor task directory")
-        task_spec_path = _resolve_scorer_spec_path(task_dir, suite_root, tid, scorer_specs_dir)
+        s_manifest = (suite_manifests or {}).get(suite_root)
+        if scorer_specs_dir is not None and cached_spec_entries is None:
+            cached_spec_entries = _validate_scorer_specs_manifest(
+                Path(scorer_specs_dir).expanduser().resolve(),
+                suite_manifest=s_manifest,
+            )
+        task_spec_path = _resolve_scorer_spec_path(
+            task_dir,
+            suite_root,
+            tid,
+            scorer_specs_dir,
+            suite_manifest=s_manifest,
+            verified_manifest_entries=cached_spec_entries,
+        )
         task_spec = _load_json(task_spec_path)
         _validate_declared_task_id(task_spec, tid)
         pub_path = task_dir / "environment" / "payload" / "public_spec.json"
@@ -824,9 +1244,17 @@ def _validate_suite_split_consistency(
     catalog: dict[str, dict[str, Any]],
     *,
     out_dir: str | Path | None = None,
+    scorer_specs_dir: str | Path | None = None,
+    suite_manifest: dict[str, Any] | None = None,
 ) -> None:
     entries = [(suite_root, tid, catalog.get(tid) or {}) for tid in selected]
-    _validate_entries_split_consistency(entries, out_dir=out_dir)
+    s_manifests = {suite_root: suite_manifest} if suite_manifest is not None else None
+    _validate_entries_split_consistency(
+        entries,
+        out_dir=out_dir,
+        scorer_specs_dir=scorer_specs_dir,
+        suite_manifests=s_manifests,
+    )
 
 
 def _extract_task_governance(
@@ -1061,16 +1489,29 @@ def _prepare_and_stage_task(
     include_non_production: bool = False,
     skip_split_check: bool = False,
     skip_collision_check: bool = False,
-    scorer_specs_dir: Path | None = None,
+    scorer_specs_dir: str | Path | None = None,
+    verified_manifest_entries: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[Path, Path]:
     """Validate everything, stage into a sibling directory, and return ``(stage_dir, case_dir)``."""
     safe_task_id = _validate_task_id(task_id)
     suite_root = Path(suite_dir).expanduser().resolve()
+    specs_dir_path = Path(scorer_specs_dir).expanduser().resolve() if scorer_specs_dir is not None else None
     task_dir = suite_root / "tasks" / safe_task_id
     _assert_no_symlink_chain(task_dir, suite_root, label="Harbor task directory")
     instruction_src = task_dir / "instruction.md"
     payload_dir = task_dir / "environment" / "payload"
-    task_spec_src = _resolve_scorer_spec_path(task_dir, suite_root, safe_task_id, scorer_specs_dir)
+    if manifest is None:
+        manifest = _load_manifest(suite_root)
+    if specs_dir_path is not None and verified_manifest_entries is None:
+        verified_manifest_entries = _validate_scorer_specs_manifest(specs_dir_path, suite_manifest=manifest)
+    task_spec_src = _resolve_scorer_spec_path(
+        task_dir,
+        suite_root,
+        safe_task_id,
+        specs_dir_path,
+        suite_manifest=manifest,
+        verified_manifest_entries=verified_manifest_entries,
+    )
 
     _assert_no_symlink_chain(instruction_src, suite_root, label="Harbor instruction.md")
     _assert_no_symlink_chain(payload_dir, suite_root, label="Harbor payload directory")
@@ -1084,8 +1525,6 @@ def _prepare_and_stage_task(
     public_spec = _load_json(public_spec_path) if public_spec_path.is_file() else {}
     if catalog_row is None:
         catalog_row = _load_catalog(suite_root).get(safe_task_id) or {}
-    if manifest is None:
-        manifest = _load_manifest(suite_root)
 
     resolved_task_id = safe_task_id
     if not skip_split_check:
@@ -1094,6 +1533,8 @@ def _prepare_and_stage_task(
             [safe_task_id],
             {safe_task_id: catalog_row},
             out_dir=out_dir,
+            scorer_specs_dir=specs_dir_path,
+            suite_manifest=manifest,
         )
 
     split_norm, scientific_status, production_eligible = _extract_task_governance(
@@ -1494,54 +1935,45 @@ def _prepare_and_stage_task(
                     f"task {resolved_task_id!r} with tool_profile='tools-design-v1' requires "
                     "public file 'target.cif' in payload/public_files"
                 )
-            _validate_target_only_cif(stage_public_dir / "target.cif", public_spec, task_id=resolved_task_id)
+            _validate_target_only_cif(
+                stage_public_dir / "target.cif",
+                public_spec,
+                task_id=resolved_task_id,
+                policy_version=policy_version,
+            )
         shutil.copyfile(instruction_src, stage_public_dir / "task.md")
         task_md_path = stage_public_dir / "task.md"
         # Preserve audited upstream instruction.md verbatim except deterministic path rewrite
         # (/workspace/inputs/<file> -> /workspace/inputs/public/<file>); never inject unaudited addenda (H4).
         task_md_text = _rewrite_public_input_paths(task_md_path.read_text(encoding="utf-8"), public_files)
         if policy_version is not None and policy_version >= 6:
-            lowered_md = task_md_text.lower()
-            forbidden_terms = (
-                "tools-design-v1",
-                "bio-agent:v",
-                "no-network",
-                "allowlist",
-                "anarci",
-                "hmmer",
-                "esmfold",
-                "ipsae",
-                "absolut!",
-                "verifier",
-            )
-            for term in forbidden_terms:
+            instr_norm = task_md_text.replace("\r\n", "\n")
+            instr_scan_text = instr_norm
+            if resolved_tool_profile == "tools-design-v1" and task_family in ("M", "V"):
+                cli_block = TOOLS_DESIGN_V1_CLI_SECTION.strip("\n")
+                cli_count = instr_norm.count(cli_block)
+                if cli_count > 1:
+                    raise ValueError(
+                        f"materialized public/task.md for task {resolved_task_id!r} contains "
+                        "duplicate audited bio-tool CLI section"
+                    )
+                if cli_count == 1:
+                    instr_scan_text = instr_norm.replace(cli_block, "", 1)
+            lowered_md = instr_scan_text.lower()
+            for term in PARTIAL_BLACKBOX_FORBIDDEN_PHRASES:
                 if term in lowered_md:
                     raise ValueError(
                         f"materialized public/task.md for task {resolved_task_id!r} contains "
                         f"forbidden v6 disclosure term {term!r}"
                     )
-            if resolved_tool_profile != "tools-design-v1" and "bio-tool" in lowered_md:
-                raise ValueError(
-                    f"materialized public/task.md for task {resolved_task_id!r} with profile "
-                    f"{resolved_tool_profile!r} must not disclose 'bio-tool'"
-                )
         task_md_path.write_text(task_md_text, encoding="utf-8")
         stage_task_spec_path = stage_verifier_dir / "task_spec.json"
         shutil.copyfile(task_spec_src, stage_task_spec_path)
-        try:
-            stage_task_spec_path.chmod(0o644)
-        except OSError:
-            pass
+        stage_task_spec_path.chmod(0o644)
         for d in (stage_dir, stage_public_dir, stage_verifier_dir):
-            try:
-                d.chmod(0o755)
-            except OSError:
-                pass
+            d.chmod(0o755)
         for pub_item in stage_public_dir.rglob("*"):
-            try:
-                pub_item.chmod(0o755 if pub_item.is_dir() else 0o644)
-            except OSError:
-                pass
+            pub_item.chmod(0o755 if pub_item.is_dir() else 0o644)
 
         case_doc: dict[str, Any] = {
             "case_id": resolved_task_id.lower(),
@@ -1580,10 +2012,7 @@ def _prepare_and_stage_task(
             yaml.safe_dump(case_doc, sort_keys=False, allow_unicode=True),
             encoding="utf-8",
         )
-        try:
-            case_yaml_path.chmod(0o644)
-        except OSError:
-            pass
+        case_yaml_path.chmod(0o644)
         # Validate the staged case YAML against CaseConfig invariants before replacing any live case.
         CaseConfig.load(stage_dir, m=1)
     except Exception:
@@ -1662,7 +2091,7 @@ def _stage_suite_manifests(
     out_root: Path,
     staged_cases: list[tuple[Path, Path]],
     *,
-    strict_current_only: bool = False,
+    strict_current_only: bool = True,
 ) -> list[tuple[Path, Path]]:
     all_lines: list[str] = []
     train_lines: list[str] = []
@@ -1765,10 +2194,7 @@ def _stage_suite_manifests(
             target = out_root / fname
             stage_file = out_root / f".{fname}.stage-{tag}"
             stage_file.write_text(content, encoding="utf-8")
-            try:
-                stage_file.chmod(0o644)
-            except OSError:
-                pass
+            stage_file.chmod(0o644)
             staged_files.append((stage_file, target))
     except Exception:
         for stage_file, _ in staged_files:
@@ -1792,6 +2218,7 @@ def import_bio_harbor_suite(
     include_calibration_pending: bool = False,
     include_non_production: bool = False,
     write_manifests: bool = False,
+    merge_existing_manifests: bool = False,
     scorer_specs_dir: str | Path | None = None,
     require_checksums: bool = False,
     **kwargs: Any,
@@ -1816,12 +2243,14 @@ def import_bio_harbor_suite(
     sub_roots = _discover_suite_roots(suite_root, families=families)
     requested_ids = {_validate_task_id(t) for t in task_ids} if task_ids is not None else None
     discovered_entries: list[tuple[Path, str, dict[str, Any], dict[str, Any]]] = []
+    suite_manifests: dict[Path, dict[str, Any]] = {}
     seen_task_ids: set[str] = set()
 
     for sub_root in sub_roots:
         _verify_suite_sha256sums(sub_root, required=require_checksums)
         catalog = _load_catalog(sub_root)
         manifest = _load_manifest(sub_root)
+        suite_manifests[sub_root] = manifest
         if catalog:
             candidates = sorted(catalog.keys())
         else:
@@ -1844,11 +2273,21 @@ def import_bio_harbor_suite(
         if missing:
             raise FileNotFoundError(f"requested task_id(s) not found in {suite_root}: {missing}")
 
+    verified_spec_entries: dict[str, dict[str, Any]] | None = None
+    if specs_dir_path is not None:
+        for sr_manifest in suite_manifests.values():
+            verified_spec_entries = _validate_scorer_specs_manifest(
+                specs_dir_path,
+                suite_manifest=sr_manifest,
+            )
+
     # First validate intra-suite split consistency across ALL discovered tasks (even when task_ids is set).
     _validate_entries_split_consistency(
         [(sr, tid, crow) for sr, tid, crow, _ in discovered_entries],
         out_dir=None,
         scorer_specs_dir=specs_dir_path,
+        suite_manifests=suite_manifests,
+        verified_manifest_entries=verified_spec_entries,
     )
 
     seen_case_ids: dict[str, str] = {}
@@ -1870,7 +2309,14 @@ def import_bio_harbor_suite(
     for sr, tid, crow, manifest in all_entries:
         task_dir = sr / "tasks" / tid
         _assert_no_symlink_chain(task_dir, sr, label="Harbor task directory")
-        task_spec_path = _resolve_scorer_spec_path(task_dir, sr, tid, specs_dir_path)
+        task_spec_path = _resolve_scorer_spec_path(
+            task_dir,
+            sr,
+            tid,
+            specs_dir_path,
+            suite_manifest=manifest,
+            verified_manifest_entries=verified_spec_entries,
+        )
         task_spec = _load_json(task_spec_path)
         _validate_declared_task_id(task_spec, tid)
         pub_path = task_dir / "environment" / "payload" / "public_spec.json"
@@ -1911,6 +2357,8 @@ def import_bio_harbor_suite(
             [(sr, tid, crow) for sr, tid, crow, _ in selected_entries],
             out_dir=out_root,
             scorer_specs_dir=specs_dir_path,
+            suite_manifests=suite_manifests,
+            verified_manifest_entries=verified_spec_entries,
         )
 
         existing_owners = _load_existing_case_id_owners(out_root)
@@ -1935,6 +2383,7 @@ def import_bio_harbor_suite(
                         skip_split_check=True,
                         skip_collision_check=True,
                         scorer_specs_dir=specs_dir_path,
+                        verified_manifest_entries=verified_spec_entries,
                         **kwargs,
                     )
                 )
@@ -1942,7 +2391,7 @@ def import_bio_harbor_suite(
                 staged_manifests = _stage_suite_manifests(
                     out_root,
                     staged,
-                    strict_current_only=(requested_ids is None and split_filter is None and allowed_families is None),
+                    strict_current_only=not merge_existing_manifests,
                 )
         except Exception:
             for stage_file, _ in staged_manifests:

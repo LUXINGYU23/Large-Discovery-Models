@@ -6,6 +6,7 @@ import uuid
 from dataclasses import asdict
 
 from ldm_rl._util import atomic_write, read_json, read_jsonl
+from ldm_rl.gateway.client import assert_no_gateway_credential
 from ldm_rl.index import Task
 
 from .paths import canonical_case_path, plan_path
@@ -24,11 +25,17 @@ def save_group(ctx, queue, *, case_path, case, run_id, snapshot, group_id, model
             raise ValueError("group configuration differs from the existing plan")
         if plan and "tasks" in plan:
             tasks = [Task(**item) for item in plan["tasks"]]
+            for item in tasks:
+                assert_no_gateway_credential(
+                    item.payload["spec"]["endpoint"]["gateway_url"],
+                    label="existing group.json endpoint.gateway_url",
+                )
             prev, ep = tasks[0].payload, tasks[0].payload["spec"]["endpoint"]
             if (ep["provider"], ep["model"], prev["spec"]["seed"], canonical_case_path(prev["case"]), prev["profile"]) != (provider.id, model.id, seed, cpath, ppath):
                 raise ValueError("group model, seed, case or profile differs from the existing plan")
         else:
-            tasks = [Task(f"episode:{run_id}/{snapshot}/{group_id}/p{i}-a0", "episode", run_id, provider.id, {"spec": asdict(EpisodeSpec(run_id, snapshot, ModelEndpoint(provider.id, model.id, ctx.gateway_url, api_key=ro or "unused", capture_store_path=capture_store_path), seed + i, group_id, i, rollout_id=ro)), "case": cpath, "profile": ppath, "m": m})
+            public_gw_url = assert_no_gateway_credential(ctx.gateway_url, label="ctx.gateway_url")
+            tasks = [Task(f"episode:{run_id}/{snapshot}/{group_id}/p{i}-a0", "episode", run_id, provider.id, {"spec": asdict(EpisodeSpec(run_id, snapshot, ModelEndpoint(provider.id, model.id, public_gw_url, api_key=ro or "unused", capture_store_path=capture_store_path), seed + i, group_id, i, rollout_id=ro)), "case": cpath, "profile": ppath, "m": m})
                      for i in range(m) for ro in (f"{run_id}-{snapshot.replace('/', '-')}-{group_id}-p{i}-{uuid.uuid4().hex}" if provider.auth_scheme == "session" else None,)]
             cp = {"case": cpath, "snapshot": snapshot, "group_id": group_id, "m": m, "failure_reward": failure_reward, "reward_types": reward_types, "n_mc": n_mc, "seed": seed, "scorer_parallel": scorer_parallel}
             atomic_write(path, json.dumps({"m": m, "failure_reward": failure_reward, "tasks": [asdict(t) for t in tasks], "close_payload": cp}, ensure_ascii=False) + "\n")
