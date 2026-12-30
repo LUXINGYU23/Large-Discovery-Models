@@ -158,9 +158,15 @@ def main(argv: list[str] | None = None) -> int:
     expected_src_ids: dict[str, str] = {}
     if args.runtime_manifest and args.runtime_manifest.is_file():
         rm = json.loads(args.runtime_manifest.read_text(encoding="utf-8"))
-        for entry in (rm.get("docker_images") or {}).values():
-            if isinstance(entry, dict) and entry.get("image") and entry.get("image_id"):
-                expected_src_ids[str(entry["image"])] = str(entry["image_id"])
+        raw_imgs = rm.get("docker_images")
+        img_entries = raw_imgs.values() if isinstance(raw_imgs, dict) else (raw_imgs or [])
+        for entry in img_entries:
+            if not isinstance(entry, dict):
+                continue
+            ref_name = entry.get("name") or entry.get("image")
+            img_id = entry.get("image_id")
+            if ref_name and img_id:
+                expected_src_ids[str(ref_name)] = str(img_id)
 
     for ref in source_imgs:
         img_id = _docker_image_id(ref)
