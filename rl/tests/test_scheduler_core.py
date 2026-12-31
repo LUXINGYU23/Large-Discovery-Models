@@ -245,3 +245,497 @@ def test_provider_free_blocks_open_circuit_and_run_respects_not_before(tmp_path,
     sched2.run("r1")
     assert len(released) == 1
     assert released[0][1] >= future_nb
+
+
+def _make_signal_scheduler(tmp_path, backend, *, slots=None, grace_sec=0.1):
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {
+            "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 300,
+            "heartbeat_sec": 30, "poll_sec": 0.02, "shutdown_grace_sec": grace_sec,
+        }},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 4})},
+    )
+    return queue, Scheduler(queue, backend, ctx, lambda: {"providers": {"p": {}}})
+
+
+def test_scheduler_sigterm_cancels_and_releases_exited_lease_immediately(tmp_path):
+    import os
+    import signal
+    import threading
+
+    import pytest
+
+    started = threading.Event()
+    cancel_ev = threading.Event()
+    cancelled = []
+
+    class CancellableBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def cancel(self, task_id):
+            cancelled.append(task_id)
+            cancel_ev.set()
+
+        def run(self, task, ctx):
+            started.set()
+            cancel_ev.wait(timeout=5.0)
+            raise RuntimeError("cancelled")
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue, scheduler = _make_signal_scheduler(tmp_path, CancellableBackend(), grace_sec=1.0)
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+    abort = threading.Event()
+
+    def send_sigterm():
+        if started.wait(timeout=5.0) and not abort.is_set():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    sender = threading.Thread(target=send_sigterm, daemon=True)
+    sender.start()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            scheduler.run("run")
+        assert exc.value.code == 128 + signal.SIGTERM
+    finally:
+        abort.set()
+        cancel_ev.set()
+        sender.join(timeout=5.0)
+
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+    assert cancelled == ["episode:run/s/g/p0-a0"]
+    tasks = queue.list("run")
+    assert len(tasks) == 1
+    assert tasks[0].state == "pending"
+    assert tasks[0].lease_owner is None
+    assert tasks[0].lease_until is None
+    assert tasks[0].not_before == 0.0
+    leased = queue.lease("new-worker", {"episode": 1}, {"p": 1}, 30)
+    assert [t.task_id for t in leased] == ["episode:run/s/g/p0-a0"]
+
+
+def test_scheduler_sigterm_keeps_lease_when_worker_still_running_after_grace(tmp_path):
+    import os
+    import signal
+    import threading
+
+    import pytest
+
+    started = threading.Event()
+    release_worker = threading.Event()
+    cancelled = []
+
+    class StubbornBackend:
+        def slots(self):
+            return {"episode": 0, "campaign": 0, "close": 1}
+
+        def cancel(self, task_id):
+            cancelled.append(task_id)
+
+        def run(self, task, ctx):
+            started.set()
+            release_worker.wait(timeout=5.0)
+            from ldm_rl.scheduler.backend import TaskResult
+            return TaskResult(task.task_id, "done", {"status": "ok"})
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue, scheduler = _make_signal_scheduler(tmp_path, StubbornBackend(), grace_sec=0.1)
+    queue.put([Task("close:run/s/g", "close", "run", None, {})])
+    abort = threading.Event()
+
+    def send_sigterm():
+        if started.wait(timeout=5.0) and not abort.is_set():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    sender = threading.Thread(target=send_sigterm, daemon=True)
+    sender.start()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            scheduler.run("run")
+        assert exc.value.code == 128 + signal.SIGTERM
+        assert cancelled == ["close:run/s/g"]
+        task = queue.list("run")[0]
+        assert task.state == "leased"
+        assert task.lease_owner is not None
+        assert queue.lease("other-worker", {"close": 1}, {}, 30) == []
+    finally:
+        abort.set()
+        release_worker.set()
+        sender.join(timeout=5.0)
+
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+
+
+def test_scheduler_sigterm_preserves_completion_during_grace(tmp_path):
+    import os
+    import signal
+    import threading
+    import time
+
+    import pytest
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    started = threading.Event()
+    cancel_ev = threading.Event()
+    cancelled = []
+
+    class FinishingDuringGraceBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def cancel(self, task_id):
+            cancelled.append(task_id)
+            cancel_ev.set()
+
+        def run(self, task, ctx):
+            started.set()
+            cancel_ev.wait(timeout=5.0)
+            time.sleep(0.05)
+            return TaskResult(task.task_id, "done", {"status": "ok"})
+
+    queue, scheduler = _make_signal_scheduler(tmp_path, FinishingDuringGraceBackend(), grace_sec=1.0)
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+    abort = threading.Event()
+
+    def send_sigterm():
+        if started.wait(timeout=5.0) and not abort.is_set():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    sender = threading.Thread(target=send_sigterm, daemon=True)
+    sender.start()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            scheduler.run("run")
+        assert exc.value.code == 128 + signal.SIGTERM
+    finally:
+        abort.set()
+        cancel_ev.set()
+        sender.join(timeout=5.0)
+
+    assert cancelled == ["episode:run/s/g/p0-a0"]
+    task = queue.list("run")[0]
+    assert task.state == "done"
+    assert task.result == {"status": "ok"}
+
+
+def test_scheduler_sigterm_preserves_already_completed_task_and_releases_inflight(tmp_path):
+    import os
+    import signal
+    import threading
+    import time
+
+    import pytest
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    cancel_ev = threading.Event()
+    cancelled = []
+
+    class MixedBackend:
+        def slots(self):
+            return {"episode": 2, "campaign": 0, "close": 0}
+
+        def cancel(self, task_id):
+            cancelled.append(task_id)
+            cancel_ev.set()
+
+        def run(self, task, ctx):
+            if task.task_id.endswith("p0-a0"):
+                return TaskResult(task.task_id, "done", {"status": "ok"})
+            cancel_ev.wait(timeout=5.0)
+            raise RuntimeError("cancelled")
+
+    queue, scheduler = _make_signal_scheduler(tmp_path, MixedBackend(), grace_sec=1.0)
+    queue.put([
+        Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}}),
+        Task("episode:run/s/g/p1-a0", "episode", "run", "p", {"spec": {"attempt": 0}}),
+    ])
+    abort = threading.Event()
+
+    def wait_and_terminate():
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not abort.is_set():
+            by_id = {t.task_id: t for t in queue.list("run")}
+            if by_id["episode:run/s/g/p0-a0"].state == "done" and by_id["episode:run/s/g/p1-a0"].state == "leased":
+                if not abort.is_set():
+                    os.kill(os.getpid(), signal.SIGTERM)
+                return
+            time.sleep(0.01)
+
+    sender = threading.Thread(target=wait_and_terminate, daemon=True)
+    sender.start()
+    try:
+        with pytest.raises(SystemExit) as exc:
+            scheduler.run("run")
+        assert exc.value.code == 128 + signal.SIGTERM
+    finally:
+        abort.set()
+        cancel_ev.set()
+        sender.join(timeout=5.0)
+
+    by_id = {t.task_id: t for t in queue.list("run")}
+    assert by_id["episode:run/s/g/p0-a0"].state == "done"
+    assert by_id["episode:run/s/g/p1-a0"].state == "pending"
+    assert by_id["episode:run/s/g/p1-a0"].lease_owner is None
+    assert by_id["episode:run/s/g/p1-a0"].lease_until is None
+    assert cancelled == ["episode:run/s/g/p1-a0"]
+
+
+def test_scheduler_sigint_releases_lease_and_second_sigint_escalates(tmp_path):
+    import os
+    import signal
+    import threading
+    import time
+
+    import pytest
+
+    # 1. Single SIGINT releases an exited worker's lease and restores handler.
+    started = threading.Event()
+    cancel_ev = threading.Event()
+    cancelled = []
+
+    class CancellableBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def cancel(self, task_id):
+            cancelled.append(task_id)
+            cancel_ev.set()
+
+        def run(self, task, ctx):
+            started.set()
+            cancel_ev.wait(timeout=5.0)
+            raise RuntimeError("cancelled")
+
+    prev_handler = signal.getsignal(signal.SIGINT)
+    queue, scheduler = _make_signal_scheduler(tmp_path, CancellableBackend(), grace_sec=1.0)
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+    abort1 = threading.Event()
+
+    def send_sigint():
+        if started.wait(timeout=5.0) and not abort1.is_set():
+            os.kill(os.getpid(), signal.SIGINT)
+
+    sender = threading.Thread(target=send_sigint, daemon=True)
+    sender.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            scheduler.run("run")
+    finally:
+        abort1.set()
+        cancel_ev.set()
+        sender.join(timeout=5.0)
+
+    assert signal.getsignal(signal.SIGINT) is prev_handler
+    assert cancelled == ["episode:run/s/g/p0-a0"]
+    task = queue.list("run")[0]
+    assert task.state == "pending"
+    assert task.lease_owner is None
+    assert task.lease_until is None
+    assert task.not_before == 0.0
+
+    # 2. Second SIGINT during shutdown grace escalates immediately and restores handler.
+    started2 = threading.Event()
+    cancel_ev2 = threading.Event()
+    release_worker2 = threading.Event()
+
+    class SlowCancelBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def cancel(self, task_id):
+            cancel_ev2.set()
+
+        def run(self, task, ctx):
+            started2.set()
+            release_worker2.wait(timeout=5.0)
+            raise RuntimeError("cancelled")
+
+    queue2, scheduler2 = _make_signal_scheduler(tmp_path / "escalate", SlowCancelBackend(), grace_sec=5.0)
+    queue2.put([Task("episode:run2/s/g/p0-a0", "episode", "run2", "p", {"spec": {"attempt": 0}})])
+    abort2 = threading.Event()
+
+    def send_double_sigint():
+        if not started2.wait(timeout=5.0) or abort2.is_set():
+            return
+        os.kill(os.getpid(), signal.SIGINT)
+        if not cancel_ev2.wait(timeout=5.0) or abort2.is_set():
+            return
+        time.sleep(0.05)
+        if not abort2.is_set():
+            os.kill(os.getpid(), signal.SIGINT)
+
+    t0 = time.monotonic()
+    sender2 = threading.Thread(target=send_double_sigint, daemon=True)
+    sender2.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            scheduler2.run("run2")
+    finally:
+        abort2.set()
+        release_worker2.set()
+        sender2.join(timeout=5.0)
+
+    assert time.monotonic() - t0 < 2.0
+    assert signal.getsignal(signal.SIGINT) is prev_handler
+
+
+def test_scheduler_sigterm_unblocks_lock_contention(tmp_path):
+    import fcntl
+    import os
+    import signal
+    import threading
+    import time
+
+    import pytest
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    class FastBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def run(self, task, ctx):
+            return TaskResult(task.task_id, "done", {"status": "ok"})
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue, scheduler = _make_signal_scheduler(tmp_path, FastBackend(), grace_sec=0.5)
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+    abort = threading.Event()
+
+    with scheduler.lock_path.open("a") as held_lock:
+        fcntl.flock(held_lock, fcntl.LOCK_EX)
+
+        def send_sigterm():
+            if not abort.wait(timeout=0.1):
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        t0 = time.monotonic()
+        sender = threading.Thread(target=send_sigterm, daemon=True)
+        sender.start()
+        try:
+            with pytest.raises(SystemExit) as exc:
+                scheduler.run("run")
+            assert exc.value.code == 128 + signal.SIGTERM
+        finally:
+            abort.set()
+            sender.join(timeout=5.0)
+        elapsed = time.monotonic() - t0
+
+    assert elapsed < 2.0
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+    assert queue.list("run")[0].state == "pending"
+
+
+def test_scheduler_sigterm_during_provider_status_does_not_start_worker(tmp_path):
+    import os
+    import signal
+
+    import pytest
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    seen = []
+
+    class RecordingBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def run(self, task, ctx):
+            seen.append(task.task_id)
+            return TaskResult(task.task_id, "done", {"status": "ok"})
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {
+            "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 300,
+            "heartbeat_sec": 30, "poll_sec": 0.02, "shutdown_grace_sec": 0.5,
+        }},
+        providers={"p": SimpleNamespace(limits={"max_inflight": 4})},
+    )
+
+    def sigterm_status():
+        os.kill(os.getpid(), signal.SIGTERM)
+        return {"providers": {"p": {}}}
+
+    scheduler = Scheduler(queue, RecordingBackend(), ctx, sigterm_status)
+    with pytest.raises(SystemExit) as exc:
+        scheduler.run("run")
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert seen == []
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+    assert queue.list("run")[0].state == "pending"
+
+
+def test_scheduler_sigterm_during_final_reconcile_is_not_swallowed(tmp_path):
+    import os
+    import signal
+
+    import pytest
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {
+            "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 300,
+            "heartbeat_sec": 30, "poll_sec": 0.02, "shutdown_grace_sec": 0.5,
+        }},
+        providers={},
+    )
+    backend = SimpleNamespace(slots=lambda: {"episode": 1, "campaign": 0, "close": 0})
+    scheduler = Scheduler(queue, backend, ctx, lambda: {"providers": {}})
+    calls = [0]
+
+    def reconcile():
+        calls[0] += 1
+        if calls[0] == 2:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    with pytest.raises(SystemExit) as exc:
+        scheduler.run("run", reconcile=reconcile)
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert calls[0] == 2
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+
+
+def test_scheduler_non_main_thread_runs_without_touching_signals(tmp_path):
+    import signal
+    import threading
+
+    from ldm_rl.scheduler.backend import TaskResult
+
+    class FastBackend:
+        def slots(self):
+            return {"episode": 1, "campaign": 0, "close": 0}
+
+        def run(self, task, ctx):
+            return TaskResult(task.task_id, "done", {"status": "ok"})
+
+    prev_int = signal.getsignal(signal.SIGINT)
+    prev_term = signal.getsignal(signal.SIGTERM)
+    queue, scheduler = _make_signal_scheduler(tmp_path, FastBackend())
+    queue.put([Task("episode:run/s/g/p0-a0", "episode", "run", "p", {"spec": {"attempt": 0}})])
+
+    errors = []
+
+    def worker():
+        try:
+            scheduler.run("run")
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join(timeout=5.0)
+    assert not t.is_alive()
+    assert errors == []
+    assert signal.getsignal(signal.SIGINT) is prev_int
+    assert signal.getsignal(signal.SIGTERM) is prev_term
+    assert queue.list("run")[0].state == "done"

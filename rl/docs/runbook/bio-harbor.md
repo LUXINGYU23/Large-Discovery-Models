@@ -256,3 +256,13 @@ Reap any leftover sandboxes after interruption:
 ```bash
 python3 -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.design.yaml
 ```
+
+### Operational Notes (Multi-Lane TTS & Local SGLang)
+
+- **`ldm_rl.cli campaign` host-sidecar `tts:` block**: The base/design example deploy YAMLs target `pipeline` (`SandboxEpisodeRunner`). When launching `ldm_rl.cli campaign` directly, add a `tts:` section (e.g. `tts: {tool_backend: remote, sidecar: {transport: process, ...}}`; commented template included in `deploy.bio_harbor.{base,design}.example.yaml`).
+- **Gateway health probe**: Authenticated `ldm_rl.gateway` status probes use `/k/<access_token>/_status` (not bare `/_status`).
+- **`tool_gateway.py` sizing for multi-lane TTS**: Allocate roughly **1 `rfd3` worker per 2 concurrent leaves** across dedicated GPUs (e.g. `rfd3=6..8` on 3–4 GPUs; single-GPU `rfd3=2` saturates under 3 concurrent design campaigns / 12 leaves). Consider `--memory-gb 32` for heavy RFD3 workloads to reduce risk of 24 GiB container OOM (`exit=137`).
+- **Local SGLang (`Qwen4-35B-A3B-FP8`)**:
+  - Pass `--trust-remote-code` alongside `--reasoning-parser qwen4 --tool-call-parser qwen4 --mamba-ssm-dtype float32`.
+  - On shared GPUs, `--mem-fraction-static` scales against **pre-load free VRAM**, not total GPU VRAM.
+  - When a secondary GPU runs high-SM neighbor compute jobs, **independent per-GPU DP instances** avoid `--tp 2` All-Reduce straggler slowdowns (observed on H20: `--tp 2` ~78 tok/s vs 2-GPU independent DP ~330 tok/s combined).

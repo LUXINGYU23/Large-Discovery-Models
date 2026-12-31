@@ -8,6 +8,9 @@
 #     GW_IP=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-tools-net)
 # - Bind BOTH tool_gateway.py (with BIO_TOOL_GATEWAY_TOKEN set via env, never CLI argv)
 #   and the ldm-rl model gateway (for SandboxEpisodeRunner) to $GW_IP.
+# - Authenticated ldm_rl.gateway status probe path: /k/<access_token>/_status
+# - Multi-lane TTS tool_gateway.py sizing: provision ~1 rfd3 worker per 2 concurrent leaves
+#   across dedicated GPUs (e.g. rfd3=6..8 on 3-4 GPUs) and consider --memory-gb 32 for heavy RFD3 runs.
 # - The verifier runs separately via scorers.resident with read-only model/asset mounts
 #   and zero access to BIO_TOOL_GATEWAY_TOKEN or public internet.
 
@@ -55,6 +58,13 @@ sandbox:
   runtime: {pi: {mode: image}}
   scorer_pool: {mode: ephemeral}
   standby_pool: {enabled: false}
+# Optional host-sidecar TTS settings when invoking `ldm_rl.cli campaign` directly:
+# tts:
+#   tool_backend: remote
+#   sidecar:
+#     transport: process
+#     # harness_dir: /path/to/ldm-rl/harnesses/pi
+#     # node: node
 scorers:
   resident:
     - name: bio-struct

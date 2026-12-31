@@ -36,8 +36,11 @@ providers:
     auth: {scheme: x-goog-api-key, key_file: /path/to/google-key}
     limits: {max_inflight: 16}
     models: {replace-with-model-id: *model}
-  # Verified local SGLang / vLLM OpenAI-compatible server example (e.g. Qwen4-35B-A3B-FP8 --tp 2).
-  # Launch with --reasoning-parser qwen4 --tool-call-parser qwen4 --mamba-ssm-dtype float32.
+  # Verified local SGLang / vLLM OpenAI-compatible server example (e.g. Qwen4-35B-A3B-FP8).
+  # Launch with --trust-remote-code --reasoning-parser qwen4 --tool-call-parser qwen4 --mamba-ssm-dtype float32.
+  # On shared GPUs, --mem-fraction-static scales against pre-load FREE VRAM (not total VRAM);
+  # when a second GPU has high-SM neighbor jobs, independent per-GPU DP instances avoid --tp 2
+  # All-Reduce straggler slowdowns.
   local-sglang:
     api: openai-completions
     base_url: http://127.0.0.1:30000/v1

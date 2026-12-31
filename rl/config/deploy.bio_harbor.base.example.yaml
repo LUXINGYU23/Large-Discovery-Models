@@ -9,6 +9,7 @@
 #   and bind the model gateway to that bridge gateway IP:
 #     docker network create --internal ldm-bio-base-net
 #     docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ldm-bio-base-net
+# - Authenticated ldm_rl.gateway status probe path: /k/<access_token>/_status
 
 data_root: /path/to/ldm-rl/runs/bio_base
 providers: /path/to/providers.yaml
@@ -50,3 +51,10 @@ sandbox:
   runtime: {pi: {mode: image}}
   scorer_pool: {mode: ephemeral}
   standby_pool: {enabled: false}
+# Optional host-sidecar TTS settings when invoking `ldm_rl.cli campaign` directly:
+# tts:
+#   tool_backend: remote
+#   sidecar:
+#     transport: process
+#     # harness_dir: /path/to/ldm-rl/harnesses/pi
+#     # node: node
