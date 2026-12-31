@@ -3,6 +3,7 @@ import fcntl
 import logging
 import math
 import signal
+import sys
 import threading
 import time
 import uuid
@@ -347,8 +348,11 @@ class Scheduler:
                             t.join(timeout=0.05)
         finally:
             _restore_signals()
-        if stop_signals:
-            sig = stop_signals[0]
-            if sig == signal.SIGINT:
-                raise KeyboardInterrupt()
-            raise SystemExit(128 + sig)
+            if stop_signals:
+                sig = stop_signals[0]
+                cur_exc = sys.exc_info()[1]
+                if cur_exc is not None and not isinstance(cur_exc, (KeyboardInterrupt, SystemExit)):
+                    logger.warning("suppressing %s after signal %s during shutdown", type(cur_exc).__name__, sig)
+                if sig == signal.SIGINT:
+                    raise KeyboardInterrupt()
+                raise SystemExit(128 + sig)

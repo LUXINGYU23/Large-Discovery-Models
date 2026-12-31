@@ -121,7 +121,7 @@ class DeltaCliSandbox:
             empty_terminal = "EMPTY SANDBOX_ID" in txt and not any(
                 f"STATUS={s}" in txt for s in ("CREATING", "PENDING", "QUEUED", "INITIALIZING")
             )
-            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt or empty_terminal or ("EMPTY SANDBOX_ID" in txt and i >= 2):
+            if spec.key is None or "OPERATION_STATUS" in txt or "FAILED" in txt or empty_terminal:
                 idem_key = uuid.uuid4().hex
             time.sleep(_CREATE_BACKOFF(i))
     def _stream(self, sid, path, summary, timed_out, tmp, name):

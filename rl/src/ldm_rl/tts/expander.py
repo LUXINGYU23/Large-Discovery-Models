@@ -1,6 +1,8 @@
 """Expand one teacher research round and persist the leaf provenance."""
+import re
 import shutil
 import time
+from pathlib import Path
 
 from ldm_tts.contracts import RawProposal
 from ldm_tts.engine.expansion import ExpansionResult
@@ -26,6 +28,29 @@ _RULES = ("latest_main", "measured_gain", "least_expanded", "temporal_coverage")
 
 class TransientExpansionError(RuntimeError):
     """Raised when all leaves fail with infra_failure after an in-round retry."""
+
+
+def _next_attempt_index(root: Path) -> int:
+    failed_root = root / "failed_attempts"
+    if not failed_root.is_dir():
+        return 0
+    indices = [
+        int(m.group(1))
+        for child in failed_root.iterdir()
+        if child.is_dir() and (m := re.fullmatch(r"attempt_(\d+)", child.name))
+    ]
+    return max(indices, default=-1) + 1
+
+
+def _archive_failed_attempt(root: Path, round_idx: int, leaves: list[dict]) -> Path:
+    archive_dir = root / "failed_attempts" / f"attempt_{_next_attempt_index(root):02d}"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    atomic_json_write(archive_dir / "leaves.json", {"round": round_idx, "leaves": leaves})
+    for name in ("sessions", "turns", "manifest.json"):
+        src = root / name
+        if src.exists():
+            shutil.move(str(src), str(archive_dir / name))
+    return archive_dir
 
 
 class TeacherTreeExpander:
@@ -59,16 +84,39 @@ class TeacherTreeExpander:
             "candidate_files", "submit_candidates",
             {"type": "object", "additionalProperties": False, "required": ["candidates"], "properties": {"candidates": {"type": "array", "minItems": 1, "maxItems": n, "items": {"type": "string"}}}},
             tuple(HarnessArtifactRule(f"/candidates/{i}", tuple(case.candidate["suffixes"]), case.candidate["max_bytes"]) for i in range(n)))
-        turns = [HarnessTurn(profile_id=(p := a["profile_id"]), turn_id=f"round_{t + 1:04d}_{p}", round_index=t + 1,
-                             history_from_seq=(cur := prepared["sources"][p].history_cursor), history_to_seq=len(history), history_digest=canonical_sha256(history[cur:]),
-                             message=render_leaf_message(first, role=BRANCH_ROLES[i][0], current_instruction=BRANCH_ROLES[i][1], parent_id=a["parent_id"],
-                                                         node_selection_rule=_RULES[i], history_from_seq=cur, history_to_seq=len(history), new_observations=history[cur:], requirements=BRANCH_REQUIREMENTS))
-                 for i, a in enumerate(assignments)]
         leaves_path = root / "leaves.json"
         saved = read_json(leaves_path)["leaves"] if leaves_path.exists() else None
         max_attempts = 1 if saved is not None else 2
+        base_attempt = _next_attempt_index(root) if saved is None else 0
         leaves, panel_leaves, proposals, proposal_keys = [], [], [], {}
         for attempt in range(max_attempts):
+            attempt_idx = base_attempt + attempt
+            turns = [
+                HarnessTurn(
+                    profile_id=(p := a["profile_id"]),
+                    turn_id=(
+                        saved[i]["turn_id"]
+                        if saved is not None
+                        else (f"round_{t + 1:04d}_{p}" if attempt_idx == 0 else f"round_{t + 1:04d}_{p}_a{attempt_idx}")
+                    ),
+                    round_index=t + 1,
+                    history_from_seq=(cur := prepared["sources"][p].history_cursor),
+                    history_to_seq=len(history),
+                    history_digest=canonical_sha256(history[cur:]),
+                    message=render_leaf_message(
+                        first,
+                        role=BRANCH_ROLES[i][0],
+                        current_instruction=BRANCH_ROLES[i][1],
+                        parent_id=a["parent_id"],
+                        node_selection_rule=_RULES[i],
+                        history_from_seq=cur,
+                        history_to_seq=len(history),
+                        new_observations=history[cur:],
+                        requirements=BRANCH_REQUIREMENTS,
+                    ),
+                )
+                for i, a in enumerate(assignments)
+            ]
             error = None
             if saved is None:
                 try:
@@ -127,16 +175,12 @@ class TeacherTreeExpander:
                 break
             if attempt == 0 and any(leaf["status"] != "ok" for leaf in leaves):
                 atomic_json_write(root / "retry_0_leaves.json", {"round": t, "leaves": leaves})
-                shutil.rmtree(root / "sessions", ignore_errors=True)
-                shutil.rmtree(root / "turns", ignore_errors=True)
-                (root / "manifest.json").unlink(missing_ok=True)
+                _archive_failed_attempt(root, t, leaves)
                 if self._EMPTY_POOL_RETRY_DELAY_SEC > 0:
                     time.sleep(self._EMPTY_POOL_RETRY_DELAY_SEC)
                 continue
             if leaves and all(leaf["status"] == "infra_failure" for leaf in leaves):
-                shutil.rmtree(root / "sessions", ignore_errors=True)
-                shutil.rmtree(root / "turns", ignore_errors=True)
-                (root / "manifest.json").unlink(missing_ok=True)
+                _archive_failed_attempt(root, t, leaves)
                 raise TransientExpansionError(
                     f"all {len(leaves)} leaves failed with infra_failure across 2 attempts in round {t + 1}: "
                     f"{[leaf['failure'] for leaf in leaves]}"

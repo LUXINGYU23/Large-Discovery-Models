@@ -357,7 +357,7 @@ def test_create_timeout_and_idempotent_retry_timeout(monkeypatch, tmp_path):
     ]
 
 
-def test_stuck_creating_empty_id_rotates_key_and_expose_retry_policy(monkeypatch):
+def test_creating_empty_id_keeps_key_and_expose_retry_policy(monkeypatch):
     from ldm_rl.sandbox.base import SandboxCreateError, unregister
 
     provider = DeltaCliSandbox()
@@ -365,7 +365,8 @@ def test_stuck_creating_empty_id_rotates_key_and_expose_retry_policy(monkeypatch
     seen_keys = []
     monkeypatch.setattr("ldm_rl.sandbox.delta.time.sleep", sleeps.append)
 
-    # Persistent empty sandbox_id with status=creating keeps key for i=0,1 then rotates at i>=2.
+    # Persistent empty sandbox_id with status=creating keeps the same idempotency key
+    # across all retries to avoid allocating orphaned paid sandboxes.
     def fake_stuck(args, **kw):
         seen_keys.append(args[args.index("--idempotency-key") + 1])
         return (0, {"ok": True, "data": {"sandbox_id": "", "status": "creating"}})
@@ -373,11 +374,7 @@ def test_stuck_creating_empty_id_rotates_key_and_expose_retry_policy(monkeypatch
     monkeypatch.setattr(provider, "_call", fake_stuck)
     with pytest.raises(SandboxCreateError, match="empty sandbox_id"):
         provider.create(SandboxSpec("img", 2, "4Gi", key="sticky-stuck"))
-    assert len(seen_keys) == 6
-    assert seen_keys[0] == seen_keys[1] == seen_keys[2] == "sticky-stuck"
-    assert seen_keys[3] != "sticky-stuck"
-    assert seen_keys[4] != seen_keys[3]
-    assert seen_keys[5] != seen_keys[4]
+    assert seen_keys == ["sticky-stuck"] * 6
 
     # expose() retries FRP/tunnel/connection refused/bad gateway, but NOT rc=5 not_found.
     expose_errs = iter([

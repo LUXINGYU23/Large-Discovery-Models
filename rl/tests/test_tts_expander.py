@@ -37,8 +37,13 @@ def _make_expander(tmp_path, name):
 
     def make_client(*a, **kw):
         def run_turn(turns, **kwargs):
-            run_calls.append(len(turns))
-            (root / "sessions" / "research_01").mkdir(parents=True, exist_ok=True)
+            run_calls.append([t.turn_id for t in turns])
+            for turn in turns:
+                tdir = root / "sessions" / turn.profile_id / "turns" / turn.turn_id
+                tdir.mkdir(parents=True, exist_ok=True)
+                (tdir / "provider_index.jsonl").write_text(
+                    json.dumps({"type": "provider_exchange", "requestId": f"{turn.turn_id}-provider-1"}) + "\n"
+                )
             (root / "turns").mkdir(parents=True, exist_ok=True)
             (root / "manifest.json").write_text("{}")
 
@@ -72,13 +77,13 @@ def _make_expander(tmp_path, name):
 
 def test_empty_pool_retries_once_and_succeeds(tmp_path, monkeypatch):
     root, exp, run_calls, commits = _make_expander(tmp_path, "retry_ok")
-    cand_file = root / "sessions" / "research_01" / "turns" / "round_0001_research_01" / "cand.json"
     calls = {"n": 0}
 
     def fake_classify(rr, prof, tid, err):
         calls["n"] += 1
         if calls["n"] <= 2:
             return SimpleNamespace(status="infra_failure", failure="provider_error", resumed=False, submission=[])
+        cand_file = rr / "sessions" / prof / "turns" / tid / "cand.json"
         cand_file.parent.mkdir(parents=True, exist_ok=True)
         cand_file.write_text('{"x": 1}')
         if prof == "research_01":
@@ -92,9 +97,15 @@ def test_empty_pool_retries_once_and_succeeds(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ex_mod, "classify_leaf", fake_classify)
     res = exp.expand(SimpleNamespace(round_idx=0, observations=()))
-    assert len(run_calls) == 2
+    assert run_calls == [
+        ["round_0001_research_01", "round_0001_research_02"],
+        ["round_0001_research_01_a1", "round_0001_research_02_a1"],
+    ]
     assert len(res.proposals) == 1
     assert (root / "retry_0_leaves.json").is_file()
+    assert (root / "failed_attempts" / "attempt_00" / "sessions" / "research_01" / "turns" / "round_0001_research_01" / "provider_index.jsonl").is_file()
+    assert (root / "failed_attempts" / "attempt_00" / "sessions" / "research_02" / "turns" / "round_0001_research_02" / "provider_index.jsonl").is_file()
+    assert (root / "failed_attempts" / "attempt_00" / "leaves.json").is_file()
     assert (root / "fork-plan.json").is_file()
     assert (root / "leaves.json").is_file()
     assert commits == [1]
@@ -109,11 +120,16 @@ def test_persistent_all_infra_failure_raises_transient_and_backend_retries(tmp_p
     )
     with pytest.raises(ex_mod.TransientExpansionError, match="infra_failure"):
         exp.expand(SimpleNamespace(round_idx=0, observations=()))
-    assert len(run_calls) == 2
+    assert run_calls == [
+        ["round_0001_research_01", "round_0001_research_02"],
+        ["round_0001_research_01_a1", "round_0001_research_02_a1"],
+    ]
     assert not (root / "leaves.json").exists()
     assert not (root / "sessions").exists()
     assert not (root / "turns").exists()
     assert not (root / "manifest.json").exists()
+    assert (root / "failed_attempts" / "attempt_00" / "sessions" / "research_01" / "turns" / "round_0001_research_01" / "provider_index.jsonl").is_file()
+    assert (root / "failed_attempts" / "attempt_01" / "sessions" / "research_01" / "turns" / "round_0001_research_01_a1" / "provider_index.jsonl").is_file()
     assert (root / "fork-plan.json").is_file()
     assert commits == []
 
@@ -182,4 +198,51 @@ def test_persistent_policy_failure_commits_after_one_retry(tmp_path, monkeypatch
     assert len(run_calls) == 2
     assert res.proposals == ()
     assert (root / "leaves.json").is_file()
+    assert commits == [1]
+
+
+def test_resume_saved_leaves_from_retry_turn_id(tmp_path):
+    root, exp, run_calls, commits = _make_expander(tmp_path, "resume_retry")
+    cand_file = root / "sessions" / "research_01" / "turns" / "round_0001_research_01_a1" / "cand.json"
+    cand_file.parent.mkdir(parents=True, exist_ok=True)
+    cand_file.write_text('{"x": 42}')
+    (root / "leaves.json").write_text(json.dumps({
+        "round": 0,
+        "main_node_id": "main_0001",
+        "history_cursor": 0,
+        "leaves": [
+            {
+                "leaf_id": "leaf_0001_research_01",
+                "profile_id": "research_01",
+                "turn_id": "round_0001_research_01_a1",
+                "leaf_index": 0,
+                "role": "r0",
+                "parent_node_id": "main_0001",
+                "node_selection_rule": "latest_main",
+                "status": "ok",
+                "failure": None,
+                "resumed": False,
+                "submission": [{"ordinal": 0, "relative_path": "cand.json", "file": "cand.json"}],
+                "admission": [{"ordinal": 0, "canonical_id": "cid-0", "reason": None}],
+            },
+            {
+                "leaf_id": "leaf_0001_research_02",
+                "profile_id": "research_02",
+                "turn_id": "round_0001_research_02_a1",
+                "leaf_index": 1,
+                "role": "r1",
+                "parent_node_id": "main_0001",
+                "node_selection_rule": "measured_gain",
+                "status": "policy_failure",
+                "failure": "timeout",
+                "resumed": False,
+                "submission": [],
+                "admission": [],
+            },
+        ],
+    }))
+    res = exp.expand(SimpleNamespace(round_idx=0, observations=()))
+    assert run_calls == []
+    assert len(res.proposals) == 1
+    assert res.proposals[0].payload == '{"x": 42}'
     assert commits == [1]

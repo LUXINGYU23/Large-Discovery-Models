@@ -705,6 +705,35 @@ def test_scheduler_sigterm_during_final_reconcile_is_not_swallowed(tmp_path):
     assert signal.getsignal(signal.SIGTERM) is prev_handler
 
 
+def test_scheduler_sigterm_not_masked_by_callback_exception(tmp_path):
+    import os
+    import signal
+
+    import pytest
+
+    prev_handler = signal.getsignal(signal.SIGTERM)
+    queue = SqliteQueue(tmp_path / "queue.sqlite")
+    ctx = SimpleNamespace(
+        data_root=tmp_path,
+        deploy={"scheduler": {
+            "retry_backoff_sec": 0, "duty_cycle": 1, "lease_sec": 300,
+            "heartbeat_sec": 30, "poll_sec": 0.02, "shutdown_grace_sec": 0.5,
+        }},
+        providers={},
+    )
+    backend = SimpleNamespace(slots=lambda: {"episode": 1, "campaign": 0, "close": 0})
+    scheduler = Scheduler(queue, backend, ctx, lambda: {"providers": {}})
+
+    def failing_reconcile():
+        os.kill(os.getpid(), signal.SIGTERM)
+        raise RuntimeError("interrupted callback failure")
+
+    with pytest.raises(SystemExit) as exc:
+        scheduler.run("run", reconcile=failing_reconcile)
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert signal.getsignal(signal.SIGTERM) is prev_handler
+
+
 def test_scheduler_non_main_thread_runs_without_touching_signals(tmp_path):
     import signal
     import threading
