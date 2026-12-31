@@ -2683,3 +2683,48 @@ def test_h02_single_task_import_task_digest_binding(tmp_path: Path) -> None:
         scorer_specs_dir=specs_dir,
     )
     assert (case_dir / "verifier" / "task_spec.json").is_file()
+
+
+def test_bio_harbor_importer_defaults_to_20_rounds_x_32(tmp_path: Path) -> None:
+    assets_root = tmp_path / "assets"
+    models_root = tmp_path / "models"
+    (assets_root / "absolut" / "1N8Z_C").mkdir(parents=True)
+    (models_root / "esmfold2").mkdir(parents=True)
+
+    suite_dir = tmp_path / "suite"
+    _write_v8_task(
+        suite_dir,
+        task_id="A0099",
+        family="A",
+        target_group_id="g_default",
+        split="train",
+        asset_relpath="absolut/1N8Z_C",
+    )
+
+    out_api = tmp_path / "out_api"
+    case_dir_api = import_bio_harbor_task(
+        suite_dir,
+        "A0099",
+        out_api,
+        assets_root=assets_root,
+        models_root=models_root,
+    )
+    case_api = CaseConfig.load(case_dir_api, m=2)
+    assert case_api.campaign == {"rounds": 20, "leaves": 4}
+    assert case_api.candidate["submit_max"] == 32
+    assert case_api.bo["selector"]["k"] == 32
+    assert case_api.bo["selector"]["pool_size"] == 128
+
+    out_cli = tmp_path / "out_cli"
+    rc = importer_main([
+        "--suite", str(suite_dir),
+        "--out", str(out_cli),
+        "--assets-root", str(assets_root),
+        "--models-root", str(models_root),
+    ])
+    assert rc == 0
+    case_cli = CaseConfig.load(out_cli / "A0099", m=2)
+    assert case_cli.campaign == {"rounds": 20, "leaves": 4}
+    assert case_cli.candidate["submit_max"] == 32
+    assert case_cli.bo["selector"]["k"] == 32
+    assert case_cli.bo["selector"]["pool_size"] == 128

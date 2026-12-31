@@ -1512,7 +1512,7 @@ def _prepare_and_stage_task(
     assets_root: str | Path,
     models_root: str | Path | None = None,
     gpu: int | str | None = None,
-    rounds: int = 10,
+    rounds: int = 20,
     leaves: int = 4,
     submit_max: int = 32,
     pool_size: int = 128,
@@ -2068,7 +2068,7 @@ def import_bio_harbor_task(
     assets_root: str | Path,
     models_root: str | Path | None = None,
     gpu: int | str | None = None,
-    rounds: int = 10,
+    rounds: int = 20,
     leaves: int = 4,
     submit_max: int = 32,
     pool_size: int = 128,
@@ -2474,7 +2474,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-calibration-pending", action="store_true", help="Include calibration_pending tasks")
     parser.add_argument("--include-non-production", action="store_true", help="Include tasks with production_eligible=false")
     parser.add_argument("--agent-image", default=None, help="Override agent Docker image in generated case.yaml")
-    parser.add_argument("--rounds", type=int, default=10, help="Campaign rounds written into case.yaml")
+    parser.add_argument("--rounds", type=int, default=20, help="Campaign rounds written into case.yaml")
     parser.add_argument("--leaves", type=int, default=4, help="Campaign leaves written into case.yaml")
     parser.add_argument("--submit-max", type=int, default=32, help="Max candidates submitted per episode")
     parser.add_argument("--pool-size", type=int, default=128, help="Selector pool size written into case.yaml")

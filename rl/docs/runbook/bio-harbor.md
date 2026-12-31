@@ -259,6 +259,7 @@ python3 -m ldm_rl.cli sandbox reap --deploy /path/to/deploy.bio_harbor.design.ya
 
 ### Operational Notes (Multi-Lane TTS & Local SGLang)
 
+- **Default import budget**: `ldm_rl.cases.bio_harbor.importer` defaults to **`20` rounds × `32` evals/round = `640` total evaluations per task** (`--rounds 20 --leaves 4 --submit-max 32 --pool-size 128 --selector-k 32`, overridable via CLI flags).
 - **`ldm_rl.cli campaign` host-sidecar `tts:` block**: The base/design example deploy YAMLs target `pipeline` (`SandboxEpisodeRunner`). When launching `ldm_rl.cli campaign` directly, add a `tts:` section (e.g. `tts: {tool_backend: remote, sidecar: {transport: process, ...}}`; commented template included in `deploy.bio_harbor.{base,design}.example.yaml`).
 - **Gateway health probe**: Authenticated `ldm_rl.gateway` status probes use `/k/<access_token>/_status` (not bare `/_status`).
 - **`tool_gateway.py` sizing for multi-lane TTS**: Allocate roughly **1 `rfd3` worker per 2 concurrent leaves** across dedicated GPUs (e.g. `rfd3=6..8` on 3–4 GPUs; single-GPU `rfd3=2` saturates under 3 concurrent design campaigns / 12 leaves). Consider `--memory-gb 32` for heavy RFD3 workloads to reduce risk of 24 GiB container OOM (`exit=137`).
